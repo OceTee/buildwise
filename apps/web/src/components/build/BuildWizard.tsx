@@ -78,7 +78,7 @@ interface Saved {
   /** Patterns read from plans on the web for this brief (see refsKey). */
   refs?: { key: string; patterns: PlanPattern[] } | null;
   /** The pages of the options gallery shown so far: each a seed, and the option it leans towards. */
-  gallery?: { seed: number; likeId?: string }[];
+  gallery?: { seed: number; likeId?: string; web?: boolean }[];
 }
 /** A fresh seed: every Design it for me, and every request for new ideas, starts from a different one. */
 const newSeed = () => Math.floor(Math.random() * 1_000_000_000);
@@ -224,6 +224,25 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   // the web for this brief), twelve a page. Each page avoids everything shown before it, in this run and earlier ones.
   const refsKey = JSON.stringify([brief.type, brief.storeys, brief.bedrooms, taste, [...priorities].sort()]);
   const pageCache = useRef(new Map<string, ReturnType<typeof remixGallery>>());
+  // Plans like this brief, read on the web: one request per brief, started as soon as the person reaches the feel step,
+  // so it is usually back by the time they press Design it for me.
+  const refsFlight = useRef(new Map<string, Promise<PlanPattern[]>>());
+  const fetchRefs = useCallback((key: string): Promise<PlanPattern[]> => {
+    const known = refsFlight.current.get(key);
+    if (known) return known;
+    const p = call<{ source: string; patterns?: PlanPattern[] }>('/v1/build/references', { body: { type: brief.type, storeys: brief.storeys, bedrooms: brief.bedrooms, ...(taste ? { taste } : {}), priorities, ...(place ? { location: place.replace(/[^\p{L}\p{M} ,.'-]/gu, '').slice(0, 80) } : {}) } })
+      .then((r) => (r.patterns ?? []).map((x) => normalisePattern(x, x.source ?? { kind: 'web' })).filter((x): x is PlanPattern => !!x))
+      .catch(() => [] as PlanPattern[])
+      .then((found) => { if (found.length) setRefs({ key, patterns: found.slice(0, 30) }); else refsFlight.current.delete(key); return found; });
+    refsFlight.current.set(key, p);
+    return p;
+  }, [brief.type, brief.storeys, brief.bedrooms, taste, priorities, place]);
+  const webOk = refsSearch && isHouse(brief.type) && brief.storeys <= 2;
+  useEffect(() => {
+    if (step !== 'yours' || !webOk || (refs && refs.key === refsKey)) return;
+    const t = window.setTimeout(() => void fetchRefs(refsKey), 1200);
+    return () => window.clearTimeout(t);
+  }, [step, webOk, refsKey, refs, fetchRefs]);
   const patterns = useMemo(() => [...inspiration, ...(refs && refs.key === refsKey ? refs.patterns : [])], [inspiration, refs, refsKey]);
   const options = useMemo(() => {
     if (!plot || !revealing) return null;
@@ -235,8 +254,10 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     for (const d of aiDesigns) out.push({ design: d, title: conceptTitle(d), story: d.blurb, moves: [], inspiredBy: [], tag: 'Your saved design', points: [], metrics: conceptMetrics(d) });
     for (const pg of pages) {
       // Pages already drawn are kept: "Show me more" only draws the new one.
-      const key = JSON.stringify([plot, brief, project.preferences.taste, project.preferences.priorities, project.preferences.purpose, pg, patterns.map((x) => x.id), ideas.seen, shown.length, cfg === DEFAULT_DESIGN_CONFIG]);
-      const page = pageCache.current.get(key) ?? remixGallery(plot, brief, project.preferences, { cfg, seed: pg.seed, patterns, avoidIds: [...ideas.seen, ...shown], ...(pg.likeId ? { likeId: pg.likeId } : {}), count: 12 });
+      // A page keeps the patterns it was drawn with: web plans that arrive later never change a page already shown.
+      const use = pg.web ? patterns : inspiration;
+      const key = JSON.stringify([plot, brief, project.preferences.taste, project.preferences.priorities, project.preferences.purpose, pg, use.map((x) => x.id), ideas.seen, shown.length, cfg === DEFAULT_DESIGN_CONFIG]);
+      const page = pageCache.current.get(key) ?? remixGallery(plot, brief, project.preferences, { cfg, seed: pg.seed, patterns: use, avoidIds: [...ideas.seen, ...shown], ...(pg.likeId ? { likeId: pg.likeId } : {}), count: 12 });
       pageCache.current.set(key, page);
       if (pageCache.current.size > 24) pageCache.current.delete(pageCache.current.keys().next().value!);
       // Copies: the names below are adjusted per gallery, never on the cached page.
@@ -252,7 +273,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     const n = out.length;
     const note = n === 0 ? (generated.notes[0] ?? 'Nothing fits this plot with this brief.') : n < 6 && pages.length === 1 ? `Only ${n} genuinely different layout${n > 1 ? 's' : ''} fit this ${plot.widthM} × ${plot.depthM} m plot with this brief. A wider plot, fewer rooms or another storey would open up more.` : null;
     return { options: out, more, note };
-  }, [plot, revealing, brief, project.preferences, cfg, aiDesigns, gallery, ideas, patterns, generated.notes]);
+  }, [plot, revealing, brief, project.preferences, cfg, aiDesigns, gallery, ideas, patterns, inspiration, generated.notes]);
   const result = useMemo(() => {
     const engine = aiNow ? applyAiReview(generated.designs, aiNow) : generated.designs;
     const others = plot && designId && !engine.some((d) => d.id === designId) && !aiDesigns.some((d) => d.id === designId)
@@ -363,10 +384,9 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     // Every run is a new gallery: a new seed, and the options shown before are not offered again.
     const runSeed = newSeed();
     setIdeas((x) => ({ seed: runSeed, seen: [...x.seen, ...(options?.options.map((o) => o.design.id) ?? [])].slice(-80) }));
-    setGallery([{ seed: runSeed }]);
     const reduce = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const pause = (ms: number) => wait(reduce ? 0 : ms);
-    const web = refsSearch && isHouse(brief.type) && brief.storeys <= 2;
+    const web = webOk;
     setTasks([
       { label: 'Reading your plot and the local building rules', state: 'working' },
       { label: web ? 'Finding plans like yours online' : 'Opening BuildWise\'s library of plan ideas', state: 'waiting' },
@@ -396,16 +416,12 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     await pause(500); mark(0, 'done');
     let found = refs && refs.key === refsKey ? refs.patterns : [];
     if (web && !found.length) {
-      // Plans like this one, read into patterns by the AI: skippable and capped, so the person never waits long.
+      // Skippable and capped, so the person never waits long; a late answer is kept for "Show me more".
       const skipped = new Promise<null>((r) => { skip.current = () => r(null); });
-      const asked = call<{ source: string; patterns?: PlanPattern[] }>('/v1/build/references', { body: { type: brief.type, storeys: brief.storeys, bedrooms: brief.bedrooms, ...(taste ? { taste } : {}), priorities, ...(place ? { location: place.replace(/[^\p{L}\p{M} ,.'-]/gu, '').slice(0, 80) } : {}) } })
-        .then((r) => (r.patterns ?? []).map((x) => normalisePattern(x, x.source ?? { kind: 'web' })).filter((x): x is PlanPattern => !!x)).catch(() => [] as PlanPattern[]);
-      const got = await Promise.race([asked, skipped, wait(40_000).then(() => null)]);
+      const got = await Promise.race([fetchRefs(refsKey), skipped, wait(40_000).then(() => null)]);
       skip.current = null;
       if (me !== run.current) return;
       found = got ?? [];
-      if (found.length) setRefs({ key: refsKey, patterns: found.slice(0, 30) });
-      else if (!got) void asked.then((late) => { if (late.length) setRefs({ key: refsKey, patterns: late.slice(0, 30) }); });
     }
     const sourcesN = new Set(found.map((x) => x.source.url ?? x.id)).size;
     mark(1, 'done', web ? (found.length ? `${sourcesN} plan${sourcesN === 1 ? '' : 's'} found` : 'using BuildWise\'s own library for now') : undefined);
@@ -416,6 +432,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     await pause(300); mark(5, 'done');
     await Promise.race([sources, wait(1500)]);
     if (me !== run.current) return;
+    setGallery([{ seed: runSeed, web: found.length > 0 }]);
     setAiLayouts(null);
     setAnimateReveal(!reduce);
     go('reveal');
@@ -553,7 +570,10 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       place,
     ].filter(Boolean);
     const compared = options.options.slice(0, 3);
-    const webN = patterns.filter((p) => p.source.kind === 'web').length;
+    const webNow = patterns.filter((p) => p.source.kind === 'web').length;
+    // Web plans that arrived after the first page: offered, never swapped into the pages already shown.
+    const webLate = webNow > 0 && !gallery.some((g) => g.web);
+    const webN = gallery.some((g) => g.web) ? webNow : 0;
     const source = (k: string) => (k === 'upload' ? 'your picture' : k === 'web' ? 'a plan online' : k === 'marketplace' ? 'a marketplace plan' : 'BuildWise idea');
     return <div className="build-shell stack">
       <div className="reveal-head">
@@ -565,6 +585,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       <p className="small muted">
         {options.options.length} different houses, each checked against the building rules: new designs remixed from the ideas in {[webN ? `${webN} plans like yours found online` : '', inspiration.length ? `your picture${inspiration.length > 1 ? 's' : ''}` : '', 'BuildWise\u2019s library of plan ideas'].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')}. Nothing is copied from any one plan.
       </p>
+      {webLate && <p className="notice" role="status">{webNow} plan ideas like yours just arrived from the web. Press &ldquo;Show houses from plans found online&rdquo; below to see new houses remixed from them.</p>}
       {options.note && <p className="notice">{options.note}</p>}
       {selected && <section className="card concept-feature" aria-labelledby="sel-h">
         <div className="concept-viewport scene-frame">
@@ -590,7 +611,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
                 {o.inspiredBy.length > 0 && <p className="small muted concept-from">From {o.inspiredBy.map((x) => x.name).join(' × ')}</p>}
                 <div className="row wrap">
                   <button type="button" className={`btn btn-small${on ? ' btn-on' : ''}`} aria-pressed={on} aria-label={on ? 'Selected' : `Select ${o.title}`} onClick={() => { setDesignId(o.design.id); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>{on ? 'Selected' : 'Select'}</button>
-                  {o.design.id.startsWith('free-') && <button type="button" className="btn btn-small btn-ghost" aria-label={`More like this: ${o.title}`} onClick={() => setGallery((g) => [...(g.length ? g : [{ seed: ideas.seed }]), { seed: newSeed(), likeId: o.design.id }])}>More like this</button>}
+                  {o.design.id.startsWith('free-') && <button type="button" className="btn btn-small btn-ghost" aria-label={`More like this: ${o.title}`} onClick={() => setGallery((g) => [...(g.length ? g : [{ seed: ideas.seed }]), { seed: newSeed(), likeId: o.design.id, web: webNow > 0 }])}>More like this</button>}
                 </div>
               </div>
             </article>
@@ -624,7 +645,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
         {animateReveal && <button type="button" className="btn btn-ghost" onClick={() => setAnimateReveal(false)}>Skip animation</button>}
         <button className="btn btn-ghost" type="button" onClick={() => go('yours')}>Change the brief</button>
         {compared.length > 1 && <button className="btn" type="button" aria-pressed={compare} onClick={() => setCompare(!compare)}>{compare ? 'Hide comparison' : 'Compare designs'}</button>}
-        {options.more && <button className="btn" type="button" onClick={() => setGallery((g) => [...(g.length ? g : [{ seed: ideas.seed }]), { seed: newSeed() }])}><Sparkles size={16} aria-hidden="true" /> Show me more</button>}
+        {(options.more || webLate) && <button className="btn" type="button" onClick={() => setGallery((g) => [...(g.length ? g : [{ seed: ideas.seed }]), { seed: newSeed(), web: webNow > 0 }])}><Sparkles size={16} aria-hidden="true" /> {webLate ? 'Show houses from plans found online' : 'Show me more'}</button>}
       </div>
       <LocalRequirements key={sourceLocation} type={brief.type} taste={taste} discovered={discovered} />
     </div>;

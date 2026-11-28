@@ -44,7 +44,7 @@ export type ReferenceBrief = z.infer<typeof referencesBody>;
 
 const CACHE_DAYS = 30;
 /** Enough cached patterns for a brief to skip a fresh search. */
-const CACHE_ENOUGH = 8;
+const CACHE_ENOUGH = 4;
 const MAX_RETURNED = 16;
 const MAX_REFERENCES = 12;
 
