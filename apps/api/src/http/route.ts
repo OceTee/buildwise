@@ -76,6 +76,9 @@ export interface RouteDef<B extends ZodType | undefined, Q extends ZodType | und
   handler: (ctx: Ctx<Infer<B>, Infer<Q>, Infer<P>> & { user: A extends 'public' ? Actor | null : Actor }) => Promise<unknown>;
 }
 
+/** Public, user-independent answers from the market pack: browsers keep them 5 minutes, shared caches too. */
+export const PUBLIC_PACK_CACHE = 'public, max-age=300, s-maxage=300, stale-while-revalidate=600';
+
 export const registry: { method: string; url: string; auth: string }[] = [];
 
 // ---------------------------------------------------------------- sessions

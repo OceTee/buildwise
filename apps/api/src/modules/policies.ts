@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { RETAINED_AFTER_DELETION } from '@bw/domain';
-import { route, type Services } from '../http/route.js';
+import { PUBLIC_PACK_CACHE, route, type Services } from '../http/route.js';
 
 /**
  * `GET /v1/policies`: the market pack's public rules for the legal and help pages (posting rules, prohibited and
@@ -9,8 +9,9 @@ import { route, type Services } from '../http/route.js';
 export function registerPolicies(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'GET', url: '/v1/policies', auth: 'public',
-    handler: async () => {
+    handler: async ({ reply }) => {
       const p = s.pack;
+      reply.header('cache-control', PUBLIC_PACK_CACHE);
       return {
         market: { id: p.id, name: p.name, illustrative: p.illustrative, currency: p.currency, locale: p.locale },
         tax: p.tax,

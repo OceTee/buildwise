@@ -684,6 +684,67 @@ function programmeFor(cfg: DesignConfig, b: DesignBrief): Programme {
   };
 }
 
+/** Best orders already worked out by `arrange`, by start neighbour and the kinds at the start, in the middle and at the end. */
+const ARRANGED = new Map<string, number[]>();
+
+/**
+ * Every order of the free rooms, tried in the same sequence as a plain recursive permutation: the score of each is the
+ * affinity of every neighbouring pair (and of the room beyond the start), +1 for a kitchen on a corner, less 0.01 per
+ * place a room moves from its planned position. Pair sums are carried along the prefix, adding the same terms in the
+ * same order as scoring each order from scratch, so ties and floating point resolve exactly as before. Returns the
+ * free rooms' indices in the best order (the first found among equals).
+ */
+function bestOrder(startKinds: RoomKind[], freeKinds: RoomKind[], endKinds: RoomKind[], startNeighbour: RoomKind | undefined, planned: number[]): number[] {
+  const n = freeKinds.length;
+  const all = [...startKinds, ...freeKinds, ...endKinds];
+  const total = all.length;
+  const aff = affinity;
+  // Affinities between free rooms (by index), from the last start room to each free room, and from each to the first end room.
+  const ff = freeKinds.map((a) => freeKinds.map((b) => aff(a, b)));
+  const lastStart = startKinds.length ? startKinds[startKinds.length - 1]! : null;
+  const fromStart = freeKinds.map((b) => (lastStart ? aff(lastStart, b) : 0));
+  const toEnd = freeKinds.map((a) => (endKinds.length ? aff(a, endKinds[0]!) : 0));
+  const firstNeighbour = (first: RoomKind) => (startNeighbour ? aff(startNeighbour, first) : 0);
+  // The sum before any free room: the start neighbour against the first start room, then pairs within the start.
+  let base = 0;
+  if (startKinds.length) {
+    base = firstNeighbour(startKinds[0]!);
+    for (let i = 0; i + 1 < startKinds.length; i++) base += aff(startKinds[i]!, startKinds[i + 1]!);
+  }
+  const endPairs: number[] = [];
+  for (let i = 0; i + 1 < endKinds.length; i++) endPairs.push(aff(endKinds[i]!, endKinds[i + 1]!));
+  const kitchenAtStart = startKinds.indexOf('kitchen');
+  const kitchenAtEnd = endKinds.indexOf('kitchen');
+  const seq = new Array<number>(n);
+  const used = new Array<boolean>(n).fill(false);
+  const score = (pairs: number) => {
+    let v = pairs;
+    if (endKinds.length) v += toEnd[seq[n - 1]!]!;
+    for (const p of endPairs) v += p;
+    // The first kitchen in the whole band: a corner kitchen gets its own outside door.
+    let k = kitchenAtStart;
+    if (k < 0) { for (let i = 0; i < n; i++) if (freeKinds[seq[i]!] === 'kitchen') { k = startKinds.length + i; break; } }
+    if (k < 0 && kitchenAtEnd >= 0) k = startKinds.length + n + kitchenAtEnd;
+    if (k === 0 || k === total - 1) v += 1;
+    for (let i = 0; i < n; i++) v -= 0.01 * Math.abs(i - planned[seq[i]!]!); // otherwise keep the planned order
+    return v;
+  };
+  // The planned order is the first one tried, so it sets the bar exactly as scoring it up front would.
+  let best: number[] = []; let bestV = -Infinity;
+  const permute = (depth: number, v: number) => {
+    if (depth === n) { const s = score(v); if (s > bestV + 1e-9) { best = seq.slice(); bestV = s; } return; }
+    for (let i = 0; i < n; i++) {
+      if (used[i]) continue;
+      used[i] = true; seq[depth] = i;
+      const next = depth === 0 ? (startKinds.length ? base + fromStart[i]! : firstNeighbour(freeKinds[i]!)) : v + ff[seq[depth - 1]!]![i]!;
+      permute(depth + 1, next);
+      used[i] = false;
+    }
+  };
+  permute(0, 0);
+  return best;
+}
+
 /**
  * Orders a band's rooms the way an architect plans them: each room beside the rooms it works with (kitchen, dining,
  * living in one line; a bathroom between bedrooms), never beside the rooms it fights (a toilet against the kitchen,
@@ -698,6 +759,19 @@ function arrange(items: Item[], startNeighbour?: RoomKind): Item[] {
     else free.push(it);
   });
   if (free.length < 2) return items;
+  if (free.length <= 7) {
+    // The best order depends only on the kinds of room and their planned positions, so it is worked out once per set.
+    // A room's planned position is where it first appears (`indexOf`, as the score has always counted it).
+    const planned = free.map((x) => free.indexOf(x));
+    const key = `${startNeighbour ?? ''}|${start.map((x) => x.kind).join(',')}|${free.map((x) => x.kind).join(',')}|${end.map((x) => x.kind).join(',')}|${planned.join(',')}`;
+    let order = ARRANGED.get(key);
+    if (!order) {
+      order = bestOrder(start.map((x) => x.kind), free.map((x) => x.kind), end.map((x) => x.kind), startNeighbour, planned);
+      if (ARRANGED.size >= 4096) ARRANGED.clear();
+      ARRANGED.set(key, order);
+    }
+    return [...start, ...order.map((i) => free[i]!), ...end];
+  }
   const score = (seq: Item[]) => {
     const all = [...start, ...seq, ...end];
     // The room beyond the band's start (the living room an L-plan's bedroom wing opens off) counts as a neighbour.
@@ -709,13 +783,7 @@ function arrange(items: Item[], startNeighbour?: RoomKind): Item[] {
     return v;
   };
   let best = [...free]; let bestV = score(best);
-  if (free.length <= 7) {
-    const permute = (rest: Item[], acc: Item[]) => {
-      if (!rest.length) { const v = score(acc); if (v > bestV + 1e-9) { best = acc; bestV = v; } return; }
-      rest.forEach((x, i) => permute([...rest.slice(0, i), ...rest.slice(i + 1)], [...acc, x]));
-    };
-    permute(free, []);
-  } else {
+  {
     // Many rooms (hotels, schools): improve by swapping pairs while it helps.
     for (let pass = 0, better = true; pass < 6 && better; pass++) {
       better = false;
@@ -2240,10 +2308,16 @@ function outsidePieces(r: Room, rooms: Room[]): Edge[] {
     for (const o of others) for (const v of e.dir === 'h' ? [o.x, o.x + o.w] : [o.y, o.y + o.d]) if (v > e.from && v < e.to) cuts.add(key(v));
     const ks = [...cuts].sort((p, q) => p - q).map((k) => k / 1000);
     const [nx, ny] = OUTWARD[e.side];
+    // Every probe of this edge stands on one line just outside it, within the edge's span: only rooms across that
+    // line and near that span can hold one (a looser form of `within`, which still decides each probe).
+    const line = e.dir === 'h' ? e.at + ny * PROBE : e.at + nx * PROBE;
+    const across = others.filter((o) => (e.dir === 'h'
+      ? line > o.y + 1e-4 && line < o.y + o.d - 1e-4 && o.x + o.w > e.from - 0.01 && o.x < e.to + 0.01
+      : line > o.x + 1e-4 && line < o.x + o.w - 1e-4 && o.y + o.d > e.from - 0.01 && o.y < e.to + 0.01));
     for (let i = 0; i + 1 < ks.length; i++) {
       const a = ks[i]!; const b = ks[i + 1]!; const mid = (a + b) / 2;
-      const [px, py] = e.dir === 'h' ? [mid, e.at + ny * PROBE] : [e.at + nx * PROBE, mid];
-      if (others.some((o) => within(o, px, py))) continue;
+      const [px, py] = e.dir === 'h' ? [mid, line] : [line, mid];
+      if (across.some((o) => within(o, px, py))) continue;
       const last = out[out.length - 1];
       if (last && last.side === e.side && Math.abs(last.to - a) < 1e-6) last.to = b;
       else out.push({ ...e, from: a, to: b });
@@ -2254,6 +2328,8 @@ function outsidePieces(r: Room, rooms: Room[]): Edge[] {
 
 /** The stretch of wall two rectangles share, if any. */
 function shared(r: Rect, o: Rect): Edge | null {
+  // Rectangles clearly apart share nothing (a looser test than the one below, so it never turns away a real match).
+  if (r.x > o.x + o.w + 1e-3 || o.x > r.x + r.w + 1e-3 || r.y > o.y + o.d + 1e-3 || o.y > r.y + r.d + 1e-3) return null;
   for (const e of edges(r)) {
     for (const f of edges(o)) {
       if (e.dir !== f.dir || Math.abs(e.at - f.at) > 1e-6) continue;

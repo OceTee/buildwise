@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DELETION_EFFECTS, maskPhone, normalizePhone, RETAINED_AFTER_DELETION, slugify, uuidv7 } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
-import { issueSession, route, staffSessionVerified, type Client, type Services } from '../http/route.js';
+import { issueSession, PUBLIC_PACK_CACHE, route, staffSessionVerified, type Client, type Services } from '../http/route.js';
 import { ApiError, audit, badRequest, conflict, forbidden, newOtp, notFound, publish, sha256, tooMany, unauthorized, unprocessable } from '../platform/platform.js';
 import { inBackground } from '../platform/background.js';
 import { recordRefusal, reserveSms, sendSms } from '../platform/sms.js';
@@ -124,8 +124,9 @@ export async function actingOrg(sql: Sql, userId: string, orgId?: string | null)
 export function registerIdentity(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'GET', url: '/v1/market', auth: 'public',
-    handler: async () => {
+    handler: async ({ reply }) => {
       const p = s.pack;
+      reply.header('cache-control', PUBLIC_PACK_CACHE);
       return {
         id: p.id, name: p.name, illustrative: p.illustrative, locale: p.locale, currency: p.currency, timeZone: p.timeZone,
         defaultCallingCode: p.phone.defaultCallingCode, regions: p.regions, safetyTips: p.safetyTips, tax: p.tax,

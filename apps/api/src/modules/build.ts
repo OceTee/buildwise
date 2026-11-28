@@ -11,7 +11,7 @@ import { brainInfo, getBrain, registerAssistantAdmin, sessionOf } from './assist
 import { registerBuilderAi } from './builder-ai.js';
 import { registerBuildSources } from './build-sources.js';
 import { registerPlanLibrary } from './plan-library.js';
-import { cardsFor, searchListings } from './listings.js';
+import { cardsFor, searchMany } from './listings.js';
 import { recordAiOutcome } from './ops.js';
 
 /**
@@ -217,16 +217,23 @@ export function registerBuild(app: FastifyInstance, s: Services) {
       const lines = [];
       let totalMinor = 0n;
       let pricedLines = 0;
+      // Every line's search in one go (lines asking for the same thing share one), instead of a round of queries per line.
+      const categoryOf = (it: (typeof body.items)[number]) => (it.shop.category && known.has(it.shop.category) ? it.shop.category : undefined);
+      const searchKey = (it: (typeof body.items)[number]) => JSON.stringify([it.shop.q, categoryOf(it) ?? null]);
+      const keys = [...new Set(body.items.map(searchKey))];
+      const searched = await searchMany(sql, s, keys.map((k) => {
+        const [q, category] = JSON.parse(k) as [string, string | null];
+        return { q: { q, category: category ?? undefined, area, sort: 'relevance' as const, page: 1 }, limit: 12 };
+      }));
+      const resultOf = new Map(keys.map((k, i) => [k, searched[i]!]));
       for (const it of body.items) {
-        const category = it.shop.category && known.has(it.shop.category) ? it.shop.category : undefined;
-        const res = await searchListings(sql, s, { q: it.shop.q, category, area, sort: 'relevance', page: 1 }, { limit: 12 });
+        const category = categoryOf(it);
+        const { result: res, attributes: attrs } = resultOf.get(searchKey(it))!;
         let cards = res.groups.flatMap((g) => g.items.map((x) => ({ ...x.listing, promoted: x.slot !== 'organic' })));
         // A listing that states a different size or material than the line asks for (a 9 inch block for 6 inch blocks,
         // granite for sharp sand) is a different product, however well its words match.
         const wanted = Object.entries(it.shop.attrs ?? {});
         if (wanted.length && cards.length) {
-          const rows = await many<{ id: string; attributes: Record<string, unknown> | null }>(sql, `select id, attributes from listings where id = any($1::uuid[])`, [cards.map((c) => c.id)]);
-          const attrs = new Map(rows.map((r) => [r.id, r.attributes ?? {}]));
           cards = cards.filter((c) => wanted.every(([k, v]) => { const got = attrs.get(c.id)?.[k]; return got == null || got === '' || String(got) === v; }));
         }
         // Compare by what each unit holds: a 25 kg bag against 50 kg bags, a 20 tonne trip against tonnes. Cheapest

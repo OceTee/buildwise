@@ -400,6 +400,7 @@ dl.facts dd { margin: 0; }
 .tile-icon { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
 
 .build-shell { display: grid; gap: 1rem; }
+.build-pending { min-height: 100svh; align-content: start; }
 .build-steps ol { list-style: none; margin: 0; padding: 0 0 .2rem; display: flex; gap: .35rem; overflow-x: auto; scrollbar-width: thin; }
 .build-steps li { flex: none; }
 .build-steps button { display: inline-flex; align-items: center; gap: .45rem; padding: .4rem .75rem .4rem .45rem; border-radius: 999px; border: 1px solid var(--hairline); background: var(--surface); color: var(--text-2); font: inherit; font-size: .88rem; font-weight: 600; cursor: pointer; }

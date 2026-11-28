@@ -44,8 +44,10 @@ export async function createPgliteDatabase(dir: string | null): Promise<Database
   if (dir) mkdirSync(dirname(dir), { recursive: true });
   // Loaded only when used, so deployments on Postgres never load the embedded database.
   const { PGlite } = await import('@electric-sql/pglite');
-  const db = new PGlite(dir ?? undefined);
-  await db.waitReady;
+  // pg_trgm ships with PGlite: with it, local search uses the same similarity() and trigram index as Postgres in
+  // production (ensureTrigram falls back to plain SQL only where the extension cannot load).
+  const trgm = await import('@electric-sql/pglite/contrib/pg_trgm').then((m) => m.pg_trgm).catch(() => null);
+  const db = await PGlite.create({ ...(dir ? { dataDir: dir } : {}), ...(trgm ? { extensions: { pg_trgm: trgm } } : {}) });
   let chain = Promise.resolve();
   return {
     driver: 'pglite',
@@ -117,8 +119,28 @@ async function ensureTrigram(db: Database): Promise<'pg_trgm' | 'sql-fallback'> 
   }
 }
 
+/**
+ * A cold start's quick check: one statement answers whether every embedded migration is recorded and title search is
+ * set up (pg_trgm and its index, or the plain-SQL fallback). Anything missing, or no schema_migrations table yet,
+ * takes the full path below.
+ */
+async function alreadyCurrent(db: Database): Promise<boolean> {
+  try {
+    const row = await db.tx({ kind: 'system' }, (sql) => one<{ names: string[] | null; trgm: boolean; fallback: boolean }>(sql,
+      `select (select array_agg(name) from schema_migrations) as names,
+              exists (select 1 from pg_extension where extname = 'pg_trgm') and exists (select 1 from pg_class where relname = 'listings_title_trgm') as trgm,
+              exists (select 1 from pg_proc where proname = 'bw_trigrams') as fallback`));
+    if (!row || !(row.trgm || row.fallback)) return false;
+    const done = new Set(row.names ?? []);
+    return MIGRATIONS.every((m) => done.has(m.name));
+  } catch {
+    return false;
+  }
+}
+
 /** Forward-only SQL migrations, each in its own transaction, recorded in schema_migrations. */
 export async function migrate(db: Database): Promise<string[]> {
+  if (await alreadyCurrent(db)) return [];
   await db.tx({ kind: 'system' }, (sql) => sql.query(`create table if not exists schema_migrations (name text primary key, applied_at timestamptz not null default now())`));
   const done = new Set((await db.tx({ kind: 'system' }, (sql) => many<{ name: string }>(sql, 'select name from schema_migrations'))).map((r) => r.name));
   const applied: string[] = [];

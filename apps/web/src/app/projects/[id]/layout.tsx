@@ -8,8 +8,8 @@ export const metadata = { robots: { index: false } };
 
 export default async function ProjectLayout({ children, params }: { children: React.ReactNode; params: Promise<{ id: string }> }) {
   const { id } = await params;
-  if (!(await getMe())) redirect(`/sign-in?next=/projects/${id}`);
-  const p = await loadProject(id);
+  const [me, p] = await Promise.all([getMe(), loadProject(id)]);
+  if (!me) redirect(`/sign-in?next=/projects/${id}`);
   if (!p) notFound();
   const tabs = [
     { href: `/projects/${id}`, label: 'Overview', show: true },

@@ -1,11 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import sharp from 'sharp';
 import { z } from 'zod';
 import { calibrate, can, formatDec, measure, TakeoffError, uuidv7, type Calibration } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { clientOf, route, type Services } from '../http/route.js';
-import { ApiError, audit, badRequest, conflict, forbidden, notFound, notify, publish, signFileToken, sniffType, unprocessable, verifyFileToken } from '../platform/platform.js';
+import { ApiError, audit, badRequest, conflict, forbidden, loadSharp, notFound, notify, publish, signFileToken, sniffType, unprocessable, verifyFileToken } from '../platform/platform.js';
 import { projectAccess } from './projects.js';
 import { inBackground } from '../platform/background.js';
 // Background work lives in platform/background.ts; re-exported for existing callers.
@@ -122,6 +121,7 @@ export async function processRevision(s: Services, revisionId: string): Promise<
       }
     } else if (type.startsWith('image/') && ALLOWED_TYPES[type]!.preview === 'image') {
       // Shared copies drop location and other metadata; the original stays in quarantine storage (§12.1).
+      const sharp = await loadSharp();
       const img = sharp(data, { failOn: 'error' }).rotate();
       const meta = await img.metadata();
       active = await img.jpeg({ quality: 88 }).toBuffer();

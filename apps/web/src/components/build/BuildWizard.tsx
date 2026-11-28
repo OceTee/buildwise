@@ -1,11 +1,11 @@
 'use client';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Moon, Ruler, ShoppingCart, Sparkles, Sun, Trees } from 'lucide-react';
 import {
   BUILDING_TYPES, COMMON_PLOTS, PRIORITIES, PURPOSES, TASTES, DEFAULT_BRIEF, DEFAULT_DESIGN_CONFIG, DEFAULT_LANDSCAPE, DEFAULT_PLANNING_CONFIG, DEFAULT_PROJECT, ROOF_FINISHES, ROOF_OPTIONS,
-  applyAiReview, applyEdits, billOfMaterials, chooseTaste, findDesign, ideaOf, conceptSet, conceptTitle, designConcept, describePreferences, shapedBy, tasteBrief, designFromLayout, designKey, generateDesigns, isBuildingType, isHouse, landscapeMaterials, normaliseBrief,
+  applyAiReview, applyEdits, billOfMaterials, chooseTaste, findDesign, ideaOf, conceptTitle, designConcept, describePreferences, shapedBy, tasteBrief, designFromLayout, designKey, generateDesigns, isBuildingType, isHouse, landscapeMaterials, normaliseBrief,
   normaliseLandscape, normaliseProject, planLandscape, planProject, recordDecision, remixGallery, suggestedParking, validPlot, conceptMetrics, normalisePattern,
   type AiArchitectReview, type AiLayout, type BuildingType, type Design, type DesignBrief, type DesignConfig, type DesignEdit, type LandscapeOptions, type MaterialLine,
   type LearnedPriors, type PlanningConfig, type PlanPattern, type Plot, type ProjectRecord, type PreferenceReading, type RemixOption,
@@ -54,6 +54,7 @@ const SECTION_LABEL: Record<MaterialLine['section'], string> = {
   openings: 'Doors and windows', finishes: 'Finishes', services: 'Electrical and plumbing', external: 'Landscaping and external works',
 };
 const STORE_KEY = 'bw-build-v1';
+const NO_DESIGNS: Design[] = [];
 const QUESTIONS = ['Why is it laid out this way?', 'What will it cost to run each month?', 'Is solar worth it here?', 'Who do I hire next, and in what order?'];
 
 /** A brief the assistant read from someone's words: what it set, so later hand corrections can teach it. */
@@ -173,7 +174,12 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   }, [initialMessage, initialType]);
   useEffect(() => { if (ready) save({ step, plot, unit, brief, picked, designId, chat, edits, landscape: landscapeOpts, project, aiLayouts, ideas, inspiration, refs, gallery }); }, [ready, step, plot, unit, brief, picked, designId, chat, edits, landscapeOpts, project, aiLayouts, ideas, inspiration, refs, gallery]);
 
-  const generated = useMemo(() => (plot ? generateDesigns(plot, brief, cfg) : { designs: [], notes: [] }), [plot, brief, cfg]);
+  // While the person is still choosing (what, where, make it yours) only the count of designs that fit is shown: work
+  // it out from deferred copies of the plot and brief, so a click paints first and the count follows a frame later.
+  const choosing = CREATE.some((c) => c.key === step);
+  const deferredPlot = useDeferredValue(plot); const deferredBrief = useDeferredValue(brief);
+  const genPlot = choosing ? deferredPlot : plot; const genBrief = choosing ? deferredBrief : brief;
+  const generated = useMemo(() => (genPlot ? generateDesigns(genPlot, genBrief, cfg) : { designs: [], notes: [] }), [genPlot, genBrief, cfg]);
   const place = placeOf(project);
   const { purpose, taste, priorities, plotUnknown } = project.preferences;
   const generationPreferences = { purpose, taste, priorities: [...priorities].sort(), plotUnknown, budgetMinor: project.budget.amountMinor || null, finish: project.budget.finish };
@@ -208,17 +214,19 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   useEffect(() => { if (isTab(step) && architectOn && plot && !aiNow && !(aiLayouts?.key === aiKey)) void askArchitect(); }, [step, architectOn, aiKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Designs the AI designer composed (first), then BuildWise's own, re-ranked by the AI architect when it reviewed them.
+  // Rebuilt only when its inputs change, not on every tab switch (a new design here rebuilds everything after it, 3D included).
+  const revealing = step === 'reveal';
   const aiDesigns = useMemo(() => (plot && aiLayouts && aiLayouts.key === aiKey
-    && (step !== 'reveal' || aiLayouts.preferencesKey === preferencesKey)
+    && (!revealing || aiLayouts.preferencesKey === preferencesKey)
     ? aiLayouts.layouts.map((l, i) => designFromLayout(plot, brief, l, `ai-${i + 1}`, cfg).design).filter((d): d is Design => !!d)
-    : []), [plot, brief, cfg, aiLayouts, aiKey, step, preferencesKey]);
+    : NO_DESIGNS), [plot, brief, cfg, aiLayouts, aiKey, revealing, preferencesKey]);
   // The options gallery: houses remixed from plan patterns (BuildWise's library, the person's uploads and plans read on
   // the web for this brief), twelve a page. Each page avoids everything shown before it, in this run and earlier ones.
   const refsKey = JSON.stringify([brief.type, brief.storeys, brief.bedrooms, taste, [...priorities].sort()]);
   const pageCache = useRef(new Map<string, ReturnType<typeof remixGallery>>());
   const patterns = useMemo(() => [...inspiration, ...(refs && refs.key === refsKey ? refs.patterns : [])], [inspiration, refs, refsKey]);
   const options = useMemo(() => {
-    if (!plot || step !== 'reveal') return null;
+    if (!plot || !revealing) return null;
     const pages = gallery.length ? gallery : [{ seed: ideas.seed }];
     const shown: string[] = [];
     const out: RemixOption[] = [];
@@ -244,7 +252,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     const n = out.length;
     const note = n === 0 ? (generated.notes[0] ?? 'Nothing fits this plot with this brief.') : n < 6 && pages.length === 1 ? `Only ${n} genuinely different layout${n > 1 ? 's' : ''} fit this ${plot.widthM} × ${plot.depthM} m plot with this brief. A wider plot, fewer rooms or another storey would open up more.` : null;
     return { options: out, more, note };
-  }, [plot, step, brief, project.preferences, cfg, aiDesigns, gallery, ideas, patterns, generated.notes]);
+  }, [plot, revealing, brief, project.preferences, cfg, aiDesigns, gallery, ideas, patterns, generated.notes]);
   const result = useMemo(() => {
     const engine = aiNow ? applyAiReview(generated.designs, aiNow) : generated.designs;
     const others = plot && designId && !engine.some((d) => d.id === designId) && !aiDesigns.some((d) => d.id === designId)
@@ -517,7 +525,8 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     else if (initialMessage) { started.current = true; void describe(initialMessage).then(() => window.history.replaceState(null, '', '/build')); }
   }, [ready, initialMessage, initialType, initialPlan, describe, pickType]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!ready) return <div className="build-shell"><div className="scene-loading">Loading…</div></div>;
+  // As tall as the screen while the saved build is read, so the footer does not jump when the flow appears (CLS).
+  if (!ready) return <div className="build-shell build-pending"><div className="scene-loading">Loading…</div></div>;
 
   const creating = !isTab(step);
   const showDesign = isTab(step);
