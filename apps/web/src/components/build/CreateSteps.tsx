@@ -1,19 +1,13 @@
 'use client';
 import { useState } from 'react';
-import {
-  Briefcase, Building, Building2, Check, Church, Crown, Home, Hospital, Hotel, Layers, Leaf, MapPin, PartyPopper, Plus, Rows3, School, Sparkles, Store, Wand2, Warehouse,
-} from 'lucide-react';
+import { Check, Crown, Home, Leaf, MapPin, Plus, Sparkles, Wand2 } from 'lucide-react';
 import {
   BUILDING_FAMILIES, BUILDING_TYPES, BUILDING_TYPE_KEYS, FEATURES, FT, TASTES, TASTE_KEYS, PRIORITIES, PRIORITY_KEYS, chooseTaste, describePreferences, purposeQuestion, tasteBrief, isHouse, needsLift, suggestedParking, validPlot,
   type BuildingFamily, type BuildingType, type DesignBrief, type FeatureKey, type FinishBand, type Plot, type ProjectRecord, type Taste, type Purpose,
 } from '@bw/domain';
 import { fmtMinor } from './planning-ui';
 import { Nav, StepHead, type StepRef } from './ui';
-
-export const TYPE_ICON: Record<BuildingType, typeof Home> = {
-  bungalow: Home, duplex: Building2, terrace: Rows3, apartments: Building, shops: Store, office: Briefcase, 'mixed-use': Layers,
-  warehouse: Warehouse, hotel: Hotel, 'event-hall': PartyPopper, school: School, clinic: Hospital, worship: Church,
-};
+import { TYPE_ICON } from './type-icons';
 
 /** An icon for each taste, as on the taste cards. */
 const TASTE_ICON: Record<Taste, typeof Home> = { simple: Home, modern: Sparkles, tropical: Leaf, grand: Crown };

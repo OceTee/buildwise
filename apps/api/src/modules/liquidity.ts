@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { compareQuotes, findArea, liquidityReport, rfqLiquidity, type LiquidityRfq, STAFF_ACCESS } from '@bw/domain';
 import { iso, many, type Sql } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
-import { qLines, qvDomain, rfqLines } from './procurement.js';
+import { lineFromRow, qvDomain } from './procurement.js';
 
 /**
  * Liquidity dashboard for the Release 3 exit gate (spec §25): the share of published requests for quotes that got at
@@ -18,20 +18,31 @@ export async function liquidityInputs(sql: Sql, s: Services, since: Date): Promi
   const cfg = s.pack.liquidity;
   const rfqs = await many<Row>(sql, `select r.id, r.category_slug, r.area_code, r.published_at, c.name as category_name from rfqs r join categories c on c.slug = r.category_slug
       where r.published_at is not null and r.published_at >= $1 order by r.published_at`, [since.toISOString()]);
+  if (!rfqs.length) return [];
+  const windowEndOf = (r: Row) => new Date(new Date(iso(r.published_at)!).getTime() + cfg.windowHours * 3_600_000).toISOString();
+  // Each provider's newest version submitted inside its request's window, for every request at once.
+  const versions = await many<Row>(sql, `select distinct on (v.quote_id) v.*, rv.id as rfq_version_id from quote_versions v
+      join rfq_versions rv on rv.rfq_id = v.rfq_id and rv.number = v.rfq_version_number
+      join unnest($1::uuid[], $2::timestamptz[]) as w(rfq_id, window_end) on w.rfq_id = v.rfq_id
+      where v.submitted_at is not null and v.submitted_at <= w.window_end order by v.quote_id, v.number desc`, [rfqs.map((r) => r.id), rfqs.map(windowEndOf)]);
+  const rfqVersionIds = [...new Set(versions.map((v) => v.rfq_version_id as string))];
+  const rfqLineRows = rfqVersionIds.length ? await many<Row>(sql, `select * from rfq_lines where rfq_version_id = any($1::uuid[]) order by rfq_version_id, position`, [rfqVersionIds]) : [];
+  const quoteLineRows = versions.length ? await many<Row>(sql, `select * from quote_lines where quote_version_id = any($1::uuid[]) order by quote_version_id, position`, [versions.map((v) => v.id)]) : [];
+  const group = <T,>(rows: Row[], key: string, map: (r: Row) => T) => {
+    const m = new Map<string, T[]>();
+    for (const r of rows) m.set(r[key], [...(m.get(r[key]) ?? []), map(r)]);
+    return m;
+  };
+  const linesOf = group(rfqLineRows, 'rfq_version_id', lineFromRow);
+  const qLinesOf = group(quoteLineRows, 'quote_version_id', (r) => r);
+  const versionsOf = group(versions, 'rfq_id', (r) => r);
   const out: LiquidityRfq[] = [];
   for (const r of rfqs) {
     const publishedAt = iso(r.published_at)!;
-    const windowEnd = new Date(new Date(publishedAt).getTime() + cfg.windowHours * 3_600_000).toISOString();
-    // Each provider's newest version submitted inside the window.
-    const versions = await many<Row>(sql, `select distinct on (v.quote_id) v.*, rv.id as rfq_version_id from quote_versions v
-        join rfq_versions rv on rv.rfq_id = v.rfq_id and rv.number = v.rfq_version_number
-        where v.rfq_id = $1 and v.submitted_at is not null and v.submitted_at <= $2 order by v.quote_id, v.number desc`, [r.id, windowEnd]);
-    const lineCache = new Map<string, Awaited<ReturnType<typeof rfqLines>>>();
     const responses: LiquidityRfq['responses'] = [];
-    for (const v of versions) {
-      if (!lineCache.has(v.rfq_version_id)) lineCache.set(v.rfq_version_id, await rfqLines(sql, v.rfq_version_id));
-      const d = qvDomain(v, await qLines(sql, v.id));
-      const c = compareQuotes(lineCache.get(v.rfq_version_id)!, [{ quoteId: v.quote_id, versionId: v.id, versionNumber: v.number, providerOrgId: v.provider_org_id, providerName: '', state: 'submitted', terms: d.terms, lines: d.lines }]);
+    for (const v of versionsOf.get(r.id) ?? []) {
+      const d = qvDomain(v, qLinesOf.get(v.id) ?? []);
+      const c = compareQuotes(linesOf.get(v.rfq_version_id) ?? [], [{ quoteId: v.quote_id, versionId: v.id, versionNumber: v.number, providerOrgId: v.provider_org_id, providerName: '', state: 'submitted', terms: d.terms, lines: d.lines }]);
       responses.push({ providerOrgId: v.provider_org_id, submittedAt: iso(v.submitted_at)!, likeForLike: !!c.columns[0]?.likeForLike });
     }
     out.push({ id: r.id, categorySlug: r.category_slug, categoryName: r.category_name, areaCode: r.area_code, areaLabel: findArea(s.pack, r.area_code)?.label ?? r.area_code, publishedAt, responses });

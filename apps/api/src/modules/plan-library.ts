@@ -1,4 +1,3 @@
-import Exa from 'exa-js';
 import { z } from 'zod';
 import type { FastifyInstance } from 'fastify';
 import { BUILDING_TYPES, BUILDING_TYPE_KEYS, FEATURES, isHouse, PRIORITIES, PURPOSES, TASTES } from '@bw/domain';
@@ -45,6 +44,7 @@ export async function findPublishedPlans(query: Query, key: string, fetchSource:
     ...(query.study ? ['study'] : []), ...(query.openKitchen ? ['open-plan kitchen'] : []), ...features,
     ...(query.plot ? [`plot up to ${query.plot.widthM} by ${query.plot.depthM} metres`] : []),
     ...query.priorities.map((id) => PRIORITIES[id].label)].join(', ');
+  const { default: Exa } = await import('exa-js'); // loaded only when a search runs
   const exa = new Exa(key, { timeout: 15_000, fetch: (url, init) => fetchSource(url, { ...init, redirect: 'error' }) });
   const search = (terms: string) => exa.search(
     terms,

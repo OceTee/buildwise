@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { BUILDING_FAMILIES, BUILDING_TYPES, BUILDING_TYPE_KEYS, type BuildingFamily } from '@bw/domain';
-import { TYPE_ICON } from './CreateSteps';
+import { TYPE_ICON } from './type-icons';
 
 /** The front door: pick what to build (no prompting needed), or describe it in a sentence. */
 export function WelcomePrompt() {

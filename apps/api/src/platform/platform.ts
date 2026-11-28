@@ -1,7 +1,6 @@
 import { createHash, createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import sharp from 'sharp';
 import { uuidv7 } from '@bw/domain';
 import { one, type Sql } from '../db/database.js';
 import { eventPublished } from './background.js';
@@ -216,12 +215,17 @@ export const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 
 export class PhotoError extends Error {}
 
+/** sharp (a native image library) loads on first use, not on every cold start: most requests never touch an image. */
+let sharpLoading: Promise<typeof import('sharp').default> | null = null;
+export const loadSharp = () => (sharpLoading ??= import('sharp').then((m) => m.default, (e) => { sharpLoading = null; throw e; }));
+
 /**
  * Decodes the upload (rejecting anything that isn't a real image), strips EXIF/GPS and device metadata by
  * re-encoding, produces WebP sizes and a 64-bit difference hash for reused-photo detection.
  */
 export async function processPhoto(input: Buffer): Promise<{ sizes: Record<PhotoSize, Buffer>; width: number; height: number; dhash: string }> {
   if (input.length > MAX_PHOTO_BYTES) throw new PhotoError('Photos must be 10 MB or smaller.');
+  const sharp = await loadSharp();
   let meta;
   try {
     meta = await sharp(input, { limitInputPixels: 40_000_000 }).metadata();
