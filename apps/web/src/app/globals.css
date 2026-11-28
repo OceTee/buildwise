@@ -868,6 +868,23 @@ input.num { width: 5.5rem; }
 .concept-plan .gal-plan svg { width: 100%; height: auto; max-height: 15rem; display: block; }
 .concept-plan .gal-plan figcaption { display: none; }
 .concept-plan p { margin: 0 0 .3rem; }
+/* The options gallery: one large 3D view of the selected house, then a grid of plan cards (no 3D per card). */
+.concept-feature { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 0; padding: 0; overflow: hidden; }
+.concept-feature .concept-viewport.scene-frame { height: clamp(16rem, 34vw, 26rem); }
+.concept-feature .concept-option-body { padding: 1rem 1.1rem; }
+@media (max-width: 48rem) { .concept-feature { grid-template-columns: 1fr; } }
+.concept-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); }
+.concept-plan-thumb { position: relative; background: var(--surface-2); padding: .4rem; }
+.concept-plan-thumb .gal-plan { margin: 0; }
+.concept-plan-thumb .gal-plan svg { width: 100%; height: auto; max-height: 12rem; display: block; }
+.concept-plan-thumb .gal-plan figcaption { display: none; }
+.concept-from { margin: 0; }
+.concept-grid .concept-option-body { min-width: 0; }
+.concept-grid .concept-title h2 { overflow-wrap: anywhere; font-size: 1.05rem; }
+.inspiration summary { cursor: pointer; }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+.chip { display: inline-flex; align-items: center; gap: .3rem; padding: .2rem .55rem; border-radius: 999px; background: var(--accent-soft); color: var(--text); font-size: .85rem; }
+.chip-x { border: 0; background: none; color: inherit; padding: .1rem; cursor: pointer; display: inline-flex; }
 .concept-points { margin: 0; padding-left: 1.1rem; display: grid; gap: .3rem; }
 .btn-on { border-color: var(--accent); color: var(--link); }
 .reveal-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap; }

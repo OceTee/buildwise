@@ -16,7 +16,8 @@
  * (`free-<seed>-…`) by `findDesign`.
  */
 import { isHouse } from './building';
-import { DESIGN_IDEAS, ideaWeight, type IdeaPrefs, type IdeaPriors } from './ideas';
+import { DESIGN_IDEAS, ideaWeight, type DesignIdea, type IdeaPrefs, type IdeaPriors } from './ideas';
+import { recipeFromKey, recipeIdea } from './patterns';
 import { planningAnalysis } from './adjacency';
 import {
   DEFAULT_DESIGN_CONFIG, ENGINE, candidateDesigns, conceptFor, normaliseBrief, validPlot,
@@ -327,12 +328,16 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   const wide = env.w >= 16;
   // The idea: the one asked for, else drawn by the seed among those this plot and brief allow, weighted by how well
   // each suits the person (and what people have chosen before).
-  const allowed = DESIGN_IDEAS.filter((i) => (!i.storeys || i.storeys === brief.storeys)
+  const fits = (i: DesignIdea) => (!i.storeys || i.storeys === brief.storeys)
     && (i.upper !== 'terrace' || brief.roof === 'flat' || brief.roof === 'hidden')
-    && (i.parti !== 'side-wing' || wide) && (i.parti !== 'split-wings' || (wide && !two && brief.bedrooms >= 3)));
+    && (i.parti !== 'side-wing' || wide) && (i.parti !== 'split-wings' || (wide && !two && brief.bedrooms >= 3));
+  const allowed = DESIGN_IDEAS.filter(fits);
   // The draw always happens (one random number), so a design rebuilt from its id follows the very same sequence.
   const drawn = draw(r, allowed, (i) => ideaWeight(i, opts.prefs, opts.priors));
-  const idea = opts.idea ? allowed.find((i) => i.key === opts.idea) ?? null : drawn;
+  // A remix recipe (patterns.ts) is an idea put together from several patterns, held to the same plot and roof rules.
+  const recipe = opts.idea?.startsWith('mix.') ? recipeFromKey(opts.idea) : null;
+  const mixed = recipe ? recipeIdea(recipe, two ? 2 : 1) : null;
+  const idea = mixed ? (fits(mixed) ? mixed : null) : opts.idea ? allowed.find((i) => i.key === opts.idea) ?? null : drawn;
   if (!idea) return null;
   const parti: FreeParti = idea.parti;
   const wingSide = parti === 'side-wing' || parti === 'split-wings';

@@ -5,10 +5,10 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import { Check, Moon, Ruler, ShoppingCart, Sparkles, Sun, Trees } from 'lucide-react';
 import {
   BUILDING_TYPES, COMMON_PLOTS, PRIORITIES, PURPOSES, TASTES, DEFAULT_BRIEF, DEFAULT_DESIGN_CONFIG, DEFAULT_LANDSCAPE, DEFAULT_PLANNING_CONFIG, DEFAULT_PROJECT, ROOF_FINISHES, ROOF_OPTIONS,
-  applyAiReview, applyEdits, billOfMaterials, chooseTaste, findDesign, ideaOf, conceptSet, conceptTitle, designConcept, describePreferences, shapedBy, tasteBrief, designFromLayout, designKey, generateDesigns, isBuildingType, isHouse, landscapeMaterials, normaliseBrief,
-  normaliseLandscape, normaliseProject, planLandscape, planProject, recordDecision, suggestedParking, validPlot,
+  applyAiReview, applyEdits, billOfMaterials, chooseTaste, findDesign, ideaOf, conceptTitle, designConcept, describePreferences, shapedBy, tasteBrief, designFromLayout, designKey, generateDesigns, isBuildingType, isHouse, landscapeMaterials, normaliseBrief,
+  normaliseLandscape, normaliseProject, planLandscape, planProject, recordDecision, remixGallery, suggestedParking, validPlot, conceptMetrics, normalisePattern,
   type AiArchitectReview, type AiLayout, type BuildingType, type Design, type DesignBrief, type DesignConfig, type DesignEdit, type LandscapeOptions, type MaterialLine,
-  type ConceptOption, type LearnedPriors, type PlanningConfig, type Plot, type ProjectRecord, type PreferenceReading,
+  type LearnedPriors, type PlanningConfig, type PlanPattern, type Plot, type ProjectRecord, type PreferenceReading, type RemixOption,
 } from '@bw/domain';
 import { call, errorText } from '@/lib/client';
 import { money } from '@/lib/format';
@@ -26,6 +26,7 @@ import { Plan } from './Gallery';
 import { fmtCompact } from './planning-ui';
 import { DreamGallery } from './DreamGallery';
 import { LocalRequirements, type SourceReview } from './LocalRequirements';
+import { InspirationUpload } from './InspirationUpload';
 
 const Scene = dynamic(() => import('./Scene'), { ssr: false, loading: () => <div className="scene-loading">Preparing the 3D view…</div> });
 
@@ -72,6 +73,12 @@ interface Saved {
   aiLayouts: { key: string; preferencesKey?: string; layouts: AiLayout[] } | null;
   /** New concepts: the solver's seed for this set, and the ids already shown (never offered again). */
   ideas?: { seed: number; seen: string[] };
+  /** Plans or houses the person uploaded, read into patterns (the pictures are not kept). */
+  inspiration?: PlanPattern[];
+  /** Patterns read from plans on the web for this brief (see refsKey). */
+  refs?: { key: string; patterns: PlanPattern[] } | null;
+  /** The pages of the options gallery shown so far: each a seed, and the option it leans towards. */
+  gallery?: { seed: number; likeId?: string }[];
 }
 /** A fresh seed: every Design it for me, and every request for new ideas, starts from a different one. */
 const newSeed = () => Math.floor(Math.random() * 1_000_000_000);
@@ -112,6 +119,12 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const [refined, setRefined] = useState<{ key: string; notes: string[] } | null>(null);
   const [aiLayouts, setAiLayouts] = useState<Saved['aiLayouts']>(null);
   const [ideas, setIdeas] = useState<NonNullable<Saved['ideas']>>(() => ({ seed: newSeed(), seen: [] }));
+  // The patterns the options are remixed from, beyond BuildWise's library: uploads, and plans read on the web.
+  const [inspiration, setInspiration] = useState<PlanPattern[]>([]);
+  const [refs, setRefs] = useState<Saved['refs']>(null);
+  const [refsOn, setRefsOn] = useState(false);
+  const [refsSearch, setRefsSearch] = useState(false);
+  const [gallery, setGallery] = useState<NonNullable<Saved['gallery']>>([]);
   // What people chose before, learned by BuildWise into small nudges per design idea and taste.
   const [learned, setLearned] = useState<LearnedPriors>({});
   const pending = useRef<Pending[]>([]);
@@ -139,13 +152,18 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     if (s.landscape) setLandscapeOpts(normaliseLandscape(s.landscape));
     if (s.project) setProject(normaliseProject(s.project));
     if (s.aiLayouts && Array.isArray(s.aiLayouts.layouts)) setAiLayouts(s.aiLayouts);
-    if (s.ideas && Number.isFinite(s.ideas.seed) && Array.isArray(s.ideas.seen)) setIdeas({ seed: s.ideas.seed, seen: s.ideas.seen.filter((x) => typeof x === 'string').slice(-40) });
+    if (s.ideas && Number.isFinite(s.ideas.seed) && Array.isArray(s.ideas.seen)) setIdeas({ seed: s.ideas.seed, seen: s.ideas.seen.filter((x) => typeof x === 'string').slice(-80) });
+    // Saved patterns are checked again, as anything read back from storage is.
+    const again = (xs: unknown) => (Array.isArray(xs) ? xs.map((x) => normalisePattern(x, (x as PlanPattern)?.source ?? { kind: 'upload' })).filter((x): x is PlanPattern => !!x) : []);
+    if (Array.isArray(s.inspiration)) setInspiration(again(s.inspiration).slice(0, 3));
+    if (s.refs && typeof s.refs.key === 'string') setRefs({ key: s.refs.key, patterns: again(s.refs.patterns).slice(0, 30) });
+    if (Array.isArray(s.gallery)) setGallery(s.gallery.filter((g) => Number.isFinite(g?.seed)).slice(0, 8));
     const st = s.step ? (OLD_STEPS[s.step] ?? s.step) as Step : null;
     if (st && !initialMessage && !initialType && !initialPlan) setStep(st === 'generating' ? (s.designId ? 'overview' : 'yours') : st);
     setReady(true);
-    call<{ design: DesignConfig; planning?: PlanningConfig; currency?: string; architect?: { connected: boolean }; builderAi?: { connected: boolean }; render?: { connected: boolean }; designer?: { connected: boolean; model?: string; critique?: boolean; engineGeometry?: boolean }; dream?: { connected: boolean }; ideaPriors?: LearnedPriors }>('/v1/build/config').then((c) => {
+    call<{ design: DesignConfig; planning?: PlanningConfig; currency?: string; architect?: { connected: boolean }; builderAi?: { connected: boolean }; render?: { connected: boolean }; designer?: { connected: boolean; model?: string; critique?: boolean; engineGeometry?: boolean }; dream?: { connected: boolean }; references?: { connected: boolean; search?: boolean }; ideaPriors?: LearnedPriors }>('/v1/build/config').then((c) => {
       setCfg(c.design); if (c.ideaPriors) setLearned(c.ideaPriors); if (c.planning) setPlanningCfg(c.planning); if (c.currency) setCurrency(c.currency);
-      setArchitectOn(!!c.architect?.connected); setBuilderOn(!!c.builderAi?.connected); setRenderOn(!!c.render?.connected); setDesignerOn(!!c.designer?.connected); setDesignerModel(c.designer?.model ?? ''); setCritiqueOn(!!c.designer?.critique); setEngineGeometry(!!c.designer?.engineGeometry); setDreamOn(!!c.dream?.connected);
+      setArchitectOn(!!c.architect?.connected); setBuilderOn(!!c.builderAi?.connected); setRenderOn(!!c.render?.connected); setDesignerOn(!!c.designer?.connected); setDesignerModel(c.designer?.model ?? ''); setCritiqueOn(!!c.designer?.critique); setEngineGeometry(!!c.designer?.engineGeometry); setDreamOn(!!c.dream?.connected); setRefsOn(!!c.references?.connected); setRefsSearch(!!c.references?.search);
     }).catch(() => undefined);
     const html = document.documentElement;
     const sync = () => setDark(html.dataset.theme === 'dark' || (!html.dataset.theme && window.matchMedia('(prefers-color-scheme: dark)').matches));
@@ -154,7 +172,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     mo.observe(html, { attributes: true, attributeFilter: ['data-theme'] });
     return () => mo.disconnect();
   }, [initialMessage, initialType]);
-  useEffect(() => { if (ready) save({ step, plot, unit, brief, picked, designId, chat, edits, landscape: landscapeOpts, project, aiLayouts, ideas }); }, [ready, step, plot, unit, brief, picked, designId, chat, edits, landscapeOpts, project, aiLayouts, ideas]);
+  useEffect(() => { if (ready) save({ step, plot, unit, brief, picked, designId, chat, edits, landscape: landscapeOpts, project, aiLayouts, ideas, inspiration, refs, gallery }); }, [ready, step, plot, unit, brief, picked, designId, chat, edits, landscapeOpts, project, aiLayouts, ideas, inspiration, refs, gallery]);
 
   // While the person is still choosing (what, where, make it yours) only the count of designs that fit is shown: work
   // it out from deferred copies of the plot and brief, so a click paints first and the count follows a frame later.
@@ -202,9 +220,39 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     && (!revealing || aiLayouts.preferencesKey === preferencesKey)
     ? aiLayouts.layouts.map((l, i) => designFromLayout(plot, brief, l, `ai-${i + 1}`, cfg).design).filter((d): d is Design => !!d)
     : NO_DESIGNS), [plot, brief, cfg, aiLayouts, aiKey, revealing, preferencesKey]);
-  const options = useMemo(() => plot && revealing
-    ? conceptSet(plot, brief, project.preferences, { cfg, extra: aiDesigns, seed: ideas.seed, avoidIds: ideas.seen, priors: learned[project.preferences.taste ?? 'any'] ?? learned.any })
-    : null, [plot, revealing, brief, project.preferences, cfg, aiDesigns, ideas, learned]);
+  // The options gallery: houses remixed from plan patterns (BuildWise's library, the person's uploads and plans read on
+  // the web for this brief), twelve a page. Each page avoids everything shown before it, in this run and earlier ones.
+  const refsKey = JSON.stringify([brief.type, brief.storeys, brief.bedrooms, taste, [...priorities].sort()]);
+  const pageCache = useRef(new Map<string, ReturnType<typeof remixGallery>>());
+  const patterns = useMemo(() => [...inspiration, ...(refs && refs.key === refsKey ? refs.patterns : [])], [inspiration, refs, refsKey]);
+  const options = useMemo(() => {
+    if (!plot || !revealing) return null;
+    const pages = gallery.length ? gallery : [{ seed: ideas.seed }];
+    const shown: string[] = [];
+    const out: RemixOption[] = [];
+    let more = false;
+    // A layout saved from the Design Studio leads, as the person's own.
+    for (const d of aiDesigns) out.push({ design: d, title: conceptTitle(d), story: d.blurb, moves: [], inspiredBy: [], tag: 'Your saved design', points: [], metrics: conceptMetrics(d) });
+    for (const pg of pages) {
+      // Pages already drawn are kept: "Show me more" only draws the new one.
+      const key = JSON.stringify([plot, brief, project.preferences.taste, project.preferences.priorities, project.preferences.purpose, pg, patterns.map((x) => x.id), ideas.seen, shown.length, cfg === DEFAULT_DESIGN_CONFIG]);
+      const page = pageCache.current.get(key) ?? remixGallery(plot, brief, project.preferences, { cfg, seed: pg.seed, patterns, avoidIds: [...ideas.seen, ...shown], ...(pg.likeId ? { likeId: pg.likeId } : {}), count: 12 });
+      pageCache.current.set(key, page);
+      if (pageCache.current.size > 24) pageCache.current.delete(pageCache.current.keys().next().value!);
+      // Copies: the names below are adjusted per gallery, never on the cached page.
+      out.push(...page.options.map((o) => ({ ...o }))); shown.push(...page.options.map((o) => o.design.id)); more = page.more && page.options.length > 0;
+    }
+    // No two options in the whole gallery share a name: a repeat from a later page carries its floor area.
+    const named = new Set<string>();
+    for (const o of out) {
+      if (named.has(o.title)) o.title = `${o.title.replace(/, \d+ m²$/, '')}, ${Math.round(o.metrics.grossFloorM2)} m²`;
+      while (named.has(o.title)) o.title = `${o.title} (${o.tag.toLowerCase()})`;
+      named.add(o.title);
+    }
+    const n = out.length;
+    const note = n === 0 ? (generated.notes[0] ?? 'Nothing fits this plot with this brief.') : n < 6 && pages.length === 1 ? `Only ${n} genuinely different layout${n > 1 ? 's' : ''} fit this ${plot.widthM} × ${plot.depthM} m plot with this brief. A wider plot, fewer rooms or another storey would open up more.` : null;
+    return { options: out, more, note };
+  }, [plot, revealing, brief, project.preferences, cfg, aiDesigns, gallery, ideas, patterns, generated.notes]);
   const result = useMemo(() => {
     const engine = aiNow ? applyAiReview(generated.designs, aiNow) : generated.designs;
     const others = plot && designId && !engine.some((d) => d.id === designId) && !aiDesigns.some((d) => d.id === designId)
@@ -269,8 +317,9 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     if (d) setProject((p) => recordDecision(p, 'layout', conceptTitle(d), 'you'));
     // Which idea they chose from those shown, so BuildWise learns which ideas people like (anonymous; best effort).
     const chosenIdea = ideaOf(id);
-    const shown = (options?.options ?? []).map((o) => ideaOf(o.design.id)).filter((k): k is string => !!k);
-    if (chosenIdea && shown.length > 1) {
+    // Remixes (mix.…) are made of several patterns: only library ideas are learnt from, as before.
+    const shown = (options?.options ?? []).map((o) => ideaOf(o.design.id)).filter((k): k is string => !!k && !k.startsWith('mix.'));
+    if (chosenIdea && !chosenIdea.startsWith('mix.') && shown.length > 1) {
       const { taste, priorities, purpose } = project.preferences;
       void call('/v1/build/choice', { body: { chosen: chosenIdea, shown, taste, priorities, purpose } }).catch(() => undefined);
     }
@@ -311,22 +360,21 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const canCritique = designerOn && critiqueOn && !(engineGeometry && isHouse(brief.type));
   const designForMe = async () => {
     const me = ++run.current;
-    // Every run is a new set of concepts: a new seed, and the ones shown before are not offered again.
+    // Every run is a new gallery: a new seed, and the options shown before are not offered again.
     const runSeed = newSeed();
-    setIdeas((x) => ({ seed: runSeed, seen: [...x.seen, ...(options?.options.map((o) => o.design.id) ?? [])].slice(-40) }));
-    const n = generated.designs.length;
+    setIdeas((x) => ({ seed: runSeed, seen: [...x.seen, ...(options?.options.map((o) => o.design.id) ?? [])].slice(-80) }));
+    setGallery([{ seed: runSeed }]);
     const reduce = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const pause = (ms: number) => wait(reduce ? 0 : ms);
+    const web = refsSearch && isHouse(brief.type) && brief.storeys <= 2;
     setTasks([
       { label: 'Reading your plot and the local building rules', state: 'working' },
-      { label: `Laying out ${n} option${n > 1 ? 's' : ''} and checking each against setbacks, light, air, stairs and escape`, state: 'waiting' },
-      { label: designerOn ? 'Developing distinct concepts and checking their layouts' : architectOn ? 'Your architect is reviewing them and choosing the best' : 'Ranking them the way an architect would', state: 'waiting' },
-      ...(canCritique ? [{ label: 'Looking at the 3D model and refining the design', state: 'waiting' as const }] : []),
+      { label: web ? 'Finding plans like yours online' : 'Opening BuildWise\'s library of plan ideas', state: 'waiting' },
+      { label: 'Reading the ideas inside each plan: how the rooms are arranged, the look', state: 'waiting' },
+      { label: 'Remixing them into new houses on your plot and checking every one', state: 'waiting' },
       { label: 'Sizing cooling, water and power', state: 'waiting' },
       { label: 'Costing the build and listing every material', state: 'waiting' },
-      { label: 'Drawing plans, elevations and a section', state: 'waiting' },
     ]);
-    const look = canCritique ? 1 : 0; // the extra step shifts the later ones
     const mark = (i: number, state: GenTask['state'], detail?: string) => setTasks((t) => t.map((x, k) => (k === i ? { ...x, state, ...(detail ? { detail } : {}) } : k === i + 1 && x.state === 'waiting' ? { ...x, state: 'working' } : x)));
     autoPick.current = false;
     setCompare(false);
@@ -342,72 +390,33 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       void report({ messageId: p.messageId, outcome: 'proceeded', ...(Object.keys(changes).length ? { changes } : {}) });
     }
     pending.current = [];
-    await pause(600); mark(0, 'done');
-    await pause(800); mark(1, 'done', project.preferences.plotUnknown ? `${n} on the example plot` : `${n} fit`);
-    let review: AiArchitectReview | null = null;
-    let composed: AiLayout[] = [];
-    const lookup = (path: string, body?: object) => body
-      ? call<{ source: 'ai' | 'engine'; layouts?: AiLayout[]; planningSources?: SourceReview }>(path, { body }).then((r) => {
-        if (me === run.current && r.planningSources) setSourceEvidence({ location: sourceLocation, review: r.planningSources });
-        return r.source === 'ai' && r.layouts?.length ? r.layouts : null;
-      }).catch(() => null)
-      : call<SourceReview>(path).then((result) => {
-        if (me === run.current) setSourceEvidence({ location: sourceLocation, review: result });
-      }).catch(() => undefined);
-    const fallbackSearch = !designerOn
-      ? lookup(`/v1/build/sources?${new URLSearchParams({ type: brief.type, ...(taste ? { taste } : {}) })}`) : null;
-    if (designerOn && plot) {
-      // BuildWise returns only checked layouts, including those built from AI planning directions.
+    // Local planning sources for the "local requirements" notes; best effort, never waited on for long.
+    const sources = call<SourceReview>(`/v1/build/sources?${new URLSearchParams({ type: brief.type, ...(taste ? { taste } : {}) })}`)
+      .then((review) => { if (me === run.current) setSourceEvidence({ location: sourceLocation, review }); }).catch(() => undefined);
+    await pause(500); mark(0, 'done');
+    let found = refs && refs.key === refsKey ? refs.patterns : [];
+    if (web && !found.length) {
+      // Plans like this one, read into patterns by the AI: skippable and capped, so the person never waits long.
       const skipped = new Promise<null>((r) => { skip.current = () => r(null); });
-      const key = aiKey;
-      const designRequest = { plot, brief, preferences: generationPreferences, seed: runSeed };
-      const asked = lookup('/v1/build/design', designRequest);
-      // A Claude design takes about seven minutes; the free Gemini models answer in under a minute or not at all when
-      // busy, so they get two. Past 45 seconds the person is told it is slow and can carry on with BuildWise's designs.
-      const cap = /claude/i.test(designerModel) ? 600_000 : 120_000;
-      const slow = setTimeout(() => { if (me === run.current) setTasks((t) => t.map((x, k) => (k === 2 && x.state === 'working' ? { ...x, detail: 'the AI designer is busy right now; carry on below to see BuildWise\'s own designs' } : x))); }, 45_000);
-      composed = (await Promise.race([asked, skipped, wait(cap).then(() => null)])) ?? [];
-      clearTimeout(slow);
+      const asked = call<{ source: string; patterns?: PlanPattern[] }>('/v1/build/references', { body: { type: brief.type, storeys: brief.storeys, bedrooms: brief.bedrooms, ...(taste ? { taste } : {}), priorities, ...(place ? { location: place.replace(/[^\p{L}\p{M} ,.'-]/gu, '').slice(0, 80) } : {}) } })
+        .then((r) => (r.patterns ?? []).map((x) => normalisePattern(x, x.source ?? { kind: 'web' })).filter((x): x is PlanPattern => !!x)).catch(() => [] as PlanPattern[]);
+      const got = await Promise.race([asked, skipped, wait(40_000).then(() => null)]);
       skip.current = null;
-      mark(2, composed.length ? 'done' : 'skipped', composed.length ? `${composed.length} design${composed.length > 1 ? 's' : ''} composed and checked` : 'using BuildWise\'s own designs');
-      // The designer looks at its design in 3D (as the person will see it) and refines it once.
-      if (look) {
-        if (composed.length) {
-          setCritiquePreview(designFromLayout(plot, brief, composed[0]!, 'ai-1', cfg).design);
-          await wait(1600);
-          const shot = await snapshotJpeg(critiqueCapture.current?.() ?? null);
-          setCritiquePreview(null);
-          // Skippable and capped like the design step: the person never waits on the review.
-          const skippedReview = new Promise<null>((r) => { skip.current = () => r(null); });
-          const reviewed = shot && me === run.current
-            ? await Promise.race([
-              call<{ source: 'ai' | 'none'; improved?: boolean; notes?: string[]; layout?: AiLayout }>('/v1/build/critique', { body: { ...designRequest, layout: composed[0], image: shot } }).catch(() => null),
-              skippedReview, wait(420_000).then(() => null),
-            ])
-            : null;
-          skip.current = null;
-          if (reviewed?.source === 'ai' && reviewed.improved && reviewed.layout) {
-            composed = [reviewed.layout, ...composed.slice(1)];
-
-          }
-          if (reviewed?.notes?.length) setRefined({ key, notes: reviewed.notes });
-          mark(3, reviewed?.source === 'ai' ? 'done' : 'skipped', reviewed?.improved ? 'refined after review' : reviewed?.source === 'ai' ? 'kept as designed' : 'review unavailable');
-        } else mark(3, 'skipped');
-      }
-    } else if (architectOn) {
-      const skipped = new Promise<null>((r) => { skip.current = () => r(null); });
-      review = await Promise.race([askArchitect(), skipped, wait(120_000).then(() => null)]);
-      skip.current = null;
-      mark(2, review ? 'done' : 'skipped', review ? 'notes and concept written' : 'continuing; the notes arrive when ready');
-    } else { await pause(700); mark(2, 'done'); }
+      if (me !== run.current) return;
+      found = got ?? [];
+      if (found.length) setRefs({ key: refsKey, patterns: found.slice(0, 30) });
+      else if (!got) void asked.then((late) => { if (late.length) setRefs({ key: refsKey, patterns: late.slice(0, 30) }); });
+    }
+    const sourcesN = new Set(found.map((x) => x.source.url ?? x.id)).size;
+    mark(1, 'done', web ? (found.length ? `${sourcesN} plan${sourcesN === 1 ? '' : 's'} found` : 'using BuildWise\'s own library for now') : undefined);
+    await pause(500);
+    mark(2, 'done', `${found.length + inspiration.length + 14} ideas${inspiration.length ? `, ${inspiration.length} from your picture${inspiration.length > 1 ? 's' : ''}` : ''}`);
+    await pause(600); mark(3, 'done');
+    await pause(400); mark(4, 'done');
+    await pause(300); mark(5, 'done');
+    await Promise.race([sources, wait(1500)]);
     if (me !== run.current) return;
-    await fallbackSearch;
-    await pause(500); mark(3 + look, 'done');
-    await pause(500); mark(4 + look, 'done');
-    await pause(450); mark(5 + look, 'done');
-    await pause(250);
-    if (me !== run.current) return;
-    setAiLayouts(composed.length ? { key: aiKey, preferencesKey, layouts: composed } : null);
+    setAiLayouts(null);
     setAnimateReveal(!reduce);
     go('reveal');
   };
@@ -536,13 +545,16 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
 
   if (step === 'reveal' && plot && options) {
     const selected = options.options.find((o) => o.design.id === designId) ?? options.options[0];
-    const costOf = (o: ConceptOption) => planProject(o.design, project, planningCfg).budget.result;
+    const costOf = (o: RemixOption) => planProject(o.design, project, planningCfg).budget.result;
     const summary = [
       isHouse(brief.type) ? `${brief.bedrooms} bedroom${brief.bedrooms > 1 ? 's' : ''}` : BUILDING_TYPES[brief.type].label,
       `${brief.storeys} storey${brief.storeys > 1 ? 's' : ''}`,
       `${project.preferences.plotUnknown ? 'Example plot ' : ''}${plot.widthM} × ${plot.depthM} m (${Math.round(plot.widthM * plot.depthM)} m²)`,
       place,
     ].filter(Boolean);
+    const compared = options.options.slice(0, 3);
+    const webN = patterns.filter((p) => p.source.kind === 'web').length;
+    const source = (k: string) => (k === 'upload' ? 'your picture' : k === 'web' ? 'a plan online' : k === 'marketplace' ? 'a marketplace plan' : 'BuildWise idea');
     return <div className="build-shell stack">
       <div className="reveal-head">
         <StepHead stepRef={stepRef} kicker={project.preferences.plotUnknown ? 'Preliminary concepts · plot fit unverified' : 'Concept designs'} title="Choose your design">
@@ -550,40 +562,46 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
         </StepHead>
         <ul className="plain reveal-facts" aria-label="Your brief">{summary.map((x) => <li key={x}>{x}</li>)}</ul>
       </div>
+      <p className="small muted">
+        {options.options.length} different houses, each checked against the building rules: new designs remixed from the ideas in {[webN ? `${webN} plans like yours found online` : '', inspiration.length ? `your picture${inspiration.length > 1 ? 's' : ''}` : '', 'BuildWise\u2019s library of plan ideas'].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')}. Nothing is copied from any one plan.
+      </p>
       {options.note && <p className="notice">{options.note}</p>}
-      {options.options.length > 0 && options.options.every((o) => o.design.typology !== 'ai') && <p className="small muted">Checked layouts from the BuildWise design engine. {designerOn ? 'The AI designer did not supply a checked option for this comparison.' : 'AI design generation is off in this environment.'}</p>}
-      {options.options.every((o) => !o.design.id.startsWith('ai-')) && generated.notes.filter((note) => note !== options.note).map((note) => <p className="notice" key={note}>{note}</p>)}
-      <ul className="plain concept-options" aria-label="Concept designs">
+      {selected && <section className="card concept-feature" aria-labelledby="sel-h">
+        <div className="concept-viewport scene-frame">
+          <Scene plot={plot} setbacks={cfg.setbacksM} design={selected.design} view="outside" buildKey={selected.design.id} dark={dark} mode="photo" compare reveal={animateReveal} />
+        </div>
+        <div className="concept-option-body stack-sm">
+          <div className="concept-title"><h2 id="sel-h">{selected.title}</h2><span className="concept-tag">{selected.tag}</span></div>
+          <p className="small">{selected.story}</p>
+          {selected.inspiredBy.length > 0 && <p className="small muted">Inspired by {selected.inspiredBy.map((x) => `${x.name} (${source(x.kind)})`).join(', ')}.</p>}
+          <ul className="small concept-points">{selected.points.map((point) => <li key={point}>{point}</li>)}</ul>
+          <button className="btn btn-primary btn-big" type="button" onClick={() => { chooseDesign(selected.design.id); setFacing('street'); setDusk(false); go('overview'); }}>Choose this design</button>
+        </div>
+      </section>}
+      <ul className="plain concept-options concept-grid" aria-label="Concept designs">
         {options.options.map((o, i) => {
           const on = selected === o;
           return <li key={o.design.id}>
             <article className={`card concept-option${on ? ' selected' : ''}`} aria-labelledby={`opt-${i}`}>
-              <div className="concept-viewport scene-frame">
-                <Scene plot={plot} setbacks={cfg.setbacksM} design={o.design} view="outside" buildKey={o.design.id} dark={dark} mode="photo" compare reveal={animateReveal && i === 0} />
-                {on && <span className="concept-selected"><Check size={14} aria-hidden="true" /> Selected</span>}
-              </div>
+              <div className="concept-plan-thumb"><Plan design={o.design} storey={0} />{on && <span className="concept-selected"><Check size={14} aria-hidden="true" /> Selected</span>}</div>
               <div className="concept-option-body">
                 <div className="concept-title"><h2 id={`opt-${i}`}>{o.title}</h2><span className="concept-tag">{o.tag}</span></div>
-                <p className="small">{o.reason}</p>
-                <div className="concept-plan">
-                  <Plan design={o.design} storey={0} />
-                  <div>
-                    <p className="small"><strong>Ground floor plan</strong></p>
-                    <ul className="small concept-points">{o.points.map((point) => <li key={point}>{point}</li>)}</ul>
-                  </div>
+                <ul className="small concept-points">{o.points.slice(0, 2).map((point) => <li key={point}>{point}</li>)}</ul>
+                {o.inspiredBy.length > 0 && <p className="small muted concept-from">From {o.inspiredBy.map((x) => x.name).join(' × ')}</p>}
+                <div className="row wrap">
+                  <button type="button" className={`btn btn-small${on ? ' btn-on' : ''}`} aria-pressed={on} aria-label={on ? 'Selected' : `Select ${o.title}`} onClick={() => { setDesignId(o.design.id); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>{on ? 'Selected' : 'Select'}</button>
+                  {o.design.id.startsWith('free-') && <button type="button" className="btn btn-small btn-ghost" aria-label={`More like this: ${o.title}`} onClick={() => setGallery((g) => [...(g.length ? g : [{ seed: ideas.seed }]), { seed: newSeed(), likeId: o.design.id }])}>More like this</button>}
                 </div>
-                {o.tradeoff && <p className="small muted"><strong>Trade-off:</strong> {o.tradeoff}</p>}
-                <button type="button" className={`btn${on ? ' btn-on' : ''}`} aria-pressed={on} onClick={() => setDesignId(o.design.id)}>{on ? 'Selected' : `Select ${o.title}`}</button>
               </div>
             </article>
           </li>;
         })}
       </ul>
-      {compare && options.options.length > 1 && <section className="card stack-sm" aria-labelledby="cmp-h">
-        <h2 id="cmp-h" className="h-sub">Compare designs</h2>
+      {compare && compared.length > 1 && <section className="card stack-sm" aria-labelledby="cmp-h">
+        <h2 id="cmp-h" className="h-sub">Compare the first three</h2>
         <div className="table-wrap">
           <table className="table compare-table">
-            <thead><tr><th scope="col"><span className="sr-only">Measure</span></th>{options.options.map((o) => <th key={o.design.id} scope="col">{o.title}</th>)}</tr></thead>
+            <thead><tr><th scope="col"><span className="sr-only">Measure</span></th>{compared.map((o) => <th key={o.design.id} scope="col">{o.title}</th>)}</tr></thead>
             <tbody>
               {([
                 ['Footprint', (o) => `${o.design.footprint.w.toFixed(1)} × ${o.design.footprint.d.toFixed(1)} m · ${Math.round(o.metrics.footprintM2)} m²`],
@@ -594,8 +612,8 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
                 ['Room relationships', (o) => `${o.metrics.relations.works} that work together${o.metrics.relations.conflicts ? ` · ${o.metrics.relations.conflicts} to watch` : ' · no clashes'}`],
                 ['Bedroom privacy', (o) => `${o.metrics.bedsAway} of ${o.metrics.beds} bedrooms away from the street`],
                 ['Indicative cost', (o) => { const c = costOf(o); return `${fmtCompact(c.lowMinor, currency)} – ${fmtCompact(c.highMinor, currency)}`; }],
-              ] as [string, (o: ConceptOption) => string][]).map(([label, value]) => (
-                <tr key={label}><th scope="row">{label}</th>{options.options.map((o) => <td key={o.design.id}>{value(o)}</td>)}</tr>
+              ] as [string, (o: RemixOption) => string][]).map(([label, value]) => (
+                <tr key={label}><th scope="row">{label}</th>{compared.map((o) => <td key={o.design.id}>{value(o)}</td>)}</tr>
               ))}
             </tbody>
           </table>
@@ -605,12 +623,8 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       <div className="row wrap reveal-actions">
         {animateReveal && <button type="button" className="btn btn-ghost" onClick={() => setAnimateReveal(false)}>Skip animation</button>}
         <button className="btn btn-ghost" type="button" onClick={() => go('yours')}>Change the brief</button>
-        {options.options.length > 1 && <button className="btn" type="button" aria-pressed={compare} onClick={() => setCompare(!compare)}>{compare ? 'Hide comparison' : 'Compare designs'}</button>}
-        <button className="btn" type="button" onClick={() => {
-          setIdeas((x) => ({ seed: newSeed(), seen: [...x.seen, ...options.options.map((o) => o.design.id)].slice(-40) }));
-          setDesignId(null); setAnimateReveal(true); window.scrollTo({ top: 0 });
-        }}><Sparkles size={16} aria-hidden="true" /> Show me new ideas</button>
-        {selected && <button className="btn btn-primary btn-big" type="button" onClick={() => { chooseDesign(selected.design.id); setFacing('street'); setDusk(false); go('overview'); }}>Choose this design</button>}
+        {compared.length > 1 && <button className="btn" type="button" aria-pressed={compare} onClick={() => setCompare(!compare)}>{compare ? 'Hide comparison' : 'Compare designs'}</button>}
+        {options.more && <button className="btn" type="button" onClick={() => setGallery((g) => [...(g.length ? g : [{ seed: ideas.seed }]), { seed: newSeed() }])}><Sparkles size={16} aria-hidden="true" /> Show me more</button>}
       </div>
       <LocalRequirements key={sourceLocation} type={brief.type} taste={taste} discovered={discovered} />
     </div>;
@@ -654,7 +668,8 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
               project={project} setProject={setProject} onBack={() => go('what')} onNext={() => { if (project.preferences.plotUnknown) setPlot(COMMON_PLOTS[0]!.plot); go('yours'); }} />}
             {step === 'yours' && <YoursStep stepRef={stepRef} kicker="Step 3 of 3" brief={brief} setBrief={touchBrief} project={project} setProject={setProject} currency={currency}
               fit={{ count: generated.designs.length }} onBack={() => go('where')} onGenerate={() => void designForMe()} />}
-            {step === 'generating' && <GeneratingPanel tasks={tasks} onSkip={(tasks[2]?.state === 'working' && (architectOn || designerOn)) || (canCritique && tasks[3]?.state === 'working') ? () => skip.current?.() : undefined} />}
+            {step === 'yours' && refsOn && isHouse(brief.type) && brief.storeys <= 2 && <InspirationUpload patterns={inspiration} onAdd={(p) => setInspiration((xs) => [...xs.filter((x) => x.id !== p.id), p].slice(-3))} onRemove={(id) => setInspiration((xs) => xs.filter((x) => x.id !== id))} />}
+            {step === 'generating' && <GeneratingPanel tasks={tasks} onSkip={tasks[1]?.state === 'working' && refsSearch ? () => skip.current?.() : undefined} />}
           </section>
           <section className="build-stage" aria-label="3D model">
             <div className="scene-frame glass">{scene(false)}{hud}</div>
