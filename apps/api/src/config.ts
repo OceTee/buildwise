@@ -75,6 +75,8 @@ export interface Config {
   designerLimits: { perMinute: number; perDay: number };
   /** Dream renders (AI-painted impressions) per IP per minute, and in total per day. */
   dreamLimits: { perMinute: number; perDay: number };
+  /** Plan references read into patterns: requests per IP per minute, fresh web readings per day, uploaded pictures read per day. */
+  referencesLimits: { perMinute: number; perDay: number; uploadsPerDay: number };
   /** Pino log level. Default: info when deployed (staging, production), warn in development; tests log nothing. */
   logLevel: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace';
   /** MAINTENANCE_MODE=on: every write answers 503 MAINTENANCE with this message; reads keep working. */
@@ -106,6 +108,8 @@ export interface Config {
     critique?: { kind: 'designer' } | { kind: 'gemini'; apiKey: string; model: string };
     /** Dream renders: AI-painted photoreal impressions of the design (Gemini or OpenAI image models). `none`: no gallery. Checked by Claude when ARCHITECT_PROVIDER=anthropic. */
     dream?: { kind: 'none' } | { kind: 'gemini'; apiKey: string; model: string } | { kind: 'openai'; apiKey: string; model: string };
+    /** Plan references: Gemini reads web plans (found with Exa, `EXA_API_KEY`) and uploaded pictures into plan patterns. `none`: the ideas library only. */
+    references?: { kind: 'none' } | { kind: 'gemini'; apiKey: string; model: string; exaApiKey: string | null };
     /** Paystack needs an email for every payment; buyers who signed up by phone get an address at this domain. */
     receiptEmailDomain: string;
   };
@@ -159,6 +163,13 @@ export function loadProviders(): Config['providers'] {
   else if (brainKind === 'none') brain = { kind: 'none' };
   else throw new Error(`Unknown ASSISTANT_PROVIDER "${brainKind}" (use gemini or none)`);
 
+  // REFERENCES_PROVIDER: Gemini reads plan references (web plans found with Exa, uploaded pictures) into plan patterns.
+  const refKind = process.env.REFERENCES_PROVIDER || 'none';
+  let references: NonNullable<Config['providers']['references']>;
+  if (refKind === 'gemini') references = { kind: 'gemini', apiKey: need('REFERENCES_PROVIDER=gemini', ['GEMINI_API_KEY']).GEMINI_API_KEY!, model: process.env.REFERENCES_MODEL || DEFAULT_GEMINI_TEXT_MODELS, exaApiKey: process.env.EXA_API_KEY?.trim() || null };
+  else if (refKind === 'none') references = { kind: 'none' };
+  else throw new Error(`Unknown REFERENCES_PROVIDER "${refKind}" (use gemini or none)`);
+
   const renderKind = process.env.RENDER_PROVIDER || 'none';
   let render: Config['providers']['render'];
   if (renderKind === 'openai') render = { kind: 'openai', apiKey: need('RENDER_PROVIDER=openai', ['OPENAI_API_KEY']).OPENAI_API_KEY!, model: process.env.RENDER_MODEL || 'gpt-image-1.5' };
@@ -187,7 +198,7 @@ export function loadProviders(): Config['providers'] {
   else if (dreamKind === 'none') dream = { kind: 'none' };
   else throw new Error(`Unknown DREAM_PROVIDER "${dreamKind}" (use gemini, openai or none)`);
 
-  const providers = { sms, email, payments, architect, builder, brain, render, designer, critique, dream, receiptEmailDomain: process.env.RECEIPT_EMAIL_DOMAIN || 'receipts.buildwise.invalid' };
+  const providers = { sms, email, payments, architect, builder, brain, render, designer, critique, dream, references, receiptEmailDomain: process.env.RECEIPT_EMAIL_DOMAIN || 'receipts.buildwise.invalid' };
   // PAID_AI=off: refuse to start with any AI job on a paid provider, so a free-tier setup cannot drift back to one.
   const paid = paidAiJobs(providers);
   if ((process.env.PAID_AI ?? '').toLowerCase() === 'off' && paid.length) throw new Error(`PAID_AI=off, but these AI jobs are set to paid providers: ${paid.join('; ')}. Set them to gemini or none.`);
@@ -273,6 +284,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     renderLimits: { perMinute: Number(process.env.RENDER_PER_MINUTE ?? 2), perDay: Number(process.env.RENDER_DAILY_LIMIT ?? 100) },
     designerLimits: { perMinute: Number(process.env.DESIGNER_PER_MINUTE ?? 3), perDay: Number(process.env.DESIGNER_DAILY_LIMIT ?? 200) },
     dreamLimits: { perMinute: Number(process.env.DREAM_PER_MINUTE ?? 4), perDay: Number(process.env.DREAM_DAILY_LIMIT ?? 200) },
+    referencesLimits: { perMinute: Number(process.env.REFERENCES_PER_MINUTE ?? 4), perDay: Number(process.env.REFERENCES_DAILY_LIMIT ?? 200), uploadsPerDay: Number(process.env.REFERENCE_UPLOADS_DAILY_LIMIT ?? 300) },
     logLevel: logLevelOf(process.env.LOG_LEVEL, deployed ? 'info' : 'warn'),
     maintenance: { on: /^(on|true|1)$/i.test(process.env.MAINTENANCE_MODE ?? ''), message: (process.env.MAINTENANCE_MESSAGE || DEFAULT_MAINTENANCE_MESSAGE).slice(0, 300) },
     degradedMessage: process.env.DEGRADED_MESSAGE ? process.env.DEGRADED_MESSAGE.slice(0, 300) : null,

@@ -21,7 +21,7 @@ async function openSavedDesign(page: import('@playwright/test').Page) {
   await go.click();
   await expect(page.getByRole('heading', { level: 1, name: 'Choose your design' })).toBeVisible({ timeout: 60_000 });
   // The concept the person is choosing: its name follows the design everywhere.
-  const chosen = await page.locator('.concept-option.selected h2').textContent();
+  const chosen = await page.locator('.concept-feature h2').textContent();
   await page.getByRole('button', { name: 'Choose this design' }).click();
   await expect(page.getByRole('navigation', { name: 'Your design' })).toBeVisible({ timeout: 60_000 });
   return chosen!.trim();
@@ -284,7 +284,7 @@ test('staff can see what the assistant is learning', async ({ page }) => {
   await expectAccessible(page, 'staff: assistant');
 });
 
-test('the plot stays empty until Design it for me, then three distinct concepts to compare and choose, consistent in the drawings', async ({ page }) => {
+test('the plot stays empty until Design it for me, then a gallery of distinct concepts to compare and choose, consistent in the drawings', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/build');
   await page.getByRole('button', { name: /^Bungalow/ }).click();
@@ -312,14 +312,15 @@ test('the plot stays empty until Design it for me, then three distinct concepts 
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('bw-build-v1')!));
   expect(saved.project.preferences).toMatchObject({ purpose: 'family', taste: 'tropical', priorities: ['garden'] });
   expect(saved.brief.style).toBe('tropical');
-  // Three checked concepts, each with its own name, reason and plan.
+  // A gallery of checked houses remixed from plan ideas, each with its own name and plan; the first is shown in 3D.
   const cards = page.getByRole('list', { name: 'Concept designs' }).locator(':scope > li');
-  await expect(cards).toHaveCount(3);
+  await expect(cards.first()).toBeVisible();
+  const count = await cards.count();
+  expect(count).toBeGreaterThanOrEqual(3);
   const titles = await page.locator('.concept-option h2').allTextContents();
-  const tags = await page.locator('.concept-tag').allTextContents();
-  expect(new Set(titles).size).toBe(3);
-  expect(new Set(tags).size).toBe(3);
-  await expect(page.locator('.concept-option .gal-plan')).toHaveCount(3);
+  expect(new Set(titles).size).toBe(count);
+  await expect(page.locator('.concept-option .gal-plan')).toHaveCount(count);
+  await expect(page.getByText(/different houses, each checked against the building rules/)).toBeVisible();
   await expectAccessible(page, 'build: choose your design');
 
   await page.getByRole('button', { name: 'Compare designs' }).click();

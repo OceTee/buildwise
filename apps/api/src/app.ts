@@ -40,6 +40,7 @@ import { createGeminiArchitect, createGeminiBrain, createGeminiBuilder, noBrain 
 import { BRAIN_SYSTEM_PROMPT } from './ai/brain-prompt.js';
 import type { DesignerSpec } from './config.js';
 import { registerAiDesign, registerCritique } from './modules/ai-design.js';
+import { registerReferences } from './modules/references.js';
 import { catchUpAfterRequests, dispatchEvents, runWorkerCycle } from './worker.js';
 import { createSentryTracker, noTracker, runWithContext, userHashOf, type ErrorTracker } from './platform/observability.js';
 import { registerOps } from './modules/ops.js';
@@ -223,6 +224,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: 
   registerDream(app, services);
   registerAiDesign(app, services);
   registerCritique(app, services);
+  registerReferences(app, services);
 
   app.addHook('onClose', async () => { await drainBackground(); await db.close(); });
   return { app, services };

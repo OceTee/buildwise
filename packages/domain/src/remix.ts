@@ -1,0 +1,157 @@
+/**
+ * The options gallery: many original houses remixed from plan patterns, twelve at a time.
+ *
+ * Patterns (BuildWise's library, references read from the web and the marketplace, and anything the person uploaded)
+ * are crossed into recipes (`remixRecipes`); the solver draws each recipe on the person's own plot (`freeDesign` with a
+ * `mix.` idea) and only designs that pass every check and are well planned are kept. From those, a page of options is
+ * picked greedily: strongest recipe first, each new one genuinely different from every option already on the page and
+ * from everything shown before (`distinctDesigns`, the same test as the three-concept set). "Show me more" asks for the
+ * next page with what was shown as `avoidIds`; "More like this" leans the recipes towards one option's parents.
+ * Buildings other than one- and two-storey houses keep the engine's own designs.
+ */
+import { conceptMetrics, conceptTitle, distinctDesigns, massingDistance, planDistance, type ConceptMetrics } from './concepts';
+import { DEFAULT_DESIGN_CONFIG, candidateDesigns, generateDesigns, normaliseBrief, type Design, type DesignBrief, type DesignConfig, type Plot } from './design';
+import { isHouse } from './building';
+import { LIBRARY_PATTERNS, recipeFromKey, remixRecipes, type PatternPrefs, type PatternSourceKind, type PlanPattern } from './patterns';
+import { ideaOf } from './ideas';
+import { attemptSeed, findDesign, freeDesign, seededRandom, wellPlanned } from './solver';
+
+export interface RemixOption {
+  design: Design;
+  title: string;
+  story: string;
+  moves: string[];
+  /** The patterns this option was remixed from, with where each came from. */
+  inspiredBy: { name: string; kind: PatternSourceKind; url?: string; title?: string }[];
+  /** What it does best among the options on the page, in a few words. */
+  tag: string;
+  points: string[];
+  metrics: ConceptMetrics;
+}
+export interface RemixPage {
+  options: RemixOption[];
+  /** True when asking again would bring more different options. */
+  more: boolean;
+  /** How many checked designs were drawn to choose this page from. */
+  considered: number;
+}
+export interface RemixOptions {
+  /** Patterns beyond BuildWise's own library: web references, marketplace plans, the person's uploads. */
+  patterns?: PlanPattern[];
+  /** A different seed is a different run: different recipes lead and different houses are drawn. */
+  seed: number;
+  count?: number;
+  /** Designs already shown (by id): nothing too close to any of them is offered again. */
+  avoidIds?: string[];
+  /** Lean towards this option's patterns ("More like this"). */
+  likeId?: string;
+  cfg?: DesignConfig;
+  /** How many designs to draw at most (a budget for slow phones). */
+  budget?: number;
+}
+
+const r0 = (n: number) => Math.round(n);
+
+function pointsFor(d: Design, m: ConceptMetrics): string[] {
+  const beds = d.rooms.filter((r) => r.kind === 'bedroom' || r.kind === 'master').length;
+  const suites = d.rooms.filter((r) => r.kind === 'ensuite').length;
+  return [
+    `${r0(m.grossFloorM2)} m² over ${d.storeys} ${d.storeys === 1 ? 'storey' : 'storeys'}`,
+    beds ? (suites >= beds ? `${beds} bedrooms, all with their own bathroom` : `${beds} bedrooms, ${suites} with their own bathroom`) : '',
+    `${m.openPct}% of the plot stays open`,
+  ].filter(Boolean);
+}
+
+/** The one thing each option does best on the page, when it leads the others on it. */
+const TAGS: { tag: string; value: (m: ConceptMetrics) => number }[] = [
+  { tag: 'Most garden', value: (m) => m.gardenM2 },
+  { tag: 'Most private', value: (m) => m.privacy },
+  { tag: 'Most outdoor living', value: (m) => m.outdoorRoomM2 },
+  { tag: 'Biggest living space', value: (m) => m.livingM2 },
+  { tag: 'Least to build', value: (m) => -m.grossFloorM2 },
+  { tag: 'Strongest arrival', value: (m) => m.arrival },
+  { tag: 'Least hallway', value: (m) => -m.circulationPct },
+];
+function tagsFor(ms: ConceptMetrics[]): string[] {
+  const used = new Set<string>();
+  return ms.map((m) => {
+    for (const t of TAGS) {
+      if (used.has(t.tag)) continue;
+      const vs = ms.map(t.value);
+      if (ms.length > 1 && t.value(m) === Math.max(...vs) && Math.max(...vs) - Math.min(...vs) > 1e-6) { used.add(t.tag); return t.tag; }
+    }
+    return 'A different take';
+  });
+}
+
+/** A page of up to `count` different checked houses remixed from patterns for this plot, brief and person. */
+export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: PatternPrefs, opts: RemixOptions): RemixPage {
+  const cfg = opts.cfg ?? DEFAULT_DESIGN_CONFIG;
+  const count = opts.count ?? 12;
+  const brief = normaliseBrief(briefIn);
+  // Other buildings, and houses above two storeys, are designed by the engine.
+  if (!isHouse(brief.type) || brief.storeys > 2) {
+    const designs = generateDesigns(plot, briefIn, cfg).designs.filter((d) => d.checks.every((c) => c.status !== 'fail'));
+    const ms = designs.map(conceptMetrics); const tags = tagsFor(ms);
+    return { options: designs.slice(0, count).map((d, i) => ({ design: d, title: conceptTitle(d), story: d.blurb, moves: [], inspiredBy: [], tag: tags[i]!, points: pointsFor(d, ms[i]!), metrics: ms[i]! })), more: false, considered: designs.length };
+  }
+  const storeys = brief.storeys === 2 ? 2 : 1;
+  const rng = seededRandom(opts.seed);
+  const patterns = [...LIBRARY_PATTERNS, ...(opts.patterns ?? [])];
+  let recipes = remixRecipes(patterns, prefs, storeys, rng);
+  // "More like this": recipes sharing the liked option's arrangement, or one of its parents, lead.
+  const liked = opts.likeId ? ideaOf(opts.likeId) ?? undefined : undefined;
+  const likedRecipe = liked ? recipeFromKey(liked) : null;
+  if (likedRecipe) {
+    recipes = recipes.map((r) => ({ ...r, weight: r.weight * (r.recipe.arrangement === likedRecipe.arrangement ? 2 : 1) * (r.recipe.upper === likedRecipe.upper ? 1.3 : 1) * (r.key === liked ? 0.5 : 1) }))
+      .sort((a, b) => b.weight - a.weight);
+  }
+
+  // What was shown before: rebuilt once, so nothing too close is offered again.
+  const engine = candidateDesigns(plot, briefIn, cfg);
+  const avoid = (opts.avoidIds ?? []).map((id) => (id.startsWith('free-') ? findDesign(plot, briefIn, id, cfg) : engine.find((d) => d.id === id) ?? null)).filter((d): d is Design => !!d);
+
+  // Draw each recipe on the plot: several seeds each, keeping up to three houses that pass every check and are well
+  // planned (one recipe drawn with different seeds puts its rooms, hall and kitchen in different places), each one a
+  // different footprint from the last.
+  const budget = opts.budget ?? 700;
+  let tries = 0;
+  const drawn: { d: Design; weight: number; parents: PlanPattern[] }[] = [];
+  for (const [i, r] of recipes.entries()) {
+    if (tries >= budget || drawn.length >= count * 4) break;
+    const mine: Design[] = [];
+    for (let k = 0; k < 12 && mine.length < 3 && tries < budget; k++) {
+      tries++;
+      const d = freeDesign(plot, briefIn, attemptSeed(opts.seed + i * 7919, k), cfg, { idea: r.key });
+      if (!d || d.checks.some((c) => c.status === 'fail') || !wellPlanned(d)) continue;
+      if (mine.some((m) => !distinctDesigns(m, d))) continue;
+      mine.push(d);
+      // A second or third house from the same recipe ranks a little below the first.
+      drawn.push({ d, weight: r.weight * (1 - 0.15 * (mine.length - 1)), parents: r.parents });
+    }
+  }
+  // The engine's own well-planned houses can join, behind the remixes.
+  for (const d of engine) if (d.checks.every((c) => c.status !== 'fail') && wellPlanned(d)) drawn.push({ d, weight: 0.5, parents: [] });
+
+  const score = (x: (typeof drawn)[number]) => x.weight * 20 + x.d.review.score * 0.2;
+  const ranked = [...drawn].sort((a, b) => score(b) - score(a));
+  const chosen: typeof drawn = [];
+  const clash = (d: Design, strict: boolean) => [...avoid, ...chosen.map((c) => c.d)].some((o) => o.id === d.id || (strict ? !distinctDesigns(o, d) : massingDistance(o, d) < 0.06 && planDistance(o, d) < 0.2));
+  for (const x of ranked) { if (chosen.length >= count) break; if (!clash(x.d, true)) chosen.push(x); }
+  // Fewer than a page of strictly different houses: fill with ones that still differ visibly, never near-twins.
+  if (chosen.length < count) for (const x of ranked) { if (chosen.length >= count) break; if (!chosen.includes(x) && !clash(x.d, false)) chosen.push(x); }
+
+  const ms = chosen.map((x) => conceptMetrics(x.d));
+  const tags = tagsFor(ms);
+  const options = chosen.map((x, i): RemixOption => ({
+    design: x.d,
+    title: conceptTitle(x.d),
+    story: x.d.concept?.story ?? x.d.blurb,
+    moves: x.d.concept?.moves ?? [],
+    inspiredBy: x.parents.slice(0, 3).map((p) => ({ name: p.name, kind: p.source.kind, ...(p.source.url ? { url: p.source.url } : {}), ...(p.source.title ? { title: p.source.title } : {}) })),
+    tag: tags[i]!, points: pointsFor(x.d, ms[i]!), metrics: ms[i]!,
+  }));
+  // Two options on a page never share a name: a repeat carries its floor area.
+  options.forEach((o, i) => { if (options.findIndex((x) => x.title === o.title) < i) o.title = `${o.title}, ${r0(o.metrics.grossFloorM2)} m²`; });
+  return { options, more: ranked.length > chosen.length || recipes.length * 12 > tries, considered: drawn.length };
+}

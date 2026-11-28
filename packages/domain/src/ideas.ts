@@ -140,7 +140,7 @@ export const ideaByKey = (key: string) => DESIGN_IDEAS.find((i) => i.key === key
 /** The idea a design was drawn from (`free-<seed>-<idea>-…`), or null for the engine's and AI designs. */
 export function ideaOf(designId: string): string | null {
   const m = /^free-\d+-(.+?)-\d+s-\d+b/.exec(designId);
-  return m && ideaByKey(m[1]!) ? m[1]! : null;
+  return m && (ideaByKey(m[1]!) || m[1]!.startsWith('mix.')) ? m[1]! : null;
 }
 
 export interface ConceptChoice { chosen: string; shown: string[]; taste: string | null }
