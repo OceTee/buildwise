@@ -31,12 +31,20 @@ export function registerModeration(app: FastifyInstance, s: Services) {
                 (select count(*)::int from reports r where r.target_type = 'listing' and r.target_id = l.id and r.status = 'open') as open_reports
            from listings l join organizations o on o.id = l.seller_org_id
           where l.status = 'in_review' order by l.risk_score desc, l.updated_at asc limit 100`);
+      // Photos and photo-reuse matches for the whole queue in two statements, not two per listing.
+      const signalsOf = new Map(rows.map((l) => [l.id as string, (typeof l.signals === 'string' ? JSON.parse(l.signals) : l.signals) as { code: string; detail: string; weight: number }[]]));
+      const matchIdsOf = new Map([...signalsOf].map(([id, sig]) => [id, sig.find((x) => x.code === 'reused_photos_match')?.detail.split(',').filter(Boolean) ?? []]));
+      const allMatchIds = [...new Set([...matchIdsOf.values()].flat())];
+      const matchRows = allMatchIds.length ? await many<Record<string, any>>(sql, `select l.id, l.title, o.name from listings l join organizations o on o.id = l.seller_org_id where l.id = any($1::uuid[])`, [allMatchIds]) : [];
+      const photoRows = rows.length ? await many<{ listing_id: string; id: string; alt_text: string | null }>(sql, `select listing_id, id, alt_text from listing_photos where listing_id = any($1::uuid[]) and status = 'ready' order by listing_id, position`, [rows.map((l) => l.id)]) : [];
+      const photosOf = new Map<string, { id: string; alt_text: string | null }[]>();
+      for (const ph of photoRows) photosOf.set(ph.listing_id, [...(photosOf.get(ph.listing_id) ?? []), ph]);
       return {
-        items: await Promise.all(rows.map(async (l) => {
-          const signals = (typeof l.signals === 'string' ? JSON.parse(l.signals) : l.signals) as { code: string; detail: string; weight: number }[];
-          const matchIds = signals.find((x) => x.code === 'reused_photos_match')?.detail.split(',').filter(Boolean) ?? [];
-          const matches = matchIds.length ? await many<Record<string, any>>(sql, `select l.id, l.title, o.name from listings l join organizations o on o.id = l.seller_org_id where l.id = any($1::uuid[])`, [matchIds]) : [];
-          const photos = await many<{ id: string; alt_text: string | null }>(sql, `select id, alt_text from listing_photos where listing_id = $1 and status = 'ready' order by position`, [l.id]);
+        items: rows.map((l) => {
+          const signals = signalsOf.get(l.id)!;
+          const wanted = new Set(matchIdsOf.get(l.id)!);
+          const matches = matchRows.filter((m) => wanted.has(m.id));
+          const photos = photosOf.get(l.id) ?? [];
           return {
             id: l.id, title: l.title, description: l.description, categorySlug: l.category_slug, version: l.version, riskScore: l.risk_score,
             price: l.price_minor == null ? null : { amountMinor: String(l.price_minor), currency: l.currency }, unit: l.unit, attributes: l.attributes,
@@ -45,7 +53,7 @@ export function registerModeration(app: FastifyInstance, s: Services) {
             seller: { orgId: l.seller_org_id, name: l.seller_name, kind: l.seller_kind, handle: l.handle, liveListings: l.seller_live, priorRejections: l.seller_rejections },
             openReports: l.open_reports, waitingSince: iso(l.updated_at),
           };
-        })),
+        }),
         reasonCodes: Object.entries(REASON_CODES).map(([code, message]) => ({ code, message })),
       };
     },

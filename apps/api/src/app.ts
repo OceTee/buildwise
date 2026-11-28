@@ -1,7 +1,7 @@
 import Fastify, { LogController, type FastifyInstance } from 'fastify';
 import { getMarket } from '@bw/domain';
 import { loadConfig, paidAiJobs, type Config } from './config.js';
-import { createPgDatabase, createPgliteDatabase, migrate, one, type Database } from './db/database.js';
+import { createPgDatabase, createPgliteDatabase, many, migrate, type Database } from './db/database.js';
 import { errorEnvelope, newCorrelationId, platformIp, secretEquals, type Services } from './http/route.js';
 import { redactUrl } from './platform/log-redact.js';
 import { registerBuild } from './modules/build.js';
@@ -52,8 +52,10 @@ const MAINTENANCE_EXEMPT = /^\/v1\/build\//;
 export async function syncCategories(db: Database, s: Pick<Services, 'pack'>) {
   await db.tx({ kind: 'system' }, async (sql) => {
     const ordered = [...s.pack.categories].sort((a, b) => Number(!!a.parent) - Number(!!b.parent));
+    // One read for every category at start-up, not one per category.
+    const have = new Set((await many<{ slug: string }>(sql, `select slug from categories`)).map((r) => r.slug));
     for (const [i, c] of ordered.entries()) {
-      if (await one(sql, `select 1 from categories where slug = $1`, [c.slug])) continue;
+      if (have.has(c.slug)) continue;
       await sql.query(`insert into categories (slug, parent_slug, name, current_version, sort) values ($1, $2, $3, 1, $4)`, [c.slug, c.parent ?? null, c.name, i]);
       await sql.query(`insert into category_versions (slug, version, definition) values ($1, 1, $2::jsonb)`, [c.slug, JSON.stringify(c)]);
     }

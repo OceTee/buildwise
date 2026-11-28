@@ -96,7 +96,7 @@ export async function expireQuotes(sql: Sql, rfqId?: string): Promise<number> {
   return expired.length;
 }
 
-function lineFromRow(r: Row): RfqLine {
+export function lineFromRow(r: Row): RfqLine {
   return {
     lineKey: r.line_key, position: r.position, section: r.section, description: r.description, specification: r.specification, unit: r.unit,
     quantity: dec(r.quantity), pack: r.pack_value != null && r.pack_unit ? { value: Number(r.pack_value), unit: r.pack_unit } : null, provenance: json(r.provenance),

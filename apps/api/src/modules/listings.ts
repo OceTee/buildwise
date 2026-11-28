@@ -22,22 +22,23 @@ export async function categoryDef(sql: Sql, slug: string, version?: number): Pro
   return { ...(typeof row.definition === 'string' ? JSON.parse(row.definition) : row.definition), version: row.version };
 }
 
-async function childSlugs(sql: Sql, slug: string): Promise<string[]> {
-  const rows = await many<{ slug: string }>(sql, `select slug from categories where slug = $1 or parent_slug = $1`, [slug]);
-  return rows.map((r) => r.slug);
-}
-
 // ---------------------------------------------------------------- reputation and seller card (§3.12)
 export async function sellerCard(sql: Sql, s: Services, orgId: string) {
-  const o = await one<Record<string, any>>(sql, `select * from organizations where id = $1`, [orgId]);
+  // The organization with its published-review summary and passed checks, in one statement.
+  const o = await one<Record<string, any>>(sql, `select o.*,
+      (select count(*)::int from reviews r where r.seller_org_id = o.id and r.status = 'published') as review_n,
+      (select avg(rating)::float from reviews r where r.seller_org_id = o.id and r.status = 'published') as review_avg,
+      (select coalesce(json_agg(json_build_object('check_type', v.check_type, 'checked_at', v.checked_at, 'expires_at', v.expires_at) order by v.checked_at), '[]'::json)
+         from verification_checks v where v.org_id = o.id and v.state = 'passed' and (v.expires_at is null or v.expires_at > now())) as passed_checks
+    from organizations o where o.id = $1`, [orgId]);
   if (!o) return null;
   // All of the seller's threads, not only the viewer's own (threads are private by row-level security).
   const threads = await many<{ created_at: unknown; first_seller_reply_at: unknown }>(sql,
     `select created_at, first_seller_reply_at from seller_thread_times($1, $2)`, [orgId, s.pack.policy.reputationWindowDays]);
   const m = replyMetrics(threads.map((t) => ({ startedAt: new Date(String(t.created_at)), firstSellerReplyAt: t.first_seller_reply_at ? new Date(String(t.first_seller_reply_at)) : null })),
     new Date(), s.pack.policy.reputationWindowDays, s.pack.policy.replyWindowHours, s.pack.policy.reputationMinThreads);
-  const rv = await one<{ n: number; avg: number | null }>(sql, `select count(*)::int as n, avg(rating)::float as avg from reviews where seller_org_id = $1 and status = 'published'`, [orgId]);
-  const checks = await many<Record<string, any>>(sql, `select check_type, checked_at, expires_at from verification_checks where org_id = $1 and state = 'passed' and (expires_at is null or expires_at > now()) order by checked_at`, [orgId]);
+  const rv = { n: o.review_n as number, avg: o.review_avg as number | null };
+  const checks = (typeof o.passed_checks === 'string' ? JSON.parse(o.passed_checks) : o.passed_checks) as Record<string, any>[];
   return {
     id: o.id, name: o.name, handle: o.handle, kind: o.kind, memberSince: iso(o.created_at), areaCode: o.area_code, chatOnly: o.chat_only,
     businessHours: o.business_hours, businessAddress: o.publish_address ? o.business_address : null,
@@ -301,89 +302,137 @@ const searchQuery = z.object({
 });
 export type SearchQuery = z.infer<typeof searchQuery>;
 
-export async function searchListings(sql: Sql, s: Services, q: SearchQuery, opts: { limit?: number; since?: Date } = {}) {
-  // A live listing past its end date is already expired, whether or not the scheduler has run (§3.8).
-  const where: string[] = [`l.status = 'live'`, `l.expires_at > now()`];
+export interface SearchOptions { limit?: number; since?: Date }
+
+/** The columns a result needs for its card, its score and its placement: never the search vector or the description. */
+const SEARCH_COLUMNS = ['id', 'short_id', 'title', 'category_slug', 'listing_type', 'price_minor', 'currency', 'unit', 'negotiable', 'quote_on_request',
+  'pack_value', 'pack_unit', 'compare_key', 'per_base_minor', 'price_confirmed_at', 'area_code', 'delivery_offered', 'published_at', 'lat', 'lng',
+  'completeness', 'seller_org_id', 'attributes'].map((c) => `l.${c}`).join(', ');
+
+export async function searchListings(sql: Sql, s: Services, q: SearchQuery, opts: SearchOptions = {}) {
+  return (await searchMany(sql, s, [{ q, ...opts }]))[0]!.result;
+}
+
+type SearchResult = {
+  total: number; page: number; pages: number; sort: SearchQuery['sort'];
+  groups: { key: string; label: string | null; items: { slot: 'organic' | 'top' | 'promoted'; listing: ReturnType<typeof cardView> & { verified: boolean } }[] }[];
+};
+
+/**
+ * Any number of searches in three statements, whatever their number: one query for every search's rows (each its own
+ * subquery, with the same filters, ranking and limit as a search on its own), one for the promotions among them and
+ * one for the first photos of the listings that are shown. The design page prices every material line this way.
+ * Each result also carries its rows' attributes by listing id (for callers that filter on them).
+ */
+export async function searchMany(sql: Sql, s: Services, searches: ({ q: SearchQuery } & SearchOptions)[]): Promise<{ result: SearchResult; attributes: Map<string, Record<string, unknown>> }[]> {
+  if (!searches.length) return [];
   const params: unknown[] = [];
   const p = (v: unknown) => { params.push(v); return `$${params.length}`; };
-  if (q.category) where.push(`l.category_slug = any(${p(await childSlugs(sql, q.category))}::text[])`);
-  const area = q.area ? findArea(s.pack, q.area) : null;
-  if (q.area && !area) throw badRequest('INVALID_AREA', 'Unknown area.');
-  // Products match the seller's area; services, hire and logistics match the buyer's area against service areas (§3.5).
-  if (area) where.push(`(l.area_code = ${p(area.code)} or ${p(area.code)} = any(l.service_areas))`);
-  let rankExpr = '0::float';
-  if (q.q) {
-    const tq = p(q.q);
-    where.push(`(l.search @@ websearch_to_tsquery('simple', ${tq}) or similarity(l.title, ${tq}) > 0.2)`);
-    rankExpr = `ts_rank(l.search, websearch_to_tsquery('simple', ${tq})) + similarity(l.title, ${tq})`;
-  }
-  if (q.unit) where.push(`l.unit = ${p(q.unit)}`);
-  const min = q.min ? parseMajor(q.min, s.pack.currency) : null;
-  const max = q.max ? parseMajor(q.max, s.pack.currency) : null;
-  if (min != null) where.push(`l.price_minor >= ${p(String(min))}::bigint`);
-  if (max != null) where.push(`l.price_minor <= ${p(String(max))}::bigint`);
-  if (q.condition) where.push(`l.attributes->>'condition' = ${p(q.condition)}`);
-  if (q.brand) where.push(`lower(l.attributes->>'brand') = lower(${p(q.brand)})`);
-  if (q.delivery) where.push(`l.delivery_offered`);
-  if (q.sellerType) where.push(`o.kind = ${p(q.sellerType)}`);
-  if (q.verified) where.push(`exists (select 1 from verification_checks v where v.org_id = l.seller_org_id and v.state = 'passed' and (v.expires_at is null or v.expires_at > now()))`);
-  if (q.maxAgeDays) where.push(`l.published_at > now() - make_interval(days => ${p(q.maxAgeDays)})`);
-  if (opts.since) where.push(`l.published_at > ${p(opts.since.toISOString())}`);
-
-  const rows = await many<Record<string, any>>(sql,
-    `select l.*, o.name as seller_name, o.kind as seller_kind, ${rankExpr} as text_rank,
+  const areas = searches.map(({ q }) => {
+    const area = q.area ? findArea(s.pack, q.area) : null;
+    if (q.area && !area) throw badRequest('INVALID_AREA', 'Unknown area.');
+    return area;
+  });
+  const parts = searches.map(({ q, since }, i) => {
+    // A live listing past its end date is already expired, whether or not the scheduler has run (§3.8).
+    const where: string[] = [`l.status = 'live'`, `l.expires_at > now()`];
+    // A category includes its subcategories.
+    if (q.category) { const c = p(q.category); where.push(`l.category_slug in (select slug from categories where slug = ${c}::text or parent_slug = ${c}::text)`); }
+    const area = areas[i];
+    // Products match the seller's area; services, hire and logistics match the buyer's area against service areas (§3.5).
+    if (area) where.push(`(l.area_code = ${p(area.code)} or ${p(area.code)} = any(l.service_areas))`);
+    let rankExpr = '0::real';
+    if (q.q) {
+      const tq = p(q.q);
+      where.push(`(l.search @@ websearch_to_tsquery('simple', ${tq}) or similarity(l.title, ${tq}) > 0.2)`);
+      rankExpr = `(ts_rank(l.search, websearch_to_tsquery('simple', ${tq})) + similarity(l.title, ${tq}))::real`;
+    }
+    if (q.unit) where.push(`l.unit = ${p(q.unit)}`);
+    const min = q.min ? parseMajor(q.min, s.pack.currency) : null;
+    const max = q.max ? parseMajor(q.max, s.pack.currency) : null;
+    if (min != null) where.push(`l.price_minor >= ${p(String(min))}::bigint`);
+    if (max != null) where.push(`l.price_minor <= ${p(String(max))}::bigint`);
+    if (q.condition) where.push(`l.attributes->>'condition' = ${p(q.condition)}`);
+    if (q.brand) where.push(`lower(l.attributes->>'brand') = lower(${p(q.brand)})`);
+    if (q.delivery) where.push(`l.delivery_offered`);
+    if (q.sellerType) where.push(`o.kind = ${p(q.sellerType)}`);
+    if (q.verified) where.push(`exists (select 1 from verification_checks v where v.org_id = l.seller_org_id and v.state = 'passed' and (v.expires_at is null or v.expires_at > now()))`);
+    if (q.maxAgeDays) where.push(`l.published_at > now() - make_interval(days => ${p(q.maxAgeDays)})`);
+    if (since) where.push(`l.published_at > ${p(since.toISOString())}`);
+    return `(select ${i} as q_idx, ${SEARCH_COLUMNS}, o.name as seller_name, o.kind as seller_kind, ${rankExpr} as text_rank,
             exists (select 1 from verification_checks v where v.org_id = l.seller_org_id and v.state = 'passed') as verified
        from listings l join organizations o on o.id = l.seller_org_id
       where ${where.join(' and ')}
-      order by l.published_at desc limit 500`, params);
+      order by l.published_at desc limit 500)`;
+  });
+  const found = await many<Record<string, any>>(sql, parts.join('\n union all\n'), params);
+  const rowsOf: Record<string, any>[][] = searches.map(() => []);
+  for (const r of found) rowsOf[Number(r.q_idx)]!.push(r);
+  // Each subquery's rows arrive in its own newest-first order; a stable sort keeps that order for equal times.
+  const at = (r: Record<string, any>) => new Date(String(r.published_at instanceof Date ? r.published_at.toISOString() : r.published_at)).getTime();
+  for (const rows of rowsOf) rows.sort((a, b) => at(b) - at(a));
+
+  // Active promotions (a short list: paid, running ones), read once for every non-price search with results.
+  const priceSort = (q: SearchQuery) => q.sort === 'price_asc' || q.sort === 'price_desc';
+  const promoRows = searches.some(({ q }, i) => !priceSort(q) && rowsOf[i]!.length) ? await many<{ listing_id: string | null; org_id: string; kind: string; slot_weight: number }>(sql,
+    `select listing_id, org_id, kind, slot_weight from promotion_purchases where status = 'active' and ends_at > now()`) : [];
+  const pkgW = new Map<string, number>();
+  for (const x of promoRows) if (x.kind === 'package') pkgW.set(x.org_id, Math.max(pkgW.get(x.org_id) ?? -Infinity, Number(x.slot_weight)));
 
   const now = Date.now();
-  const scored = rows.map((l) => {
-    const freshDays = (now - new Date(String(l.price_confirmed_at)).getTime()) / 86_400_000;
-    const dist = area ? distanceKm(area, { lat: l.lat, lng: l.lng }) : 0;
-    const score = Number(l.text_rank) * 4 + Math.max(0, 1 - freshDays / s.pack.policy.priceFreshDays) + l.completeness / 100 + (l.verified ? 0.3 : 0) - Math.min(dist, 50) / 50;
-    return { l, score, dist };
+  // Each search is placed first; its cards are drawn once the shown listings' first photos are in.
+  type Build = (card: (l: Record<string, any>) => SearchResult['groups'][number]['items'][number]['listing']) => SearchResult;
+  const shown = new Set<string>();
+  const builds: Build[] = searches.map(({ q, limit: limitIn }, i) => {
+    const rows = rowsOf[i]!; const area = areas[i];
+    const scored = rows.map((l) => {
+      const freshDays = (now - new Date(String(l.price_confirmed_at)).getTime()) / 86_400_000;
+      const dist = area ? distanceKm(area, { lat: l.lat, lng: l.lng }) : 0;
+      const score = Number(l.text_rank) * 4 + Math.max(0, 1 - freshDays / s.pack.policy.priceFreshDays) + l.completeness / 100 + (l.verified ? 0.3 : 0) - Math.min(dist, 50) / 50;
+      return { l, score, dist };
+    });
+    const sortKey = q.sort;
+    if (sortKey === 'newest') scored.sort((a, b) => new Date(String(b.l.published_at)).getTime() - new Date(String(a.l.published_at)).getTime());
+    else if (sortKey === 'relevance') scored.sort((a, b) => b.score - a.score);
+    const limit = limitIn ?? 20;
+    if (priceSort(q)) {
+      // Never rank across incomparable units: one group per comparable unit (§3.7).
+      const groups = groupForPriceSort(scored.map((x) => ({ ...x.l, priceMinor: x.l.price_minor == null ? null : BigInt(x.l.price_minor), unit: x.l.unit, pack: x.l.pack_value ? { value: Number(x.l.pack_value), unit: x.l.pack_unit } : null })), sortKey === 'price_asc' ? 'asc' : 'desc');
+      const noPrice = scored.filter((x) => x.l.price_minor == null).map((x) => x.l);
+      for (const g of groups) for (const it of g.items.slice(0, 100)) shown.add((it as Record<string, any>).id);
+      for (const l of noPrice) shown.add(l.id);
+      return (card) => ({
+        total: rows.length, page: 1, pages: 1, sort: sortKey,
+        groups: [
+          ...groups.map((g) => ({ key: g.key, label: g.key.startsWith('dim:') ? `Compared per ${unitLabel(g.baseUnit)}` : `Priced per ${unitLabel(g.baseUnit)}`, items: g.items.slice(0, 100).map((it) => ({ slot: 'organic' as const, listing: card(it) })) })),
+          ...(noPrice.length ? [{ key: 'quote', label: 'Quote on request', items: noPrice.map((l) => ({ slot: 'organic' as const, listing: card(l) })) }] : []),
+        ],
+      });
+    }
+    // Labelled promoted slots, drawn only from the eligible results above (§3.7).
+    const ids = new Set(rows.map((r) => r.id as string));
+    const top = promoRows.filter((x) => x.kind === 'top' && x.listing_id && ids.has(x.listing_id)).map((x) => ({ id: x.listing_id!, weight: 1 }));
+    const byId = new Map(scored.map((x) => [x.l.id, x.l]));
+    const promoted = rows.filter((r) => pkgW.has(r.seller_org_id)).map((r) => ({ id: r.id as string, weight: pkgW.get(r.seller_org_id)! }));
+    const pages = Math.max(1, Math.ceil(scored.length / limit));
+    const page = Math.min(q.page, pages);
+    const organic = scored.slice((page - 1) * limit, page * limit).map((x) => ({ id: x.l.id as string }));
+    const placed = placeSlots(organic, page === 1 ? top : [], promoted, { topPerPage: s.pack.slots.topPerPage, everyN: s.pack.slots.promotedEveryN, seed: Math.floor(now / 3_600_000) + page });
+    for (const x of placed) shown.add(x.item.id);
+    return (card) => ({
+      total: rows.length, page, pages, sort: sortKey,
+      groups: [{ key: 'all', label: null, items: placed.map((x) => ({ slot: x.slot, listing: card(byId.get(x.item.id)!) })) }],
+    });
   });
-  const sortKey = q.sort;
-  if (sortKey === 'newest') scored.sort((a, b) => new Date(String(b.l.published_at)).getTime() - new Date(String(a.l.published_at)).getTime());
-  else if (sortKey === 'relevance') scored.sort((a, b) => b.score - a.score);
 
-  const firstPhotos = rows.length ? await many<{ listing_id: string; id: string; alt_text: string | null }>(sql,
-    `select distinct on (listing_id) listing_id, id, alt_text from listing_photos where listing_id = any($1::uuid[]) and status = 'ready' order by listing_id, position`, [rows.map((r) => r.id)]) : [];
+  const firstPhotos = shown.size ? await many<{ listing_id: string; id: string; alt_text: string | null }>(sql,
+    `select distinct on (listing_id) listing_id, id, alt_text from listing_photos where listing_id = any($1::uuid[]) and status = 'ready' order by listing_id, position`, [[...shown]]) : [];
   const photoOf = new Map(firstPhotos.map((ph) => [ph.listing_id, { urls: photoUrls(ph.id), alt: ph.alt_text }]));
-  const card = (l: Record<string, any>) => ({ ...cardView(l, photoOf.get(l.id) ?? null, s), verified: l.verified });
-
-  const limit = opts.limit ?? 20;
-  if (sortKey === 'price_asc' || sortKey === 'price_desc') {
-    // Never rank across incomparable units: one group per comparable unit (§3.7).
-    const groups = groupForPriceSort(scored.map((x) => ({ ...x.l, priceMinor: x.l.price_minor == null ? null : BigInt(x.l.price_minor), unit: x.l.unit, pack: x.l.pack_value ? { value: Number(x.l.pack_value), unit: x.l.pack_unit } : null })), sortKey === 'price_asc' ? 'asc' : 'desc');
-    const noPrice = scored.filter((x) => x.l.price_minor == null).map((x) => card(x.l));
-    return {
-      total: rows.length, page: 1, pages: 1, sort: sortKey,
-      groups: [
-        ...groups.map((g) => ({ key: g.key, label: g.key.startsWith('dim:') ? `Compared per ${unitLabel(g.baseUnit)}` : `Priced per ${unitLabel(g.baseUnit)}`, items: g.items.slice(0, 100).map((i) => ({ slot: 'organic' as const, listing: card(i) })) })),
-        ...(noPrice.length ? [{ key: 'quote', label: 'Quote on request', items: noPrice.map((c) => ({ slot: 'organic' as const, listing: c })) }] : []),
-      ],
-    };
-  }
-
-  // Labelled promoted slots, drawn only from the eligible results above (§3.7).
-  const eligibleIds = rows.map((r) => r.id);
-  const promos = eligibleIds.length ? await many<{ listing_id: string; kind: string; slot_weight: number }>(sql,
-    `select listing_id, kind, slot_weight from promotion_purchases where status = 'active' and ends_at > now() and listing_id = any($1::uuid[])`, [eligibleIds]) : [];
-  const pkgOrgs = await many<{ org_id: string; w: number }>(sql, `select org_id, max(slot_weight)::int as w from promotion_purchases where status = 'active' and kind = 'package' and ends_at > now() group by org_id`);
-  const byId = new Map(scored.map((x) => [x.l.id, x.l]));
-  const top = promos.filter((x) => x.kind === 'top').map((x) => ({ id: x.listing_id, weight: 1 }));
-  const pkgW = new Map(pkgOrgs.map((x) => [x.org_id, x.w]));
-  const promoted = rows.filter((r) => pkgW.has(r.seller_org_id)).map((r) => ({ id: r.id as string, weight: pkgW.get(r.seller_org_id)! }));
-  const pages = Math.max(1, Math.ceil(scored.length / limit));
-  const page = Math.min(q.page, pages);
-  const organic = scored.slice((page - 1) * limit, page * limit).map((x) => ({ id: x.l.id as string }));
-  const placed = placeSlots(organic, page === 1 ? top : [], promoted, { topPerPage: s.pack.slots.topPerPage, everyN: s.pack.slots.promotedEveryN, seed: Math.floor(now / 3_600_000) + page });
-  return {
-    total: rows.length, page, pages, sort: sortKey,
-    groups: [{ key: 'all', label: null, items: placed.map((x) => ({ slot: x.slot, listing: card(byId.get(x.item.id)!) })) }],
-  };
+  const card = (l: Record<string, any>) => ({ ...cardView(l, photoOf.get(l.id) ?? null, s), verified: l.verified as boolean });
+  return builds.map((build, i) => ({
+    result: build(card),
+    attributes: new Map(rowsOf[i]!.map((r) => [r.id as string, (typeof r.attributes === 'string' ? JSON.parse(r.attributes) : r.attributes) ?? {}])),
+  }));
 }
 
 // ---------------------------------------------------------------- routes
@@ -391,7 +440,7 @@ export function registerListings(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'GET', url: '/v1/categories', auth: 'public',
     query: z.object({ area: z.string().max(40).optional() }),
-    handler: async ({ sql, query }) => {
+    handler: async ({ sql, query, reply }) => {
       const rows = await many<Record<string, any>>(sql, `select c.slug, c.parent_slug, c.name, c.sort, c.current_version, v.definition from categories c join category_versions v on v.slug = c.slug and v.version = c.current_version where c.status = 'active' order by c.sort, c.name`);
       const counts = await many<{ category_slug: string; n: number }>(sql,
         `select category_slug, count(*)::int as n from listings where status = 'live' and expires_at > now() and ($1::text is null or area_code = $1 or $1 = any(service_areas)) group by category_slug`, [query.area ?? null]);
@@ -400,6 +449,8 @@ export function registerListings(app: FastifyInstance, s: Services) {
         const d = typeof r.definition === 'string' ? JSON.parse(r.definition) : r.definition;
         return { slug: r.slug, parent: r.parent_slug, name: r.name, version: r.current_version, listingType: d.listingType, priceUnits: d.priceUnits, minPhotos: d.minPhotos, attributes: d.attributes, seoText: d.seoText ?? null, liveCount: count.get(r.slug) ?? 0 };
       });
+      // The same for everyone; the live counts may be a minute old.
+      reply.header('cache-control', 'public, max-age=60, s-maxage=60, stale-while-revalidate=300');
       return { items: defs.map((d) => ({ ...d, liveCount: d.parent ? d.liveCount : defs.filter((c) => c.parent === d.slug || c.slug === d.slug).reduce((a, c) => a + c.liveCount, 0) })) };
     },
   });

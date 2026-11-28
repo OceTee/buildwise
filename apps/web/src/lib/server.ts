@@ -38,6 +38,19 @@ export interface Me {
   organizations: { id: string; kind: 'personal' | 'business'; name: string; handle: string; role: string; chatOnly: boolean; areaCode: string | null; businessEmail: string | null; closed: boolean; reservedName: boolean }[];
 }
 
+/**
+ * A public API read that is the same for everyone (the market pack, categories, policies): fetched without the
+ * visitor's cookies, IP or token, and kept in Next's data cache for `revalidate` seconds, so most page renders skip
+ * that round trip. An error is never served from the cache: it falls back to a live call.
+ */
+async function sharedApi<T>(path: string, revalidate: number): Promise<ApiResult<T>> {
+  try {
+    const res = await fetch(`${API_URL}${path}`, { headers: { ...API_ACCESS_HEADERS }, next: { revalidate } });
+    if (res.ok) return { status: res.status, data: (await res.json()) as T };
+  } catch { /* fall through to a live call */ }
+  return api<T>(path);
+}
+
 /** The signed-in user for this request, or null. Cached per request. */
 export const getMe = cache(async (): Promise<Me | null> => {
   const c = await cookies();
@@ -51,10 +64,11 @@ export interface Market {
   regions: { code: string; label: string; areas: { code: string; label: string }[] }[];
   safetyTips: string[]; tax: { label: string; ratePercent: number };
 }
-export const getMarket = cache(async () => (await api<Market>('/v1/market')).data);
+export const getMarket = cache(async () => (await sharedApi<Market>('/v1/market', 300)).data);
 
 export interface Category { slug: string; parent: string | null; name: string; listingType: string; priceUnits: string[]; minPhotos: number; attributes: any[]; seoText: string | null; liveCount: number }
-export const getCategories = cache(async () => (await api<{ items: Category[] }>('/v1/categories')).data.items);
+// Live counts per category: a minute old at most.
+export const getCategories = cache(async () => (await sharedApi<{ items: Category[] }>('/v1/categories', 60)).data.items);
 
 /** The market pack's public rules (`GET /v1/policies`) for the legal and help pages. */
 export interface Policies {
@@ -70,4 +84,4 @@ export interface Policies {
   policy: { goneAfterDays: number; quoteRequestExpiryDays: number; reviewCooldownDays: number; priceFreshDays: number };
   categories: { slug: string; name: string; parent: string | null; minPhotos: number; listingPeriodDays: number; freeAllowance: { individual: number; business: number }; alwaysReviewed: boolean; priceUnits: string[] }[];
 }
-export const getPolicies = cache(async () => (await api<Policies>('/v1/policies')).data);
+export const getPolicies = cache(async () => (await sharedApi<Policies>('/v1/policies', 300)).data);

@@ -691,7 +691,7 @@ function PhotoSite({ plot, reach, sight }: { plot: Plot; reach: number; sight?: 
         <mesh key={z} rotation-x={-Math.PI / 2} position={[0, 0.011, z]}><planeGeometry args={[G, 0.1]} /><meshStandardMaterial color={SITE.marking} roughness={0.7} /></mesh>
       ))}
       {dashes && <mesh geometry={dashes} position={[0, 0.012, roadZ]}><meshStandardMaterial color={SITE.marking} roughness={0.7} /></mesh>}
-      {trees.map((t) => <PhotoTree key={t.seed} x={t.x} z={t.z} size={t.size} seed={t.seed} />)}
+      <PhotoTrees trees={trees} />
     </group>
   );
 }
@@ -712,14 +712,54 @@ function kit() {
   return treeKit;
 }
 
-function PhotoTree({ x, z, size, seed }: { x: number; z: number; size: number; seed: number }) {
-  const k = kit(); const r = size / 2; const h = 1.9 + r * 0.55;
+/** A tree's parts in its own frame: the trunk (position and scale) and four leaf blobs (position and radius). */
+function treeParts(size: number) {
+  const r = size / 2; const h = 1.9 + r * 0.55;
+  const trunk = { at: [0, (h + r * 0.5) / 2, 0] as const, scale: [0.14 + r * 0.03, h + r * 0.5, 0.14 + r * 0.03] as const };
   const blobs: [number, number, number, number][] = [
     [0, h + r * 0.7, 0, r * 0.82], [r * 0.5, h + r * 0.45, r * 0.18, r * 0.58], [-r * 0.45, h + r * 0.5, -r * 0.25, r * 0.62], [r * 0.05, h + r * 1.2, -r * 0.1, r * 0.55],
   ];
+  return { trunk, blobs };
+}
+
+/**
+ * Many trees drawn the way PhotoTree draws one, as one instanced mesh per part (trunks, and the leaves of each shade):
+ * five draw calls for the whole belt of neighbours' trees instead of five per tree, in both the shadow and colour passes.
+ */
+function PhotoTrees({ trees }: { trees: { x: number; z: number; size: number; seed: number }[] }) {
+  const meshes = useMemo(() => {
+    const k = kit();
+    const Y = new THREE.Vector3(0, 1, 0);
+    const tree = new THREE.Matrix4(); const part = new THREE.Matrix4();
+    const p = new THREE.Vector3(); const q = new THREE.Quaternion(); const one = new THREE.Quaternion(); const sc = new THREE.Vector3();
+    const trunks: THREE.Matrix4[] = []; const leaves: THREE.Matrix4[][] = k.leaves.map(() => []);
+    for (const t of trees) {
+      const { trunk, blobs } = treeParts(t.size);
+      tree.compose(p.set(t.x, 0, t.z), q.setFromAxisAngle(Y, t.seed * 1.7), sc.set(1, 1, 1));
+      trunks.push(tree.clone().multiply(part.compose(p.set(...trunk.at), one, sc.set(...trunk.scale))));
+      blobs.forEach(([bx, by, bz, br], i) => leaves[(t.seed + i) % k.leaves.length]!.push(tree.clone().multiply(part.compose(p.set(bx, by, bz), one, sc.set(br, br * 0.88, br)))));
+    }
+    const instanced = (geometry: THREE.BufferGeometry, material: THREE.Material, matrices: THREE.Matrix4[], receive: boolean) => {
+      const m = new THREE.InstancedMesh(geometry, material, matrices.length);
+      matrices.forEach((x, i) => m.setMatrixAt(i, x));
+      m.instanceMatrix.needsUpdate = true;
+      m.castShadow = true; m.receiveShadow = receive;
+      m.computeBoundingSphere();
+      return m;
+    };
+    return [instanced(k.trunk, k.bark, trunks, false), ...leaves.map((ms, i) => instanced(k.blob, k.leaves[i]!, ms, true))].filter((m) => m.count > 0);
+  }, [trees]);
+  // The geometry and materials are shared (the kit); only the instance buffers belong to these meshes.
+  useEffect(() => () => { for (const m of meshes) m.dispose(); }, [meshes]);
+  return <>{meshes.map((m, i) => <primitive key={i} object={m} />)}</>;
+}
+
+function PhotoTree({ x, z, size, seed }: { x: number; z: number; size: number; seed: number }) {
+  const k = kit();
+  const { trunk, blobs } = treeParts(size);
   return (
     <group position={[x, 0, z]} rotation-y={seed * 1.7}>
-      <mesh geometry={k.trunk} material={k.bark} position={[0, (h + r * 0.5) / 2, 0]} scale={[0.14 + r * 0.03, h + r * 0.5, 0.14 + r * 0.03]} castShadow />
+      <mesh geometry={k.trunk} material={k.bark} position={[...trunk.at]} scale={[...trunk.scale]} castShadow />
       {blobs.map(([bx, by, bz, br], i) => (
         <mesh key={i} geometry={k.blob} material={k.leaves[(seed + i) % k.leaves.length]} position={[bx, by, bz]} scale={[br, br * 0.88, br]} castShadow receiveShadow />
       ))}

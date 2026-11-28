@@ -1,4 +1,3 @@
-import Exa from 'exa-js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { BUILDING_TYPES, isBuildingType } from '@bw/domain';
@@ -22,6 +21,7 @@ export async function discoverPlanningSources(location: z.infer<typeof planningL
   const type = focus?.type === 'duplex' ? 'two-storey single-family house'
     : isBuildingType(focus?.type) ? BUILDING_TYPES[focus.type].label : 'building';
   const taste = ['simple', 'modern', 'tropical', 'grand'].find((key) => key === focus?.taste);
+  const { default: Exa } = await import('exa-js'); // loaded only when a search runs
   const exa = new Exa(token, {
     timeout: 12_000,
     fetch: (input, init) => fetchSource(input, { ...init, redirect: 'error' }),
