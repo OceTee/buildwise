@@ -37,7 +37,7 @@ export default function EngineeringPanel({ design, project, setProject, plans, c
   return (
     <section id="panel-engineering" role="tabpanel" aria-labelledby="tab-engineering" className="stack-sm">
       <p className="small muted">A concept your engineers can start from, worked out from the rooms, walls and windows of this design. It goes further than the quick sizes in the other tabs, so numbers can differ a little; licensed engineers confirm every size.</p>
-      <div className="row wrap">
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '.6rem 1.1rem', alignItems: 'end' }}>
         <div className="field">
           <label htmlFor="eng-front" className="small">The front of the plot faces</label>
           <select id="eng-front" value={site.frontFaces ?? ''} onChange={(ev) => setSite({ frontFaces: COMPASS_POINTS.find((c) => c === ev.target.value) ?? null })}>
@@ -46,8 +46,8 @@ export default function EngineeringPanel({ design, project, setProject, plans, c
           </select>
         </div>
         <div className="field">
-          <label htmlFor="eng-soil" className="small">Soil test result (kPa, if you have one)</label>
-          <input id="eng-soil" className="num" type="number" min={25} max={1000} step={5} value={site.bearingKpa ?? ''} placeholder="Not tested" onChange={(ev) => setSite({ bearingKpa: ev.target.value === '' ? null : Number(ev.target.value) })} />
+          <label htmlFor="eng-soil" className="small">Soil test (kPa)</label>
+          <input id="eng-soil" className="num" style={{ width: '8rem' }} type="number" min={25} max={1000} step={5} value={site.bearingKpa ?? ''} placeholder="None" onChange={(ev) => setSite({ bearingKpa: ev.target.value === '' ? null : Number(ev.target.value) })} />
         </div>
         <label className="check"><input type="checkbox" checked={site.roofInsulation} onChange={(ev) => setSite({ roofInsulation: ev.target.checked })} /> Insulated roof</label>
         <label className="check"><input type="checkbox" checked={site.electricCooking} onChange={(ev) => setSite({ electricCooking: ev.target.checked })} /> Electric cooking</label>
