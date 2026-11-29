@@ -224,6 +224,19 @@ test('systems with optional solar, the cost plan and the project record', async 
   await page.getByRole('button', { name: 'Confirm these systems' }).click();
   await expectAccessible(page, 'build: systems');
 
+  // The engineering concept: every discipline opens, with its working, and the site facts change it.
+  await page.getByRole('tab', { name: 'Engineering' }).click();
+  await expect(page.getByRole('region', { name: 'Heat gain and units by room' })).toBeVisible();
+  await page.getByLabel('The front of the plot faces').selectOption('w');
+  await page.getByLabel('Insulated roof').check();
+  for (const [name, region] of [['Electrical', 'Circuits'], ['Water pipes', 'Water pipes'], ['Drainage', 'Branch pipes'], ['Fire safety', 'Escape by floor'], ['Structure', 'Structure']] as const) {
+    await page.getByRole('group', { name: 'Engineering' }).getByRole('button', { name, exact: true }).click();
+    await expect(page.getByRole('region', { name: region, exact: true })).toBeVisible();
+    await expect(page.getByText('How this was worked out')).toBeVisible();
+  }
+  await expectAccessible(page, 'build: engineering');
+  await page.getByRole('group', { name: 'Engineering' }).getByRole('button', { name: /Where they meet/ }).click();
+
   await page.getByRole('button', { name: 'Plan the budget' }).click();
   await expect(page.getByText(/Estimated total/)).toBeVisible();
   await expect(page.getByRole('row', { name: /Solar power/ })).toBeVisible();

@@ -8,6 +8,8 @@ Buyers search by category and area, compare prices per unit (cement per kilogram
 
 > **Demo market.** The bundled market pack (`demo-2026.1`) is illustrative. Its places, prices, tax rate, limits and fees are configuration values marked *proposed* in the spec, not decisions. Change them in the market pack, not in code.
 
+
+**Expertise:** about 270 answers in architecture, building and structure, and MEP and HVAC, found by a search trained on this repo's own data (no service, no cost); an engineering concept for every design (cooling, circuits, pipes, drainage, fire, structure and where they clash); and an architect's reading with creative moves. Retrain with `pnpm train:ai` and `pnpm train:layouts`. See CLAUDE.md, *Expertise and trained models*.
 ## What's in Release 1
 
 | Area | Included |

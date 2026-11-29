@@ -39,7 +39,201 @@ export interface PlanningConfig {
     wPerM2: Partial<Record<RoomKind, number>>; wPerPerson: number; glassWPerM2: number; acSizesBtu: number[]; cop: number;
     hoursPerDay: Partial<Record<RoomKind, number>>; dutyCycle: number; fanW: number;
   };
+  /** Mechanical, electrical, plumbing and fire concept values (mep.ts). */
+  mep: MepConfig;
+  /** Structural concept values (structure.ts). */
+  structure: StructureConfig;
 }
+
+/** What a room of one kind needs from the services: people (at least `people`, and one per `m2PerPerson`), heat, light, sockets and air. */
+export interface RoomServices {
+  people: number; m2PerPerson: number; activity: 'rest' | 'seated' | 'active' | 'exercise';
+  /** Small power running in the room, W/m². */
+  equipWPerM2: number;
+  /** Maintained light level, lux (0 = no fittings). */
+  lux: number;
+  /** Double socket outlets: at least `sockets`, and one per `m2PerSocket`. */
+  sockets: number; m2PerSocket: number;
+  /** Outside air per person when the building is mechanically ventilated, L/s. */
+  freshLps: number;
+  /** Air-conditioned when the building has air conditioning. */
+  cooled: boolean;
+}
+
+export type CompassPoint = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw';
+export type FixtureKind = 'wc' | 'basin' | 'shower' | 'sink' | 'washer' | 'tap';
+
+export interface MepConfig {
+  climate: { outdoorC: number; outdoorGPerKg: number; indoorC: number; indoorGPerKg: number };
+  /** Heat flow through each part of the envelope, W/m²K (roof = ceiling under a ventilated roof space). */
+  uValue: { wall: number; roof: number; roofInsulated: number; glass: number; door: number };
+  /** Extra temperature difference from sun on the outside surface (after the wall's time lag), K. */
+  solAirK: { wall: Record<CompassPoint, number>; roof: number };
+  /** Peak sun through clear glass by the way it faces, W/m², and the share that reaches the room as cooling load. */
+  solarGlassWPerM2: Record<CompassPoint, number>; glassFactor: number;
+  /** Shade from an overhang: share of sun removed per metre of projection per metre of window height, up to `max`; what a screen lets through. */
+  shade: { perRatio: number; max: number; screenPass: number };
+  personW: Record<RoomServices['activity'], { sensible: number; latent: number }>;
+  infiltrationAch: number;
+  /** Share of the rooms' own peaks that meet at one time: the sun when orientation is unknown, and everything else. */
+  blockDiversity: { solar: number; home: number; other: number };
+  supplyDeltaK: number;
+  largeAcBtu: number[]; maxSplitBtu: number; ventSystemKw: { splitHomeUnits: number; vrfKw: number; chillerKw: number };
+  duct: { frictionPaPerM: number; branchMs: number; mainMs: number; extractMs: number; kitchenMs: number; maxMainLps: number; maxHeightMm: number; roundMm: number[] };
+  /** Extract rates: a fixed L/s or air changes per hour, whichever is larger. */
+  extract: Partial<Record<RoomKind, { lps: number; ach: number }>>; hotelBathLps: number; commercialKitchenAch: number; hoodLps: number;
+  naturalVent: { openableShare: number; minPctOfFloor: number };
+  rooms: Partial<Record<RoomKind, RoomServices>>; defaultRoom: RoomServices;
+  lighting: { fittings: { name: string; lumens: number; watts: number; kinds: RoomKind[] }[]; utilisation: number; maintenance: number; pointsPerCircuit: number; wattsPerCircuit: number };
+  electrical: {
+    phaseV: number; lineV: number; powerFactor: number;
+    /** Copper cable in conduit or trunking: mm², amps at 30 °C, mV/A/m single phase. */
+    cables: { mm2: number; amps: number; mvAm: number }[];
+    ambientFactor: number; breakersA: number[]; dropPct: { lighting: number; power: number };
+    ringAreaM2: number; socketsPerRadial: number; smallPowerWPerM2: { home: number; other: number };
+    cookerKw: number; liftKw: number;
+    diversity: { lightingHome: number; lightingOther: number; cooker: number; heaters: number; cooling: number; motors: number };
+    /** Coincidence between this many similar dwellings or lettings (ascending). */
+    coincidence: [number, number][];
+    maxSinglePhaseA: number; spareWaysPct: number; boardWays: number[]; transformerKva: number[]; ownTransformerKva: number; earthOhms: number;
+  };
+  plumbing: {
+    /** Loading units for private and public use. */
+    loading: Record<FixtureKind, { private: number; public: number }>;
+    /** Probable demand: loading units against L/s (ascending). */
+    demand: [number, number][];
+    /** Pressure pipe (PP-R): outside size and bore, mm. */
+    pipes: { mm: number; boreMm: number }[];
+    maxVelocityMs: number; minHeadM: number; maxHeadM: number; frictionMPerM: number; fittingsFactor: number; boosterHeadM: number;
+    hotLitresPerPersonDay: number; hotRiseK: number; centralHotRooms: number; showerHeadM: number;
+  };
+  drainage: {
+    discharge: Record<FixtureKind, number>; frequency: { home: number; frequent: number; public: number };
+    stacks: { mm: number; maxLps: number }[]; drains: { mm: number; fall: number; maxLps: number }[]; branches: Partial<Record<FixtureKind, number>>;
+    maxBranchM: number; chamberSpacingM: number; minDrainFallM: number;
+    septicLPerPerson: number; septicBaseL: number; percolationSPerMm: number; soakawayFactor: number; treatmentPlantPersons: number; boreholeClearanceM: number; septicClearanceM: number;
+    rainMmPerHour: number; gutters: { mm: number; maxLps: number }[]; downpipes: { mm: number; maxLps: number }[]; outletSpacingM: number; pavedRunoff: number; stormMinutes: number;
+  };
+  fire: {
+    /** People for escape, m² each, where it differs from the services figure. */
+    m2PerPerson: Partial<Record<RoomKind, number>>;
+    onewayTravelM: number; travelM: number; exitMmPerPerson: number; oneStairPeople: number; twoStairStoreys: number;
+    detectorM2: { smoke: number; heat: number }; extinguisherM2: number; emergencyM2: number; hoseReelM2: number; hoseReelTankL: number; dryRiserM: number; wetRiserM: number; wetRiserTankL: number; sprinklerM2: number;
+  };
+  /** Plant rooms for larger buildings: share of gross floor and least sizes, m². */
+  plant: { electricalM2: number; pumpM2: number; generatorM2: number; shaftPctOfFloor: number };
+}
+
+export interface StructureConfig {
+  concreteKnM3: number; finishesKnM2: number; partitionsKnM2: number; pitchedRoofKnM2: number; flatRoofFinishKnM2: number; roofLiveKnM2: number; wallKnM2: number;
+  /** Characteristic live load by use, kN/m². */
+  liveKnM2: { home: number; office: number; shop: number; classroom: number; assembly: number; storage: number; circulation: number; plant: number };
+  loadFactor: { dead: number; live: number };
+  concreteMpa: number; steelMpa: number;
+  /** Average stress used to size columns at concept, N/mm² on the gross section at ultimate load. */
+  columnStressMpa: number; columnSizesMm: number[];
+  slab: { minMm: number; solidMaxM: number; ribbedMaxM: number; oneWayRatio: number; twoWayRatio: number; ribbedRatio: number; waffleRatio: number };
+  beam: { ratio: number; minDepthMm: number; widthMm: number; wideMm: number; warnM: number };
+  grid: { minM: number; maxM: number }; minSupportShare: number;
+  cantileverM: number; timberTrussM: number; trussRatio: number; trussSpacingM: number;
+  bearingKpa: number; softBearingKpa: number; footingMinM: number; footingCoverRaft: number; pileStoreys: number; stripMinMm: number;
+  shearWallStoreys: number; steelKgM3: { slab: number; beam: number; column: number; footing: number };
+  /** Least column side is its clear height over this. */
+  slenderRatio: number; frameSpacingM: number;
+}
+
+const services = (people: number, m2PerPerson: number, activity: RoomServices['activity'], equipWPerM2: number, lux: number, sockets: number, m2PerSocket: number, freshLps = 8, cooled = true): RoomServices =>
+  ({ people, m2PerPerson, activity, equipWPerM2, lux, sockets, m2PerSocket, freshLps, cooled });
+
+const dry = (lux: number, sockets = 0, m2PerSocket = 100) => services(0, 1000, 'seated', 0, lux, sockets, m2PerSocket, 0, false);
+
+/** [Proposed] concept values for a hot-humid West African coast, 230/400 V 50 Hz, metric practice. */
+export const DEFAULT_MEP_CONFIG: MepConfig = {
+  climate: { outdoorC: 33, outdoorGPerKg: 20.5, indoorC: 24, indoorGPerKg: 10.3 },
+  uValue: { wall: 2.2, roof: 2.2, roofInsulated: 0.5, glass: 5.7, door: 3 },
+  solAirK: { wall: { n: 2, ne: 4, e: 5, se: 4, s: 3, sw: 5, w: 6, nw: 5 }, roof: 16 },
+  solarGlassWPerM2: { n: 190, ne: 400, e: 510, se: 430, s: 240, sw: 430, w: 510, nw: 400 }, glassFactor: 0.55,
+  shade: { perRatio: 0.45, max: 0.75, screenPass: 0.5 },
+  personW: { rest: { sensible: 65, latent: 40 }, seated: { sensible: 72, latent: 55 }, active: { sensible: 78, latent: 85 }, exercise: { sensible: 180, latent: 260 } },
+  infiltrationAch: 0.7,
+  blockDiversity: { solar: 0.75, home: 0.7, other: 0.88 },
+  supplyDeltaK: 11,
+  largeAcBtu: [36000, 48000, 60000], maxSplitBtu: 24000, ventSystemKw: { splitHomeUnits: 9, vrfKw: 45, chillerKw: 700 },
+  duct: { frictionPaPerM: 1, branchMs: 4, mainMs: 6.5, extractMs: 4, kitchenMs: 8, maxMainLps: 2500, maxHeightMm: 400, roundMm: [100, 125, 150, 200, 250, 315, 355, 400, 450, 500, 560, 630, 710, 800, 900, 1000, 1250] },
+  extract: { bathroom: { lps: 15, ach: 6 }, ensuite: { lps: 15, ach: 6 }, wc: { lps: 10, ach: 6 }, toilets: { lps: 30, ach: 10 }, laundry: { lps: 30, ach: 8 }, store: { lps: 0, ach: 2 }, plant: { lps: 30, ach: 10 }, lab: { lps: 0, ach: 6 } },
+  hotelBathLps: 25, commercialKitchenAch: 40, hoodLps: 60,
+  naturalVent: { openableShare: 0.5, minPctOfFloor: 5 },
+  rooms: {
+    living: services(4, 6.5, 'seated', 8, 150, 4, 5), 'living-kitchen': services(4, 8, 'seated', 15, 200, 6, 5), dining: services(4, 4, 'seated', 4, 150, 2, 8, 8, false), lounge: services(3, 6, 'seated', 8, 150, 3, 5),
+    kitchen: services(1, 8, 'active', 45, 300, 5, 3, 8, false),
+    master: services(2, 10, 'rest', 6, 120, 4, 6), bedroom: services(2, 10, 'rest', 5, 120, 3, 6), study: services(1, 8, 'seated', 15, 300, 4, 4),
+    bathroom: dry(150), ensuite: dry(150), wc: dry(120), toilets: dry(150), store: dry(100), stair: dry(100), corridor: dry(100, 1, 25), lift: dry(0), plant: dry(200, 2, 10), loading: dry(150, 2, 30), laundry: services(0, 10, 'active', 40, 250, 3, 3, 8, false),
+    gym: services(2, 6, 'exercise', 15, 250, 4, 10, 10), gaming: services(3, 4, 'seated', 25, 150, 4, 3), cinema: services(4, 3, 'seated', 15, 100, 3, 6), prayer: services(2, 2, 'seated', 2, 150, 2, 8),
+    lobby: services(2, 8, 'seated', 5, 200, 2, 10), office: services(1, 8, 'seated', 14, 400, 4, 4), 'open-office': services(2, 8, 'seated', 14, 400, 6, 5), meeting: services(4, 2, 'seated', 8, 400, 4, 8),
+    shop: services(2, 5, 'active', 10, 400, 4, 6), flat: services(2, 20, 'seated', 8, 150, 10, 5, 8), 'guest-room': services(2, 15, 'rest', 8, 120, 4, 6), restaurant: services(8, 1.5, 'seated', 10, 200, 4, 12),
+    hall: services(20, 1, 'seated', 4, 200, 6, 30, 5), stage: services(4, 4, 'active', 40, 300, 6, 6, 5), classroom: services(20, 1.7, 'seated', 4, 300, 4, 14, 5, false), library: services(6, 4, 'seated', 6, 300, 4, 8),
+    lab: services(4, 4, 'seated', 25, 500, 8, 4), consult: services(3, 5, 'seated', 12, 400, 6, 3), ward: services(4, 6, 'rest', 8, 200, 8, 4, 10), warehouse: services(2, 60, 'active', 2, 150, 4, 80, 8, false),
+  },
+  defaultRoom: services(1, 10, 'seated', 8, 150, 2, 8),
+  lighting: {
+    fittings: [
+      { name: '80 W LED high bay', lumens: 10000, watts: 80, kinds: ['hall', 'warehouse'] },
+      { name: '36 W LED panel', lumens: 3600, watts: 36, kinds: ['office', 'open-office', 'meeting', 'shop', 'restaurant', 'classroom', 'library', 'lab', 'consult', 'ward', 'loading', 'stage', 'gym'] },
+      { name: '15 W LED ceiling light', lumens: 1500, watts: 15, kinds: [] },
+    ],
+    utilisation: 0.6, maintenance: 0.8, pointsPerCircuit: 14, wattsPerCircuit: 1500,
+  },
+  electrical: {
+    phaseV: 230, lineV: 400, powerFactor: 0.9,
+    cables: [
+      { mm2: 1.5, amps: 17.5, mvAm: 29 }, { mm2: 2.5, amps: 24, mvAm: 18 }, { mm2: 4, amps: 32, mvAm: 11 }, { mm2: 6, amps: 41, mvAm: 7.3 }, { mm2: 10, amps: 57, mvAm: 4.4 }, { mm2: 16, amps: 76, mvAm: 2.8 },
+      { mm2: 25, amps: 101, mvAm: 1.75 }, { mm2: 35, amps: 125, mvAm: 1.25 }, { mm2: 50, amps: 151, mvAm: 0.94 }, { mm2: 70, amps: 192, mvAm: 0.65 }, { mm2: 95, amps: 232, mvAm: 0.5 }, { mm2: 120, amps: 269, mvAm: 0.41 },
+      { mm2: 150, amps: 300, mvAm: 0.34 }, { mm2: 185, amps: 341, mvAm: 0.29 }, { mm2: 240, amps: 400, mvAm: 0.24 },
+    ],
+    ambientFactor: 0.87, breakersA: [6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500], dropPct: { lighting: 3, power: 5 },
+    ringAreaM2: 100, socketsPerRadial: 8, smallPowerWPerM2: { home: 20, other: 25 },
+    cookerKw: 7, liftKw: 11,
+    diversity: { lightingHome: 0.66, lightingOther: 0.9, cooker: 0.4, heaters: 0.5, cooling: 0.8, motors: 0.8 },
+    coincidence: [[1, 1], [2, 0.9], [4, 0.75], [8, 0.62], [12, 0.55], [20, 0.48], [40, 0.42]],
+    maxSinglePhaseA: 63, spareWaysPct: 25, boardWays: [6, 8, 10, 12, 14, 16, 18, 20, 24], transformerKva: [100, 200, 315, 500, 800, 1000, 1500, 2000], ownTransformerKva: 100, earthOhms: 2,
+  },
+  plumbing: {
+    loading: { wc: { private: 2.2, public: 5 }, basin: { private: 0.7, public: 2 }, shower: { private: 1.4, public: 3 }, sink: { private: 1.4, public: 3 }, washer: { private: 1.4, public: 3 }, tap: { private: 2, public: 2 } },
+    demand: [[0, 0], [1, 0.19], [2, 0.32], [3, 0.41], [4, 0.51], [5, 0.59], [6, 0.67], [8, 0.81], [10, 0.92], [15, 1.1], [20, 1.24], [30, 1.47], [40, 1.66], [50, 1.84], [60, 2.02], [80, 2.4], [100, 2.74], [140, 3.31], [200, 4.1], [300, 5.36], [400, 6.62], [500, 7.82], [750, 10.7], [1000, 13.1], [1500, 17], [2000, 20.5], [3000, 27.3], [5000, 37.4]],
+    pipes: [{ mm: 20, boreMm: 13.2 }, { mm: 25, boreMm: 16.6 }, { mm: 32, boreMm: 21.2 }, { mm: 40, boreMm: 26.6 }, { mm: 50, boreMm: 33.2 }, { mm: 63, boreMm: 42 }, { mm: 75, boreMm: 50 }, { mm: 90, boreMm: 60 }, { mm: 110, boreMm: 73.2 }, { mm: 160, boreMm: 106 }],
+    maxVelocityMs: 2.2, minHeadM: 2, maxHeadM: 45, frictionMPerM: 0.04, fittingsFactor: 1.3, boosterHeadM: 20,
+    hotLitresPerPersonDay: 35, hotRiseK: 32, centralHotRooms: 20, showerHeadM: 2,
+  },
+  drainage: {
+    discharge: { wc: 2, basin: 0.5, shower: 0.6, sink: 0.8, washer: 0.8, tap: 0 }, frequency: { home: 0.5, frequent: 0.7, public: 1 },
+    stacks: [{ mm: 110, maxLps: 4 }, { mm: 160, maxLps: 9.5 }, { mm: 200, maxLps: 16 }],
+    drains: [{ mm: 110, fall: 40, maxLps: 6 }, { mm: 160, fall: 80, maxLps: 14 }, { mm: 225, fall: 100, maxLps: 32 }, { mm: 300, fall: 150, maxLps: 60 }], branches: { wc: 110, shower: 50, sink: 50, washer: 50, basin: 40 },
+    maxBranchM: 3, chamberSpacingM: 15, minDrainFallM: 0.6,
+    septicLPerPerson: 180, septicBaseL: 2000, percolationSPerMm: 25, soakawayFactor: 0.25, treatmentPlantPersons: 100, boreholeClearanceM: 30, septicClearanceM: 3,
+    rainMmPerHour: 150, gutters: [{ mm: 125, maxLps: 1.9 }, { mm: 150, maxLps: 2.9 }, { mm: 200, maxLps: 5.5 }, { mm: 300, maxLps: 14 }], downpipes: [{ mm: 75, maxLps: 2.8 }, { mm: 110, maxLps: 6 }, { mm: 160, maxLps: 14 }], outletSpacingM: 12, pavedRunoff: 0.9, stormMinutes: 20,
+  },
+  fire: {
+    m2PerPerson: { 'open-office': 6, office: 6, shop: 4, hall: 1, restaurant: 1.2, lobby: 4, library: 4, warehouse: 30, gym: 4 },
+    onewayTravelM: 18, travelM: 45, exitMmPerPerson: 5, oneStairPeople: 60, twoStairStoreys: 5,
+    detectorM2: { smoke: 60, heat: 35 }, extinguisherM2: 200, emergencyM2: 40, hoseReelM2: 800, hoseReelTankL: 2250, dryRiserM: 18, wetRiserM: 30, wetRiserTankL: 45000, sprinklerM2: 2000,
+  },
+  plant: { electricalM2: 12, pumpM2: 10, generatorM2: 18, shaftPctOfFloor: 1 },
+};
+
+/** [Proposed] concept values for reinforced concrete frames on ordinary ground. */
+export const DEFAULT_STRUCTURE_CONFIG: StructureConfig = {
+  concreteKnM3: 25, finishesKnM2: 1.5, partitionsKnM2: 2, pitchedRoofKnM2: 1, flatRoofFinishKnM2: 1.5, roofLiveKnM2: 0.75, wallKnM2: 3.5,
+  liveKnM2: { home: 1.5, office: 2.5, shop: 4, classroom: 3, assembly: 5, storage: 7.5, circulation: 3, plant: 7.5 },
+  loadFactor: { dead: 1.4, live: 1.6 },
+  concreteMpa: 25, steelMpa: 410,
+  columnStressMpa: 10, columnSizesMm: [225, 300, 350, 400, 450, 500, 600, 700, 800],
+  slab: { minMm: 150, solidMaxM: 6, ribbedMaxM: 9, oneWayRatio: 28, twoWayRatio: 34, ribbedRatio: 22, waffleRatio: 22 },
+  beam: { ratio: 13, minDepthMm: 300, widthMm: 225, wideMm: 300, warnM: 7.5 },
+  grid: { minM: 2.4, maxM: 7.5 }, minSupportShare: 0.3,
+  cantileverM: 1.5, timberTrussM: 12, trussRatio: 6, trussSpacingM: 1.2,
+  bearingKpa: 100, softBearingKpa: 75, footingMinM: 0.9, footingCoverRaft: 0.5, pileStoreys: 8, stripMinMm: 675,
+  shearWallStoreys: 4, steelKgM3: { slab: 90, beam: 150, column: 180, footing: 80 }, slenderRatio: 15, frameSpacingM: 5,
+};
 
 /** [Proposed] illustrative values for a hot-humid West African market (demo pack). */
 export const DEFAULT_PLANNING_CONFIG: PlanningConfig = {
@@ -67,6 +261,8 @@ export const DEFAULT_PLANNING_CONFIG: PlanningConfig = {
     hoursPerDay: { living: 6, 'living-kitchen': 6, lounge: 5, dining: 2, kitchen: 0, master: 8, bedroom: 8, study: 6 },
     dutyCycle: 0.7, fanW: 75,
   },
+  mep: DEFAULT_MEP_CONFIG,
+  structure: DEFAULT_STRUCTURE_CONFIG,
 };
 
 // ---------------------------------------------------------------- results

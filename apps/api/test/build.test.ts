@@ -86,6 +86,22 @@ describe('the Kọ́léNest assistant (local model, no external AI)', () => {
   });
 });
 
+describe('the expert library', () => {
+  it('is seeded, refreshed when its wording changes, and leaves staff edits alone', async () => {
+    const { getBrain } = await import('../src/modules/assistant.js');
+    await getBrain(h.services, undefined, true);
+    const q = (sql: string, p: unknown[] = []) => h.services.db.tx({ kind: 'system' }, (t) => t.query(sql, p));
+    const n = (await q(`select count(*)::int as n from assistant_knowledge where source = 'seed' and id ~ '^(arch|bld|mep)-'`)).rows[0] as { n: number };
+    expect(n.n).toBeGreaterThan(190);
+    await q(`update assistant_knowledge set answer = 'Old BuildWise wording' where id = 'mep-heat-load'`);
+    await q(`update assistant_knowledge set answer = 'Our own answer', source = 'staff' where id = 'mep-duct-size'`);
+    await getBrain(h.services, undefined, true);
+    const rows = (await q(`select id, answer, source from assistant_knowledge where id in ('mep-heat-load', 'mep-duct-size') order by id`)).rows as { id: string; answer: string }[];
+    expect(rows[0]!.answer).toBe('Our own answer');
+    expect(rows[1]!.answer).toMatch(/heat coming in/);
+  });
+});
+
 describe('learning from the platform', () => {
   it('learns a local phrase once three different people confirm what it means', async () => {
     for (const n of [11, 12, 13]) {
@@ -346,6 +362,13 @@ describe('the Builder AI conversation', () => {
       async chat(input: { system: string; message: string; tools: { name: string }[]; runTool: (n: string, i: unknown) => Promise<unknown> }) {
         seen.push(input);
         calc = await input.runTool('calculate', { plan: 'energy', overrides: { solar: true, solarCover: 'essential' } }) as Record<string, any>;
+        const hvac = await input.runTool('calculate', { plan: 'hvac', overrides: { roofInsulation: true } }) as Record<string, any>;
+        expect(hvac.result.rooms.length).toBeGreaterThan(2); expect(hvac.summary).toMatch(/indoor unit/); expect(Array.isArray(hvac.coordination)).toBe(true);
+        for (const plan of ['electrical', 'plumbing', 'drainage', 'fire', 'structure']) expect(((await input.runTool('calculate', { plan })) as any).steps.length, plan).toBeGreaterThan(1);
+        const know = await input.runTool('search_knowledge', { query: 'paint peeling low down because the wall is damp from the ground' }) as any;
+        expect(know.results.map((r: any) => r.question).join(' ')).toMatch(/wet and peeling/);
+        const review = await input.runTool('review_design', {}) as any;
+        expect(review.findings.length).toBeGreaterThan(4); expect(review.moves[0]).toHaveProperty('control');
         const hotel = await input.runTool('generate_designs', { brief: { type: 'hotel', storeys: 4, units: 8 }, plot: { widthM: 30, depthM: 40 } }) as Record<string, any>;
         expect(hotel.options.length).toBeGreaterThan(0);
         const gone = await input.runTool('update_project', { brief: { study: true } }) as Record<string, any>;
@@ -365,7 +388,7 @@ describe('the Builder AI conversation', () => {
       expect(s0.message).toMatch(/<project_context>/);
       expect(s0.message).toMatch(/"grossFloorM2"/);
       expect(s0.message).not.toMatch(/08012345678/);
-      expect(s0.tools.map((t) => t.name)).toEqual(['calculate', 'generate_designs', 'revise_design']);
+      expect(s0.tools.map((t) => t.name)).toEqual(['calculate', 'generate_designs', 'revise_design', 'search_knowledge', 'review_design']);
       expect(s0.system).toMatch(/Your job: answer questions/);
       // The calculator ran for real, with the what-if override.
       expect(calc!.result.solar.panels).toBeGreaterThan(0);

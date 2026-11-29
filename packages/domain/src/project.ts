@@ -8,6 +8,8 @@ import type { Design, DesignBrief, Plot } from './design';
 import { BUILDING_TYPES, FEATURES, isHouse } from './building';
 import { DEFAULT_PREFERENCES, normalisePreferences, type Preferences } from './preferences';
 import { DEFAULT_PLANNING_CONFIG, budgetPlan, coolingPlan, defaultLoads, energyPlan, waterPlan, type BudgetPlan, type EnergyPlan, type FinishBand, type Load, type PlanningConfig, type SolarOptions, type WaterPlan } from './planning';
+import type { CoordinationCheck } from './mep';
+import { normaliseSite, type SiteFacts } from './engineering';
 
 // ---------------------------------------------------------------- stages
 
@@ -41,7 +43,7 @@ export interface ProjectRecord {
   /** Who it is for, how it should feel and what matters most (kept apart from the brief: see preferences.ts). */
   preferences: Preferences;
   budget: { amountMinor: number | null; includesLand: boolean; landCostMinor: number; finish: FinishBand; externalWorks: boolean; furniture: boolean };
-  systems: { airConditioning: boolean; kitchenAc: boolean; borehole: boolean; hotWater: boolean; solar: SolarOptions; loads: Load[] | null };
+  systems: { airConditioning: boolean; kitchenAc: boolean; borehole: boolean; hotWater: boolean; solar: SolarOptions; loads: Load[] | null; /** What the engineering concept needs to know about the site and choices. */ site: SiteFacts };
   /** Where each brief value came from: said or chosen by the person, or read by the AI from their words. */
   briefSource: Partial<Record<keyof DesignBrief, Author>>;
   /** Facts the AI proposed (assumptions, recommendations); the person can confirm or drop them. */
@@ -54,7 +56,7 @@ export interface ProjectRecord {
 export const DEFAULT_PROJECT: ProjectRecord = {
   version: 1, name: 'My home', location: { country: '', state: '', city: '' }, occupants: { adults: 2, children: 2, elders: 0, staff: 0 }, lifestyle: '', preferences: DEFAULT_PREFERENCES,
   budget: { amountMinor: null, includesLand: false, landCostMinor: 0, finish: 'standard', externalWorks: true, furniture: false },
-  systems: { airConditioning: true, kitchenAc: false, borehole: true, hotWater: true, solar: { enabled: false, cover: 'most', autonomyDays: 1 }, loads: null },
+  systems: { airConditioning: true, kitchenAc: false, borehole: true, hotWater: true, solar: { enabled: false, cover: 'most', autonomyDays: 1 }, loads: null, site: normaliseSite() },
   briefSource: {}, notes: [], decisions: [], questions: [], revisions: [],
 };
 
@@ -77,6 +79,7 @@ export function normaliseProject(x: Partial<ProjectRecord> | null | undefined): 
       airConditioning: p.systems?.airConditioning !== false, kitchenAc: !!p.systems?.kitchenAc, borehole: p.systems?.borehole !== false, hotWater: p.systems?.hotWater !== false,
       solar: { enabled: !!p.systems?.solar?.enabled, cover: (['essential', 'most', 'all'] as const).includes(p.systems?.solar?.cover as SolarOptions['cover']) ? p.systems!.solar.cover : 'most', autonomyDays: num(p.systems?.solar?.autonomyDays, 1, 0.5, 3) },
       loads: Array.isArray(p.systems?.loads) ? p.systems!.loads!.slice(0, 80) : null,
+      site: normaliseSite(p.systems?.site),
     },
     briefSource: p.briefSource && typeof p.briefSource === 'object' ? p.briefSource : {},
     notes: Array.isArray(p.notes) ? p.notes.slice(-60) : [],
@@ -211,7 +214,7 @@ export function stageProgress(p: ProjectRecord, plot: Plot | null, design: Desig
 export interface ProjectIssue { level: 'info' | 'warn' | 'conflict'; text: string; stage: StageKey }
 
 /** Coordination checks across the systems, the design and the budget. */
-export function projectChecks(p: ProjectRecord, design: Design | null, plans: { cooling?: ReturnType<typeof coolingPlan> | null; water?: WaterPlan | null; energy?: EnergyPlan | null; budget?: BudgetPlan | null }): ProjectIssue[] {
+export function projectChecks(p: ProjectRecord, design: Design | null, plans: { cooling?: ReturnType<typeof coolingPlan> | null; water?: WaterPlan | null; energy?: EnergyPlan | null; budget?: BudgetPlan | null; coordination?: CoordinationCheck[] | null }): ProjectIssue[] {
   const out: ProjectIssue[] = [];
   if (!p.location.city && !p.location.state) out.push({ level: 'info', text: 'Location not given: climate, prices and rules are assumed for a hot, humid West African city.', stage: 'constraints' });
   if (design) for (const c of design.checks.filter((x) => x.status !== 'pass')) out.push({ level: c.status === 'fail' ? 'conflict' : 'warn', text: `${c.label}: ${c.detail}`, stage: 'concept' });
@@ -221,6 +224,8 @@ export function projectChecks(p: ProjectRecord, design: Design | null, plans: { 
   if (e?.solar && design?.roof.kind === 'butterfly') out.push({ level: 'info', text: 'A butterfly roof suits panels on the outer slopes only; plan their tilt and the valley gutter together.', stage: 'systems' });
   const w = plans.water?.result;
   if (w && w.storageL > 3000 && design?.roof.kind !== 'flat') out.push({ level: 'info', text: `${w.storageL} L of storage needs an engineered tank stand or a ground tank with a booster pump.`, stage: 'systems' });
+  // What the engineering concept needs the person or the architect to act on (the rest stays in its own list).
+  for (const c of plans.coordination?.filter((x) => x.level === 'action') ?? []) out.push({ level: 'warn', text: `${c.topic}: ${c.text}`, stage: 'systems' });
   const b = plans.budget?.result;
   if (b && b.gapMinor !== null && b.gapMinor > 0) out.push({ level: 'conflict', text: `The estimate is over budget by about ${Math.round(b.gapMinor / 100).toLocaleString('en')}; see the options to close the gap.`, stage: 'estimate' });
   if (p.budget.amountMinor === null) out.push({ level: 'info', text: 'No budget given yet, so the design cannot be checked against what you can spend.', stage: 'understand' });
@@ -250,7 +255,8 @@ export function verificationRegister(p: ProjectRecord, design: Design | null): {
 /**
  * Cooling, water, energy and budget for a design and project, the same in the browser and on the server.
  * `o` holds what-if overrides (occupants, airConditioning, kitchenAc, borehole, hotWater, storageDays, solar,
- * solarCover, autonomyDays, budget in whole currency units, finish, furniture) that leave the project unchanged.
+ * solarCover, autonomyDays, budget in whole currency units, finish, furniture) that leave the
+ * project unchanged. The engineering concept (HVAC, circuits, pipes, fire, structure) is in engineering.ts.
  */
 /**
  * How many people the water plan should size for. Houses use the household; other buildings count residents or

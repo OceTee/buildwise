@@ -14,6 +14,8 @@
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
+    "train:ai": "pnpm --filter @bw/api exec tsx ../../packages/domain/bench/train-expert.ts",
+    "train:layouts": "pnpm --filter @bw/api exec tsx ../../packages/domain/bench/policy-train.ts",
     "check:boundaries": "node scripts/check-module-boundaries.mjs",
     "e2e": "pnpm --filter @bw/e2e e2e"
   },

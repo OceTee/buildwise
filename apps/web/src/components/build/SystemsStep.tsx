@@ -1,16 +1,20 @@
 'use client';
+import dynamic from 'next/dynamic';
 import { useState } from 'react';
-import { Check, Plus, RotateCcw, Snowflake, Sun, Trash2, Zap, Droplets } from 'lucide-react';
-import type { Load, LoadCategory, ProjectPlans, ProjectRecord } from '@bw/domain';
+import { Check, Plus, RotateCcw, Snowflake, Sun, Trash2, Zap, Droplets, DraftingCompass } from 'lucide-react';
+import type { Design, Load, LoadCategory, PlanningConfig, ProjectPlans, ProjectRecord } from '@bw/domain';
 import { Working, fmtNum } from './planning-ui';
 import { Nav, StepHead, type StepRef } from './ui';
 
-type Tab = 'cooling' | 'water' | 'power';
+// Worked out only when opened: it is the heaviest calculation in the app.
+const EngineeringPanel = dynamic(() => import('./EngineeringPanel'), { ssr: false, loading: () => <p role="status">Working out the engineering…</p> });
+
+type Tab = 'cooling' | 'water' | 'power' | 'engineering';
 const CATS: Record<LoadCategory, string> = { essential: 'Essential', comfort: 'Comfort', heavy: 'Heavy', scheduled: 'Scheduled', future: 'Future' };
 
 /** Stage 04: cooling, water and power (solar optional), coordinated with the rooms of the design. */
-export function SystemsStep({ stepRef, kicker, project, setProject, plans, confirmed, onConfirm, onBack, onNext }: {
-  stepRef: StepRef; kicker: string; project: ProjectRecord; setProject: (f: (p: ProjectRecord) => ProjectRecord) => void; plans: ProjectPlans;
+export function SystemsStep({ stepRef, kicker, design, cfg, project, setProject, plans, confirmed, onConfirm, onBack, onNext }: {
+  stepRef: StepRef; kicker: string; design: Design; cfg: PlanningConfig; project: ProjectRecord; setProject: (f: (p: ProjectRecord) => ProjectRecord) => void; plans: ProjectPlans;
   confirmed: boolean; onConfirm: () => void; onBack: () => void; onNext: () => void;
 }) {
   const [tab, setTab] = useState<Tab>('cooling');
@@ -26,7 +30,7 @@ export function SystemsStep({ stepRef, kicker, project, setProject, plans, confi
       <StepHead stepRef={stepRef} kicker={kicker} title="Cooling, water and power">Sized from the actual rooms of your design. Every number shows how it was worked out; installers and engineers confirm the final sizes.</StepHead>
 
       <div className="segs" role="tablist" aria-label="Systems">
-        {([['cooling', 'Cooling', Snowflake], ['water', 'Water', Droplets], ['power', 'Power and solar', Zap]] as const).map(([k, label, Icon]) => (
+        {([['cooling', 'Cooling', Snowflake], ['water', 'Water', Droplets], ['power', 'Power and solar', Zap], ['engineering', 'Engineering', DraftingCompass]] as const).map(([k, label, Icon]) => (
           <button key={k} type="button" role="tab" id={`tab-${k}`} aria-selected={tab === k} aria-controls={`panel-${k}`} className={`seg${tab === k ? ' on' : ''}`} onClick={() => setTab(k)}><Icon size={14} aria-hidden="true" /> {label}</button>
         ))}
       </div>
@@ -125,6 +129,8 @@ export function SystemsStep({ stepRef, kicker, project, setProject, plans, confi
           <Working calc={plans.energy} />
         </section>
       )}
+
+      {tab === 'engineering' && <EngineeringPanel design={design} project={project} setProject={setProject} plans={plans} cfg={cfg} />}
 
       <div className="row wrap">
         <button type="button" className={`btn${confirmed ? '' : ' btn-primary'}`} onClick={onConfirm}><Check size={16} aria-hidden="true" /> {confirmed ? 'Systems confirmed (confirm again after changes)' : 'Confirm these systems'}</button>

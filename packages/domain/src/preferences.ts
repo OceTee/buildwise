@@ -271,7 +271,7 @@ export function readRevision(text: string): BriefRevision | null {
 
 // ---------------------------------------------------------------- routing to BuildWise's tools
 
-export type Route = 'design' | 'revise' | 'calculate:budget' | 'calculate:energy' | 'calculate:water' | 'calculate:cooling' | 'marketplace' | 'knowledge' | 'none';
+export type Route = 'design' | 'revise' | 'calculate:budget' | 'calculate:energy' | 'calculate:water' | 'calculate:cooling' | 'calculate:hvac' | 'calculate:electrical' | 'calculate:plumbing' | 'calculate:drainage' | 'calculate:fire' | 'calculate:structure' | 'marketplace' | 'knowledge' | 'none';
 
 /** Which BuildWise tool a message needs (the local assistant's routing; a connected model gets it as a hint). */
 export function routeFor(text: string, intent: string, revision: BriefRevision | null): Route {
@@ -282,6 +282,16 @@ export function routeFor(text: string, intent: string, revision: BriefRevision |
   const mine = /\b(this|my|the|our|it)\b/.test(t);
   const general = /\b(what is|what'?s|what are|meaning of|difference between|define)\b/.test(t);
   if (!general) {
+    // The engineering of this building: asked about "my/this/the … design" rather than in general.
+    const here = /\b(this|my|our) (design|plan|house|home|building|duplex|bungalow|project|block|one)\b|\bfor (this|my|it)\b/.test(t);
+    if (here) {
+      if (/\b(circuits?|breakers?|cables?|wiring|distribution board|db|sockets?|light fittings?|three.?phase|single.?phase|earthing)\b/.test(t)) return 'calculate:electrical';
+      if (/\b(ducts?|vrf|heat load|cooling load|ventilation|extract|fresh air|hvac|mechanical)\b/.test(t)) return 'calculate:hvac';
+      if (/\b(soil pipes?|soil stacks?|drainage|drains?|septic|soakaway|gutters?|downpipes?)\b/.test(t)) return 'calculate:drainage';
+      if (/\b(water pipes?|pipe sizes?|plumbing|booster|water pressure)\b/.test(t)) return 'calculate:plumbing';
+      if (/\b(fire|escape|exits?|smoke detectors?|extinguishers?)\b/.test(t)) return 'calculate:fire';
+      if (/\b(columns?|beams?|slab|foundation|structure|structural|spans?|reinforcement)\b/.test(t)) return 'calculate:structure';
+    }
     if (/\b(solar|inverter|batter(?:y|ies)|electric\w*|power|generator|kwh|nepa|light bill|energy)\b/.test(t) && /\b(how (?:much|many|big)|what size|size|need|use|cost|worth)\b/.test(t)) return 'calculate:energy';
     if (/\b(water|borehole|tank|septic|soakaway|pump)\b/.test(t) && /\b(how (?:much|many|big)|what size|size|need)\b/.test(t)) return 'calculate:water';
     if (/\b(air ?con\w*|\bacs?\b|cooling|air conditioners?)\b/.test(t) && /\b(how (?:much|many|big)|what size|size|need)\b/.test(t)) return 'calculate:cooling';

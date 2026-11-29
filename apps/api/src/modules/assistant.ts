@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { EXPERT_KNOWLEDGE, expertIndex, expertModel, searchExpert, type SearchDoc } from '@bw/domain/expert';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
@@ -36,6 +37,10 @@ export const LEARNING = {
 
 // ---------------------------------------------------------------- the brain, cached per server instance
 
+/** Every answer that ships with the code, and the other ways people ask each one (they train and steer the search). */
+const LIBRARY: SearchDoc[] = [...SEED_KNOWLEDGE, ...EXPERT_KNOWLEDGE];
+const ASKS = new Map(EXPERT_KNOWLEDGE.map((d) => [d.id, d]));
+
 let cache: { brain: Brain; modelId: number; model: IntentModel; at: number; lexicon: LexiconEntry[] } | null = null;
 const CACHE_MS = 5 * 60_000;
 
@@ -44,8 +49,15 @@ export function sessionOf(s: Services, client: { ip: string; deviceId: string | 
 }
 
 async function ensureSeeded(sql: Sql) {
-  for (const d of SEED_KNOWLEDGE) {
-    await sql.query(`insert into assistant_knowledge (id, question, answer, tags, source) values ($1, $2, $3, $4, 'seed') on conflict (id) do nothing`, [d.id, d.question, d.answer, d.tags]);
+  // The library in the code is the seed: new answers are added and reworded ones refreshed, in one statement and only
+  // when something differs. An answer staff have edited (source 'staff') is theirs and is left alone.
+  const have = new Map((await many<{ id: string; question: string; answer: string; tags: string[]; source: string }>(sql, `select id, question, answer, tags, source from assistant_knowledge`)).map((r) => [r.id, r]));
+  const changed = LIBRARY.filter((d) => { const h = have.get(d.id); return !h || (h.source === 'seed' && (h.question !== d.question || h.answer !== d.answer || h.tags.join('|') !== d.tags.join('|'))); });
+  if (changed.length) {
+    await sql.query(`insert into assistant_knowledge (id, question, answer, tags, source)
+                     select x.id, x.question, x.answer, array(select jsonb_array_elements_text(x.tags)), 'seed' from jsonb_to_recordset($1::jsonb) as x(id text, question text, answer text, tags jsonb)
+                     on conflict (id) do update set question = excluded.question, answer = excluded.answer, tags = excluded.tags, updated_at = now() where assistant_knowledge.source = 'seed'`,
+      [JSON.stringify(changed.map((d) => ({ id: d.id, question: d.question, answer: d.answer, tags: d.tags })))]);
   }
   const has = await one(sql, `select 1 from assistant_models where promoted limit 1`);
   if (!has) {
@@ -69,6 +81,9 @@ export async function getBrain(s: Services, sqlIn?: Sql, force = false): Promise
     const lexicon = typeof row.lexicon === 'string' ? JSON.parse(row.lexicon) : row.lexicon;
     const domain = typeof row.domain_words === 'string' ? JSON.parse(row.domain_words) : row.domain_words;
     const brain = buildBrain(model, lexicon, docs, domain);
+    const expert = expertModel();
+    const ix = expertIndex(docs.map((d): SearchDoc => { const e = ASKS.get(d.id); return e && d.source === 'seed' ? { ...d, asks: e.asks, discipline: e.discipline } : d; }), expert.net);
+    brain.expert = { answerAt: expert.answerAt, find: (text, limit = 3) => searchExpert(ix, expert, text, limit) };
     cache = { brain, modelId: Number(row.id), model, at: Date.now(), lexicon };
     return brain;
   });
