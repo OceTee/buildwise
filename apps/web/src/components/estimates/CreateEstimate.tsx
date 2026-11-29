@@ -49,7 +49,7 @@ export function CreateEstimate(p: Props) {
         {p.canClient && (
           <form className="card stack-sm" onSubmit={create('client_specified')}>
             <h3 style={{ margin: 0 }}>Client-specified estimate</h3>
-            <p className="small" style={{ margin: 0 }}>Enter or import your own quantities (for example from your QS). It is labelled as not reviewed by BuildWise.</p>
+            <p className="small" style={{ margin: 0 }}>Enter or import your own quantities (for example from your QS). It is labelled as not reviewed by Kọ́léNest.</p>
             <label htmlFor="cs-title">Name</label>
             <input id="cs-title" name="title" required minLength={2} maxLength={120} defaultValue="My quantity list" />
             <button type="submit" className="btn" disabled={busy}>Create</button>

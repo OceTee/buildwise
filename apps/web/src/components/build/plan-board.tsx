@@ -74,7 +74,7 @@ export function PlanBoards({ design, name, project, date }: { design: Design; na
               <ScaleBar x={side} y={A3.h - 25} k={1000 / scale} scale={scale} />
               <line x1={side} x2={A3.w - side} y1={A3.h - 14} y2={A3.h - 14} stroke="#d6d3ce" strokeWidth={0.3} />
               <text x={side} y={A3.h - 8.5} fontSize={2.4} fill={MUTED}>
-                <tspan fontWeight={700} fill={TEXT}>BuildWise</tspan>  ·  {name}  ·  {project}{out ? `  ·  ${out.name} drawn on sheet A-101` : ''}
+                <tspan fontWeight={700} fill={TEXT}>Kọ́léNest</tspan>  ·  {name}  ·  {project}{out ? `  ·  ${out.name} drawn on sheet A-101` : ''}
               </text>
               <text x={A3.w - side} y={A3.h - 8.5} fontSize={2.4} fill={MUTED} textAnchor="end">
                 {no}  ·  1:{scale} at A3  ·  {date}  ·  Street at the bottom  ·  Concept design, not for construction

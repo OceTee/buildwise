@@ -23,7 +23,7 @@ export function FeedbackForm({ signedIn, from }: { signedIn: boolean; from: stri
       <div className="notice notice-good stack-sm" role="status">
         <p style={{ margin: 0 }}><strong>Thank you. We have your feedback.</strong></p>
         {sent.contactRemoved && <p className="small" style={{ margin: 0 }}>We removed a phone number or email address from your message to keep it private.</p>}
-        <p className="small" style={{ margin: 0 }}>{from ? <Link href={from}>Back to where you were</Link> : <Link href="/">Back to BuildWise</Link>}</p>
+        <p className="small" style={{ margin: 0 }}>{from ? <Link href={from}>Back to where you were</Link> : <Link href="/">Back to Kọ́léNest</Link>}</p>
       </div>
     );
   }

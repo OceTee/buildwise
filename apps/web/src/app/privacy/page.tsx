@@ -4,12 +4,12 @@ import { LegalPage } from '@/components/legal/Legal';
 import { SUPPORT_EMAIL } from '@/lib/env';
 import { getPolicies } from '@/lib/server';
 
-export const metadata: Metadata = { title: 'Privacy notice', description: 'What BuildWise collects, why, how long we keep it, and your rights.' };
+export const metadata: Metadata = { title: 'Privacy notice', description: 'What Kọ́léNest collects, why, how long we keep it, and your rights.' };
 
 export default async function Privacy() {
   const p = await getPolicies();
   return (
-    <LegalPage title="Privacy notice" intro="This notice explains what personal data BuildWise collects, why we use it, who we share it with, how long we keep it and what you can ask us to do with it.">
+    <LegalPage title="Privacy notice" intro="This notice explains what personal data Kọ́léNest collects, why we use it, who we share it with, how long we keep it and what you can ask us to do with it.">
       <section>
         <h2>What we collect</h2>
         <div className="table-wrap"><table>
@@ -24,7 +24,7 @@ export default async function Privacy() {
             <tr><td><strong>Listings, photos, drawings and documents</strong> you upload</td><td>To show them to the people you choose (the public for a listing; project members for a drawing). Photos have their location and camera details removed before they are shown.</td></tr>
             <tr><td><strong>Locations</strong>: the area you choose for a listing or a search, a plot's size and town for a design, a delivery site for an order</td><td>To show nearby sellers, to design for your plot and to arrange deliveries. We do not track your device's location.</td></tr>
             <tr><td><strong>Build assistant messages</strong></td><td>To answer you and to improve the assistant. Phone numbers and email addresses are removed before a message is stored, and it is stored against an anonymous session code, not your account.</td></tr>
-            <tr><td><strong>Feedback and bug reports</strong></td><td>To fix problems and improve BuildWise. Contact details in the message are removed; we keep a reply address only if you tick "you may contact me".</td></tr>
+            <tr><td><strong>Feedback and bug reports</strong></td><td>To fix problems and improve Kọ́léNest. Contact details in the message are removed; we keep a reply address only if you tick "you may contact me".</td></tr>
             <tr><td><strong>Business and professional details</strong> you give for checks</td><td>To run the checks you ask for and show their results. We keep the result and delete the evidence after the period below.</td></tr>
           </tbody>
         </table></div>
@@ -44,7 +44,7 @@ export default async function Privacy() {
         <ul>
           <li><strong>Other users</strong> see what you choose to publish: your listings, storefront, reviews and the name you give. Sellers' phone numbers are shown only to signed-in users who ask, and each reveal is logged.</li>
           <li><strong>Project members</strong> you invite see that project's documents, estimates, requests for quotes and orders; invited suppliers see only what is sent to them.</li>
-          <li><strong>Service providers</strong> that run BuildWise for us: hosting and database (Vercel, Neon), file storage, text message and email delivery, the payment provider for promotions, and the AI services above. They may only use the data to provide their service to us, except as stated for Google's free tier.</li>
+          <li><strong>Service providers</strong> that run Kọ́léNest for us: hosting and database (Vercel, Neon), file storage, text message and email delivery, the payment provider for promotions, and the AI services above. They may only use the data to provide their service to us, except as stated for Google's free tier.</li>
           <li><strong>Authorities</strong>, when the law requires it, or to protect someone from harm or fraud.</li>
         </ul>
         <p>We do not sell personal data and we do not show third-party advertising based on it. Some providers store data outside the country you live in; we are confirming the safeguards for those transfers as part of the legal review.</p>

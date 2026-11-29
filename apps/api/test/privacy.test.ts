@@ -39,7 +39,7 @@ describe('data export', () => {
     expect(r.url).toMatch(/^\/v1\/files\//);
     const file = await h.app.inject({ method: 'GET', url: r.url });
     expect(file.statusCode).toBe(200);
-    expect(String(file.headers['content-disposition'])).toMatch(/attachment; filename="buildwise-data-/);
+    expect(String(file.headers['content-disposition'])).toMatch(/attachment; filename="kolenest-data-/);
     const text = file.body;
     const x = JSON.parse(text) as Json;
 

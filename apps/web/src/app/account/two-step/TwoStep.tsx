@@ -63,14 +63,14 @@ export function TwoStep(p: Props) {
       {needsSetup && !setup && (
         <section className="card stack-sm" aria-labelledby="su-h">
           <h2 id="su-h" style={{ margin: 0 }}>Set up your authenticator</h2>
-          <p className="small" style={{ margin: 0 }}>You only do this once. After that, BuildWise asks for a code when you open the staff tools on a new device or after {p.sessionHours} hours.</p>
+          <p className="small" style={{ margin: 0 }}>You only do this once. After that, Kọ́léNest asks for a code when you open the staff tools on a new device or after {p.sessionHours} hours.</p>
           <div><button type="button" className="btn btn-primary" onClick={start} disabled={busy}>Set up two-step verification</button></div>
         </section>
       )}
 
       {needsSetup && setup && (
         <section className="card stack-sm" aria-labelledby="add-h">
-          <h2 id="add-h" style={{ margin: 0 }}>Add BuildWise to your app</h2>
+          <h2 id="add-h" style={{ margin: 0 }}>Add Kọ́léNest to your app</h2>
           <ol className="small stack-sm" style={{ margin: 0 }}>
             <li>In your authenticator app, add an account and choose to enter a setup key.</li>
             <li>Enter this key (time-based): <strong className="mono" style={{ wordBreak: 'break-all' }}>{setup.secret.replace(/(.{4})/g, '$1 ').trim()}</strong></li>
@@ -85,7 +85,7 @@ export function TwoStep(p: Props) {
         <section className="card stack-sm" aria-labelledby="v-h">
           <h2 id="v-h" style={{ margin: 0 }}>{p.verified ? 'Confirm it is you' : 'Enter your code'}</h2>
           <p className="small" style={{ margin: 0 }}>
-            {p.verified ? 'This device is verified. Granting or revoking staff roles needs a code entered in the last few minutes.' : 'Open your authenticator app and enter the current BuildWise code.'}
+            {p.verified ? 'This device is verified. Granting or revoking staff roles needs a code entered in the last few minutes.' : 'Open your authenticator app and enter the current Kọ́léNest code.'}
             {' '}{p.recoveryCodesLeft} recovery code{p.recoveryCodesLeft === 1 ? '' : 's'} left.
           </p>
           {codeForm}

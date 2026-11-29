@@ -198,7 +198,7 @@ export function loadProviders(): Config['providers'] {
   else if (dreamKind === 'none') dream = { kind: 'none' };
   else throw new Error(`Unknown DREAM_PROVIDER "${dreamKind}" (use gemini, openai or none)`);
 
-  const providers = { sms, email, payments, architect, builder, brain, render, designer, critique, dream, references, receiptEmailDomain: process.env.RECEIPT_EMAIL_DOMAIN || 'receipts.buildwise.invalid' };
+  const providers = { sms, email, payments, architect, builder, brain, render, designer, critique, dream, references, receiptEmailDomain: process.env.RECEIPT_EMAIL_DOMAIN || 'receipts.kolenest.invalid' };
   // PAID_AI=off: refuse to start with any AI job on a paid provider, so a free-tier setup cannot drift back to one.
   const paid = paidAiJobs(providers);
   if ((process.env.PAID_AI ?? '').toLowerCase() === 'off' && paid.length) throw new Error(`PAID_AI=off, but these AI jobs are set to paid providers: ${paid.join('; ')}. Set them to gemini or none.`);
@@ -230,7 +230,7 @@ function scannerKind(v: string | undefined): Config['malwareScanner'] {
   throw new Error(`Unknown MALWARE_SCANNER "${k}" (only dev is available; a real scanner is still to be connected)`);
 }
 
-export const DEFAULT_MAINTENANCE_MESSAGE = 'BuildWise is under maintenance. You can browse, but changes are paused for a short while.';
+export const DEFAULT_MAINTENANCE_MESSAGE = 'Kọ́léNest is under maintenance. You can browse, but changes are paused for a short while.';
 const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace'] as const;
 function logLevelOf(v: string | undefined, fallback: Config['logLevel']): Config['logLevel'] {
   if (!v) return fallback;

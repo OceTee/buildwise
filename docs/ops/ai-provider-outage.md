@@ -1,6 +1,6 @@
 # AI provider outage or quota
 
-Every AI job falls back to BuildWise's own engine or assistant, so an outage makes designs simpler and replies
+Every AI job falls back to Kọ́léNest's own engine or assistant, so an outage makes designs simpler and replies
 shorter, never broken. The jobs and their switches:
 
 | Job | Provider variable | Fallback |

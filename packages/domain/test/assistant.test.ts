@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   SEED_EXAMPLES, SEED_KNOWLEDGE, SEED_TESTS, applyLexicon, buildBrain, classifyIntent, evaluateIntentModel, learnLexicon, redact, respond,
-  searchKnowledge, indexKnowledge, trainIntentModel, type KnowledgeDoc,
+  searchKnowledge, indexKnowledge, trainIntentModel, words, type KnowledgeDoc,
 } from '../src/index';
 
 const model = trainIntentModel(SEED_EXAMPLES, '2026-01-01T00:00:00Z');
@@ -11,6 +11,10 @@ const ask = (t: string, state = { plot: null, brief: {} }) => respond(brain, t, 
 describe('intent model', () => {
   it('classifies the held-out seed tests', () => {
     expect(evaluateIntentModel(model, SEED_TESTS).accuracy).toBeGreaterThanOrEqual(0.95);
+  });
+  it('reads the accented and the plain brand name as the same word', () => {
+    expect(words('Hello Kọ́léNest')).toEqual(['hello', 'kolenest']);
+    expect(classifyIntent(model, 'hello Kọ́léNest').intent).toBe('greeting');
   });
   it('is deterministic and serialisable', () => {
     const again = trainIntentModel(SEED_EXAMPLES, '2026-01-01T00:00:00Z');
@@ -66,7 +70,7 @@ describe('assistant replies', () => {
   });
 
   it('quotes platform prices when the knowledge base has them', () => {
-    const price: KnowledgeDoc = { id: 'price-cement-bag', question: 'How much does cement cost per bag?', answer: 'On BuildWise right now, 12 live cement listings are priced per bag: typically ₦9,500.', tags: ['cement', 'price', 'cost', 'bag'], source: 'platform' };
+    const price: KnowledgeDoc = { id: 'price-cement-bag', question: 'How much does cement cost per bag?', answer: 'On Kọ́léNest right now, 12 live cement listings are priced per bag: typically ₦9,500.', tags: ['cement', 'price', 'cost', 'bag'], source: 'platform' };
     const b = buildBrain(model, [], [...SEED_KNOWLEDGE, price]);
     expect(respond(b, 'how much is a bag of cement?', { plot: null, brief: {} }).knowledgeId).toBe('price-cement-bag');
     expect(respond(b, 'where can i buy cement', { plot: null, brief: {} }).reply).toContain('₦9,500');

@@ -32,14 +32,14 @@ export function InspirationUpload({ patterns, onAdd, onRemove }: { patterns: Pla
       const image = await shrink(file);
       const r = await call<{ source: 'ai' | 'none'; pattern?: PlanPattern; reason?: string }>('/v1/build/references/upload', { body: { image } });
       if (r.source === 'ai' && r.pattern) onAdd(r.pattern);
-      else setNote(r.reason === 'not_a_plan' ? 'That does not look like a floor plan or a house. Try a plan, a screenshot of one, or a photo of a house.' : 'BuildWise could not read that one right now. You can carry on without it.');
+      else setNote(r.reason === 'not_a_plan' ? 'That does not look like a floor plan or a house. Try a plan, a screenshot of one, or a photo of a house.' : 'Kọ́léNest could not read that one right now. You can carry on without it.');
     } catch (e) { setNote(errorText(e)); } finally { setBusy(false); if (input.current) input.current.value = ''; }
   };
   return (
     <details className="card-inset inspiration" open={patterns.length > 0}>
       <summary className="small"><strong>Have a plan or a house you love?</strong> <span className="muted">(optional)</span></summary>
       <div className="stack-sm">
-        <p className="small muted">Upload a floor plan, a screenshot of one, or a photo of a house. BuildWise reads the ideas in it (how the rooms are arranged, the look) and mixes them into your designs. The picture is not kept, and your designs are new, not copies.</p>
+        <p className="small muted">Upload a floor plan, a screenshot of one, or a photo of a house. Kọ́léNest reads the ideas in it (how the rooms are arranged, the look) and mixes them into your designs. The picture is not kept, and your designs are new, not copies.</p>
         {patterns.length > 0 && (
           <ul className="plain chips" aria-label="Your inspiration">
             {patterns.map((p) => (

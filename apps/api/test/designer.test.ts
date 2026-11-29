@@ -119,7 +119,7 @@ describe('the AI designer', () => {
     use({ live: true, model: 'test-designer', compose: async (i) => { seen.push(i); return { options: [seen.length === 1 ? broken : L] }; } });
     const fixed = await h.ok(null, 'POST', '/v1/build/design', { plot, brief: { ...brief, style: 'tropical' } }, visitor(4));
     expect(fixed.source).toBe('ai');
-    expect(seen[1]!.prompt).toMatch(/failed BuildWise's checks/);
+    expect(seen[1]!.prompt).toMatch(/failed Kọ́léNest's checks/);
     expect(seen[1]!.prompt).toMatch(/not covered by any room/);
     use({ live: true, model: 'test-designer', compose: async () => ({ options: [broken] }) });
     const bad = await h.ok(null, 'POST', '/v1/build/design', { plot, brief: { ...brief, style: 'classic' } }, visitor(5));

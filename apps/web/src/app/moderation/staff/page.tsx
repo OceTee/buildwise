@@ -47,7 +47,7 @@ export default async function StaffRoles() {
 
       <section className="card stack-sm" aria-labelledby="grant-h">
         <h2 id="grant-h" style={{ margin: 0 }}>Grant a role</h2>
-        <p className="small muted" style={{ margin: 0 }}>The person must already have a BuildWise account. They set up two-step verification the first time they open the staff tools.</p>
+        <p className="small muted" style={{ margin: 0 }}>The person must already have a Kọ́léNest account. They set up two-step verification the first time they open the staff tools.</p>
         <GrantStaffRole roles={d.roles} />
       </section>
 

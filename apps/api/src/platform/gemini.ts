@@ -182,7 +182,7 @@ const BRIEF_FIELDS = ['type', 'storeys', 'units', 'bedrooms', 'bathrooms', 'ensu
 
 export const BrainOutput = z.object({
   intent: z.enum(ASSISTANT_INTENTS as [AssistantIntent, ...AssistantIntent[]]),
-  reply: z.string().describe('What BuildWise says back: one to three short sentences.'),
+  reply: z.string().describe('What Kọ́léNest says back: one to three short sentences.'),
   plotWidthM: z.number().describe('Plot width (frontage) in metres if the message gives a plot size, else 0.'),
   plotDepthM: z.number().describe('Plot depth in metres if the message gives a plot size, else 0.'),
   purpose: z.enum(['family', 'tenants', 'both', 'own', 'community', 'exploring', 'none']).optional().describe('Who the building is for, only if the message says; else none.'),
@@ -204,7 +204,7 @@ export const BrainOutput = z.object({
     roof: z.enum(['hip', 'gable', 'flat', 'hidden', 'shed', 'butterfly', 'dutch-gable', 'mansard']).optional(),
     bq: z.boolean().optional(),
     features: z.array(z.string()).optional(),
-  }).describe('Only what the person actually said or clearly implied, for buildings BuildWise designs; leave the rest out.'),
+  }).describe('Only what the person actually said or clearly implied, for buildings Kọ́léNest designs; leave the rest out.'),
 });
 
 /** Gemini reads the message the way BuildWise's assistant does, but with a model's understanding of language. */

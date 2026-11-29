@@ -97,7 +97,7 @@ async function platformKnowledge(sql: Sql, s: Services): Promise<KnowledgeDoc[]>
     docs.push({
       id: `price-${r.category_slug}-${r.unit}`,
       question: `How much does ${name.toLowerCase()} cost per ${per}?`,
-      answer: `On BuildWise right now, ${r.n} live ${name.toLowerCase()} listings are priced per ${per}: typically ${m(r.p50)} (from ${m(r.lo)} to ${m(r.hi)}), as of ${today}. Prices differ by area, so compare sellers near you in the marketplace.`,
+      answer: `On Kọ́léNest right now, ${r.n} live ${name.toLowerCase()} listings are priced per ${per}: typically ${m(r.p50)} (from ${m(r.lo)} to ${m(r.hi)}), as of ${today}. Prices differ by area, so compare sellers near you in the marketplace.`,
       tags: [name, ...r.category_slug.split('-'), 'price', 'cost', per],
       source: 'platform',
     });
@@ -116,7 +116,7 @@ async function platformKnowledge(sql: Sql, s: Services): Promise<KnowledgeDoc[]>
     docs.push({
       id: `rate-${code}`,
       question: `What is the rate for ${first.name.toLowerCase()}?`,
-      answer: `Recent reference rates for ${first.name.toLowerCase()}: ${parts.join('; ')}. These come from rate observations used in BuildWise estimates.`,
+      answer: `Recent reference rates for ${first.name.toLowerCase()}: ${parts.join('; ')}. These come from rate observations used in Kọ́léNest estimates.`,
       tags: [first.name, 'rate', 'price', 'cost', unitLabel(first.unit)],
       source: 'platform',
     });

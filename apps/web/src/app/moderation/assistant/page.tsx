@@ -29,7 +29,7 @@ export default async function AssistantAdminPage() {
   const s = a.stats ?? {};
   return (
     <>
-      <h1>BuildWise assistant</h1>
+      <h1>Kọ́léNest assistant</h1>
       <p className="small muted">A local model that runs on our own server: an intent classifier, a phrase list learned from corrections, and a searchable knowledge base. It only talks about building. It retrains every few hours from what people do on the site, and a new model only replaces the current one if it still passes the held-out tests.</p>
 
       <section aria-labelledby="m-h" className="card stack-sm">

@@ -31,8 +31,8 @@ const MIRRORED: Record<string, { topic: NotificationTopic; text: (p: Record<stri
   SellerRestricted: { topic: 'listings', text: () => 'Your seller account is restricted. See My ads for details.' },
   QuoteRequested: { topic: 'quotes', text: () => 'You have a new quote request. Reply from Messages.' },
   QuoteRequestAnswered: { topic: 'quotes', text: (p) => (p.outcome === 'answer' ? 'A seller answered your quote request. See Messages.' : 'A seller could not quote for your request. See Messages.') },
-  ProviderInvited: { topic: 'quotes', text: () => 'You are invited to quote on BuildWise. See Quotes.' },
-  MessageSent: { topic: 'messages', text: (p) => `New message${p.fromName ? ` from ${String(p.fromName).slice(0, 40)}` : ''} on BuildWise. Reply in Messages.` },
+  ProviderInvited: { topic: 'quotes', text: () => 'You are invited to quote on KoleNest. See Quotes.' },
+  MessageSent: { topic: 'messages', text: (p) => `New message${p.fromName ? ` from ${String(p.fromName).slice(0, 40)}` : ''} on KoleNest. Reply in Messages.` },
 };
 
 /** Who an event is copied to: the people it names, else the owners and admins of the seller or provider. */
@@ -77,7 +77,7 @@ async function deliver(s: Services, e: OutboxRow) {
     // An invitation goes to a phone number that may not have an account yet.
     if (e.event_type === 'ProjectInvitationSent' && payload.phone) {
       try {
-        const r = await sendSms(sql, s.pack, s.sms, payload.phone, `You have been invited to the project "${String(payload.projectName).slice(0, 80)}" on BuildWise. Sign in with this number to accept.`, 'notification');
+        const r = await sendSms(sql, s.pack, s.sms, payload.phone, `You have been invited to the project "${String(payload.projectName).slice(0, 80)}" on KoleNest. Sign in with this number to accept.`, 'notification');
         if (r.sent) delivered += 1; else errors.push(`sms cap (${r.scope})`);
       } catch (err) { errors.push(String(err).slice(0, 200)); }
     }

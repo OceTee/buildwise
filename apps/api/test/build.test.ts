@@ -49,7 +49,7 @@ it('sends different preferences to the designer and caches each brief separately
   }
 });
 
-describe('the BuildWise assistant (local model, no external AI)', () => {
+describe('the Kọ́léNest assistant (local model, no external AI)', () => {
   it('serves the design rules and the current model', async () => {
     const c = await h.ok(null, 'GET', '/v1/build/config');
     expect(c.design.setbacksM.front).toBeGreaterThan(0);

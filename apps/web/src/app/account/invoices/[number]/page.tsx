@@ -17,7 +17,7 @@ export default async function Invoice({ params }: { params: Promise<{ number: st
       <dl className="facts">
         <dt>Issued</dt><dd>{dateText(i.issuedAt)}</dd>
         <dt>Billed to</dt><dd>{i.billedTo}</dd>
-        <dt>Supplier</dt><dd>BuildWise</dd>
+        <dt>Supplier</dt><dd>Kọ́léNest</dd>
       </dl>
       <table>
         <caption className="sr-only">Invoice lines</caption>

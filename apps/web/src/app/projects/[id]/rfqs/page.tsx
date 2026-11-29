@@ -25,7 +25,7 @@ export default async function Rfqs({ params }: { params: Promise<{ id: string }>
     <div className="stack">
       <h1 style={{ margin: 0 }}>Procurement</h1>
       <p className="notice small" style={{ margin: 0 }}>
-        Ask eligible suppliers to price an exact scope, or run a sealed tender for a trade package, compare like for like and award one. Orders and contracts are records: payment is arranged directly with the supplier, and BuildWise does not process, hold or protect it.
+        Ask eligible suppliers to price an exact scope, or run a sealed tender for a trade package, compare like for like and award one. Orders and contracts are records: payment is arranged directly with the supplier, and Kọ́léNest does not process, hold or protect it.
       </p>
       <p className="small" style={{ margin: 0 }}><Link href={`/projects/${id}/suppliers`}>Your supplier lists</Link>: preferred, blocked, approved and conflict-of-interest lists that apply to every request and tender.</p>
       <section aria-labelledby="rfq-h" className="stack-sm">

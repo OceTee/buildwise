@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 
-export const metadata: Metadata = { title: 'Help', description: 'How buying and selling on BuildWise works.' };
+export const metadata: Metadata = { title: 'Help', description: 'How buying and selling on Kọ́léNest works.' };
 
 export default function Help() {
   return (
@@ -10,7 +10,7 @@ export default function Help() {
       <section>
         <h2>Buying</h2>
         <p>Search or browse by category and area. Prices show the unit (per bag, tonne, trip or day); where a pack size is known we also show the price per kilogram so you can compare fairly.</p>
-        <p>Contact sellers by chat, by phone (after signing in), or with a quote request that states the quantity, delivery area and date. You arrange payment and delivery directly with the seller. BuildWise does not hold money for goods or services.</p>
+        <p>Contact sellers by chat, by phone (after signing in), or with a quote request that states the quantity, delivery area and date. You arrange payment and delivery directly with the seller. Kọ́léNest does not hold money for goods or services.</p>
       </section>
       <section>
         <h2>Selling</h2>
@@ -20,6 +20,10 @@ export default function Help() {
       <section>
         <h2>Your account</h2>
         <p>You sign in with your mobile number and a one-time code. You can see and sign out your devices, and delete your account, from <Link href="/account">Account</Link>.</p>
+      </section>
+      <section>
+        <h2>About the name</h2>
+        <p><span lang="yo">Kọ́lé</span> is Yoruba for “build a house”. A nest is the home you build for the people you love. Say it “kaw-leh nest”; where accents are not available we write KoleNest.</p>
       </section>
       <p><Link href="/help/safety">How to stay safe</Link> · <Link href="/help/selling">Selling and promotions</Link> · <Link href="/help/posting-rules">Posting rules</Link> · <Link href="/help/prohibited-items">Prohibited and restricted items</Link> · <Link href="/contact">Contact and support</Link></p>
     </article>

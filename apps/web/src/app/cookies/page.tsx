@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { LegalPage } from '@/components/legal/Legal';
 
-export const metadata: Metadata = { title: 'Cookies', description: 'The cookies and browser storage BuildWise uses.' };
+export const metadata: Metadata = { title: 'Cookies', description: 'The cookies and browser storage Kọ́léNest uses.' };
 
 const COOKIES = [
   { name: 'bw_device', what: 'A random id for this browser, used only to limit abuse (sign-in codes, phone reveals, feedback).', lasts: '2 years' },
@@ -17,11 +17,11 @@ const STORAGE = [
 
 export default function Cookies() {
   return (
-    <LegalPage title="Cookies" intro="BuildWise uses only essential cookies: the ones needed to sign you in, keep the site safe and remember a choice you made. We do not use advertising or tracking cookies, so we do not ask for consent; if that ever changes, we will ask first.">
+    <LegalPage title="Cookies" intro="Kọ́léNest uses only essential cookies: the ones needed to sign you in, keep the site safe and remember a choice you made. We do not use advertising or tracking cookies, so we do not ask for consent; if that ever changes, we will ask first.">
       <section>
         <h2>Cookies</h2>
         <div className="table-wrap"><table>
-          <caption className="sr-only">Cookies BuildWise sets</caption>
+          <caption className="sr-only">Cookies Kọ́léNest sets</caption>
           <thead><tr><th scope="col">Name</th><th scope="col">What it does</th><th scope="col">How long</th></tr></thead>
           <tbody>{COOKIES.map((c) => <tr key={c.name}><td><code>{c.name}</code></td><td>{c.what}</td><td>{c.lasts}</td></tr>)}</tbody>
         </table></div>
@@ -30,7 +30,7 @@ export default function Cookies() {
         <h2>Browser storage</h2>
         <p>Some pages also keep things in your browser's own storage. It is never sent to us unless you send it (for example by asking for a design).</p>
         <div className="table-wrap"><table>
-          <caption className="sr-only">Browser storage BuildWise uses</caption>
+          <caption className="sr-only">Browser storage Kọ́léNest uses</caption>
           <thead><tr><th scope="col">Name</th><th scope="col">What it holds</th></tr></thead>
           <tbody>{STORAGE.map((c) => <tr key={c.name}><td><code>{c.name}</code></td><td>{c.what}</td></tr>)}</tbody>
         </table></div>

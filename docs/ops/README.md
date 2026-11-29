@@ -1,6 +1,6 @@
 # Operations
 
-How BuildWise is run during the public beta (spec §21, §28). One live deployment: the API as one Vercel Function
+How Kọ́léNest is run during the public beta (spec §21, §28). One live deployment: the API as one Vercel Function
 (project `buildwise-api`, region `fra1`, `APP_ENV=staging`) on Neon Postgres and a private Vercel Blob store, and
 the website as a separate Vercel project.
 

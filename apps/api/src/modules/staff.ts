@@ -45,8 +45,8 @@ export async function applyRoleChange(sql: Sql, c: { id: string; targetUserId: s
     reason: c.reason, metadata: { changeId: c.id, role: c.role, previousRole: t?.is_staff ? t.staff_role : null, requestedBy: c.requestedBy, approvedBy: c.approvedBy, via: c.via },
   });
   await notify(sql, [c.targetUserId], c.action === 'grant'
-    ? { kind: 'staff_role', title: `You are now ${STAFF_ROLE_LABELS[c.role!]} on BuildWise`, body: 'Set up two-step verification the first time you open the staff tools.', link: '/moderation' }
-    : { kind: 'staff_role', title: 'Your BuildWise staff access has ended', body: c.reason, link: null });
+    ? { kind: 'staff_role', title: `You are now ${STAFF_ROLE_LABELS[c.role!]} on Kọ́léNest`, body: 'Set up two-step verification the first time you open the staff tools.', link: '/moderation' }
+    : { kind: 'staff_role', title: 'Your Kọ́léNest staff access has ended', body: c.reason, link: null });
 }
 
 function staffView(u: Row) {
@@ -180,7 +180,7 @@ export function registerStaff(app: FastifyInstance, s: Services) {
       requireStepUp(s, user);
       const phone = normalizePhone(body.phone, s.pack);
       const target = phone ? await one<Row>(sql, `select id, is_staff, staff_role, display_name from users where phone_e164 = $1 and status = 'active'`, [phone]) : null;
-      if (!target) throw unprocessable('NO_ACCOUNT', 'No active account uses that number. Ask them to sign in to BuildWise first.');
+      if (!target) throw unprocessable('NO_ACCOUNT', 'No active account uses that number. Ask them to sign in to Kọ́léNest first.');
       if (target.id === user.id) throw forbidden('You cannot change your own staff role.');
       if (target.is_staff && target.staff_role === body.role) throw conflict('SAME_ROLE', `They are already ${STAFF_ROLE_LABELS[body.role]}.`);
       if (target.is_staff && target.staff_role === 'ops_admin' && (await activeOpsAdmins(sql, target.id)) === 0) throw conflict('LAST_OPS_ADMIN', 'They are the only operations admin.');

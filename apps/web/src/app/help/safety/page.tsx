@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { getMarket } from '@/lib/server';
 
-export const metadata: Metadata = { title: 'Stay safe', description: 'How to buy and hire safely on BuildWise.' };
+export const metadata: Metadata = { title: 'Stay safe', description: 'How to buy and hire safely on Kọ́léNest.' };
 
 export default async function Safety() {
   const market = await getMarket();

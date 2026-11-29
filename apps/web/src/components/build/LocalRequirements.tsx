@@ -28,12 +28,12 @@ export function LocalRequirements({ discovered, type, taste }: { discovered?: So
 
   return <section className="stack-sm card" aria-labelledby="local-requirements">
     <h2 id="local-requirements" className="h-sub">Worldwide design references</h2>
-    <p className="small">BuildWise checks concept geometry. Site fit and local approvals are assessed separately.</p>
+    <p className="small">Kọ́léNest checks concept geometry. Site fit and local approvals are assessed separately.</p>
     <button className="btn" type="button" disabled={busy} onClick={() => void check()}>
       {busy ? 'Looking up planning sources…' : 'Look up planning sources'}
     </button>
     <div aria-live="polite">
-      {shown?.sourceStatus === 'not_configured' && <p className="small">Global planning search needs an API key on the BuildWise server.</p>}
+      {shown?.sourceStatus === 'not_configured' && <p className="small">Global planning search needs an API key on the Kọ́léNest server.</p>}
       {shown?.sourceStatus === 'discovered' && <>
         <p className="small">{shown.candidates?.length
           ? 'Architectural precedents for the brief.'

@@ -57,7 +57,7 @@ export function Gallery() {
       <header className="stack-sm">
         <p className="kicker">Design engine</p>
         <h1>Every option, side by side</h1>
-        <p className="muted">All the designs BuildWise&rsquo;s own engine makes for one brief, without any AI service: plans coloured by zone, planning conflicts marked in red, and any of them in 3D. Uses the default building rules.</p>
+        <p className="muted">All the designs Kọ́léNest&rsquo;s own engine makes for one brief, without any AI service: plans coloured by zone, planning conflicts marked in red, and any of them in 3D. Uses the default building rules.</p>
       </header>
 
       <form className="card gal-controls" onSubmit={(e) => e.preventDefault()} aria-label="Brief">

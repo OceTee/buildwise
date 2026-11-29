@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { LegalPage } from '@/components/legal/Legal';
 import { SUPPORT_EMAIL } from '@/lib/env';
 
-export const metadata: Metadata = { title: 'Contact and support', description: 'How to reach BuildWise: help, reports, privacy requests and feedback.' };
+export const metadata: Metadata = { title: 'Contact and support', description: 'How to reach Kọ́léNest: help, reports, privacy requests and feedback.' };
 
 export default function Contact() {
   return (
@@ -28,7 +28,7 @@ export default function Contact() {
       </section>
       <section>
         <h2>Emergencies</h2>
-        <p>If anyone is in danger, for example from a collapsing structure, call the local emergency services first. BuildWise cannot send help.</p>
+        <p>If anyone is in danger, for example from a collapsing structure, call the local emergency services first. Kọ́léNest cannot send help.</p>
       </section>
     </LegalPage>
   );

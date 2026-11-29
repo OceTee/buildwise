@@ -121,7 +121,7 @@ export function OpenBids({ rfq }: { rfq: any }) {
   return (
     <section aria-labelledby="ob-h" className="card stack-sm">
       <h2 id="ob-h" style={{ fontSize: '1.05rem', margin: 0 }}>Bid opening</h2>
-      <p className="small" style={{ margin: 0 }}>Bids stay sealed until {when(rfq.deadline)}. Then they are opened together, once, and an opening record lists every bid with the fingerprint of what was submitted. If nobody opens them, BuildWise does at the deadline.</p>
+      <p className="small" style={{ margin: 0 }}>Bids stay sealed until {when(rfq.deadline)}. Then they are opened together, once, and an opening record lists every bid with the fingerprint of what was submitted. If nobody opens them, Kọ́léNest does at the deadline.</p>
       {t.canOpen ? <div><button type="button" className="btn btn-primary" disabled={a.busy} onClick={() => a.run(async () => { const r = await call(`/v1/rfqs/${rfq.id}/open`, { idempotencyKey: newKey(), body: { expectedVersion: rfq.version } }); return r.opening.note; })}>Open the bids</button></div>
         : <p className="small muted" style={{ margin: 0 }}>{t.openingBlocker}</p>}
       {a.status}
@@ -135,7 +135,7 @@ export function OpeningRegister({ opening, currency }: { opening: any; currency:
   return (
     <section aria-labelledby="or-h" className="card stack-sm">
       <h2 id="or-h" style={{ fontSize: '1.05rem', margin: 0 }}>Opening record</h2>
-      <p className="small" style={{ margin: 0 }}>{r.note} Opened {when(opening.openedAt)} by {r.openedBy === 'system' ? 'BuildWise at the deadline' : 'the client'}; deadline {when(r.deadline)}.</p>
+      <p className="small" style={{ margin: 0 }}>{r.note} Opened {when(opening.openedAt)} by {r.openedBy === 'system' ? 'Kọ́léNest at the deadline' : 'the client'}; deadline {when(r.deadline)}.</p>
       {r.bids.length > 0 && (
         <div className="table-wrap">
           <table>

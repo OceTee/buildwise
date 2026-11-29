@@ -12,7 +12,7 @@ const CHECK_STATE: Record<string, string> = { passed: 'Passed', failed: 'Failed'
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const d = await load((await params).handle);
   if (!d) return { title: 'Seller not found', robots: { index: false } };
-  return { title: d.seller.name, description: `${d.seller.name}: ${d.listings.length} listings on BuildWise${d.serviceAreas.length ? ` in ${d.serviceAreas.join(', ')}` : ''}.`, alternates: { canonical: `/seller/${d.seller.handle}` }, robots: { index: d.listings.length > 0 } };
+  return { title: d.seller.name, description: `${d.seller.name}: ${d.listings.length} listings on Kọ́léNest${d.serviceAreas.length ? ` in ${d.serviceAreas.join(', ')}` : ''}.`, alternates: { canonical: `/seller/${d.seller.handle}` }, robots: { index: d.listings.length > 0 } };
 }
 
 export default async function SellerPage({ params }: Props) {
@@ -25,7 +25,7 @@ export default async function SellerPage({ params }: Props) {
     <div className="stack">
       <section className="card stack-sm">
         <h1 style={{ margin: 0 }}>{s.name}</h1>
-        <p className="muted" style={{ margin: 0 }}>{s.kind === 'business' ? 'Business' : 'Individual'} · on BuildWise since {dateText(s.memberSince)}{d.serviceAreas.length ? ` · ${d.serviceAreas.join(', ')}` : ''}</p>
+        <p className="muted" style={{ margin: 0 }}>{s.kind === 'business' ? 'Business' : 'Individual'} · on Kọ́léNest since {dateText(s.memberSince)}{d.serviceAreas.length ? ` · ${d.serviceAreas.join(', ')}` : ''}</p>
         {s.businessHours && <p style={{ margin: 0 }}>Hours: {s.businessHours}</p>}
         {s.businessAddress && <p style={{ margin: 0 }}>Address: {s.businessAddress}</p>}
         <div className="inline">{s.checks.map((c: any) => <span key={c.type} className="pill pill-good">{checkLabel[c.type] ?? c.type}</span>)}</div>
@@ -61,12 +61,12 @@ export default async function SellerPage({ params }: Props) {
                 <thead><tr><th scope="col">Measure</th><th scope="col">Record</th></tr></thead>
                 <tbody>{provider.performance.metrics.map((m: any) => <tr key={m.key}><th scope="row" style={{ fontWeight: 'normal' }}>{m.label}</th><td>{m.display}</td></tr>)}</tbody>
               </table>
-              <p className="small muted" style={{ margin: '.25rem 0 0' }}>From BuildWise orders. With fewer than {provider.performance.minSample} records a measure is shown as a count, not a score.</p>
+              <p className="small muted" style={{ margin: '.25rem 0 0' }}>From Kọ́léNest orders. With fewer than {provider.performance.minSample} records a measure is shown as a count, not a score.</p>
             </div>
           )}
           <p className="small" style={{ margin: 0 }}>
             {provider.performance.rfqInvitations > 0 ? `Answered ${provider.performance.rfqResponses} of ${provider.performance.rfqInvitations} requests for quotes. ` : ''}
-            {provider.performance.orders > 0 ? `${provider.performance.orders} order${provider.performance.orders === 1 ? '' : 's'} through BuildWise. ` : ''}
+            {provider.performance.orders > 0 ? `${provider.performance.orders} order${provider.performance.orders === 1 ? '' : 's'} through Kọ́léNest. ` : ''}
             {provider.performance.websiteReviews.label}: {provider.performance.websiteReviews.count}.
           </p>
           <p className="small muted" style={{ margin: 0 }}>{provider.verificationStatement}</p>

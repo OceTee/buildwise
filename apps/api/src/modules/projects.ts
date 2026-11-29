@@ -280,7 +280,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
         [id, user.id, body.projectId, body.reasonCode, body.ticket, s.pack.projects.staffAccessHours]);
       await audit(sql, { actorUserId: user.id, action: 'staff.project_access', targetType: 'Project', targetId: body.projectId, reason: body.reasonCode, metadata: { ticket: body.ticket } });
       const owners = await many<{ user_id: string }>(sql, `select user_id from project_members where project_id = $1 and role = 'owner'`, [p.id]);
-      await notify(sql, owners.map((o) => o.user_id), { kind: 'staff_access', title: 'BuildWise staff opened your project', body: `Reason: ${body.reasonCode.replace(/_/g, ' ')} (${body.ticket}). Access ends automatically.`, link: `/projects/${p.id}` });
+      await notify(sql, owners.map((o) => o.user_id), { kind: 'staff_access', title: 'Kọ́léNest staff opened your project', body: `Reason: ${body.reasonCode.replace(/_/g, ' ')} (${body.ticket}). Access ends automatically.`, link: `/projects/${p.id}` });
       return { id, expiresInHours: s.pack.projects.staffAccessHours };
     },
   });

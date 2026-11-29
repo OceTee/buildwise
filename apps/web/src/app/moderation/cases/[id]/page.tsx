@@ -37,7 +37,7 @@ export default async function CasePage({ params }: { params: Promise<{ id: strin
         <ol className="plain stack-sm">
           {c.messages.map((m: any) => (
             <li key={m.id} className="card small" style={m.internal ? { borderStyle: 'dashed' } : undefined}>
-              <strong>{m.role === 'client' ? `Client (${m.author})` : m.role === 'provider' ? `Supplier (${m.author})` : m.role === 'staff' ? `Staff (${m.staffName})` : 'BuildWise'}</strong>
+              <strong>{m.role === 'client' ? `Client (${m.author})` : m.role === 'provider' ? `Supplier (${m.author})` : m.role === 'staff' ? `Staff (${m.staffName})` : 'Kọ́léNest'}</strong>
               {m.internal && <> <span className="pill">Staff only</span></>} <span className="muted">{when(m.at)}</span>
               <div style={{ whiteSpace: 'pre-wrap' }}>{m.body}</div>
             </li>

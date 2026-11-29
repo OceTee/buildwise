@@ -28,7 +28,7 @@ export function GeneratingPanel({ tasks, onSkip }: { tasks: GenTask[]; onSkip?: 
           </li>
         ))}
       </ol>
-      {onSkip && <button type="button" className="btn btn-small btn-ghost" onClick={onSkip}>Don&rsquo;t wait: show BuildWise&rsquo;s quick design now</button>}
+      {onSkip && <button type="button" className="btn btn-small btn-ghost" onClick={onSkip}>Don&rsquo;t wait: show Kọ́léNest&rsquo;s quick design now</button>}
     </section>
   );
 }
@@ -130,7 +130,7 @@ export function OverviewTab({ design, designs, notes, overview, choose, view, se
         </details>
       )}
       <details className="checklist" open>
-        <summary><strong>Architect&rsquo;s notes</strong> <span className="small muted">{design.review.source === 'ai' ? 'AI architect' : 'BuildWise design engine'} · score {design.review.score}/100</span></summary>
+        <summary><strong>Architect&rsquo;s notes</strong> <span className="small muted">{design.review.source === 'ai' ? 'AI architect' : 'Kọ́léNest design engine'} · score {design.review.score}/100</span></summary>
         {overview && <p className="small">{overview}</p>}
         <ul className="plain stack-sm">
           {design.review.highlights.map((h) => <li key={h} className="check-row pass"><Check size={16} aria-hidden="true" /><span className="small">{h}</span></li>)}
@@ -161,7 +161,7 @@ export function OverviewTab({ design, designs, notes, overview, choose, view, se
       {others.length > 0 && (
         <section className="stack-sm" aria-labelledby="alt-h">
           <h2 id="alt-h" className="h-sub">Other directions</h2>
-          <p className="small muted">BuildWise also laid these out; each fits your plot and passes the same checks.</p>
+          <p className="small muted">Kọ́léNest also laid these out; each fits your plot and passes the same checks.</p>
           <ul className="plain alt-list">
             {others.map((d) => (
               <li key={d.id}>

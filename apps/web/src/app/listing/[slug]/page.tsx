@@ -101,7 +101,7 @@ export default async function ListingPage({ params }: Props) {
         <aside className="stack" aria-label="Seller and contact">
           <section className="card stack-sm" aria-labelledby="seller-h">
             <h2 id="seller-h"><Link href={`/seller/${l.seller.handle}`}>{l.seller.name}</Link></h2>
-            <div className="small muted">{l.seller.kind === 'business' ? 'Business' : 'Individual'} · on BuildWise since {dateText(l.seller.memberSince)}</div>
+            <div className="small muted">{l.seller.kind === 'business' ? 'Business' : 'Individual'} · on Kọ́léNest since {dateText(l.seller.memberSince)}</div>
             {l.seller.checks.length > 0 && <ul className="plain stack-sm">{l.seller.checks.map((c: any) => <li key={c.type}><span className="pill pill-good">{checks[c.type] ?? c.type}</span></li>)}</ul>}
             <p className="small" style={{ margin: 0 }}>
               {l.seller.reputation.enoughData

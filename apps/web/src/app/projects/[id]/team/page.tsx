@@ -12,7 +12,7 @@ const ROLE_HELP: Record<string, string> = {
   manager: 'Manages documents, RFIs, estimates and payment records.',
   collaborator: 'Uploads documents, raises RFIs and edits own-quantity estimates.',
   viewer: 'Reads the project.',
-  reviewer: 'BuildWise reviewer assigned to an estimate. Sees documents and the estimate only.',
+  reviewer: 'Kọ́léNest reviewer assigned to an estimate. Sees documents and the estimate only.',
 };
 
 export default async function Team({ params }: { params: Promise<{ id: string }> }) {

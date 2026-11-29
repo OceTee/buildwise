@@ -32,7 +32,8 @@ const STOP = new Set(('a an the and or but if of to in on at for with from by as
 
 /** Lower-cased words; numbers become <num>; a few spelling variants are folded together. */
 export function words(text: string): string[] {
-  return text.toLowerCase()
+  // Accents are folded first, so "Kọ́léNest" and other Yoruba words are one word, not pieces.
+  return text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
     .replace(/[‘’']/g, '')
     .replace(/(\d)\s*(ft|feet|foot|m|metres?|meters?)\b/g, '$1 $2')
     .split(/[^a-z0-9<>]+/)

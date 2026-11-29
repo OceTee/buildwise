@@ -389,7 +389,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     const web = webOk;
     setTasks([
       { label: 'Reading your plot and the local building rules', state: 'working' },
-      { label: web ? 'Finding plans like yours online' : 'Opening BuildWise\'s library of plan ideas', state: 'waiting' },
+      { label: web ? 'Finding plans like yours online' : 'Opening Kọ́léNest\'s library of plan ideas', state: 'waiting' },
       { label: 'Reading the ideas inside each plan: how the rooms are arranged, the look', state: 'waiting' },
       { label: 'Remixing them into new houses on your plot and checking every one', state: 'waiting' },
       { label: 'Sizing cooling, water and power', state: 'waiting' },
@@ -424,7 +424,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       found = got ?? [];
     }
     const sourcesN = new Set(found.map((x) => x.source.url ?? x.id)).size;
-    mark(1, 'done', web ? (found.length ? `${sourcesN} plan${sourcesN === 1 ? '' : 's'} found` : 'using BuildWise\'s own library for now') : undefined);
+    mark(1, 'done', web ? (found.length ? `${sourcesN} plan${sourcesN === 1 ? '' : 's'} found` : 'using Kọ́léNest\'s own library for now') : undefined);
     await pause(500);
     mark(2, 'done', `${found.length + inspiration.length + 14} ideas${inspiration.length ? `, ${inspiration.length} from your picture${inspiration.length > 1 ? 's' : ''}` : ''}`);
     await pause(600); mark(3, 'done');
@@ -574,7 +574,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     // Web plans that arrived after the first page: offered, never swapped into the pages already shown.
     const webLate = webNow > 0 && !gallery.some((g) => g.web);
     const webN = gallery.some((g) => g.web) ? webNow : 0;
-    const source = (k: string) => (k === 'upload' ? 'your picture' : k === 'web' ? 'a plan online' : k === 'marketplace' ? 'a marketplace plan' : 'BuildWise idea');
+    const source = (k: string) => (k === 'upload' ? 'your picture' : k === 'web' ? 'a plan online' : k === 'marketplace' ? 'a marketplace plan' : 'Kọ́léNest idea');
     return <div className="build-shell stack">
       <div className="reveal-head">
         <StepHead stepRef={stepRef} kicker={project.preferences.plotUnknown ? 'Preliminary concepts · plot fit unverified' : 'Concept designs'} title="Choose your design">
@@ -583,7 +583,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
         <ul className="plain reveal-facts" aria-label="Your brief">{summary.map((x) => <li key={x}>{x}</li>)}</ul>
       </div>
       <p className="small muted">
-        {options.options.length} different houses, each checked against the building rules: new designs remixed from the ideas in {[webN ? `${webN} plans like yours found online` : '', inspiration.length ? `your picture${inspiration.length > 1 ? 's' : ''}` : '', 'BuildWise\u2019s library of plan ideas'].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')}. Nothing is copied from any one plan.
+        {options.options.length} different houses, each checked against the building rules: new designs remixed from the ideas in {[webN ? `${webN} plans like yours found online` : '', inspiration.length ? `your picture${inspiration.length > 1 ? 's' : ''}` : '', 'Kọ́léNest\u2019s library of plan ideas'].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')}. Nothing is copied from any one plan.
       </p>
       {webLate && <p className="notice" role="status">{webNow} plan ideas like yours just arrived from the web. Press &ldquo;Show houses from plans found online&rdquo; below to see new houses remixed from them.</p>}
       {options.note && <p className="notice">{options.note}</p>}
@@ -639,7 +639,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
             </tbody>
           </table>
         </div>
-        <p className="small muted">Indicative costs use BuildWise&rsquo;s illustrative rates at a {project.budget.finish} finish. A quantity surveyor prices the real drawings.</p>
+        <p className="small muted">Indicative costs use Kọ́léNest&rsquo;s illustrative rates at a {project.budget.finish} finish. A quantity surveyor prices the real drawings.</p>
       </section>}
       <div className="row wrap reveal-actions">
         {animateReveal && <button type="button" className="btn btn-ghost" onClick={() => setAnimateReveal(false)}>Skip animation</button>}
@@ -850,7 +850,7 @@ function BuyStep({ stepRef, bom, onBack, onNext }: { stepRef: StepRef; bom: Mate
   }, [bom]);
   return (
     <div className="stack">
-      <StepHead stepRef={stepRef} kicker="Your design · Where to buy" title="Where to buy, and what it costs">Live prices from sellers on BuildWise for each item, cheapest comparable offer first.</StepHead>
+      <StepHead stepRef={stepRef} kicker="Your design · Where to buy" title="Where to buy, and what it costs">Live prices from sellers on Kọ́léNest for each item, cheapest comparable offer first.</StepHead>
       {error && <p className="notice notice-bad" role="alert">{error}</p>}
       {!data && !error && <p className="muted" role="status">Finding sellers…</p>}
       {data && (
@@ -884,7 +884,7 @@ function BuyStep({ stepRef, bom, onBack, onNext }: { stepRef: StepRef; bom: Mate
               </li>
             ))}
           </ul>
-          <p className="small muted">Prices are what sellers list today and can change. BuildWise never takes payment for goods: agree delivery and inspect before you pay.</p>
+          <p className="small muted">Prices are what sellers list today and can change. Kọ́léNest never takes payment for goods: agree delivery and inspect before you pay.</p>
         </>
       )}
       <Nav onBack={onBack} onNext={onNext} next="Open the project record" />

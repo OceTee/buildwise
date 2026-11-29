@@ -107,7 +107,7 @@ describe('Design Studio publishing', () => {
     expect(q.items.some((i: Json) => i.id === listingId)).toBe(true);
   });
 
-  it('refuses a design that fails BuildWise checks, with the problems, and creates nothing', async () => {
+  it('refuses a design that fails Kọ́léNest checks, with the problems, and creates nothing', async () => {
     const before = await h.services.db.tx({ kind: 'system' }, (sql) => one<{ n: number }>(sql, `select count(*)::int as n from listings where seller_org_id = $1`, [architect.orgId]));
     const r = await h.call(architect.token, 'POST', '/v1/studio/designs', await publishBody(architect.orgId, { layout: broken }));
     expect(r.status).toBe(400);

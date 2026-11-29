@@ -78,7 +78,7 @@ export function createResendEmail(cfg: ResendSettings, fetchImpl: Fetch = fetch)
       const res = await fetchImpl('https://api.resend.com/emails', {
         method: 'POST',
         headers: { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ from: cfg.from, to: [to], subject: kind === 'otp' ? 'Your BuildWise code' : 'BuildWise update', text }),
+        body: JSON.stringify({ from: cfg.from, to: [to], subject: kind === 'otp' ? 'Your Kọ́léNest code' : 'Kọ́léNest update', text }),
       });
       await expectOk('resend', res);
     },

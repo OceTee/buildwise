@@ -62,7 +62,7 @@ export async function buildExport(sql: Sql, s: Services, userId: string) {
     format: 'buildwise-export/v1',
     generatedAt: new Date().toISOString(),
     market: s.pack.id,
-    note: 'Everything BuildWise holds about your account. In shared records (chats, quote requests, reviews of your businesses) the other people are not identified; your notifications are copied as they were shown to you. Project files are not included: download them from each project.',
+    note: 'Everything Kọ́léNest holds about your account. In shared records (chats, quote requests, reviews of your businesses) the other people are not identified; your notifications are copied as they were shown to you. Project files are not included: download them from each project.',
     profile: {
       id: u!.id, displayName: u!.display_name, phone: u!.phone_e164, phoneVerifiedAt: iso(u!.phone_verified_at), email: u!.email,
       status: u!.status, staffRole: u!.is_staff ? u!.staff_role : null, createdAt: iso(u!.created_at), lastSeenAt: iso(u!.last_seen_at),
@@ -122,7 +122,7 @@ export function registerPrivacy(app: FastifyInstance, s: Services) {
       await sql.query(`insert into data_exports (id, user_id, storage_key, bytes, sha256) values ($1, $2, $3, $4, $5)`, [id, user.id, key, body.length, hash]);
       await audit(sql, { actorUserId: user.id, action: 'account.exported', targetType: 'User', targetId: user.id, metadata: { exportId: id, bytes: body.length } });
       const ttl = cfg.linkMinutes * 60;
-      const token = signFileToken(s.config.authSecret, { op: 'download', key, mime: 'application/json', name: `buildwise-data-${archive.generatedAt.slice(0, 10)}.json` }, ttl);
+      const token = signFileToken(s.config.authSecret, { op: 'download', key, mime: 'application/json', name: `kolenest-data-${archive.generatedAt.slice(0, 10)}.json` }, ttl);
       return { id, url: `/v1/files/${token}`, expiresInSeconds: ttl, bytes: body.length, sha256: hash };
     },
   });

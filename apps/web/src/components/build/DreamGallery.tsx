@@ -192,7 +192,7 @@ export function DreamGallery({ connected, capture, facts, concept, autoStart }: 
                 {(it.status === 'done' || it.status === 'failed') && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '.35rem' }}>
                     {it.status === 'done' && (
-                      <a className="btn btn-small btn-ghost" href={it.image} download={`buildwise-${view}.${ext}`}>
+                      <a className="btn btn-small btn-ghost" href={it.image} download={`kolenest-${view}.${ext}`}>
                         <Download size={16} aria-hidden="true" /> Download
                       </a>
                     )}

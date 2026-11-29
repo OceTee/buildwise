@@ -88,7 +88,7 @@ export default async function Account() {
       <section className="card stack-sm" aria-labelledby="x-h">
         <h2 id="x-h">Your data</h2>
         <p className="small" style={{ margin: 0 }}>
-          Download a copy of everything BuildWise holds about your account: profile, businesses, listings, chats, quote requests, reviews,
+          Download a copy of everything Kọ́léNest holds about your account: profile, businesses, listings, chats, quote requests, reviews,
           saved searches, favourites, projects you own and notifications, as one JSON file. Project drawings are downloaded from each project.
         </p>
         <DownloadData />
