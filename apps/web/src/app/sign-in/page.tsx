@@ -14,7 +14,7 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<{
     <div className="auth-shell">
       <div className="glass auth-card stack rise">
         <div>
-          <span className="brand-mark" aria-hidden="true" style={{ marginBottom: '1rem' }}>BW</span>
+          <span className="brand-mark" aria-hidden="true" style={{ marginBottom: '1rem' }}>KN</span>
           <h1 style={{ fontSize: '1.6rem' }}>Sign in or create an account</h1>
           <p className="muted" style={{ margin: 0 }}>We text a 6-digit code to your mobile number. No password needed.</p>
         </div>

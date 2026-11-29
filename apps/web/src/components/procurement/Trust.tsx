@@ -37,7 +37,7 @@ export function CasesPanel({ data, orderId }: { data: Any; orderId: string }) {
     <section id="cases" className="stack-sm" aria-labelledby="cases-h">
       <H id="cases-h">Cases</H>
       <p className="small muted" style={{ margin: 0 }}>
-        A contested discrepancy or a disputed order becomes a case that BuildWise staff review with both sides. Staff do not assess structural safety.
+        A contested discrepancy or a disputed order becomes a case that Kọ́léNest staff review with both sides. Staff do not assess structural safety.
       </p>
       {data.items.length === 0 && <p className="small muted" style={{ margin: 0 }}>No cases on this order.</p>}
       {data.items.map((c: Any) => <CaseCard key={c.id} c={c} />)}
@@ -63,7 +63,7 @@ export function CaseSummary({ c }: { c: Any }) {
         </p>
       )}
       {!c.firstResponseAt && c.responseDueAt && c.state !== 'final' && (
-        <p className="small" style={{ margin: 0 }}>First response from BuildWise due by {when(c.responseDueAt)}{c.responseOverdue ? ' (overdue)' : ''}.</p>
+        <p className="small" style={{ margin: 0 }}>First response from Kọ́léNest due by {when(c.responseDueAt)}{c.responseOverdue ? ' (overdue)' : ''}.</p>
       )}
       {c.proposal && !c.decision && <p className="small notice" style={{ margin: 0 }}><strong>Proposed resolution:</strong> {c.proposal.text}</p>}
       {c.decision && (
@@ -87,7 +87,7 @@ function CaseCard({ c }: { c: Any }) {
     <article className="card stack-sm" aria-labelledby={`case-${c.id}`}>
       <h3 id={`case-${c.id}`} style={{ fontSize: '1rem', margin: 0 }}>Case {c.reference}</h3>
       <CaseSummary c={c} />
-      {c.awaitingYou && <p className="notice small" style={{ margin: 0 }}><strong>BuildWise is waiting for your reply.</strong> Answer below.</p>}
+      {c.awaitingYou && <p className="notice small" style={{ margin: 0 }}><strong>Kọ́léNest is waiting for your reply.</strong> Answer below.</p>}
       <details>
         <summary>Case log ({c.messages.length})</summary>
         <ol className="plain stack-sm" style={{ marginTop: '.5rem' }}>
@@ -114,9 +114,9 @@ function CaseCard({ c }: { c: Any }) {
 function CaseMessage({ c, a }: { c: Any; a: Run }) {
   return (
     <form className="stack-sm" onSubmit={(e) => { e.preventDefault(); const form = e.currentTarget; const fd = new FormData(form); void a.run(async () => {
-      await call(`/v1/cases/${c.id}/messages`, { body: { body: String(fd.get('body')) } }); form.reset(); return 'Message sent to BuildWise.';
+      await call(`/v1/cases/${c.id}/messages`, { body: { body: String(fd.get('body')) } }); form.reset(); return 'Message sent to Kọ́léNest.';
     }); }}>
-      <label htmlFor={`cm-${c.id}`}>Message to BuildWise about {c.reference} <span className="hint">Both sides and BuildWise staff see it. No phone numbers.</span></label>
+      <label htmlFor={`cm-${c.id}`}>Message to Kọ́léNest about {c.reference} <span className="hint">Both sides and Kọ́léNest staff see it. No phone numbers.</span></label>
       <textarea id={`cm-${c.id}`} name="body" rows={2} required minLength={2} maxLength={4000} />
       <div><button className="btn btn-small" type="submit" disabled={a.busy}>Send message</button></div>
     </form>
@@ -159,10 +159,10 @@ function RaiseCase({ data, orderId }: { data: Any; orderId: string }) {
   const safety = data.types.find((t: Any) => t.value === type)?.safety;
   return (
     <details className="card">
-      <summary>Raise a case with BuildWise</summary>
+      <summary>Raise a case with Kọ́léNest</summary>
       <form className="stack-sm" style={{ marginTop: '.5rem' }} onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); void a.run(async () => {
         const r = await call<{ reference: string }>(`/v1/orders/${orderId}/cases`, { idempotencyKey: newKey(), body: { type, summary: String(fd.get('summary')), discrepancyId: String(fd.get('discrepancyId') || '') || undefined } });
-        return `Case ${r.reference} opened. BuildWise staff will reply by the time shown.`;
+        return `Case ${r.reference} opened. Kọ́léNest staff will reply by the time shown.`;
       }); }}>
         <div className="row">
           <div><label htmlFor="rc-type">What happened</label><select id="rc-type" value={type} onChange={(e) => setType(e.target.value)}>{data.types.map((t: Any) => <option key={t.value} value={t.value}>{t.label}</option>)}</select></div>

@@ -279,7 +279,7 @@ test('the assistant answers building questions and declines anything else', asyn
 
 test('staff can see what the assistant is learning', async ({ page }) => {
   await signIn(page, PHONES.ops, '/moderation/assistant');
-  await expect(page.getByRole('heading', { level: 1, name: 'BuildWise assistant' })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('heading', { level: 1, name: 'Kọ́léNest assistant' })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText('Held-out test accuracy')).toBeVisible();
   await expectAccessible(page, 'staff: assistant');
 });

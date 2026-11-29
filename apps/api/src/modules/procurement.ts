@@ -1154,7 +1154,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
         },
         // Transaction reviews take precedence over website reviews on a provider profile (§13.4).
         transactionReviews: {
-          label: 'Reviews from completed BuildWise orders', notice: TRANSACTION_REVIEW_NOTICE, count: tx.count, enough: tx.summary.enough, minSample: s.pack.performance.minSample,
+          label: 'Reviews from completed Kọ́léNest orders', notice: TRANSACTION_REVIEW_NOTICE, count: tx.count, enough: tx.summary.enough, minSample: s.pack.performance.minSample,
           overall: tx.summary.overall, dimensions: tx.summary.dimensions,
           items: recent.map((t) => ({
             id: t.id, overall: Number(t.overall), body: t.body, at: iso(t.created_at), category: t.category_name ?? t.category_slug, area: findArea(s.pack, t.area_code)?.label ?? t.area_code,

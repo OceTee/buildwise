@@ -32,18 +32,18 @@ describe('message providers', () => {
 
   it('Termii sends codes on the DND route and other messages on the generic route', async () => {
     const { f, calls } = fakeFetch(() => ({ body: { code: 'ok' } }));
-    const sms = createTermiiSms({ apiKey: 'k', senderId: 'BuildWise', baseUrl: 'https://termii.example/' }, f);
+    const sms = createTermiiSms({ apiKey: 'k', senderId: 'KoleNest', baseUrl: 'https://termii.example/' }, f);
     await sms.send('+2348011111111', 'code 123456', 'otp');
     await sms.send('+2348011111111', 'listing live', 'notification');
     expect(calls[0]!.url).toBe('https://termii.example/api/sms/send');
-    expect(calls[0]!.body).toMatchObject({ to: '2348011111111', from: 'BuildWise', channel: 'dnd', type: 'plain' });
+    expect(calls[0]!.body).toMatchObject({ to: '2348011111111', from: 'KoleNest', channel: 'dnd', type: 'plain' });
     expect(calls[1]!.body.channel).toBe('generic');
   });
 
   it('Resend sends plain-text email; provider failures raise without echoing secrets or content', async () => {
     const { f, calls } = fakeFetch(() => ({ body: { id: 'em_1' } }));
-    await createResendEmail({ apiKey: 're_secret', from: 'BuildWise <no-reply@example.test>' }, f).send('a@example.test', 'Your listing is live.', 'notification');
-    expect(calls[0]!.body).toMatchObject({ to: ['a@example.test'], subject: 'BuildWise update', text: 'Your listing is live.' });
+    await createResendEmail({ apiKey: 're_secret', from: 'KoleNest <no-reply@example.test>' }, f).send('a@example.test', 'Your listing is live.', 'notification');
+    expect(calls[0]!.body).toMatchObject({ to: ['a@example.test'], subject: 'Kọ́léNest update', text: 'Your listing is live.' });
 
     const failing = fakeFetch(() => ({ status: 401, body: { message: 'bad key re_secret' } }));
     const err = await createResendEmail({ apiKey: 're_secret', from: 'x@example.test' }, failing.f).send('a@example.test', 'private text', 'otp').catch((e) => e);

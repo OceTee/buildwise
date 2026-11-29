@@ -415,7 +415,7 @@ export function shapedBy(d: Design, prefs: Preferences, m: ConceptMetrics = conc
     if (count('feature-wall')) bits.push('a stone feature wall by the door');
     const tall = d.rooms.filter((r) => r.glazing === 'full-height').length;
     if (tall) bits.push(`floor-to-ceiling glass in ${tall} room${tall > 1 ? 's' : ''}`);
-    out.push({ choice: `${prefs.tasteChosenForMe ? 'BuildWise chose' : 'You chose'} ${t.label}`, effect: `${bits.slice(0, 4).join(', ')}.`.replace(/^./, (c) => c.toUpperCase()) });
+    out.push({ choice: `${prefs.tasteChosenForMe ? 'Kọ́léNest chose' : 'You chose'} ${t.label}`, effect: `${bits.slice(0, 4).join(', ')}.`.replace(/^./, (c) => c.toUpperCase()) });
   }
   for (const p of prefs.priorities) {
     if (p === 'garden') out.push({ choice: `You asked for a ${PRIORITIES.garden.label.toLowerCase()}`, effect: `${m.openPct}% of your plot (${Math.round(m.openM2)} m²) stays open, ${Math.round(m.gardenM2)} m² of it behind the house.` });

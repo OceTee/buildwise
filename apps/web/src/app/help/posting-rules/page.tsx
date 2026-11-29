@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { LegalPage } from '@/components/legal/Legal';
 import { getPolicies } from '@/lib/server';
 
-export const metadata: Metadata = { title: 'Posting rules', description: 'What a listing on BuildWise must include, what it must not, and how listings are checked.' };
+export const metadata: Metadata = { title: 'Posting rules', description: 'What a listing on Kọ́léNest must include, what it must not, and how listings are checked.' };
 
 export default async function PostingRules() {
   const p = await getPolicies();

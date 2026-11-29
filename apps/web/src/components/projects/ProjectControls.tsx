@@ -200,7 +200,7 @@ export function PaymentForm({ projectId }: { projectId: string }) {
       setOpen(false); return 'Recorded.';
     }); }}>
       <h2 style={{ fontSize: '1.05rem', margin: 0 }}>Record a payment you made</h2>
-      <p className="small muted" style={{ margin: 0 }}>This is a record only. BuildWise does not send, hold or protect the money.</p>
+      <p className="small muted" style={{ margin: 0 }}>This is a record only. Kọ́léNest does not send, hold or protect the money.</p>
       <div className="row">
         <div><label htmlFor="pay-payee">Paid to</label><input id="pay-payee" name="payee" required minLength={2} maxLength={160} /></div>
         <div><label htmlFor="pay-amount">Amount</label><input id="pay-amount" name="amount" inputMode="decimal" required /></div>

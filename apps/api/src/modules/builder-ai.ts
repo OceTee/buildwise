@@ -49,7 +49,7 @@ const chatBody = z.object({
 const TOOLS: BuilderTool[] = [
   {
     name: 'calculate',
-    description: 'Run one of BuildWise\'s deterministic planning calculators on the current project and return the result with its working, assumptions and warnings. Use it for every number about cooling (AC sizes, loads), water (demand, tanks, pump, heaters, septic), energy (daily kWh, peak kW, solar array, battery, inverter, generator) or budget (cost by item, total, range, gap, savings options). Overrides let you try a what-if without changing the project.',
+    description: 'Run one of Kọ́léNest\'s deterministic planning calculators on the current project and return the result with its working, assumptions and warnings. Use it for every number about cooling (AC sizes, loads), water (demand, tanks, pump, heaters, septic), energy (daily kWh, peak kW, solar array, battery, inverter, generator) or budget (cost by item, total, range, gap, savings options). Overrides let you try a what-if without changing the project.',
     input_schema: {
       type: 'object',
       properties: {
@@ -65,7 +65,7 @@ const TOOLS: BuilderTool[] = [
   },
   {
     name: 'generate_designs',
-    description: 'Develop concept options with BuildWise\'s design engine for a plot and brief (defaults to the current ones): up to three checked concepts that differ in plan or massing, chosen for the person\'s purpose, taste and priorities. Use it for "show me three designs", to compare alternatives such as another bedroom or two storeys, or to look at a different plot. Returns each option\'s name, the measured reason to choose it, its trade-off, key metrics, rooms and rule checks, and a note when fewer than three distinct options exist.',
+    description: 'Develop concept options with Kọ́léNest\'s design engine for a plot and brief (defaults to the current ones): up to three checked concepts that differ in plan or massing, chosen for the person\'s purpose, taste and priorities. Use it for "show me three designs", to compare alternatives such as another bedroom or two storeys, or to look at a different plot. Returns each option\'s name, the measured reason to choose it, its trade-off, key metrics, rooms and rule checks, and a note when fewer than three distinct options exist.',
     input_schema: {
       type: 'object',
       properties: {
@@ -115,7 +115,7 @@ function contextFor(s: Services, c: Ctx, step: string | undefined) {
     lifestyle: c.project.lifestyle || undefined,
     preferences: {
       purpose: c.project.preferences.purpose ? PURPOSES[c.project.preferences.purpose].short : null,
-      taste: c.project.preferences.taste ? `${TASTES[c.project.preferences.taste].label}${c.project.preferences.tasteChosenForMe ? ' (chosen by BuildWise)' : ''}` : null,
+      taste: c.project.preferences.taste ? `${TASTES[c.project.preferences.taste].label}${c.project.preferences.tasteChosenForMe ? ' (chosen by Kọ́léNest)' : ''}` : null,
       priorities: c.project.preferences.priorities.map((k) => PRIORITIES[k].label),
       plotSize: c.project.preferences.plotUnknown ? 'not known: a typical plot is assumed, so nothing here is checked against the real land' : 'given by the person',
     },
@@ -211,9 +211,9 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
         const set = conceptSet(plot, brief, prefs, { cfg: s.pack.design });
         if (set.options.length) return `${set.options.length === 1 ? 'One checked concept fits' : `${set.options.length} checked concepts fit`} this plot:\n${set.options.map((o) => `- **${o.title}** (${o.tag.toLowerCase()}): ${o.reason}${o.tradeoff ? ` Trade-off: ${o.tradeoff.replace(/^./, (ch) => ch.toLowerCase())}` : ''}`).join('\n')}${set.note ? `\n\n${set.note}` : ''}`;
       }
-      if (plans && route === 'calculate:budget') { const b = plans.budget.result; return `This design is likely to cost about ${money(b.totalMinor)} to build (between ${money(b.lowMinor)} and ${money(b.highMinor)}), from BuildWise's illustrative rates for ${Math.round(design!.metrics.grossFloorM2)} m² at a ${project.budget.finish} finish. A quantity surveyor's estimate from the drawings is the figure to build on.`; }
+      if (plans && route === 'calculate:budget') { const b = plans.budget.result; return `This design is likely to cost about ${money(b.totalMinor)} to build (between ${money(b.lowMinor)} and ${money(b.highMinor)}), from Kọ́léNest's illustrative rates for ${Math.round(design!.metrics.grossFloorM2)} m² at a ${project.budget.finish} finish. A quantity surveyor's estimate from the drawings is the figure to build on.`; }
       if (plans && route === 'calculate:energy') { const e = plans.energy.result; return `The house would use about ${e.dailyKwh} kWh a day with a peak of ${e.peakKw} kW${e.solar ? `; the solar option sized for it is ${e.solar.arrayKwp} kWp of panels, a ${e.solar.inverterKw} kW inverter and ${e.solar.batteryUsableKwh} kWh of usable battery` : ''}. These come from typical appliances for this design; an installer confirms them from your real loads.`; }
-      if (plans && route === 'calculate:water') { const w = plans.water.result; return `Plan for about ${w.demandLPerDay} litres of water a day and ${w.storageL} litres of storage${w.pump ? `, with a ${w.pump.hp} hp pump` : ''}. That is BuildWise's estimate for the people this design houses; a plumber confirms it on site.`; }
+      if (plans && route === 'calculate:water') { const w = plans.water.result; return `Plan for about ${w.demandLPerDay} litres of water a day and ${w.storageL} litres of storage${w.pump ? `, with a ${w.pump.hp} hp pump` : ''}. That is Kọ́léNest's estimate for the people this design houses; a plumber confirms it on site.`; }
       if (plans && route === 'calculate:cooling') { const c = plans.cooling.result; return `This design needs about ${c.acUnits} air conditioner${c.acUnits === 1 ? '' : 's'}, drawing roughly ${c.inputKw} kW together and ${c.kwhPerDay} kWh a day. Room-by-room sizes are in the Cooling, water, power tab; an installer confirms them.`; }
       return local.reply;
     };

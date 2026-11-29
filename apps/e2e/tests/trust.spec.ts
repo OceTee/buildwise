@@ -77,7 +77,7 @@ test('the supplier contests the shortage and it becomes a case', async ({ page }
   const card = page.getByRole('article', { name: `Case ${caseRef}` });
   await expect(card.getByText('Waiting for triage')).toBeVisible();
   await expect(card.getByText(/Short delivered, Cement 42.5 in 50 kg bags, 2 bag/)).toBeVisible();
-  await expect(card.getByText(/First response from BuildWise due by/)).toBeVisible();
+  await expect(card.getByText(/First response from Kọ́léNest due by/)).toBeVisible();
   await expectAccessible(page, 'provider order with a case');
 });
 
@@ -170,7 +170,7 @@ test('the provider profile shows the delivery record and the order review', asyn
   await expect(record.getByRole('row', { name: /On-time delivery/ })).toContainText(/\d+ of \d+ deliver(y|ies) on the booked day(: too few to score|\))/);
   await expect(record.getByRole('row', { name: /Deliveries with a discrepancy/ })).toContainText(/inspected deliver(y|ies)/);
   await expect(page.getByText(/With fewer than 5 records a measure is shown as a count, not a score/)).toBeVisible();
-  const reviews = page.getByRole('region', { name: 'Reviews from completed BuildWise orders' });
+  const reviews = page.getByRole('region', { name: 'Reviews from completed Kọ́léNest orders' });
   const mine = reviews.getByRole('listitem').filter({ hasText: `(run ${RUN})` });
   await expect(mine.getByText(/Two bags short, settled through the case/)).toBeVisible();
   await expect(mine.getByText(/Supplier reply:.*credit note/)).toBeVisible();

@@ -5,7 +5,7 @@ const plot = { widthM: 15.24, depthM: 30.48 };
 const wide = { widthM: 18.29, depthM: 36.58 };
 
 describe('plan patterns', () => {
-  it('keeps only BuildWise vocabulary and plain words from a model or a client', () => {
+  it('keeps only Kọ́léNest vocabulary and plain words from a model or a client', () => {
     const p = normalisePattern({ name: '<b>Courtyard</b> bungalow', arrangement: 'offset', kitchen: 'wing', storeys: 1, upper: 'terrace', tags: ['garden', 'spaceship', 'privacy'], moves: ['An L **round** a court', 42] }, { kind: 'web', url: 'https://example.com/plan', title: 'A plan' })!;
     expect(p.name).toBe('Courtyard bungalow');
     expect(p.name).not.toMatch(/[<>*]/);

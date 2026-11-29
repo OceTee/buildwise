@@ -32,7 +32,7 @@ export function WhatStep({ stepRef, kicker, type, purpose, onPurpose, onPick, on
   const purposeOptions = type && purposeQuestion(type);
   return (
     <div className="stack">
-      <StepHead stepRef={stepRef} kicker={kicker} title="What are you building?">Pick one. BuildWise does the designing: you only choose the plot, the size and a few extras.</StepHead>
+      <StepHead stepRef={stepRef} kicker={kicker} title="What are you building?">Pick one. Kọ́léNest does the designing: you only choose the plot, the size and a few extras.</StepHead>
       <div className="segs family-tabs" role="tablist" aria-label="Kinds of building">
         {(Object.keys(BUILDING_FAMILIES) as BuildingFamily[]).map((f) => (
           <button key={f} type="button" role="tab" aria-selected={family === f} className={`seg${family === f ? ' on' : ''}`} onClick={() => setFamily(f)}>{BUILDING_FAMILIES[f].label}</button>
@@ -204,7 +204,7 @@ export function YoursStep({ stepRef, kicker, brief, setBrief, project, setProjec
       </div>
       <p className="row wrap small" style={{ margin: 0 }}>
         <button className="btn btn-small btn-ghost" type="button" aria-pressed={project.preferences.tasteChosenForMe} onClick={() => pickTaste(chooseTaste(brief.type, project.preferences.purpose), true)}><Wand2 size={15} aria-hidden="true" /> Choose for me</button>
-        {project.preferences.tasteChosenForMe && project.preferences.taste && <span className="muted" role="status">BuildWise chose {TASTES[project.preferences.taste].label} for {project.preferences.purpose === 'tenants' ? 'a building to let' : 'this brief'}. Pick another any time.</span>}
+        {project.preferences.tasteChosenForMe && project.preferences.taste && <span className="muted" role="status">Kọ́léNest chose {TASTES[project.preferences.taste].label} for {project.preferences.purpose === 'tenants' ? 'a building to let' : 'this brief'}. Pick another any time.</span>}
       </p>
       <fieldset className="field priority-field">
         <legend className="label">Optional <span className="muted">(choose any)</span></legend>

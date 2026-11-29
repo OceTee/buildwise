@@ -20,9 +20,9 @@ const response = z.object({
 const { $schema: _dialect, ...schema } = z.toJSONSchema(response);
 export const DIRECTION_SCHEMA = schema;
 
-export const DIRECTION_PROMPT_VERSION = 'directions.v3';
-export const DIRECTION_PROMPT = `Prefer BuildWise's design ideas (availableIdeas): choose the three that best suit the household's purpose, taste and priorities, each a different idea, and for each write a short title (at most five words, no brand or architect names) and a two-sentence story in plain words about how this family would live in it. Ground the story in the idea; invent no measurements. Use availableDirections only when fewer than three ideas are available.
-Propose three distinct planning directions for the household using the options below. Choose a different form for each and match its emphasis to the brief and trade-offs. BuildWise reserves and sizes every required room, places openings, and checks the resulting plans. Return only the requested fields.
+export const DIRECTION_PROMPT_VERSION = 'directions.v4';
+export const DIRECTION_PROMPT = `Prefer Kọ́léNest's design ideas (availableIdeas): choose the three that best suit the household's purpose, taste and priorities, each a different idea, and for each write a short title (at most five words, no brand or architect names) and a two-sentence story in plain words about how this family would live in it. Ground the story in the idea; invent no measurements. Use availableDirections only when fewer than three ideas are available.
+Propose three distinct planning directions for the household using the options below. Choose a different form for each and match its emphasis to the brief and trade-offs. Kọ́léNest reserves and sizes every required room, places openings, and checks the resulting plans. Return only the requested fields.
 - entry-court: two wings frame a recessed entrance and an open-air approach.
 - garden-wing: an angled footprint gives a sheltered terrace beside a bedroom wing.
 - pavilion: a low living wing in front of a taller house, when the storey and bedroom programme permit.

@@ -51,5 +51,5 @@ and every signed file link stops working at once, for everyone.
 
 1. Confirm the owner by a channel the attacker cannot use: the business email on file, a call to the phone after the SIM is replaced, or ID shown to staff. Note how you checked.
 2. If the number itself was taken (SIM swap), wait until the owner has the SIM back from the network.
-3. `update users set status = 'active' where id = '<user id>';` Staff access goes back only through a new grant on `/moderation/staff` (an operations-admin grant waits for a second operations admin), after the owner of BuildWise approves.
+3. `update users set status = 'active' where id = '<user id>';` Staff access goes back only through a new grant on `/moderation/staff` (an operations-admin grant waits for a second operations admin), after the owner of Kọ́léNest approves.
 4. Tell the owner what happened, what was changed, and to never read a code out to anyone.

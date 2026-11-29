@@ -44,7 +44,7 @@ export const REVIEW_REMOVAL_REASONS = {
 export type ReviewRemovalReason = keyof typeof REVIEW_REMOVAL_REASONS;
 export const REVIEW_REMOVAL_KEYS = Object.keys(REVIEW_REMOVAL_REASONS) as ReviewRemovalReason[];
 
-export const TRANSACTION_REVIEW_NOTICE = 'From a completed BuildWise order. Ratings describe the transaction, not structural safety, and do not replace a case.';
+export const TRANSACTION_REVIEW_NOTICE = 'From a completed Kọ́léNest order. Ratings describe the transaction, not structural safety, and do not replace a case.';
 
 /** When the order counts as completed or terminated for reviews; null when it is neither yet. */
 export function reviewableSince(o: { state: OrderState; confirmedAt: string | null; fulfilledAt: string | null; closedAt: string | null; updatedAt: string }): string | null {

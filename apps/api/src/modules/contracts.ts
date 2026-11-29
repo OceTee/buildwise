@@ -101,7 +101,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
         evidenceNote: m.evidence_note, completedAt: iso(m.completed_at), paid: money(m.paidMinor, o.currency),
         retention: money(m.state === 'complete' ? retentionOf(m.amountMinor, retention) : 0n, o.currency), payable: money(milestonePayable(m, retention), o.currency),
         commands: active ? milestoneMachine.commandsFrom(m.state).filter((c) => allowed(MILESTONE_ACTOR[c], side)) : [],
-        history: ev.filter((e) => e.milestone_id === m.id).map((e) => ({ command: e.command, from: e.from_state, to: e.to_state, reason: e.reason, by: e.display_name ?? 'BuildWise', side: e.actor_side, at: iso(e.at) })),
+        history: ev.filter((e) => e.milestone_id === m.id).map((e) => ({ command: e.command, from: e.from_state, to: e.to_state, reason: e.reason, by: e.display_name ?? 'Kọ́léNest', side: e.actor_side, at: iso(e.at) })),
       })),
       variations: vars.map((v) => {
         const st = v.state as VariationState;

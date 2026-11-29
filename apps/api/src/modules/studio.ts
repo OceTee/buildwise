@@ -72,7 +72,7 @@ export async function isCertified(sql: Sql, orgId: string) {
 }
 
 const notCertified = () => new ApiError(403, 'NOT_CERTIFIED',
-  'Only certified architects can publish designs. Ask BuildWise to verify your professional registration (from your business account, under verification); once the check has passed you can publish.');
+  'Only certified architects can publish designs. Ask Kọ́léNest to verify your professional registration (from your business account, under verification); once the check has passed you can publish.');
 
 /** The design rebuilt and checked by BuildWise; a publishable design has no problems. */
 function checkDesign(s: Services, plot: Plot, briefIn: Record<string, unknown>, layoutIn: z.infer<typeof layoutSchema>) {

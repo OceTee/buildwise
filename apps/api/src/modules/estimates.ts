@@ -551,7 +551,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
         documents: snap?.documents ?? [], packVersion: v.jurisdiction_pack_version, illustrative: s.pack.illustrative,
         statement: v.maturity === 'reviewed_cost_plan'
           ? 'Reviewed for the scope, drawings and basis stated. Not a guarantee of final cost, and not a design, structural or permit approval.'
-          : v.maturity === 'client_specified' ? 'Quantities and specifications were entered by the client and have not been reviewed by BuildWise.' : 'Indicative only.',
+          : v.maturity === 'client_specified' ? 'Quantities and specifications were entered by the client and have not been reviewed by Kọ́léNest.' : 'Indicative only.',
       };
     },
   });
@@ -753,7 +753,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       const active = rows.filter((r) => !r.voided_at);
       const total = active.reduce((sum, r) => sum + BigInt(r.amount_minor), 0n);
       return {
-        notice: 'These are records of payments made outside BuildWise. BuildWise did not process or protect these payments.',
+        notice: 'These are records of payments made outside Kọ́léNest. Kọ́léNest did not process or protect these payments.',
         total: money(total, s.pack.currency, s.pack.locale),
         items: rows.map((r) => ({
           id: r.id, payee: r.payee, description: r.description, amount: money(r.amount_minor, r.currency, s.pack.locale), paidOn: iso(r.paid_on)!.slice(0, 10), method: r.method, reference: r.reference,

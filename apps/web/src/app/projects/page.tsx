@@ -25,7 +25,7 @@ export default async function Projects() {
       )}
       {list.data.items.length === 0 ? (
         <div className="card stack-sm">
-          <p style={{ margin: 0 }}><strong>Plan a build with BuildWise.</strong> Describe your project, upload drawings, get an indicative range straight away, or ask a qualified reviewer to measure and price it.</p>
+          <p style={{ margin: 0 }}><strong>Plan a build with Kọ́léNest.</strong> Describe your project, upload drawings, get an indicative range straight away, or ask a qualified reviewer to measure and price it.</p>
           <div><Link className="btn btn-primary" href="/projects/new">Start a project</Link></div>
         </div>
       ) : (

@@ -24,5 +24,5 @@ await build({
 
 // Vercel expects an output directory for non-framework projects; the API serves everything from the function.
 mkdirSync(join(api, 'public'), { recursive: true });
-writeFileSync(join(api, 'public/index.html'), '<!doctype html><title>BuildWise API</title><p>BuildWise API. See /health.</p>');
+writeFileSync(join(api, 'public/index.html'), '<!doctype html><title>KoleNest API</title><p>KoleNest API. See /health.</p>');
 console.log('API bundle written to apps/api/dist/server.mjs');

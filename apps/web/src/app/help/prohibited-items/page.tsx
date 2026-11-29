@@ -3,12 +3,12 @@ import Link from 'next/link';
 import { LegalPage } from '@/components/legal/Legal';
 import { getPolicies } from '@/lib/server';
 
-export const metadata: Metadata = { title: 'Prohibited and restricted items', description: 'What cannot be listed on BuildWise, and what needs extra details and a review.' };
+export const metadata: Metadata = { title: 'Prohibited and restricted items', description: 'What cannot be listed on Kọ́léNest, and what needs extra details and a review.' };
 
 export default async function ProhibitedItems() {
   const p = await getPolicies();
   return (
-    <LegalPage title="Prohibited and restricted items" intro={<>Some things cannot be listed on BuildWise at all. Others can be listed only with extra details, after a person has reviewed them. This list comes from the rules for {p.market.name}.</>}>
+    <LegalPage title="Prohibited and restricted items" intro={<>Some things cannot be listed on Kọ́léNest at all. Others can be listed only with extra details, after a person has reviewed them. This list comes from the rules for {p.market.name}.</>}>
       <section aria-labelledby="prohibited-h">
         <h2 id="prohibited-h">Prohibited: never allowed</h2>
         <ul className="plain stack">

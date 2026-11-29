@@ -63,7 +63,7 @@ export function verifyTotp(secret: string, code: string, lastStep = 0, ms = Date
   return null;
 }
 
-export function otpauthUrl(secret: string, account: string, issuer = 'BuildWise'): string {
+export function otpauthUrl(secret: string, account: string, issuer = 'KoleNest'): string {
   const label = encodeURIComponent(`${issuer}:${account}`);
   return `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=${DIGITS}&period=${TOTP_STEP_SECONDS}`;
 }

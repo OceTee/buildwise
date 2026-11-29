@@ -33,7 +33,7 @@ export default async function Overview({ params }: { params: Promise<{ id: strin
               <li key={i.code}><span aria-hidden="true" style={{ display: 'inline-block', width: '1.2rem', fontWeight: 800 }}>{ICON[i.status]}</span><strong>{i.label}</strong> <span className="sr-only">({i.status})</span>: {i.detail}</li>
             ))}
           </ul>
-          <p className="small" style={{ margin: 0 }}>BuildWise does not verify land title, approve permits or certify designs.</p>
+          <p className="small" style={{ margin: 0 }}>Kọ́léNest does not verify land title, approve permits or certify designs.</p>
         </section>
 
         <section className="card stack-sm" aria-labelledby="ind-h">
@@ -57,7 +57,7 @@ export default async function Overview({ params }: { params: Promise<{ id: strin
           <h2 id="path-h">Which estimate do you need?</h2>
           <dl className="facts">
             <dt>Indicative range</dt><dd>A quick range from local benchmarks, for early planning. Not measured from your drawings.</dd>
-            <dt>Your own quantities</dt><dd>Enter or import a quantity list from your own QS. Labelled “client-specified”; BuildWise does not check it.</dd>
+            <dt>Your own quantities</dt><dd>Enter or import a quantity list from your own QS. Labelled “client-specified”; Kọ́léNest does not check it.</dd>
             <dt>Professionally reviewed</dt><dd>A named, qualified reviewer measures your drawings, prices each line from dated sources and issues a versioned estimate.</dd>
           </dl>
           {canDo(p, 'estimate.request_review') && <div className="inline"><Link className="btn btn-primary" href={`/projects/${id}/estimates`}>Choose an estimate</Link></div>}

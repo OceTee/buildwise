@@ -29,7 +29,7 @@ failing (see `outbox.recentErrors`), or the site has had no traffic since a disp
 
 1. **Uptime monitor**. A free plan is enough (Better Stack, UptimeRobot or similar), checking every minute from at least two regions:
    - `GET https://<api host>/health/ready`: alert when it is not `200` for 2 checks in a row.
-   - `GET https://<web host>/`: alert when it is not `200` or takes over 10 s. Add a keyword check for `BuildWise`.
+   - `GET https://<web host>/`: alert when it is not `200` or takes over 10 s. Add a keyword check for `KoleNest`.
    - Send alerts to email and a phone push (the monitor's app). Add a public status page if the plan offers one, and link it from the help page.
 2. **Backlog and worker check**. Use a monitor that can send a header (Better Stack, Checkly, or the GitHub Actions
    workflow in [`ops-probe.workflow.yml`](ops-probe.workflow.yml): copy it to `.github/workflows/ops-probe.yml`, then set the
@@ -40,7 +40,7 @@ failing (see `outbox.recentErrors`), or the site has had no traffic since a disp
    - API project: `SENTRY_DSN` (and optionally `SENTRY_ENVIRONMENT`, default `APP_ENV`; `SENTRY_SAMPLE_RATE`, default 1).
    - Web project: `NEXT_PUBLIC_SENTRY_DSN` (inlined at build time, so redeploy after setting it) and optionally `NEXT_PUBLIC_SENTRY_ENVIRONMENT`.
    - Deploys pass `SENTRY_RELEASE=<commit sha>` (see [deploy-and-rollback.md](deploy-and-rollback.md)) so errors are grouped by release.
-   - In Sentry, turn on **Data Scrubbing** and **Scrub IP addresses** in both projects as a second layer (BuildWise already scrubs phone numbers, emails, tokens, cookies and auth/chat request bodies in `beforeSend`).
+   - In Sentry, turn on **Data Scrubbing** and **Scrub IP addresses** in both projects as a second layer (Kọ́léNest already scrubs phone numbers, emails, tokens, cookies and auth/chat request bodies in `beforeSend`).
    - Alert rules: a new issue in production; **more than 20 events in 5 min** in either project (a spike); any event tagged `job:worker-cycle`.
 4. **5xx rate**. Vercel Observability on the `buildwise-api` project: alert when 5xx responses exceed **2% of requests over 10 min** (or more than 20 5xx in 10 min while traffic is low). The API also logs every 5xx as `level: 50` with `msg: "request failed"`, so a log drain (Better Stack Logs, Axiom) can alert on it instead.
 

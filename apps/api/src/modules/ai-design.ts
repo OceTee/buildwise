@@ -143,7 +143,7 @@ export function registerAiDesign(app: FastifyInstance, s: Services) {
       try {
         answer = await s.designer.compose({
           system: DESIGNER_SYSTEM_PROMPT,
-          prompt: `${prompt}\n\nYour previous layout failed BuildWise's checks:\n${problemList(best.problems)}\n\nPrevious layout (JSON):\n${JSON.stringify(best.layout)}\n\nReturn corrected options that fix every problem while keeping the design idea.`,
+          prompt: `${prompt}\n\nYour previous layout failed Kọ́léNest's checks:\n${problemList(best.problems)}\n\nPrevious layout (JSON):\n${JSON.stringify(best.layout)}\n\nReturn corrected options that fix every problem while keeping the design idea.`,
           schema: aiLayoutSchema(2),
         });
       } catch (err) {
@@ -218,8 +218,8 @@ export function registerCritique(app: FastifyInstance, s: Services) {
       ...reading.good.slice(0, 6).map((r) => `Works: ${r.a} beside ${r.b} (${r.why}).`),
       ...reading.bad.slice(0, 6).map((r) => `Conflict: ${r.a} beside ${r.b} (${r.why}).`),
       ...before.problems.slice(0, 6).map((p) => `Problem: ${p}`),
-    ].join('\n') : 'BuildWise could not read this layout.';
-    const prompt = `${promptFor(s, plot, brief, parsed.data.preferences)}\n\n${CRITIQUE_INSTRUCTIONS}\n\nThe layout you composed (JSON):\n${JSON.stringify(parsed.data.layout)}\n\nBuildWise's reading of the plan:\n${analysis}`;
+    ].join('\n') : 'Kọ́léNest could not read this layout.';
+    const prompt = `${promptFor(s, plot, brief, parsed.data.preferences)}\n\n${CRITIQUE_INSTRUCTIONS}\n\nThe layout you composed (JSON):\n${JSON.stringify(parsed.data.layout)}\n\nKọ́léNest's reading of the plan:\n${analysis}`;
     let answer: unknown = null;
     try {
       answer = await s.designer.critique({ system: DESIGNER_SYSTEM_PROMPT, prompt, schema: critiqueSchema(), image: { mediaType: mediaType as 'image/png' | 'image/jpeg', data: data! } });

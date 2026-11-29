@@ -171,7 +171,7 @@ describe('a disputed order becomes a case; safety cases skip triage', () => {
     expect(r).toMatchObject({ state: 'disputed', caseReference: expect.stringMatching(/^CASE-/), emergencyMessage: expect.stringMatching(/call 112/) });
     safetyCaseId = r.caseId;
     const c = await h.ok(supA.token, 'GET', `/v1/cases/${safetyCaseId}`);
-    expect(c).toMatchObject({ severity: 'S1', state: 'triaged', safety: true, source: 'order', emergencyMessage: expect.stringMatching(/BuildWise cannot assess structural safety/) });
+    expect(c).toMatchObject({ severity: 'S1', state: 'triaged', safety: true, source: 'order', emergencyMessage: expect.stringMatching(/Kọ́léNest cannot assess structural safety/) });
     expect(new Date(c.responseDueAt).getTime() - new Date(c.openedAt).getTime()).toBe(60 * 60_000);
     const paged = await sys(`select title from notifications where user_id = $1 and kind = 'case'`, [ops.id]);
     expect(paged.map((n) => n.title).join(' ')).toMatch(/Safety case CASE-\d+: respond within the hour/);
@@ -260,7 +260,7 @@ describe('provider performance and liquidity', () => {
     expect(m.discrepancyRate).toMatchObject({ sample: 1, display: '1 of 1 inspected delivery: too few to score' });
     expect(m.quoteResponseTime).toMatchObject({ sample: 1, enough: false });
     expect(m.invoiceMatch.display).toBe('No records yet');
-    expect(p.transactionReviews).toMatchObject({ count: 1, enough: false, overall: null, label: 'Reviews from completed BuildWise orders' });
+    expect(p.transactionReviews).toMatchObject({ count: 1, enough: false, overall: null, label: 'Reviews from completed Kọ́léNest orders' });
     expect(p.transactionReviews.items[0]).toMatchObject({ overall: 4, area: 'Hilltop', reply: { body: expect.stringMatching(/credit note/) } });
     // A signed-in stranger sees the same published review (RLS allows published rows only).
     expect((await h.ok(outsider.token, 'GET', `/v1/providers/${supHandle}`)).transactionReviews.items).toHaveLength(1);

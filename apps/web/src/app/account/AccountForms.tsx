@@ -210,7 +210,7 @@ export function DownloadData() {
             const r = await call<{ url: string; bytes: number }>('/v1/me/export', { body: {} });
             const link = document.createElement('a');
             link.href = `/api${r.url}`;
-            link.download = `buildwise-data-${new Date().toISOString().slice(0, 10)}.json`;
+            link.download = `kolenest-data-${new Date().toISOString().slice(0, 10)}.json`;
             document.body.appendChild(link); link.click(); link.remove();
             setMsg({ ok: true, text: `Your data is downloading (${Math.max(1, Math.round(r.bytes / 1024))} KB). The link works for a few minutes.` });
           } catch (e) { setMsg({ ok: false, text: errorText(e) }); } finally { setBusy(false); }

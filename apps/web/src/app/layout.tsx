@@ -12,14 +12,17 @@ import { SITE_URL } from '@/lib/env';
 import { api, getMarket, getMe } from '@/lib/server';
 import './globals.css';
 
-const geist = Geist({ subsets: ['latin'], variable: '--font-geist', display: 'swap' });
+// The brand name's ọ́ is in the vietnamese subset; preloading it keeps the logo from flashing in another font.
+const geist = Geist({ subsets: ['latin', 'vietnamese'], variable: '--font-geist', display: 'swap' });
 const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono', display: 'swap' });
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  title: { default: 'BuildWise: building materials, tools, plant hire and trades', template: '%s · BuildWise' },
+  title: { default: 'Kọ́léNest: building materials, tools, plant hire and trades', template: '%s · Kọ́léNest' },
   description: 'Find building materials, tools, plant hire, tradespeople and professionals near you. Compare prices by unit and contact sellers directly.',
-  openGraph: { siteName: 'BuildWise', type: 'website' },
+  applicationName: 'Kọ́léNest',
+  keywords: ['Kọ́léNest', 'KoleNest'],
+  openGraph: { siteName: 'Kọ́léNest', type: 'website' },
 };
 export const viewport: Viewport = {
   width: 'device-width', initialScale: 1,
@@ -41,7 +44,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <ServiceNotice />
         <header className="site-header glass">
           <div className="wrap">
-            <Link href="/" className="brand"><span className="brand-mark" aria-hidden="true">BW</span>BuildWise</Link>
+            <Link href="/" className="brand"><span className="brand-mark" aria-hidden="true">KN</span>Kọ́léNest</Link>
             <form action="/search" className="header-search" role="search">
               <label htmlFor="hq" className="sr-only">Search listings</label>
               <Search size={16} aria-hidden="true" />
@@ -74,7 +77,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <footer className="site-footer">
           <div className="wrap cols">
             <div style={{ maxWidth: '30rem' }}>
-              <Link href="/" className="brand" style={{ marginBottom: '.8rem' }}><span className="brand-mark" aria-hidden="true">BW</span>BuildWise</Link>
+              <Link href="/" className="brand" style={{ marginBottom: '.8rem' }}><span className="brand-mark" aria-hidden="true">KN</span>Kọ́léNest</Link>
               <p className="small">A marketplace and project workspace for building. We connect buyers and sellers and never take payment for goods or services, so inspect before you pay.</p>
               {market?.illustrative && <p className="small">{market.name}: places, prices and fees shown here are illustrative.</p>}
             </div>

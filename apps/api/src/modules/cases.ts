@@ -89,7 +89,7 @@ export async function openCase(sql: Sql, s: Services, i: OpenCaseInput): Promise
     await publish(sql, 'CaseSafetyPaged', { caseId: id, orderId: i.order.id });
   }
   const other: CaseSide = i.raisedSide === 'client' ? 'provider' : 'client';
-  await tellSide(sql, row, other, `A case was opened on ${poRef(i.order.number)}`, `${ref(row.number)}: ${caseTypeLabel(i.type)}. BuildWise staff will review it; you can add your side on the order page.`);
+  await tellSide(sql, row, other, `A case was opened on ${poRef(i.order.number)}`, `${ref(row.number)}: ${caseTypeLabel(i.type)}. Kọ́léNest staff will review it; you can add your side on the order page.`);
   await publish(sql, 'CaseOpened', { caseId: id, orderId: i.order.id, orgId: i.order.provider_org_id, severity, type: i.type, source: i.source });
   await audit(sql, { actorUserId: i.raisedBy, action: 'case.opened', targetType: 'Case', targetId: id, reason: i.summary, metadata: { orderId: i.order.id, discrepancyId: i.discrepancyId ?? null, type: i.type, severity, safety, source: i.source } });
   return { id, number: row.number, reference: ref(row.number), created: true, safety, emergencyMessage: safety ? cfg.emergencyMessage : null };
@@ -125,7 +125,7 @@ function base(s: Services, c: Row, o: Row) {
     } : null,
     standingOutcome: standing, standingOutcomeLabel: standing ? CASE_OUTCOMES[standing] : null,
     appealOpenUntil: clock.appealOpenUntil, finalAt: iso(c.final_at),
-    notice: 'BuildWise staff review the evidence both sides give. They do not assess structural safety or give engineering advice. A rating never replaces a case.',
+    notice: 'Kọ́léNest staff review the evidence both sides give. They do not assess structural safety or give engineering advice. A rating never replaces a case.',
   };
 }
 
@@ -135,7 +135,7 @@ async function evidenceOf(sql: Sql, caseId: string) {
 }
 async function messagesOf(sql: Sql, caseId: string, withInternal: boolean) {
   return (await many<Row>(sql, `select m.*, u.display_name from case_messages m left join users u on u.id = m.author_user_id where m.case_id = $1 and ($2 or not m.internal) order by m.created_at, m.id`, [caseId, withInternal]))
-    .map((m) => ({ id: m.id, role: m.author_role, author: m.author_role === 'staff' ? 'BuildWise staff' : m.author_role === 'system' ? 'BuildWise' : m.display_name, staffName: withInternal && m.author_role === 'staff' ? m.display_name : undefined, body: m.body, internal: m.internal, at: iso(m.created_at) }));
+    .map((m) => ({ id: m.id, role: m.author_role, author: m.author_role === 'staff' ? 'Kọ́léNest staff' : m.author_role === 'system' ? 'Kọ́léNest' : m.display_name, staffName: withInternal && m.author_role === 'staff' ? m.display_name : undefined, body: m.body, internal: m.internal, at: iso(m.created_at) }));
 }
 
 async function partyCase(sql: Sql, user: Actor, id: string): Promise<{ c: Row; side: OrderSide }> {
@@ -337,7 +337,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
       await logMessage(sql, c, { author: user.id, role: 'staff', body: body.body, internal: body.internal });
       if (!body.internal) {
         await sql.query(`update cases set first_response_at = coalesce(first_response_at, now()), updated_at = now() where id = $1`, [c.id]);
-        await tellSide(sql, c, 'both', `BuildWise replied on ${ref(c.number)}`, body.body.slice(0, 200));
+        await tellSide(sql, c, 'both', `Kọ́léNest replied on ${ref(c.number)}`, body.body.slice(0, 200));
       }
       await audit(sql, { actorUserId: user.id, action: body.internal ? 'case.note' : 'case.staff_message', targetType: 'Case', targetId: c.id });
       return { ok: true };
@@ -388,7 +388,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
         case 'request_info': {
           need(body.side, 'side', 'Choose who to ask.'); need(body.note, 'note', 'Say what you need.');
           set.push(`awaiting_side = ${p(body.side)}`, 'awaiting_since = now()', 'party_reminded_at = null', 'first_response_at = coalesce(first_response_at, now())');
-          partyText = `BuildWise asks the ${body.side === 'both' ? 'client and the supplier' : body.side === 'client' ? 'client' : 'supplier'}: ${body.note}`;
+          partyText = `Kọ́léNest asks the ${body.side === 'both' ? 'client and the supplier' : body.side === 'client' ? 'client' : 'supplier'}: ${body.note}`;
           tell = body.side!;
           break;
         }
@@ -462,7 +462,7 @@ export async function runCaseTimers(sql: Sql, s: Services): Promise<{ finalized:
     for (const c of late) await notify(sql, c.assigned_to ? [c.assigned_to] : staff, { kind: 'case', title: `${ref(c.number)} is past its response target`, body: `${SEVERITY_LABEL[c.severity as Severity]}: ${caseTypeLabel(c.type)}. ${c.summary.slice(0, 160)}`, link: `/moderation/cases/${c.id}` });
   }
   const silent = await many<Row>(sql, `update cases set party_reminded_at = now() where state = 'awaiting_party' and party_reminded_at is null and awaiting_since < now() - make_interval(hours => $1) returning *`, [cfg.partyReminderHours]);
-  for (const c of silent) await tellSide(sql, c, c.awaiting_side, `Reminder: ${ref(c.number)} is waiting for your reply`, 'BuildWise staff asked for information on this case. Reply on the order page so it can be decided.');
+  for (const c of silent) await tellSide(sql, c, c.awaiting_side, `Reminder: ${ref(c.number)} is waiting for your reply`, 'Kọ́léNest staff asked for information on this case. Reply on the order page so it can be decided.');
   const uninspected = await many<Row>(sql, `update deliveries set inspection_reminded_at = now() where state = 'received' and inspection_reminded_at is null
       and received_at < now() - make_interval(hours => $1) returning id, order_id, project_id, number`, [s.pack.fulfilment.inspectionWindowHours]);
   for (const d of uninspected) {

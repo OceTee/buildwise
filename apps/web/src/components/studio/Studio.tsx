@@ -511,7 +511,7 @@ function PublishDialog({ layout, base, design, orgs, capture, needs3d, onClose }
           <div className="field"><label htmlFor="pub-draw" className="small">Drawings included</label><input id="pub-draw" required maxLength={160} value={drawings} onChange={(e) => setDrawings(e.target.value)} /></div>
           <div className="field"><label htmlFor="pub-reg" className="small">Your architect registration number</label><input id="pub-reg" required maxLength={40} value={reg} onChange={(e) => setReg(e.target.value)} /></div>
           <label className="check"><input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} required /> I designed this or hold the right to sell it</label>
-          <p className="small muted">Fits plots from {base.plot.widthM} × {base.plot.depthM} m · {Math.round(design.metrics.grossFloorM2)} m² · {design.storeys} storey(s). BuildWise never takes payment: buyers contact you.</p>
+          <p className="small muted">Fits plots from {base.plot.widthM} × {base.plot.depthM} m · {Math.round(design.metrics.grossFloorM2)} m² · {design.storeys} storey(s). Kọ́léNest never takes payment: buyers contact you.</p>
           {error && <p className="notice notice-bad small" role="alert">{error}</p>}
           <div className="build-nav">
             <button type="button" className="btn btn-ghost" onClick={() => dialog.current?.close()}>Cancel</button>

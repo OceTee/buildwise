@@ -12,7 +12,7 @@ test('a signed-in person downloads their data from the account page', async ({ p
   await expect(page.getByText('The audit log (7 years, append-only).')).toBeVisible();
   await expectAccessible(page, 'account with data rights');
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download my data' }).click()]);
-  expect(download.suggestedFilename()).toMatch(/^buildwise-data-\d{4}-\d{2}-\d{2}\.json$/);
+  expect(download.suggestedFilename()).toMatch(/^kolenest-data-\d{4}-\d{2}-\d{2}\.json$/);
   const archive = JSON.parse(readFileSync((await download.path())!, 'utf8'));
   expect(archive.format).toBe('buildwise-export/v1');
   expect(archive.profile.phone).toMatch(/5555555$/);

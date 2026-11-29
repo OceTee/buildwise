@@ -40,7 +40,7 @@ export const DEFAULT_CASES_CONFIG: CasesConfig = {
   businessHours: { utcOffsetMinutes: 60, days: [1, 2, 3, 4, 5], start: '08:00', end: '17:00' },
   appealWindowDays: 14,
   partyReminderHours: 48,
-  emergencyMessage: 'If anyone is hurt or in danger, or a structure may collapse, leave the area and call 112 (emergency services) now. Then tell your local building control office. BuildWise cannot assess structural safety.',
+  emergencyMessage: 'If anyone is hurt or in danger, or a structure may collapse, leave the area and call 112 (emergency services) now. Then tell your local building control office. Kọ́léNest cannot assess structural safety.',
   safetyOwnerRole: 'ops_admin',
 };
 

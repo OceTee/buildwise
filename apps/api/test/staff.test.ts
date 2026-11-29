@@ -66,7 +66,7 @@ describe('second factor for staff sessions', () => {
     expect((await h.ok(s.token, 'GET', '/v1/staff/mfa'))).toMatchObject({ required: true, enrolled: false, verified: false });
 
     const e = await h.ok(s.token, 'POST', '/v1/staff/mfa/enrol');
-    expect(e.otpauthUrl).toMatch(/^otpauth:\/\/totp\/BuildWise/);
+    expect(e.otpauthUrl).toMatch(/^otpauth:\/\/totp\/KoleNest/);
     expect(JSON.stringify(e)).not.toContain(s.phone);
     const stored = await one(`select secret_enc from staff_mfa where user_id = $1`, [s.id]);
     expect(stored!.secret_enc).not.toContain(e.secret);

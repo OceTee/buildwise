@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { money } from '@/lib/format';
 import { api, getMarket } from '@/lib/server';
 
-export const metadata: Metadata = { title: 'Selling and promotions', description: 'Free listing allowances and paid promotions on BuildWise.' };
+export const metadata: Metadata = { title: 'Selling and promotions', description: 'Free listing allowances and paid promotions on Kọ́léNest.' };
 
 export default async function Selling() {
   const [market, products] = await Promise.all([getMarket(), api<{ items: any[] }>('/v1/promotions/products')]);

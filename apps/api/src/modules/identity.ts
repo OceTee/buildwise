@@ -90,7 +90,7 @@ async function issueOtp(sql: Sql, s: Services, phone: string, client: Client, pu
     [uuidv7(), phone, codeHash(s, phone, code), client.ip, client.deviceId, OTP_TTL_MIN, purpose, userId]);
   const text = purpose === 'sign_in'
     ? `Your sign-in code is ${code}. It expires in ${OTP_TTL_MIN} minutes. Never share it with anyone.`
-    : `Your code to move your BuildWise account to this number is ${code}. It expires in ${OTP_TTL_MIN} minutes. Never share it with anyone.`;
+    : `Your code to move your KoleNest account to this number is ${code}. It expires in ${OTP_TTL_MIN} minutes. Never share it with anyone.`;
   await s.sms.send(phone, text, 'otp');
   return { sent: true, phoneMasked: maskPhone(phone), expiresInMinutes: OTP_TTL_MIN, ...(s.config.exposeOtp ? { devCode: code } : {}) };
 }
@@ -116,7 +116,7 @@ export async function actingOrg(sql: Sql, userId: string, orgId?: string | null)
     `select o.id, o.kind, m.role, o.name, o.closed_at from organizations o join org_members m on m.org_id = o.id where m.user_id = $1`, [userId]);
   const org = orgId ? rows.find((r) => r.id === orgId) : rows.find((r) => r.kind === 'personal');
   if (!org) throw forbidden('You are not a member of that seller account.');
-  if (org.closed_at) throw forbidden('This business has closed on BuildWise.');
+  if (org.closed_at) throw forbidden('This business has closed on Kọ́léNest.');
   if (org.role === 'billing') throw forbidden('Billing members cannot manage listings.');
   return org;
 }
@@ -247,7 +247,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
       await sql.query(`update users set phone_e164 = $2, phone_verified_at = now() where id = $1`, [user.id, phone]);
       await audit(sql, { actorUserId: user.id, action: 'account.phone_changed', targetType: 'User', targetId: user.id, metadata: { from: old?.phone_e164 ? maskPhone(old.phone_e164) : null, to: maskPhone(phone) } });
       // Tell the old number, so a takeover does not go unnoticed.
-      if (old?.phone_e164) await sendSms(sql, s.pack, s.sms, old.phone_e164, `The phone number on your BuildWise account was changed to ${maskPhone(phone)}. If this was not you, contact support now.`, 'notification');
+      if (old?.phone_e164) await sendSms(sql, s.pack, s.sms, old.phone_e164, `The phone number on your KoleNest account was changed to ${maskPhone(phone)}. If this was not you, contact support now.`, 'notification');
       return meView(sql, user.id, { s, sessionId: user.sessionId });
     },
   });
@@ -318,7 +318,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
       const m = await one<{ role: string; kind: string; reserved_name: boolean; closed_at: unknown; name: string }>(sql,
         `select m.role, o.kind, o.reserved_name, o.closed_at, o.name from org_members m join organizations o on o.id = m.org_id where m.org_id = $1 and m.user_id = $2`, [params.orgId, user.id]);
       if (!m || !['owner', 'admin'].includes(m.role)) throw forbidden('Only owners and admins can change seller settings.');
-      if (m.closed_at) throw forbidden('This business has closed on BuildWise.');
+      if (m.closed_at) throw forbidden('This business has closed on Kọ́léNest.');
       if (body.areaCode && !s.pack.regions.some((r) => r.areas.some((a) => a.code === body.areaCode))) throw badRequest('INVALID_AREA', 'Choose an area in this market.');
       if ((body.name || body.businessEmail) && m.kind !== 'business') throw badRequest('NOT_A_BUSINESS', 'Change your own name in your profile.');
       if (body.name && body.name !== m.name) {

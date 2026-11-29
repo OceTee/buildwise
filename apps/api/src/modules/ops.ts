@@ -111,7 +111,7 @@ export async function serviceStatus(s: Services) {
   const ai = await s.db.tx({ kind: 'system' }, (sql) => aiState(s, sql)).catch(() => []);
   const down = ai.filter((a) => a.degraded);
   const message = s.config.degradedMessage
-    ?? (down.length ? 'Some AI features are busy or unavailable, so BuildWise is using its own design engine and assistant. Designs may be simpler and replies shorter until they are back.' : null);
+    ?? (down.length ? 'Some AI features are busy or unavailable, so Kọ́léNest is using its own design engine and assistant. Designs may be simpler and replies shorter until they are back.' : null);
   return {
     maintenance: { on: s.config.maintenance.on, message: s.config.maintenance.on ? s.config.maintenance.message : null },
     degraded: { on: !!message, message, features: down.map((a) => a.label) },

@@ -42,7 +42,7 @@ export const DEFAULT_PRIVACY_CONFIG: PrivacyConfig = {
 
 /** What an account deletion does, in the words shown before the person confirms (§3.11, §20.3). */
 export const DELETION_EFFECTS: readonly string[] = [
-  'Your listings close, including those of businesses where you are the only owner; those businesses stop trading on BuildWise.',
+  'Your listings close, including those of businesses where you are the only owner; those businesses stop trading on Kọ́léNest.',
   'You leave businesses and projects you share with other people. Projects you own alone are archived.',
   'Reviews you wrote are removed. Your saved searches, favourites and notifications are deleted.',
   'People you chatted with keep the conversation, shown from “Deleted user”. Those chats are erased after the retention period.',

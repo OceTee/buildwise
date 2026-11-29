@@ -42,7 +42,7 @@ export function PlanLibrary({ brief, plot, preferences, stepRef, onBack }: {
     <p className="small muted">* A build licence is required. Where terms are unclear, check with the publisher.</p>
     {result === null ? <p role="status">Finding published plans…</p>
       : result.status !== 'ready' ? <div className="notice" role="status">
-        <p>{result.status === 'not_configured' ? 'Plan search needs the Exa key on the BuildWise server.' : 'Plan search is temporarily unavailable.'}</p>
+        <p>{result.status === 'not_configured' ? 'Plan search needs the Exa key on the Kọ́léNest server.' : 'Plan search is temporarily unavailable.'}</p>
         <button type="button" className="btn" onClick={() => { setResult(null); setRetry((value) => value + 1); }}>Try again</button>
       </div>
       : !result.plans.length ? <p role="status">{aiOnly ? 'No matching plans with published AI attribution and a preview were found.' : 'No matching public previews were found. Try adjusting your brief.'}</p>

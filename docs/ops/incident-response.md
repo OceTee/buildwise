@@ -1,6 +1,6 @@
 # Incident response and comms
 
-For anything that stops people using BuildWise, risks their data or money, or costs us money fast (SMS, AI).
+For anything that stops people using Kọ́léNest, risks their data or money, or costs us money fast (SMS, AI).
 
 ## 1. Declare (first 5 minutes)
 

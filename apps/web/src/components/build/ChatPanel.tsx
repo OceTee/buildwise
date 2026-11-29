@@ -43,12 +43,12 @@ export function ChatPanel({ chat, busy, ask, rate, aiOn, placeholder, suggestion
     <section className="assistant card" aria-labelledby="ai-h">
       <div className="assistant-head">
         <h2 id="ai-h" className="h-sub"><Bot size={16} aria-hidden="true" /> Ask the Builder AI</h2>
-        <span className={`tag${aiOn ? ' on' : ''}`}>{aiOn ? 'Project-aware assistant' : 'BuildWise assistant'}</span>
+        <span className={`tag${aiOn ? ' on' : ''}`}>{aiOn ? 'Project-aware assistant' : 'Kọ́léNest assistant'}</span>
       </div>
       <div className="assistant-log" ref={log} aria-live="polite">
         {chat.length === 0 && (
           <>
-            <p className="muted small">Ask anything about your building: why it is laid out this way, what a number includes, what it will cost to run, what to watch out for, who to hire next. BuildWise does the designing; use the controls to change it.</p>
+            <p className="muted small">Ask anything about your building: why it is laid out this way, what a number includes, what it will cost to run, what to watch out for, who to hire next. Kọ́léNest does the designing; use the controls to change it.</p>
             {suggestions.length > 0 && (
               <div className="chips" role="group" aria-label="Questions to ask">
                 {suggestions.map((q) => <button key={q} type="button" className="chip" disabled={busy} onClick={() => void ask(q)}>{q}</button>)}

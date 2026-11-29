@@ -594,7 +594,7 @@ export function matchProviders(candidates: ProviderCandidate[], req: MatchReques
 }
 
 // ---------------------------------------------------------------- orders and payments (§10.4 steps 6–7, §14.1)
-export const RECORD_ONLY_PAYMENT_NOTICE = 'Payment is arranged directly with the supplier. BuildWise records payments you make but does not process, hold or protect them.';
+export const RECORD_ONLY_PAYMENT_NOTICE = 'Payment is arranged directly with the supplier. Kọ́léNest records payments you make but does not process, hold or protect them.';
 export const VERIFICATION_STATEMENT = 'Verification is not a guarantee of workmanship, safety or solvency.';
 
 /** Whether a quote version can be awarded now (§22: an expired quote blocks award until reconfirmed or re-quoted). */

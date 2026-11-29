@@ -84,7 +84,7 @@ export function RenderButton({ connected, capture, type, style, storeys, summary
           />
           <figcaption className="small muted">AI impression from your 3D model — details may differ from the plan.</figcaption>
           <div>
-            <a className="btn btn-small btn-ghost" href={state.image} download="buildwise-render.png">
+            <a className="btn btn-small btn-ghost" href={state.image} download="kolenest-render.png">
               <Download size={16} aria-hidden="true" /> Download render
             </a>
           </div>

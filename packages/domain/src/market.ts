@@ -188,7 +188,7 @@ export const DEMO_MARKET: MarketPack = {
   restrictedTerms: ['asbestos', 'used scaffold', 'second-hand harness'],
   itemRules: {
     prohibited: [
-      { title: 'Land, plots and property', detail: 'BuildWise is for building materials, tools, plant, trades and professional services. Land, plots, houses and other property cannot be sold or let here, and neither can land documents.', examples: ['Plots for sale', 'Houses for sale', 'Certificates of occupancy'] },
+      { title: 'Land, plots and property', detail: 'Kọ́léNest is for building materials, tools, plant, trades and professional services. Land, plots, houses and other property cannot be sold or let here, and neither can land documents.', examples: ['Plots for sale', 'Houses for sale', 'Certificates of occupancy'] },
       { title: 'Explosives', detail: 'Explosives and blasting materials, including those used in quarrying, cannot be listed.', examples: ['Dynamite', 'Detonators'] },
       { title: 'Stolen, counterfeit or falsely labelled goods', detail: 'Goods you do not own or have the right to sell, and products labelled with a brand, grade or standard they do not meet.' },
       { title: 'Anything illegal to sell where you are', detail: 'If the law of the place you sell in forbids it, or needs a licence you do not hold, do not list it.' },
