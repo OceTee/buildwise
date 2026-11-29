@@ -1,9 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
-  EDITABLE_KINDS, PRIORITIES, PURPOSES, TASTES, applyEdits, conceptSet, designDigest, designFromLayout, formatMoney, findDesign, generateDesigns, normaliseBrief, normaliseProject, planProject,
+  ENGINEERING_KEYS, EDITABLE_KINDS, PRIORITIES, PURPOSES, TASTES, applyEdits, architectReading, conceptSet, engineeringPlans, engineeringSummary, designDigest, designFromLayout, formatMoney, findDesign, generateDesigns, normaliseBrief, normaliseProject, planProject,
   projectChecks, projectFacts, redact, respond, reviseBrief, uuidv7, validPlot,
-  type AiLayout, type BriefRevision, type Design, type DesignBrief, type DesignEdit, type Plot, type ProjectRecord, type RevisedBrief,
+  type AiLayout, type BriefRevision, type Design, type DesignBrief, type DesignEdit, type EngineeringKey, type Plot, type ProjectRecord, type RevisedBrief,
 } from '@bw/domain';
 import { BUILDER_PROMPT_VERSION, BUILDER_SYSTEM_PROMPT } from '../ai/builder-prompt.js';
 import { one } from '../db/database.js';
@@ -49,14 +49,14 @@ const chatBody = z.object({
 const TOOLS: BuilderTool[] = [
   {
     name: 'calculate',
-    description: 'Run one of Kọ́léNest\'s deterministic planning calculators on the current project and return the result with its working, assumptions and warnings. Use it for every number about cooling (AC sizes, loads), water (demand, tanks, pump, heaters, septic), energy (daily kWh, peak kW, solar array, battery, inverter, generator) or budget (cost by item, total, range, gap, savings options). Overrides let you try a what-if without changing the project.',
+    description: 'Run one of Kọ́léNest\'s deterministic planning calculators on the current project and return the result with its working, assumptions and warnings. Use it for every number about cooling (AC sizes, loads), water (demand, tanks, pump, heaters, septic), energy (daily kWh, peak kW, solar array, battery, inverter, generator) or budget (cost by item, total, range, gap, savings options). The engineering concept is here too: hvac (heat gain room by room, system choice, units, ducts, extract, natural ventilation), electrical (lighting, sockets, circuits, cables, breakers, demand, phases, boards), plumbing (flows, pipe sizes, pressure, boosting, hot water), drainage (stacks, falls, septic, soakaway, rainwater), fire (escape, detection, fire fighting) and structure (spans, slabs, beams, columns, foundation, quantities); each also returns the coordination checks. Overrides let you try a what-if without changing the project.',
     input_schema: {
       type: 'object',
       properties: {
-        plan: { type: 'string', enum: ['cooling', 'water', 'energy', 'budget'] },
+        plan: { type: 'string', enum: ['cooling', 'water', 'energy', 'budget', 'hvac', 'electrical', 'plumbing', 'drainage', 'fire', 'structure'] },
         overrides: {
           type: 'object',
-          description: 'Optional what-if values: occupants, airConditioning, kitchenAc, borehole, hotWater, storageDays, solar (boolean), solarCover (essential|most|all), autonomyDays, budget (whole currency units), finish (basic|standard|premium), furniture (boolean).',
+          description: 'Optional what-if values: occupants, airConditioning, kitchenAc, borehole, hotWater, storageDays, solar (boolean), solarCover (essential|most|all), autonomyDays, budget (whole currency units), finish (basic|standard|premium), furniture (boolean); for engineering: frontFaces (n|ne|e|se|s|sw|w|nw), roofInsulation, electricCooking, bearingKpa (from a soil test).',
           additionalProperties: true,
         },
       },
@@ -88,6 +88,16 @@ const TOOLS: BuilderTool[] = [
       required: ['smaller', 'keep'],
     },
   },
+  {
+    name: 'search_knowledge',
+    description: 'Search Kọ́léNest\'s knowledge base of architecture, building and structure, MEP (mechanical, electrical, plumbing) and HVAC, plus live prices. Use it for any how, why, which or what-went-wrong question about building, and before giving technical guidance from memory. Returns the likeliest answers with how sure the search is (0 to 1): prefer them to memory, put them in the person\'s terms, and say so when nothing fits.',
+    input_schema: { type: 'object', properties: { query: { type: 'string', description: 'The question in plain words, with the building term when you know it (for example "rising damp at the foot of a wall").' }, limit: { type: 'number' } }, required: ['query'] },
+  },
+  {
+    name: 'review_design',
+    description: 'Read the current design as an architect and an engineer would: measured findings on light, air, privacy, movement, proportion, outdoor life, form and planning; creative moves this plan and plot could take (where, why, cost, which control); and the coordination checks between rooms, services and structure. Use it for "what do you think of it", "make it more interesting", "what is wrong with it" and before suggesting improvements.',
+    input_schema: { type: 'object', properties: {} },
+  },
 ];
 
 /** A checked change the person can apply with one click (the chat never applies it). */
@@ -100,9 +110,19 @@ export function plansFor(s: Services, c: Ctx, o: Record<string, unknown> = {}) {
   return c.design ? planProject(c.design, c.project, s.pack.planning, o) : null;
 }
 
+/** The engineering concept (HVAC, electrical, plumbing, drainage, fire, structure and where they meet). */
+export function engineeringFor(s: Services, c: Ctx, o: Record<string, unknown> = {}) {
+  const base = plansFor(s, c, o);
+  return c.design && base ? engineeringPlans(c.design, c.project, base, s.pack.planning, o) : null;
+}
+
+/** Long lists shortened for the model: the first rows and how many more there are. */
+const trim = (x: unknown): unknown => (Array.isArray(x) ? (x.length > 40 ? [...x.slice(0, 40).map(trim), `and ${x.length - 40} more`] : x.map(trim)) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, trim(v)])) : x);
+
 /** The compact context the model sees with every message. */
 function contextFor(s: Services, c: Ctx, step: string | undefined) {
   const plans = plansFor(s, c);
+  const eng = engineeringFor(s, c);
   const d = c.design;
   return {
     step: step ?? 'land',
@@ -125,6 +145,7 @@ function contextFor(s: Services, c: Ctx, step: string | undefined) {
       water: { litresPerDay: plans.water.result.demandLPerDay, storageL: plans.water.result.storageL, pumpHp: plans.water.result.pump?.hp ?? null, heaters: plans.water.result.heaters },
       energy: { dailyKwh: plans.energy.result.dailyKwh, peakKw: plans.energy.result.peakKw, solar: plans.energy.result.solar, generatorKva: plans.energy.result.generatorKva },
     } : null,
+    engineering: eng ? { ...engineeringSummary(eng), coordination: eng.coordination.filter((x) => x.level !== 'info').slice(0, 8).map((x) => `${x.level}: ${x.topic}: ${x.text}`) } : null,
     budget: plans ? { totalMinor: plans.budget.result.totalMinor, rangeMinor: [plans.budget.result.lowMinor, plans.budget.result.highMinor], budgetMinor: plans.budget.result.budgetMinor, gapMinor: plans.budget.result.gapMinor, note: 'money in minor units (1/100 of the currency)' } : null,
     decisions: c.project.decisions.filter((x) => x.status !== 'superseded').map((x) => `${x.topic}: ${x.choice} [${x.status}]`),
     openQuestions: c.project.questions.filter((q) => !q.resolved).map((q) => q.question),
@@ -159,12 +180,12 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
     // BuildWise's own reading of the message: a hint for the model, the fallback reply, and a learning signal.
     const message = redact(b.message);
     const messageId = uuidv7();
-    const local = await s.db.tx({ kind: 'system' }, async (sql) => {
+    const { local, brain } = await s.db.tx({ kind: 'system' }, async (sql) => {
       const brain = await getBrain(s, sql);
       const r = respond(brain, b.message, { plot, brief });
       await sql.query(`insert into assistant_messages (id, session, text, intent, confidence, knowledge_id, unanswered) values ($1, $2, $3, $4, $5, $6, $7)`,
         [messageId, sessionOf(s, client), message, r.intent, r.confidence, r.knowledgeId, r.unanswered]);
-      return r;
+      return { local: r, brain };
     });
     const prefs = project.preferences;
     let proposal: Proposal | null = null;
@@ -215,6 +236,8 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
       if (plans && route === 'calculate:energy') { const e = plans.energy.result; return `The house would use about ${e.dailyKwh} kWh a day with a peak of ${e.peakKw} kW${e.solar ? `; the solar option sized for it is ${e.solar.arrayKwp} kWp of panels, a ${e.solar.inverterKw} kW inverter and ${e.solar.batteryUsableKwh} kWh of usable battery` : ''}. These come from typical appliances for this design; an installer confirms them from your real loads.`; }
       if (plans && route === 'calculate:water') { const w = plans.water.result; return `Plan for about ${w.demandLPerDay} litres of water a day and ${w.storageL} litres of storage${w.pump ? `, with a ${w.pump.hp} hp pump` : ''}. That is Kọ́léNest's estimate for the people this design houses; a plumber confirms it on site.`; }
       if (plans && route === 'calculate:cooling') { const c = plans.cooling.result; return `This design needs about ${c.acUnits} air conditioner${c.acUnits === 1 ? '' : 's'}, drawing roughly ${c.inputKw} kW together and ${c.kwhPerDay} kWh a day. Room-by-room sizes are in the Cooling, water, power tab; an installer confirms them.`; }
+      const key = ENGINEERING_KEYS.find((k) => route === `calculate:${k}`);
+      if (key) { const eng = engineeringFor(s, ctx); if (eng) { const watch = [...eng[key].warnings, ...eng.coordination.filter((x) => x.level === 'action').map((x) => x.text)].slice(0, 2); return `${engineeringSummary(eng)[key]}${watch.length ? `\n${watch.map((w) => `- ${w}`).join('\n')}` : ''}\nThis is a concept size from your own rooms; the Systems section shows the working, and a licensed engineer must confirm it.`; } }
       return local.reply;
     };
     const fallback = (reason: string) => { const reply = localReply(); return { source: 'local' as const, reason, messageId, intent: local.intent, route: local.route, reply, promptVersion: BUILDER_PROMPT_VERSION, ...(proposal ? { proposal } : {}) }; };
@@ -227,10 +250,16 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
     const runTool = async (name: string, input: unknown) => {
       const args = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
       if (name === 'calculate') {
-        const plans = plansFor(s, ctx, (args.overrides as Record<string, unknown>) ?? {});
+        const over = (args.overrides as Record<string, unknown>) ?? {};
+        if ((ENGINEERING_KEYS as readonly unknown[]).includes(args.plan)) {
+          const eng = engineeringFor(s, ctx, over);
+          if (!eng) return { error: 'No plot or design yet: ask for the plot size first.' };
+          return trim(compact({ ...eng[args.plan as EngineeringKey], summary: engineeringSummary(eng)[args.plan as EngineeringKey], coordination: eng.coordination.filter((x) => x.level !== 'info') }));
+        }
+        const plans = plansFor(s, ctx, over);
         if (!plans) return { error: 'No plot or design yet: ask for the plot size first.' };
         const plan = plans[args.plan as keyof typeof plans];
-        if (!plan) return { error: 'plan must be cooling, water, energy or budget' };
+        if (!plan) return { error: `plan must be cooling, water, energy, budget, ${ENGINEERING_KEYS.join(', ')}` };
         return compact({ ...plan, currency: s.pack.currency, note: args.plan === 'budget' ? 'money in minor units (1/100 of the currency)' : undefined });
       }
       if (name === 'generate_designs') {
@@ -250,17 +279,28 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
           designs: r.designs.slice(0, 3).map((d) => ({ name: d.name, floorAreaM2: d.metrics.grossFloorM2, coveragePct: d.metrics.coveragePct, storeys: d.storeys, rooms: designDigest(d).rooms.map((x) => `${x.name} ${x.size}`) })),
           applyButtonShown: !!proposal });
       }
+      if (name === 'search_knowledge') {
+        const q = String(args.query ?? '').slice(0, 300);
+        const hits = brain.expert?.find(q, Math.min(6, Math.max(1, Number(args.limit) || 4))) ?? [];
+        return compact({ results: hits.filter((h) => h.prob >= 0.1).map((h) => ({ question: h.doc.question, answer: h.doc.answer, sure: h.prob, source: h.doc.source })) });
+      }
+      if (name === 'review_design') {
+        if (!ctx.design) return { error: 'No design yet.' };
+        return compact({ ...architectReading(ctx.design), notes: ctx.design.review, coordination: engineeringFor(s, ctx)?.coordination ?? [] });
+      }
       return { error: `Unknown tool ${name}` };
     };
 
     const context = contextFor(s, ctx, b.step);
+    // What the knowledge base says about this message, so the model starts from it.
+    const known = (brain.expert?.find(b.message, 3) ?? []).filter((h) => h.prob >= 0.25).map((h) => ({ question: h.doc.question, answer: h.doc.answer, sure: Math.round(h.prob * 100) / 100 }));
     const hint = { intent: local.intent, plot: local.plot, brief: local.brief, preferences: local.preferences, revision: local.revision, suggestedTool: local.route };
     let out = null;
     try {
       out = await s.builder.chat({
         system: BUILDER_SYSTEM_PROMPT,
         history: b.history.map((h) => ({ role: h.role, text: redact(h.text) })),
-        message: `<project_context>\n${JSON.stringify(compact(context))}\n</project_context>\n<local_reading>${JSON.stringify(hint)}</local_reading>\n\n${message}`,
+        message: `<project_context>\n${JSON.stringify(compact(context))}\n</project_context>\n${known.length ? `<knowledge>\n${JSON.stringify(known)}\n</knowledge>\n` : ''}<local_reading>${JSON.stringify(hint)}</local_reading>\n\n${message}`,
         tools: TOOLS,
         runTool,
         maxSteps: 5,

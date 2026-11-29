@@ -12,8 +12,9 @@
 import { conceptMetrics, conceptTitle, distinctDesigns, massingDistance, planDistance, type ConceptMetrics } from './concepts';
 import { DEFAULT_DESIGN_CONFIG, candidateDesigns, generateDesigns, normaliseBrief, type Design, type DesignBrief, type DesignConfig, type Plot } from './design';
 import { isHouse } from './building';
-import { LIBRARY_PATTERNS, recipeFromKey, remixRecipes, type PatternPrefs, type PatternSourceKind, type PlanPattern } from './patterns';
+import { LIBRARY_PATTERNS, allRecipeKeys, recipeFromKey, remixRecipes, type PatternPrefs, type PatternSourceKind, type PlanPattern } from './patterns';
 import { ideaOf } from './ideas';
+import { layoutGuide, readPolicy } from './layout-policy';
 import { attemptSeed, findDesign, freeDesign, seededRandom, wellPlanned } from './solver';
 
 export interface RemixOption {
@@ -48,9 +49,14 @@ export interface RemixOptions {
   cfg?: DesignConfig;
   /** How many designs to draw at most (a budget for slow phones). */
   budget?: number;
+  /** False draws without the trained layout guide (tests compare the two). */
+  guide?: boolean;
 }
 
 const r0 = (n: number) => Math.round(n);
+
+/** How the trained layout guide is used (tuned in bench/policy-eval.ts). */
+const GUIDE = { minPass: 0.01, hits: 4, minAttempts: 10, maxAttempts: 60, qualityPull: 3 };
 
 function pointsFor(d: Design, m: ConceptMetrics): string[] {
   const beds = d.rooms.filter((r) => r.kind === 'bedroom' || r.kind === 'master').length;
@@ -103,7 +109,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   const liked = opts.likeId ? ideaOf(opts.likeId) ?? undefined : undefined;
   const likedRecipe = liked ? recipeFromKey(liked) : null;
   if (likedRecipe) {
-    recipes = recipes.map((r) => ({ ...r, weight: r.weight * (r.recipe.arrangement === likedRecipe.arrangement ? 2 : 1) * (r.recipe.upper === likedRecipe.upper ? 1.3 : 1) * (r.key === liked ? 0.5 : 1) }))
+    recipes = recipes.map((r) => ({ ...r, weight: r.weight * (r.recipe.arrangement === likedRecipe.arrangement ? 2.5 : 1) * (r.recipe.upper === likedRecipe.upper ? 1.3 : 1) * (r.key === liked ? 0.5 : 1) }))
       .sort((a, b) => b.weight - a.weight);
   }
 
@@ -114,20 +120,42 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   // Draw each recipe on the plot: several seeds each, keeping up to three houses that pass every check and are well
   // planned (one recipe drawn with different seeds puts its rooms, hall and kitchen in different places), each one a
   // different footprint from the last.
+  // The trained layout guide reads each recipe on this plot first: ones that can hardly ever work here are left out,
+  // hard ones get more attempts than easy ones, and those likely to plan well lead.
   const budget = opts.budget ?? 700;
+  const net = opts.guide === false ? null : layoutGuide();
+  let plans = recipes.map((r, i) => ({ r, i, weight: r.weight, attempts: 12 }));
+  if (net) {
+    const read = plans.map((p) => ({ ...p, g: readPolicy(net, plot, brief, p.r.key, cfg) }));
+    const qs = read.map((p) => p.g?.quality ?? 0.85); const mid = qs.reduce((a, b) => a + b, 0) / Math.max(1, qs.length);
+    const workable = read.filter((p) => !p.g || p.g.pass >= GUIDE.minPass);
+    plans = (workable.length >= 4 ? workable : read)
+      .map((p) => (p.g ? { r: p.r, i: p.i, weight: p.weight * (1 + (likedRecipe ? 0 : GUIDE.qualityPull) * (p.g.quality - mid)), attempts: p.r.recipe.arrangement === likedRecipe?.arrangement ? GUIDE.maxAttempts : Math.round(Math.min(GUIDE.maxAttempts, Math.max(GUIDE.minAttempts, GUIDE.hits / Math.max(p.g.pass, 0.01)))) } : p))
+      .sort((a, b) => b.weight - a.weight);
+  }
   let tries = 0;
   const drawn: { d: Design; weight: number; parents: PlanPattern[] }[] = [];
-  for (const [i, r] of recipes.entries()) {
-    if (tries >= budget || drawn.length >= count * 4) break;
+  const drawRecipe = ({ r, i, weight, attempts }: (typeof plans)[number]) => {
     const mine: Design[] = [];
-    for (let k = 0; k < 12 && mine.length < 3 && tries < budget; k++) {
+    for (let k = 0; k < attempts && mine.length < 3 && tries < budget; k++) {
       tries++;
       const d = freeDesign(plot, briefIn, attemptSeed(opts.seed + i * 7919, k), cfg, { idea: r.key });
       if (!d || d.checks.some((c) => c.status === 'fail') || !wellPlanned(d)) continue;
       if (mine.some((m) => !distinctDesigns(m, d))) continue;
       mine.push(d);
       // A second or third house from the same recipe ranks a little below the first.
-      drawn.push({ d, weight: r.weight * (1 - 0.15 * (mine.length - 1)), parents: r.parents });
+      drawn.push({ d, weight: weight * (1 - 0.15 * (mine.length - 1)), parents: r.parents });
+    }
+  };
+  for (const p of plans) { if (tries >= budget || drawn.length >= count * 4) break; drawRecipe(p); }
+  // A short page on a hard plot: the guide searches every recipe there is for ones it expects to work here.
+  if (net && drawn.length < count * 2) {
+    const tried = new Set(recipes.map((r) => r.key));
+    const more = allRecipeKeys(storeys).filter((k) => !tried.has(k)).map((key) => ({ key, g: readPolicy(net, plot, brief, key, cfg)! }))
+      .filter((x) => x.g.pass >= GUIDE.minPass).sort((a, b) => b.g.pass * b.g.quality - a.g.pass * a.g.quality).slice(0, 40);
+    for (const [k, x] of more.entries()) {
+      if (tries >= budget || drawn.length >= count * 3) break;
+      drawRecipe({ r: { recipe: recipeFromKey(x.key)!, key: x.key, weight: 0.8, parents: [] }, i: 500 + k, weight: 0.8, attempts: Math.round(Math.min(GUIDE.maxAttempts, Math.max(GUIDE.minAttempts, GUIDE.hits / x.g.pass))) });
     }
   }
   // The engine's own well-planned houses can join, behind the remixes.

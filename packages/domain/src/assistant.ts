@@ -219,6 +219,20 @@ export interface Brain {
   index: KnowledgeIndex;
   /** Words seen in the building domain (training examples, knowledge, listing titles): the scope guard. */
   domain: Set<string>;
+  /** Expert search (expert.ts), when loaded: likeliest answers first, with how sure it is. `answerAt` is the bar. */
+  expert?: { find: (text: string, limit?: number) => { doc: KnowledgeDoc; prob: number }[]; answerAt: number };
+}
+
+/** The knowledge that answers a question, or nothing when no answer is likely enough. */
+export function answerFor(brain: Brain, text: string): KnowledgeDoc | null {
+  const hit = searchKnowledge(brain.index, text, 1)[0];
+  if (brain.expert) {
+    // Live prices and answers staff wrote came after the search was trained: when the words match one, it wins.
+    if (hit && hit.doc.source !== 'seed' && hit.score >= MIN_ANSWER_SCORE) return hit.doc;
+    const best = brain.expert.find(text, 1)[0];
+    return best && best.prob >= brain.expert.answerAt ? best.doc : null;
+  }
+  return hit && hit.score >= MIN_ANSWER_SCORE ? hit.doc : null;
 }
 
 export interface AssistantState { plot: Plot | null; brief: Partial<DesignBrief> }
@@ -262,6 +276,10 @@ const QUESTION_START = /^(how|what|whats|why|when|where|which|who|can|could|shou
 /** A short message that is only a greeting (including Nigerian English and Pidgin ones such as "how far"). */
 const GREETING = /^(hi|hello|hey|hiya|yo|howdy|greetings|good (?:morning|afternoon|evening|day)|morning|evening|how far|how you dey|how are you(?: doing)?)\b[\s\w!.,?]{0,20}$/;
 const MIN_ANSWER_SCORE = 2.2;
+/** An answer this share of the way to the bar is offered as the closest thing known. */
+const NEAR = 0.65;
+/** Work to be done, not a problem to understand: the marketplace is the answer. */
+const JOB = /^(?:please |abeg )?(?:i (?:need|want|wan)(?: to)? |help me )?(?:build|renovate|repair|fix|paint|repaint|install|construct|drill|dig|erect|remodel|replace)\b/;
 
 function describe(b: Partial<DesignBrief>): string {
   const bits: string[] = [];
@@ -324,6 +342,12 @@ export function respond(brain: Brain, text: string, state: AssistantState): Assi
   // The scope guard: not a single building word (generic words do not count) and not small talk.
   if (inDomain === 0 && !hasBrief && !revision && !(hasChoices && aboutBuilding) && !['greeting', 'thanks'].includes(intent)) intent = content.length || looksLikeQuestion ? 'out_of_scope' : intent;
   if (intent === 'out_of_scope' && inDomain > 0 && looksLikeQuestion) intent = 'question';
+  // The expert search knows its subject better than the message-type model: a question it can answer, or a described
+  // problem ("the bottom of my wall is always wet"), is a question, unless the person is shopping or briefing a building.
+  const expert = brain.expert && !revision ? brain.expert.find(clean, 1)[0] ?? null : null;
+  if (expert && expert.prob >= brain.expert!.answerAt && !['greeting', 'thanks'].includes(intent)
+    && !(intent === 'shopping' && /\b(buy|buying|sells?|sellers?|price[sd]?|order|hire|rent|find|get|suppl\w+|need|where|who|cheap\w*|market)\b/.test(lower))
+    && (looksLikeQuestion || intent !== 'build_home') && !(plot && intent === 'build_home')) intent = 'question';
 
   const base = { intent, confidence: Math.round(confidence * 1000) / 1000, plot: intent === 'build_home' ? plot : null, brief: intent === 'build_home' ? normaliseKnown(brief) : {}, knowledgeId: null as string | null, unanswered: false, preferences, revision, route: routeFor(clean, intent, revision) };
   const nowPlot = base.plot ?? state.plot;
@@ -338,6 +362,8 @@ export function respond(brain: Brain, text: string, state: AssistantState): Assi
     case 'out_of_scope':
       return { ...base, reply: 'I can only help with building: your land, designs, materials, quantities and prices. What would you like to build?' };
     case 'other_project':
+      // A problem or a job BuildWise does not design: what is known about it, then who can do it.
+      if (expert && expert.prob >= brain.expert!.answerAt * NEAR && !JOB.test(lower)) return { ...base, knowledgeId: expert.doc.id, reply: `${expert.prob >= brain.expert!.answerAt ? '' : 'The closest thing I know: '}${expert.doc.answer} The marketplace lists tradespeople near you for the work.` };
       return { ...base, reply: 'I design new buildings: homes, flats, shops, offices, hotels, schools, clinics, halls and more. For repairs, renovations, fences, boreholes and finishing work, the marketplace lists materials, tradespeople and professionals near you.' };
     case 'shopping': {
       const hit = searchKnowledge(brain.index, clean, 1)[0];
@@ -345,8 +371,10 @@ export function respond(brain: Brain, text: string, state: AssistantState): Assi
       return { ...base, knowledgeId: price ? hit!.doc.id : null, reply: `Taking you to the marketplace, where you can compare prices from sellers near you.${price}` };
     }
     case 'question': {
-      const hit = searchKnowledge(brain.index, clean, 1)[0];
-      if (hit && hit.score >= MIN_ANSWER_SCORE) return { ...base, knowledgeId: hit.doc.id, reply: hit.doc.answer };
+      const doc = answerFor(brain, clean);
+      if (doc) return { ...base, knowledgeId: doc.id, reply: doc.answer };
+      // Not sure enough to call it the answer, close enough to help: said as such, and still noted for the team.
+      if (expert && expert.prob >= brain.expert!.answerAt * NEAR) return { ...base, knowledgeId: expert.doc.id, unanswered: true, reply: `The closest thing I know: ${expert.doc.answer}` };
       return { ...base, unanswered: true, reply: 'I do not know that one yet. I have noted your question so our team can add an answer. Meanwhile, I can design your home and count the materials.' };
     }
     case 'build_home':

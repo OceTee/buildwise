@@ -116,7 +116,7 @@ describe('the held-out conversation: three designs for a family home, then a sma
     };
     const first = await talk(21, { message: 'show me three designs for a family home', plot: P60, brief: family, project });
     expect(first).toMatchObject({ source: 'ai', route: 'design' });
-    expect(seen[0]!.tools).toEqual(['calculate', 'generate_designs', 'revise_design']);
+    expect(seen[0]!.tools).toEqual(['calculate', 'generate_designs', 'revise_design', 'search_knowledge', 'review_design']);
     const ctx = JSON.parse(seen[0]!.message.match(/<project_context>\n(.*)\n<\/project_context>/s)![1]!);
     expect(ctx.preferences).toMatchObject({ purpose: 'Family home', taste: 'Tropical & open', priorities: ['Bigger garden'] });
     expect(ctx.brief).toMatchObject({ bedrooms: 4, features: ['gym'] });

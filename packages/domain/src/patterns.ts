@@ -133,6 +133,15 @@ export function recipeFromKey(key: string): RemixRecipe | null {
   return { arrangement, kitchen, bedrooms, upper };
 }
 
+/** Every recipe a house of this many storeys can have. */
+export function allRecipeKeys(storeys: 1 | 2): string[] {
+  const out: string[] = [];
+  for (const arrangement of ARRANGEMENTS) for (const kitchen of ['wing', 'row', 'any'] as const) for (const bedrooms of storeys === 1 ? (['gallery', 'lobby'] as const) : (['lobby'] as const)) {
+    for (const upper of storeys === 2 ? (['lounge', 'over-living', 'terrace', 'none'] as const) : (['none'] as const)) out.push(recipeKey({ arrangement, kitchen, bedrooms, upper }));
+  }
+  return out;
+}
+
 const ARR_WORDS: Record<FreeParti, { name: string; story: string; move: string }> = {
   behind: { name: 'Quiet Wing', story: 'The living rooms face the street round the entrance hall, and the bedrooms sit behind them in a quiet wing of their own.', move: 'A day side and a night side' },
   offset: { name: 'Garden Court', story: 'The bedroom wing steps out past the living rooms into an L, wrapping a sheltered garden court both wings look onto.', move: 'An L round a private court' },
