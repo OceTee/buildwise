@@ -277,7 +277,7 @@ const QUESTION_START = /^(how|what|whats|why|when|where|which|who|can|could|shou
 const GREETING = /^(hi|hello|hey|hiya|yo|howdy|greetings|good (?:morning|afternoon|evening|day)|morning|evening|how far|how you dey|how are you(?: doing)?)\b[\s\w!.,?]{0,20}$/;
 const MIN_ANSWER_SCORE = 2.2;
 /** An answer this share of the way to the bar is offered as the closest thing known. */
-const NEAR = 0.6;
+const NEAR = 0.4;
 /** Work to be done, not a problem to understand: the marketplace is the answer. */
 const JOB = /^(?:please |abeg )?(?:i (?:need|want|wan)(?: to)? |help me )?(?:build|renovate|repair|fix|paint|repaint|install|construct|drill|dig|erect|remodel|replace)\b/;
 

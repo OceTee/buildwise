@@ -27,7 +27,7 @@ export function holdOut(docs: SearchDoc[], folds: number[]): { docs: SearchDoc[]
 }
 
 /** Answer outright when the top three are together at least this likely (`ExpertHit.sure`; checked against the blind set's totals in bench/blind-eval.ts). */
-export const ANSWER_AT = 0.25;
+export const ANSWER_AT = 0.4;
 
 export interface ExpertTrainReport { rows: number; answerAt: number; answered: number; precision: number; offTopicAnswered: number; top1: number; top3: number }
 
