@@ -694,13 +694,15 @@ export interface HouseProps {
   interior?: boolean;
   /** False in a walk, where the door leaves swing. */
   leaves?: boolean;
+  /** See-through, so what is inside the walls can be seen. */
+  ghost?: boolean;
 }
-export function House({ plot, design, view, dark, photo, furnished, fullWalls, instant = false, interior = false, leaves = true }: HouseProps) {
+export function House({ plot, design, view, dark, photo, furnished, fullWalls, instant = false, interior = false, leaves = true, ghost = false }: HouseProps) {
   const look = useMemo(() => lookFor(design), [design]);
   const dusk = photo && dark;
   const cutFloor = furnished && view !== 'outside' && !fullWalls ? view : null;
   const { parts, plants } = useMemo(() => buildParts(design, plot, photo, look, dusk, cutFloor, interior, leaves), [design, plot, photo, look, dusk, cutFloor, interior, leaves]);
-  const mats = useMemo(() => makeMaterials(photo, dark, look, design), [photo, dark, look, design]);
+  const mats = useMemo(() => { const m = makeMaterials(photo, dark, look, design); if (ghost) for (const [k, x] of Object.entries(m)) fade(x, k === 'slab' || k.startsWith('floor') ? 0.22 : 0.13); return m; }, [photo, dark, look, design, ghost]);
   useEffect(() => () => { for (const s of parts) for (const p of s) p.geo.dispose(); }, [parts]);
   useEffect(() => () => { for (const m of new Set(Object.values(mats))) m.dispose(); }, [mats]);
   const top = view === 'outside' ? design.storeys : view + 1; // storeys shown
@@ -720,13 +722,15 @@ export function House({ plot, design, view, dark, photo, furnished, fullWalls, i
     const rects = design.blocks.slice(0, 10).map((b) => { const [x0, z1] = at(b.x, b.y); const [x1, z0] = at(b.x + b.w, b.y + b.d); return { x0: x0 + 0.02, x1: x1 - 0.02, z0: z0 + 0.02, z1: z1 - 0.02, top: b.storeys * H - 0.01 }; });
     const f = finishOf(design, design.blocks[0]?.id); const key = f && isMaterial(f.walls) ? f.walls : null;
     const board = new THREE.Color(look.coping).lerp(new THREE.Color(design.roof.colour), 0.55);
-    return {
+    const made = {
       roof: clipTo(roofMaterial(design.roof.colour, design.roof.finish), rects),
       gable: clipTo(key ? patterned(MATERIALS[key].hex, SURFACE[key].rough, SURFACE[key].metal, SURFACE[key].clad) : patterned(look.wall, 0.9, 0, 'render'), rects),
       board: clipTo(new THREE.MeshStandardMaterial({ color: look.commercial ? look.coping : `#${board.getHexString()}`, roughness: 0.6, side: THREE.DoubleSide }), rects),
       soffit: clipTo(new THREE.MeshStandardMaterial({ color: '#f1eee8', roughness: 0.85, side: THREE.DoubleSide }), rects),
     };
-  }, [photo, design, plot, look, H]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (ghost) for (const m of Object.values(made)) fade(m, 0.08);
+    return made;
+  }, [photo, design, plot, look, H, ghost]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { for (const m of Object.values(covers ?? {})) m.dispose(); }, [covers]);
   const covering = covers?.roof ?? null;
   const planted = useMemo<Planted[][]>(() => Array.from({ length: design.storeys + 1 }, (_, s) => plants.filter((p) => p.s === s).map((p) => { const [X, Z] = toScene(plot)(p.x, p.y); return { x: X, z: Z, y: p.z - s * H - p.r * 0.55, size: p.r * 2.1, seed: p.seed, kind: 'shrub' as const }; })), [plants, design.storeys, plot, H]);
@@ -746,16 +750,16 @@ export function House({ plot, design, view, dark, photo, furnished, fullWalls, i
         // Each storey's group scales from its own floor level.
         <group key={s} ref={(g) => { refs.current[s] = g; }} position={[0, s * H, 0]} visible={instant}>
           {(s < top || (s === design.storeys && showRoof)) && storey.filter((p) => !p.over || view === 'outside' || s < view).map((p) => (
-            <mesh key={`${p.mat}${p.cast ? 1 : 0}${p.over ? 1 : 0}`} name={p.mat} geometry={p.geo} material={mats[p.mat] ?? mats.wall ?? mats.wallExt} castShadow={p.cast} receiveShadow={p.receive} />
+            <mesh key={`${p.mat}${p.cast ? 1 : 0}${p.over ? 1 : 0}`} name={p.mat} geometry={p.geo} material={mats[p.mat] ?? mats.wall ?? mats.wallExt} castShadow={p.cast && !ghost} receiveShadow={p.receive && !ghost} />
           ))}
-          {((furnished && view === s) || (interior && view === 'outside')) && s < design.storeys && <FurnishedFloor design={design} floor={s} lit={dusk} ceiling={view !== s} />}
-          {s < top && photo && planted[s]!.length > 0 && <Plants items={planted[s]!} />}
+          {!ghost && ((furnished && view === s) || (interior && view === 'outside')) && s < design.storeys && <FurnishedFloor design={design} floor={s} lit={dusk} ceiling={view !== s && !ghost} ghost={ghost} />}
+          {s < top && photo && !ghost && planted[s]!.length > 0 && <Plants items={planted[s]!} />}
           {s < top && !photo && plants.filter((p) => p.s === s).map((p) => {
             const [X, Z] = at(p.x, p.y);
             return <mesh key={p.seed} material={plantMat} position={[X, p.z - s * H, Z]} scale={[p.r, p.r * 0.8, p.r]} castShadow><icosahedronGeometry args={[1, 2]} /></mesh>;
           })}
           {s === design.storeys && showRoof && roof && (
-            <mesh name="roof" geometry={roof} position={[0, -s * H, 0]} castShadow receiveShadow={photo} material={covering ?? undefined}>
+            <mesh name="roof" geometry={roof} position={[0, -s * H, 0]} castShadow={!ghost} receiveShadow={photo && !ghost} material={covering ?? undefined}>
               {!covering && <meshStandardMaterial color={design.roof.colour} side={THREE.DoubleSide} roughness={design.roof.finish === 'concrete-tile' ? 0.85 : 0.55} metalness={design.roof.finish === 'concrete-tile' ? 0 : 0.25} />}
             </mesh>
           )}
@@ -780,6 +784,8 @@ export function House({ plot, design, view, dark, photo, furnished, fullWalls, i
     </group>
   );
 }
+
+function fade(m: THREE.Material, opacity: number) { m.transparent = true; m.opacity = opacity; m.depthWrite = false; m.needsUpdate = true; }
 
 /** The roof slopes, or (walls = true) the upright gable and infill faces under them. */
 function roofGeometry(design: Design, plot: Plot, walls = false): THREE.BufferGeometry | null {

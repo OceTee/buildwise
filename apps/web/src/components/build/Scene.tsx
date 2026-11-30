@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { roofSurface, type Design, type Landscape, type Plot } from '@bw/domain';
+import { roofSurface, type Design, type Landscape, type Plot, type ServiceSystem, type ServicesLayout } from '@bw/domain';
 import { softwareGl } from '@/lib/gpu';
 import { Director } from './scene/director';
 import { ModelGrounds, PhotoGrounds } from './scene/grounds';
@@ -11,6 +11,7 @@ import { House, lookFor } from './scene/house';
 import { Exposure, FloorLighting, PhotoLighting, type SunPlace } from './scene/light';
 import { Site } from './scene/plot';
 import { toScene, typeOfBrief, useReducedMotion, type View } from './scene/shared';
+import { Systems } from './scene/systems';
 import { PhotoSite, type Sight } from './scene/site';
 import { Walk, type WalkProps } from './scene/walk';
 
@@ -64,6 +65,8 @@ export interface SceneProps {
   sun?: SunPlace;
   /** Walk through the house on foot: what the page's buttons ask for, and what it can ask the walk to do. */
   walk?: WalkProps | null;
+  /** Building services to show through a see-through building. */
+  systems?: { layout: ServicesLayout; show: ReadonlySet<ServiceSystem>; flow?: boolean; picked?: string | null; onPick?: (id: string | null) => void } | null;
 }
 
 
@@ -124,7 +127,9 @@ export default function Scene(props: SceneProps) {
   const look = useMemo(() => (design ? lookFor(design) : null), [design]);
   // A full-height wall between the camera and the house: look over it.
   const overFence = !!props.landscape?.items.some((i) => i.kind === 'fence' && (i.heightM ?? 0) > 1.4 && (garden ? i.y > plot.depthM / 2 : i.y < 1) && i.w > i.d);
-  const version = `${props.buildKey}|${design ? designSerial(design) : ''}|${props.dark}|${props.view}|${props.mode}|${floor}|${landscapeSerial(props.landscape)}|${plot.widthM}x${plot.depthM}|${sun.elev},${sun.az}|${props.fullWalls}|${props.facing}|${walking}`;
+  const ghost = !!props.systems && props.systems.show.size > 0 && photo;
+  const version = `${props.buildKey}|${design ? designSerial(design) : ''}|${props.dark}|${props.view}|${props.mode}|${floor}|${landscapeSerial(props.landscape)}|${plot.widthM}x${plot.depthM}|${sun.elev},${sun.az}|${props.fullWalls}|${props.facing}|${walking}|${props.systems ? [...props.systems.show].join() : ''}|${props.systems?.picked ?? ''}`;
+
   return (
     <div className="scene-canvas">
     <Canvas
@@ -136,18 +141,20 @@ export default function Scene(props: SceneProps) {
       aria-label={description(props)}
       role="img"
     >
-      {floor !== null
-        ? <FloorLighting extent={cameraBounds} dark={props.dark} low={low} />
+      {floor !== null || ghost
+        ? <FloorLighting extent={ghost ? extent : cameraBounds} dark={props.dark} low={low} />
         : photo
           ? <PhotoLighting sun={sun} extent={extent} reach={reach} low={low} />
           : <ModelLighting reach={reach} dark={props.dark} />}
       <Director version={version} accumulate={photo && !software} software={software} captureRef={props.captureRef} />
-      {!walking && <Fit plot={plot} photo={photo} plan={props.view !== 'outside'} bounds={cameraBounds} furnished={floor !== null} reach={reach} far={Math.max(1500, reach * 30)} garden={garden} reveal={props.reveal && !reduce} over={overFence} />}
-      {floor === null && (photo ? <PhotoSite plot={plot} reach={reach} sight={sight} elev={sun.elev} /> : <Site plot={plot} setbacks={props.setbacks} dark={props.dark} empty={!design} />)}
-      {design && <House key={props.buildKey} plot={plot} design={design} view={walking ? 'outside' : props.view} leaves={!walking} dark={photo ? lampsOn : props.dark} furnished={props.furnished} fullWalls={props.fullWalls} photo={photo} instant={instant} interior={interior} />}
+      {!walking && <Fit plot={plot} photo={photo} plan={props.view !== 'outside'} bounds={cameraBounds} furnished={floor !== null} reach={reach} far={Math.max(1500, reach * 30)} garden={garden} reveal={props.reveal && !reduce} over={overFence} high={ghost} />}
+      {ghost && <GhostPlot plot={plot} />}
+      {floor === null && !ghost && (photo ? <PhotoSite plot={plot} reach={reach} sight={sight} elev={sun.elev} /> : <Site plot={plot} setbacks={props.setbacks} dark={props.dark} empty={!design} />)}
+      {design && <House key={props.buildKey} plot={plot} design={design} view={walking ? 'outside' : props.view} leaves={!walking} ghost={ghost} dark={photo ? lampsOn : props.dark} furnished={props.furnished} fullWalls={props.fullWalls} photo={photo} instant={instant} interior={interior} />}
       {design && lampsOn && <HouseLamps plot={plot} design={design} gates={props.landscape?.items ?? []} />}
+      {ghost && design && <Systems design={design} {...props.systems!} />}
       {walking && look && <Walk {...props.walk!} design={design} landscape={props.landscape} look={look} />}
-      {props.landscape && floor === null && (photo ? <PhotoGrounds plot={plot} items={props.landscape.items} dusk={lampsOn} /> : <ModelGrounds plot={plot} items={props.landscape.items} dark={props.dark} />)}
+      {props.landscape && floor === null && !ghost && (photo ? <PhotoGrounds plot={plot} items={props.landscape.items} dusk={lampsOn} /> : <ModelGrounds plot={plot} items={props.landscape.items} dark={props.dark} />)}
       <OrbitControls
         makeDefault enabled={!walking} enableDamping
         maxPolarAngle={photo ? Math.PI / 2.06 : Math.PI / 2.15}
@@ -264,11 +271,11 @@ function boundsOf(plot: Plot, design: Design | null, compare = false, landscape?
  * The photo camera: a three-quarter view from the street side, slightly low, pulled back just far enough that every
  * corner of the building's box (plus a margin) is inside the frustum, so a 10-storey block is framed as well as a bungalow.
  */
-function photoFrame(b: Bounds, fovDeg: number, aspect: number, plan = false, garden = false, furnished = false, over = false) {
+function photoFrame(b: Bounds, fovDeg: number, aspect: number, plan = false, garden = false, furnished = false, over = false, high = false) {
   // Floor plans are read from higher up; the outside view stays near eye level.
   // From the garden the camera stands behind the house, on the opposite corner.
-  const az = THREE.MathUtils.degToRad((plan ? 14 : AZ) * b.side + (garden ? 180 : 0)); const el = THREE.MathUtils.degToRad(plan ? 64 : b.height > 14 ? 8 : over ? 12 : 4);
-  const m = furnished ? 0.65 : 0.5; // metres of ground round the building
+  const az = THREE.MathUtils.degToRad((plan ? 14 : AZ) * b.side + (garden ? 180 : 0)); const el = THREE.MathUtils.degToRad(plan ? 64 : high ? 26 : b.height > 14 ? 8 : over ? 12 : 4);
+  const m = high ? 0.4 : furnished ? 0.65 : 0.5; // metres of ground round the building
   const x0 = b.minX - m, x1 = b.maxX + m, z0 = b.minZ - m, z1 = b.maxZ + m, h = Math.max(b.height, 2.5);
   const target = new THREE.Vector3((x0 + x1) / 2, h * (plan ? 0.42 : 0.46), (z0 + z1) / 2);
   const back = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
@@ -285,7 +292,7 @@ function photoFrame(b: Bounds, fovDeg: number, aspect: number, plan = false, gar
   d *= plan ? 1.06 : 1.0;
   const position = target.clone().addScaledVector(back, d);
   // Houses are seen from about a first-floor window across the road: high enough to see over a hedge, low enough to look up at the roof.
-  if (!plan && !over && b.height <= 14) position.y = Math.min(position.y, 2.6 + h * 0.24);
+  if (!plan && !over && !high && b.height <= 14) position.y = Math.min(position.y, 2.6 + h * 0.24);
   return { position, target };
 }
 
@@ -295,7 +302,7 @@ const AZ = 31;
 const plotFrameScale = (aspect: number) => Math.max(1.12, 1.24 / Math.max(0.65, aspect));
 
 /** Re-frames the camera whenever the plot, the building's size or the look changes. */
-function Fit({ plot, photo, plan, bounds, reach, far, garden = false, reveal = false, furnished = false, over = false }: { plot: Plot; photo: boolean; plan: boolean; bounds: Bounds; reach: number; far: number; garden?: boolean; reveal?: boolean; furnished?: boolean; over?: boolean }) {
+function Fit({ plot, photo, plan, bounds, reach, far, garden = false, reveal = false, furnished = false, over = false, high = false }: { plot: Plot; photo: boolean; plan: boolean; bounds: Bounds; reach: number; far: number; garden?: boolean; reveal?: boolean; furnished?: boolean; over?: boolean; high?: boolean }) {
   const { camera, controls, size } = useThree() as unknown as { camera: THREE.PerspectiveCamera; controls: { target: THREE.Vector3; update: () => void } | null; size: { width: number; height: number } };
   const portrait = size.height > size.width;
   const aspect = Math.round((size.width / Math.max(1, size.height)) * 4) / 4;
@@ -316,7 +323,7 @@ function Fit({ plot, photo, plan, bounds, reach, far, garden = false, reveal = f
   useEffect(() => {
     transition.current = null;
     if (photo) {
-      const f = photoFrame(bounds, camera.fov, aspect, plan, garden, furnished, over);
+      const f = photoFrame(bounds, camera.fov, aspect, plan, garden, furnished, over, high);
       camera.position.copy(f.position);
       camera.near = 0.5;
       camera.far = far;
@@ -342,7 +349,7 @@ function Fit({ plot, photo, plan, bounds, reach, far, garden = false, reveal = f
     }
     controls?.update();
     invalidate();
-  }, [plot.widthM, plot.depthM, camera, controls, portrait, photo, bounds.key, reach, aspect, photo && plan, far, garden, reveal, furnished, over]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [plot.widthM, plot.depthM, camera, controls, portrait, photo, bounds.key, reach, aspect, photo && plan, far, garden, reveal, furnished, over, high]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }
 
@@ -356,6 +363,16 @@ function HouseLamps({ plot, design, gates }: { plot: Plot; design: Design; gates
     return out;
   }, [plot, design, gates]);
   return <>{spots.map(([x, y, z, i], k) => <pointLight key={k} position={[x, y, z]} color="#ffb870" intensity={i} distance={11} decay={1.8} />)}</>;
+}
+
+/** The plot as a plain sheet, for looking at what is in the walls and under the ground. */
+function GhostPlot({ plot }: { plot: Plot }) {
+  return (
+    <group>
+      <mesh rotation-x={-Math.PI / 2} position={[0, -0.02, 0]}><planeGeometry args={[plot.widthM, plot.depthM]} /><meshStandardMaterial color="#cfd8c4" transparent opacity={0.55} depthWrite={false} /></mesh>
+      <gridHelper args={[Math.ceil(Math.max(plot.widthM, plot.depthM)), Math.ceil(Math.max(plot.widthM, plot.depthM)), '#b9b4a8', '#d3cec4']} position={[0, -0.03, 0]} />
+    </group>
+  );
 }
 
 // ---------------------------------------------------------------- the massing model's light

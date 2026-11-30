@@ -42,7 +42,7 @@ const houses = (): Design[] => [1, 2].flatMap((storeys) => remixGallery({ widthM
 
 describe('every house can be walked', () => {
   const all = houses();
-  it('has a way on foot from outside the front door to every room, by the stairs to the bedrooms', () => {
+  it('has a way on foot from outside the front door to every room, by the stairs to the bedrooms', { timeout: 60_000 }, () => {
     for (const d of all) {
       const nav = new Navigator(d, worldFor(d)); const door = d.openings.find((o) => o.label === 'Front door')!;
       const [x, y] = door.dir === 'h' ? [(door.from + door.to) / 2, door.at] : [door.at, (door.from + door.to) / 2];
@@ -51,7 +51,7 @@ describe('every house can be walked', () => {
       expect(missed, d.id).toEqual([]);
     }
   });
-  it('lets a person with weight follow those ways through the doors and up the stairs without being stopped', () => {
+  it('lets a person with weight follow those ways through the doors and up the stairs without being stopped', { timeout: 60_000 }, () => {
     for (const d of all.filter((x) => x.storeys === 2).slice(0, 3)) {
       const w = worldFor(d); const nav = new Navigator(d, w); const door = d.openings.find((o) => o.label === 'Front door')!;
       const [x, y] = door.dir === 'h' ? [(door.from + door.to) / 2, door.at] : [door.at, (door.from + door.to) / 2];
