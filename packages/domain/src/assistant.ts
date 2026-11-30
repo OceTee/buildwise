@@ -220,7 +220,7 @@ export interface Brain {
   /** Words seen in the building domain (training examples, knowledge, listing titles): the scope guard. */
   domain: Set<string>;
   /** Expert search (expert.ts), when loaded: likeliest answers first, with how sure it is. `answerAt` is the bar. */
-  expert?: { find: (text: string, limit?: number) => { doc: KnowledgeDoc; prob: number }[]; answerAt: number };
+  expert?: { find: (text: string, limit?: number) => { doc: KnowledgeDoc; prob: number }[]; answerAt: number; /** Working methods for a task: how an expert goes about it, step by step. */ methods?: (text: string, limit?: number) => { title: string; text: string; prob: number }[] };
 }
 
 /** The knowledge that answers a question, or nothing when no answer is likely enough. */

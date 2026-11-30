@@ -14,9 +14,9 @@
  *  - kitchens: worktop runs on the door-free walls (an L or a galley with 1.1 m between), and a fridge at a run's end;
  *  - bathrooms, ensuites and WCs: the WC not facing the door, the shower in the far corner, a basin near the door;
  *  - studies, gyms and games rooms: a desk at the window, a bench in the middle.
- * Items that cannot keep their clearances are left out rather than squeezed in.
+ * Essential items give up clearance before they are left out; the rest are left out rather than squeezed in.
  */
-import type { Design, Opening, Rect, Room, RoomKind } from './design';
+import { DEFAULT_DESIGN_CONFIG, ENGINE, type Design, type Opening, type Rect, type Room, type RoomKind } from './design';
 
 export type FurnishingKind =
   | 'bed' | 'sofa' | 'armchair' | 'coffee-table' | 'tv-unit' | 'side-table' | 'wardrobe'
@@ -60,9 +60,9 @@ function against(r: Rect, s: Side, at: number, w: number, d: number, off = 0.03)
   }
 }
 
-interface Wall { side: Side; doors: [number, number][]; windows: [number, number][] }
+interface Wall { side: Side; doors: [number, number][]; windows: [number, number][]; /** Stretches with no wall at all (an open edge to the next room). */ open: [number, number][] }
 /** Each side of a room with its doors and windows, as intervals measured along the side from its start. */
-function wallsOf(room: Room, openings: Opening[]): Wall[] {
+function wallsOf(room: Room, openings: Opening[], openTo: Room[] = []): Wall[] {
   return (['n', 's', 'e', 'w'] as Side[]).map((side) => {
     const horiz = along(side) === 'x';
     const line = side === 'n' ? room.y : side === 's' ? room.y + room.d : side === 'w' ? room.x : room.x + room.w;
@@ -70,13 +70,19 @@ function wallsOf(room: Room, openings: Opening[]): Wall[] {
     const on = openings.filter((o) => o.storey === room.storey && o.dir === (horiz ? 'h' : 'v') && Math.abs(o.at - line) < 0.02
       && o.to > start + EPS && o.from < start + len - EPS);
     const span = (o: Opening): [number, number] => [Math.max(0, o.from - start), Math.min(len, o.to - start)];
-    return { side, doors: on.filter((o) => o.kind === 'door').map(span), windows: on.filter((o) => o.kind === 'window').map(span) };
+    return { side, doors: on.filter((o) => o.kind === 'door').map(span), windows: on.filter((o) => o.kind === 'window').map(span),
+      open: openTo.flatMap((x): [number, number][] => {
+        const edge = side === 'n' ? x.y + x.d : side === 's' ? x.y : side === 'w' ? x.x + x.w : x.x;
+        if (Math.abs(edge - line) > 0.02) return [];
+        const a = Math.max(0, (horiz ? x.x : x.y) - start); const b = Math.min(len, (horiz ? x.x + x.w : x.y + x.d) - start);
+        return b - a > 0.1 ? [[a, b]] : [];
+      }) };
   });
 }
 /** The free stretches of a wall (no door), longest first. */
 function solidStretches(room: Room, wall: Wall, avoidWindows = false): [number, number][] {
   const len = sideLength(room, wall.side);
-  const cuts = [...wall.doors.map(([a, b]): [number, number] => [a - 0.15, b + 0.15]), ...(avoidWindows ? wall.windows : [])].sort((p, q) => p[0] - q[0]);
+  const cuts = [...wall.doors.map(([a, b]): [number, number] => [a - 0.15, b + 0.15]), ...wall.open, ...(avoidWindows ? wall.windows : [])].sort((p, q) => p[0] - q[0]);
   const out: [number, number][] = [];
   let at = 0;
   for (const [a, b] of cuts) { if (a > at + 0.3) out.push([at, a]); at = Math.max(at, b); }
@@ -435,7 +441,10 @@ function fitOut(design: Pick<Design, 'rooms' | 'openings'>, storey: number): Fur
   const items: Furnishing[] = [];
   const rooms = design.rooms.filter((r) => r.storey === storey);
   for (const room of rooms) {
-    const walls = wallsOf(room, design.openings);
+    const brief = (design as Partial<Design>).brief;
+    // Where a room is open to the next there is no wall to stand things against.
+    const openTo = brief ? rooms.filter((o) => o.id !== room.id && ENGINE.openLivingBoundary(room, o, brief, DEFAULT_DESIGN_CONFIG)) : [];
+    const walls = wallsOf(room, design.openings, openTo);
     // A guest WC is too small for an inward swing: its door opens out, so only the doorway itself stays clear.
     const clear = keepClear(room, walls, !(room.kind === 'dining' || room.kind === 'kitchen' || WETS.has(room.kind)), room.kind === 'wc' ? 0.6 : 1.0);
     // The side the room is entered from: the focal wall is never there.

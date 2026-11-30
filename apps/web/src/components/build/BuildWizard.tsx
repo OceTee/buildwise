@@ -179,7 +179,14 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const choosing = CREATE.some((c) => c.key === step);
   const deferredPlot = useDeferredValue(plot); const deferredBrief = useDeferredValue(brief);
   const genPlot = choosing ? deferredPlot : plot; const genBrief = choosing ? deferredBrief : brief;
-  const generated = useMemo(() => (genPlot ? generateDesigns(genPlot, genBrief, cfg) : { designs: [], notes: [] }), [genPlot, genBrief, cfg]);
+  const generated = useMemo(() => {
+    if (!genPlot) return { designs: [], notes: [] };
+    const g = generateDesigns(genPlot, genBrief, cfg);
+    if (g.designs.length || !isHouse(genBrief.type)) return g;
+    // The layout families have nothing (every bedroom ensuite, say): the house solver may, so ask it before saying no.
+    const more = remixGallery(genPlot, genBrief, {}, { seed: 1, count: 3, budget: 400, cfg }).options.map((o) => o.design);
+    return more.length ? { designs: more, notes: [] } : g;
+  }, [genPlot, genBrief, cfg]);
   const place = placeOf(project);
   const { purpose, taste, priorities, plotUnknown } = project.preferences;
   const generationPreferences = { purpose, taste, priorities: [...priorities].sort(), plotUnknown, budgetMinor: project.budget.amountMinor || null, finish: project.budget.finish };

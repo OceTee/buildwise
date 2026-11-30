@@ -55,7 +55,7 @@ const round = (n: number, dp = 3) => { const k = 10 ** dp; return Math.round(n *
 /** A room in a zone's own frame: `a` runs from the zone's entry along its lobby (or along the street for the public
  * zone), `b` across it. */
 interface ZRoom { kind: RoomKind; name: string; storey: number; a: number; b: number; la: number; lb: number }
-interface Zone { la: number; lb: number; rooms: ZRoom[]; /** Where the zone is entered, across `b` (its lobby). */ entry: [number, number]; storeys: number }
+interface Zone { la: number; lb: number; rooms: ZRoom[]; /** Where the zone is entered, across `b` (its lobby). */ entry: [number, number]; storeys: number; /** Rooms down one side of its lobby only. */ singleLoaded?: boolean }
 
 /** A bedroom with its own bathroom, and the two rooms it is laid as. */
 const suite = (i: Item) => i.kind === 'bedroom' && !!i.withEnsuite;
@@ -85,7 +85,11 @@ function lay(itemsIn: Item[], band: { a: number; b: number; la: number; lb: numb
  */
 function privateZone(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: boolean; single: boolean; names: string[]; endLounge?: boolean }): Zone | null {
   // A single-loaded wing that would need too long a lobby is laid with rooms down both sides instead.
-  if (o.single) return privateZoneOf(cfg, floors, r, o) ?? privateZoneOf(cfg, floors, r, { ...o, single: false });
+  if (o.single) {
+    const one = privateZoneOf(cfg, floors, r, o);
+    if (one) return { ...one, singleLoaded: true };
+    return privateZoneOf(cfg, floors, r, { ...o, single: false });
+  }
   return privateZoneOf(cfg, floors, r, o);
 }
 function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: boolean; single: boolean; names: string[]; endLounge?: boolean }): Zone | null {
@@ -398,6 +402,7 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
 
   // The private side: one zone, or for split wings a master wing and a children's wing.
   const zones: { z: Zone; o: Orient; x0: number; y0: number; name: string }[] = [];
+  let gallery = false;
   const names = two ? ['Stair hall', 'Landing'] : ['Bedroom lobby'];
   // Master above the living room: the back block's upper floor keeps the children's rooms round the family lounge.
   const aboveLiving = two && idea.upper === 'over-living' ? upper.find((i) => i.kind === 'master') ?? null : null;
@@ -477,6 +482,7 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
     const singleDraw = r() < 0.3;
     const single = !two && (idea.single ?? singleDraw);
     const Z = privateZone(cfg, privateFloors, r, { stair: two, single, names, endLounge });
+    if (Z?.singleLoaded) gallery = true;
     if (!Z) return null;
     const slack = Math.max(0, (hallW + (Z.entry[1] - Z.entry[0])) / 2 - 1.2);
     let x0: number;
@@ -568,7 +574,10 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
     d.elements = [...d.elements, { id: 'roof-terrace', kind: 'balcony', storey: 1, ...t, label: 'Roof terrace', material: d.finishes[0]?.accent ?? 'timber' }];
   }
   // The idea is the design's concept: its name, its story and its moves; the palette follows the style.
-  d.concept = { designId: d.id, title: idea.title, story: idea.story, moves: idea.moves, palette: conceptFor(d).palette, source: 'engine' };
+  // The words follow the drawing: a gallery is claimed only where the bedrooms really line one side of it.
+  if (!two && idea.single && !gallery && !recipe) return null;
+  const told = !two && idea.single && !gallery && recipe ? recipeIdea({ ...recipe, bedrooms: 'lobby' }, 1) : idea;
+  d.concept = { designId: d.id, title: told.title, story: told.story, moves: told.moves, palette: conceptFor(d).palette, source: 'engine' };
   void PARTI_NAMES;
   return d;
 }

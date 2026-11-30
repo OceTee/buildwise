@@ -338,7 +338,7 @@ test('the plot stays empty until Design it for me, then a gallery of distinct co
 
   await page.getByRole('button', { name: 'Compare designs' }).click();
   for (const row of ['Footprint', 'Halls, landings and stairs', 'Room relationships', 'Open ground', 'Indicative cost']) await expect(page.getByRole('rowheader', { name: row })).toBeVisible();
-  await page.getByRole('button', { name: `Select ${titles[1]}` }).click();
+  await page.getByRole('button', { name: `Select ${titles[1]}`, exact: true }).click();
   await expect(page.getByRole('button', { name: 'Selected' })).toHaveCount(1);
   await page.getByRole('button', { name: 'Choose this design' }).click();
   await expect(page.getByRole('navigation', { name: 'Your design' })).toBeVisible({ timeout: 60_000 });
