@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateDesigns, linkBetween, linkProblems, planProject, DEFAULT_PROJECT, readRoomRequests, remixGallery, roomLinks, tryRoomRequest, type Design, type DesignEdit, type RoomRequest } from '../src/index';
+import { generateDesigns, linkBetween, linkProblems, nudge, readFollowUp, planProject, DEFAULT_PROJECT, readRoomRequests, remixGallery, roomLinks, tryRoomRequest, type Design, type DesignEdit, type RoomRequest } from '../src/index';
 
 const duplex = generateDesigns({ widthM: 18, depthM: 36 }, { type: 'duplex', storeys: 2, bedrooms: 5 }).designs[0]!;
 const named = (d: Design, name: string) => d.rooms.find((r) => r.name === name)!;
@@ -63,6 +63,17 @@ describe('room changes in a person\'s own words', () => {
     expect(readRoomRequests('why is the kitchen so small?', duplex).kind).toBe('none');
     expect(readRoomRequests('how big is the living room?', duplex).kind).toBe('none');
     expect(readRoomRequests('I prefer a darker roof', duplex).kind).toBe('none');
+  });
+  it('follows on from the last change: it, more, less, undo', () => {
+    const kitchen = duplex.rooms.find((r) => r.kind === 'kitchen')!;
+    expect(readRoomRequests('make it a bit bigger', duplex).kind).toBe('none');
+    expect(readRoomRequests('make it a bit bigger', duplex, kitchen.id)).toMatchObject({ kind: 'change', requests: [{ rooms: [kitchen.id], grow: 1 }] });
+    expect(readFollowUp('a little more')).toBe('more');
+    expect(readFollowUp('Too much!')).toBe('less');
+    expect(readFollowUp('undo that')).toBe('undo');
+    expect(readFollowUp('how much more would solar cost?')).toBe(null);
+    const q = one('the kitchen should be 16 square metres');
+    expect(nudge(q, false)).toMatchObject({ grow: q.grow === 1 ? -1 : 1, share: 0.07, toM2: null });
   });
   it('two requests in one message', () => {
     const r = readRoomRequests('make bedroom 3 bigger, and the kitchen smaller', duplex);

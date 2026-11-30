@@ -66,9 +66,9 @@ export function roomsMeant(text: string, d: Design): Room[] {
 function touches(a: Room, b: Room) { return a.x < b.x + b.w + 0.02 && b.x < a.x + a.w + 0.02 && a.y < b.y + b.d + 0.02 && b.y < a.y + a.d + 0.02; }
 
 /** Reads a message for room size changes. */
-export function readRoomRequests(text: string, d: Design): RoomReading {
+export function readRoomRequests(text: string, d: Design, lastRoom?: string): RoomReading {
   const t = norm(text); const bits = t.split(/\s*(?:;|\.(?!\d)|, and |\band also\b|\band then\b|, (?=(?:make|and|the|i )))\s*/).filter((x) => x.length > 2);
-  const all: RoomRequest[] = []; let last: Room[] = [];
+  const all: RoomRequest[] = []; let last: Room[] = d.rooms.filter((r) => r.id === lastRoom);
   for (const bit of bits.flatMap((b) => (/\band\b/.test(b) && (b.match(new RegExp(`${BIGGER.source}|${SMALLER.source}`, 'g')) ?? []).length > 1 ? b.split(/\band\b/) : [b]))) {
     const sizeWords = /(\d+(?:\.\d+)?)\s*(?:m2|m²|sqm|sq\.? ?m|square met(?:re|er)s?)/.exec(bit); const pct = /(\d+(?:\.\d+)?)\s*(?:%|per ?cent)/.exec(bit); const metres = /(?:by|of)?\s*(\d+(?:\.\d+)?|half a?|a)\s*(?:m\b|met(?:re|er)s?)(?!\s*(?:2|²|sq))/.exec(bit); const ft = /(\d+(?:\.\d+)?)\s*(?:ft|feet|foot)\b/.exec(bit);
     const up = BIGGER.test(bit), down = SMALLER.test(bit); const dbl = /\b(double|twice)\b/.test(bit), half = /\bhalf (?:the |its |as |of )/.test(bit); const max = /\b(as (?:big|large) as (?:possible|you can|it can)|biggest possible|maximum)\b/.test(bit);
@@ -89,10 +89,23 @@ export function readRoomRequests(text: string, d: Design): RoomReading {
   return { kind: 'change', requests: all.flatMap((r) => r.rooms.map((id) => ({ ...r, rooms: [id] }))) };
 }
 
+/** The same request again, a little further or a little back. */
+export function nudge(q: RoomRequest, more: boolean): RoomRequest {
+  return { ...q, grow: more ? q.grow : q.grow === 1 ? -1 : 1, share: 0.07, toM2: null, byM2: null, byM: null, amount: 'a little', words: more ? 'a little more' : 'a little less' };
+}
+/** A short answer to a change just made: "undo", "a bit more", "too much". */
+export function readFollowUp(text: string): 'undo' | 'more' | 'less' | null {
+  const t = norm(text).replace(/[.!?]+$/, '');
+  if (/^(please )?(undo|put it back|take it back|revert|go back|change it back|no,? (?:put|change|take) it back)( (?:it|that|please|as it was|how it was))*$/.test(t)) return 'undo';
+  if (/^(?:yes,? |ok,? |please )*(?:just )?(?:a )?(?:(?:little|bit|touch|tiny bit|little bit) )?more(?: please)?$/.test(t) || /^(?:still )?not enough$/.test(t)) return 'more';
+  if (/^(?:ok,? |please )*(?:just )?(?:a )?(?:(?:little|bit|touch|tiny bit|little bit) )?less(?: please)?$/.test(t) || /^(?:that'?s |that is )?(?:a (?:bit|little) )?too much$/.test(t)) return 'less';
+  return null;
+}
+
 export interface RoomChange {
   ok: boolean; room: string; name: string; before: number; after: number; target: number; edits: DesignEdit[]; design: Design;
   /** Rooms that changed with it (m² before and after), and the floor area of the whole house. */
-  others: { name: string; before: number; after: number }[]; houseBefore: number; houseAfter: number; message: string;
+  others: { name: string; storey: number; before: number; after: number }[]; houseBefore: number; houseAfter: number; message: string;
 }
 const area = (r: { w: number; d: number }) => Math.round(r.w * r.d * 100) / 100;
 /** How much each kind of room is missed when it gives up space. */
@@ -114,7 +127,7 @@ export function tryRoomRequest(base: Design, edits: DesignEdit[], q: RoomRequest
     // Change what was asked for and as little else as possible.
     const stir = d.rooms.reduce((s, o) => { const was = now.rooms.find((x) => x.id === o.id); return s + (was && o.id !== r.id ? Math.abs(o.w * o.d - was.w * was.d) : 0); }, 0) / Math.max(1, Math.abs(want));
     const grown = (d.metrics.grossFloorM2 - now.metrics.grossFloorM2) / now.metrics.grossFloorM2; const thin = Math.max(me.w, me.d) / Math.min(me.w, me.d); const was = Math.max(r.w, r.d) / Math.min(r.w, r.d);
-    const score = (Math.abs(after - target) / Math.max(1, Math.abs(want))) * (q.toM2 || q.byM2 || q.byM ? 6 : 2.2) + cost + stir * 0.22 + Math.max(0, grown) * 5 + Math.max(0, thin - Math.max(2, was)) * 0.8;
+    const score = (Math.abs(after - target) / Math.max(1, Math.abs(want))) * (q.toM2 || q.byM2 || q.byM ? 6 : 2.2) + cost + stir * 0.22 + Math.max(0, grown) * 14 + Math.max(0, thin - Math.max(2, was)) * 0.8;
     if (!best || score < best.score - 1e-9) best = { edits: es, design: d, score, after };
   };
   const step = (v: number) => Math.round(v * 100) / 100;
@@ -125,9 +138,9 @@ export function tryRoomRequest(base: Design, edits: DesignEdit[], q: RoomRequest
   }
   const got = best as Try | null; const m2 = (v: number) => `${v.toFixed(1)} m²`;
   if (!got) return { ok: false, room: r.id, name: r.name, before: area(r), after: area(r), target, edits: [], design: now, others: [], houseBefore: now.metrics.grossFloorM2, houseAfter: now.metrics.grossFloorM2, message: `${r.name} (${m2(A)}) cannot be made ${q.grow === 1 ? 'larger' : 'smaller'} here on its own. ${reason || 'Every wall round it is held by the stair, another wing or the building line.'} You could choose another layout, or tell me what may give up space.` };
-  const others = got.design.rooms.flatMap((o) => { const was = now.rooms.find((x) => x.id === o.id); return was && o.id !== r.id && Math.abs(was.w * was.d - o.w * o.d) > 0.05 ? [{ name: o.name, before: area(was), after: area(o) }] : []; });
+  const others = got.design.rooms.flatMap((o) => { const was = now.rooms.find((x) => x.id === o.id); return was && o.id !== r.id && Math.abs(was.w * was.d - o.w * o.d) > 0.05 ? [{ name: o.name, storey: o.storey, before: area(was), after: area(o) }] : []; });
   const short = Math.abs(got.after - target) > 0.25 * Math.abs(want); const lost = others.filter((o) => o.after < o.before), gained = others.filter((o) => o.after > o.before);
-  const list = (xs: typeof others) => xs.slice(0, 3).map((o) => `${o.name} ${m2(o.before)} to ${m2(o.after)}`).join(', ') + (xs.length > 3 ? ` and ${xs.length - 3} more` : '');
+  const list = (xs: typeof others) => xs.slice(0, 3).map((o) => `${o.name}${xs.filter((x) => x.name === o.name).length > 1 || now.rooms.filter((x) => x.name === o.name).length > 1 ? ` (${o.storey === 0 ? 'ground floor' : o.storey === 1 && now.storeys === 2 ? 'upstairs' : `floor ${o.storey}`})` : ''} ${m2(o.before)} to ${m2(o.after)}`).join(', ') + (xs.length > 3 ? ` and ${xs.length - 3} more` : '');
   return { ok: true, room: r.id, name: r.name, before: area(r), after: Math.round(got.after * 100) / 100, target: Math.round(target * 100) / 100, edits: got.edits, design: got.design, others, houseBefore: now.metrics.grossFloorM2, houseAfter: got.design.metrics.grossFloorM2,
-    message: `${r.name} is now ${m2(got.after)} (it was ${m2(A)}).${lost.length ? ` Smaller: ${list(lost)}.` : ''}${gained.length ? ` Also larger: ${list(gained)}.` : ''}${Math.abs(got.design.metrics.grossFloorM2 - now.metrics.grossFloorM2) > 0.2 ? ` The house is ${m2(Math.abs(got.design.metrics.grossFloorM2 - now.metrics.grossFloorM2))} ${got.design.metrics.grossFloorM2 > now.metrics.grossFloorM2 ? 'larger' : 'smaller'} in all.` : ''}${short ? ` That is as near to ${m2(target)} as the plan allows.` : ''}` };
+    message: `${r.name} is now ${m2(got.after)} (it was ${m2(A)}).${lost.length ? ` Smaller: ${list(lost)}.` : ''}${gained.length ? ` Also larger: ${list(gained)}.` : ''}${Math.abs(got.design.metrics.grossFloorM2 - now.metrics.grossFloorM2) > 0.2 ? ` The house is ${m2(Math.abs(got.design.metrics.grossFloorM2 - now.metrics.grossFloorM2))} ${got.design.metrics.grossFloorM2 > now.metrics.grossFloorM2 ? 'larger' : 'smaller'} in all.` : ''}${got.design.metrics.grossFloorM2 - now.metrics.grossFloorM2 > Math.max(6, 2 * Math.abs(want)) ? ' The walls here line up across the house, so it grows with them; ask for a little less, or undo, to keep it smaller.' : ''}${short ? ` That is as near to ${m2(target)} as the plan allows.` : ''}` };
 }

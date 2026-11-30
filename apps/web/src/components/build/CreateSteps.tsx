@@ -259,7 +259,7 @@ export function YoursStep({ stepRef, kicker, brief, setBrief, project, setProjec
             <fieldset className="field">
               <legend className="label">Kitchen</legend>
               <div className="segs">
-                {(['closed', 'open'] as const).map((k) => <label key={k} className={`seg${brief.kitchen === k ? ' on' : ''}`}><input type="radio" name="kitchen" checked={brief.kitchen === k} onChange={() => setBrief({ kitchen: k })} />{k === 'open' ? 'Open plan' : 'Separate'}</label>)}
+                {(['closed', 'open'] as const).map((k) => <label key={k} className={`seg${brief.kitchen === k ? ' on' : ''}`}><input type="radio" name="kitchen" checked={brief.kitchen === k} onChange={() => setBrief({ kitchen: k })} />{k === 'open' ? 'One room with living' : 'Opens to dining'}</label>)}
               </div>
             </fieldset>
             <fieldset className="field checks">

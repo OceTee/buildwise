@@ -6,9 +6,9 @@ import { Box, Check, FileText, Moon, Ruler, ShoppingCart, Sparkles, Sun, Trees }
 import {
   BUILDING_TYPES, COMMON_PLOTS, PRIORITIES, PURPOSES, TASTES, DEFAULT_BRIEF, DEFAULT_DESIGN_CONFIG, DEFAULT_LANDSCAPE, DEFAULT_PLANNING_CONFIG, DEFAULT_PROJECT, ROOF_FINISHES, ROOF_OPTIONS,
   applyAiReview, applyEdits, applyFinishes, billOfMaterials, chooseTaste, findDesign, ideaOf, conceptTitle, designConcept, describePreferences, shapedBy, tasteBrief, designFromLayout, designKey, generateDesigns, isBuildingType, isHouse, landscapeMaterials, normaliseBrief,
-  normaliseLandscape, normaliseProject, planLandscape, planProject, recordDecision, remixGallery, suggestedParking, validPlot, conceptMetrics, normalisePattern,
+  normaliseLandscape, normaliseProject, planLandscape, planProject, recordDecision, remixGallery, suggestedParking, validPlot, conceptMetrics, normalisePattern, nudge, readFollowUp, readRoomRequests, tryRoomRequest,
   type AiArchitectReview, type AiLayout, type BuildingType, type Design, type DesignBrief, type DesignConfig, type DesignEdit, type FinishChanges, type Overrides, type LandscapeOptions, type MaterialLine,
-  type LearnedPriors, type PlanningConfig, type PlanPattern, type Plot, type ProjectRecord, type PreferenceReading, type RemixOption,
+  type LearnedPriors, type PlanningConfig, type PlanPattern, type Plot, type ProjectRecord, type PreferenceReading, type RemixOption, type RoomRequest,
 } from '@bw/domain';
 import { call, errorText } from '@/lib/client';
 import { money } from '@/lib/format';
@@ -18,6 +18,7 @@ import type { View } from './Scene';
 import { EditStep } from './EditStep';
 import { OutdoorStep } from './OutdoorStep';
 import { Nav, StepHead, type StepRef } from './ui';
+import { AskBar, ChangeButtons, type RoomActions, type RoomChoice } from './AskBar';
 import { ChatPanel, type Chat, type RevisionProposal } from './ChatPanel';
 import { SystemsStep } from './SystemsStep';
 import { BudgetStep } from './BudgetStep';
@@ -36,7 +37,7 @@ const Scene = dynamic(() => import('./Scene'), { ssr: false, loading: () => <div
 /**
  * The build flow. Three short choices (what, where, how big), then "Design it for me": BuildWise lays out and checks
  * the options, the AI architect (when connected) picks and presents the best, and the person lands on their design
- * with everything worked out: 3D, drawings, systems, costs, materials and where to buy. The chat only answers
+ * with everything worked out: 3D, drawings, systems, costs, materials and where to buy. The chat answers
  * questions; changes go through the controls.
  */
 type CreateStep = 'what' | 'where' | 'yours' | 'place';
@@ -473,7 +474,6 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     go('reveal');
   };
 
-  // The chat answers questions; it never changes the design (the controls do).
   const [busy, setBusy] = useState(false);
   const [pendingRevision, setPendingRevision] = useState<{ key: string; proposal: RevisionProposal } | null>(null);
   const revisionKey = JSON.stringify([aiKey, designId, project, myEdits]);
@@ -496,12 +496,67 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       go('reveal');
     },
   } : undefined;
-  const ask = useCallback(async (message: string) => {
+  // Room sizes asked for in a person's own words ("bathroom 2 a bit bigger") are changed on the plan here, by rules; the
+  // model never changes the design.
+  const [lastChange, setLastChange] = useState<{ key: string; before: DesignEdit[]; after: DesignEdit[]; requests: RoomRequest[]; name: string; storey: number; delta: string } | null>(null);
+  const [choice, setChoice] = useState<{ key: string; request: RoomRequest; options: { id: string; name: string }[] } | null>(null);
+  const tell = (text: string) => setChat((c) => [...c, { from: 'assistant', text, source: 'local' }]);
+  const estimateOf = (d: Design) => planProject(applyFinishes(d, myFinishes), project, planningCfg).budget.result.totalMinor;
+  const changeRooms = (requests: RoomRequest[]) => {
+    if (!chosen || !edited) return;
+    let now = myEdits; let shown: Design = edited.design; const said: string[] = []; let name = ''; let storey = 0;
+    const was = estimateOf(shown);
+    for (const q of requests.slice(0, 6)) {
+      const c = tryRoomRequest(chosen, now, q, cfg);
+      said.push(c.message);
+      if (c.ok) { now = [...now, ...c.edits]; shown = c.design; name = c.name; storey = shown.rooms.find((r) => r.id === c.room)?.storey ?? 0; }
+    }
+    if (now !== myEdits) {
+      const is = estimateOf(shown); const diff = is - was;
+      const delta = Math.abs(diff) < 100_00 ? 'no change' : `${diff > 0 ? '+' : '−'}${fmtCompact(Math.abs(diff), currency)}`;
+      said.push(Math.abs(diff) < 100_00 ? `The estimate stays at ${fmtCompact(is, currency)}.` : `The estimate goes from ${fmtCompact(was, currency)} to ${fmtCompact(is, currency)} (${delta}).`);
+      setMyEdits(now);
+      setLastChange({ key: editKey, before: myEdits, after: now, requests, name, storey, delta });
+      setChoice(null);
+    }
+    tell(said.join('\n\n'));
+  };
+  const undoChange = () => { if (!lastChange) return; setMyEdits(lastChange.before); setLastChange(null); tell(`${lastChange.name} is back as it was.`); };
+  const changeNow = lastChange && lastChange.key === editKey && JSON.stringify(lastChange.after) === JSON.stringify(myEdits) ? lastChange : null;
+  const roomActions: RoomActions | null = changeNow ? {
+    name: changeNow.name, estimate: changeNow.delta, busy,
+    undo: undoChange,
+    more: () => { setChat((c) => [...c, { from: 'you', text: 'A little more' }]); changeRooms(changeNow.requests.map((q) => nudge(q, true))); },
+    less: () => { setChat((c) => [...c, { from: 'you', text: 'A little less' }]); changeRooms(changeNow.requests.map((q) => nudge(q, false))); },
+    show: () => { setPaper(false); setDeskMode('floor'); setView(changeNow.storey); window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); },
+  } : null;
+  const roomChoice: RoomChoice | null = choice && choice.key === editKey ? { options: choice.options, pick: (id) => {
+    const o = choice.options.find((x) => x.id === id)!; setChoice(null);
+    setChat((c) => [...c, { from: 'you', text: o.name }]);
+    changeRooms([{ ...choice.request, rooms: [id] }]);
+  } } : null;
+  /** A message that changes rooms, answered here; false when it is anything else. */
+  const tryChange = (message: string): boolean => {
+    if (!isTab(step) || !chosen || !edited) return false;
+    const follow = changeNow ? readFollowUp(message) : null;
+    if (follow === 'undo') { undoChange(); return true; }
+    if (follow) { changeRooms(changeNow!.requests.map((q) => nudge(q, follow === 'more'))); return true; }
+    const read = readRoomRequests(message, edited.design, changeNow?.requests.at(-1)?.rooms[0]);
+    if (read.kind === 'none') return false;
+    if (read.kind === 'which') { setChoice({ key: editKey, request: read.request, options: read.options }); tell('Which room do you mean?'); return true; }
+    changeRooms(read.requests);
+    return true;
+  };
+  const ask = async (message: string) => {
     const history = chat.slice(-10).map((c) => ({ role: c.from === 'you' ? 'user' : 'assistant', text: c.text.slice(0, 4000) }));
     setChat((c) => [...c, { from: 'you', text: message }]);
     setBusy(true);
     setPendingRevision(null);
+    setChoice(null);
     try {
+      // Let the message show before the walls are worked out.
+      await new Promise((r) => setTimeout(r, 30));
+      if (tryChange(message)) return;
       const layout = chosen?.id.startsWith('ai-') && aiLayouts?.key === aiKey ? aiLayouts.layouts[Number(chosen.id.slice(3)) - 1] : undefined;
       const r = await call<{ source: 'ai' | 'local'; messageId: string; reply: string; proposal?: RevisionProposal }>('/v1/build/chat', { body: { message, history, step, plot, brief, designId: chosen?.id ?? null, edits: myEdits, project, ...(layout ? { layout } : {}) } });
       setChat((c) => [...c, { from: 'assistant', text: r.reply, messageId: r.messageId, source: r.source }]);
@@ -509,7 +564,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     } catch (e) {
       setChat((c) => [...c, { from: 'assistant', text: `Sorry, that did not go through: ${errorText(e)}` }]);
     } finally { setBusy(false); }
-  }, [chat, step, plot, brief, chosen, myEdits, project, aiLayouts, aiKey, revisionKey]);
+  };
   const rate = (messageId: string, helpful: boolean) => {
     setChat((c) => c.map((x) => (x.messageId === messageId ? { ...x, helpful } : x)));
     void report({ messageId, helpful });
@@ -837,12 +892,20 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
             onStage={(k) => go(k === 'understand' || k === 'constraints' ? 'yours' : k === 'concept' ? 'overview' : k === 'systems' ? 'systems' : k === 'estimate' ? 'budget' : 'record')} />}
         </section>
         <aside className="result-aside">
-          <ChatPanel chat={chat} busy={busy} ask={ask} rate={rate} aiOn={builderOn} revision={revision} placeholder="Ask anything about your design…" suggestions={QUESTIONS} />
+          <ChatPanel chat={chat} busy={busy} ask={ask} rate={rate} aiOn={builderOn} revision={revision} placeholder="Ask anything about your design…" suggestions={QUESTIONS} actions={roomChoice || roomActions ? <ChangeButtons change={roomActions} choice={roomChoice} /> : null} />
           <p className="small muted"><Link href="/market">Browse the marketplace</Link> for materials, trades and professionals.</p>
         </aside>
       </div>
+      <AskBar chat={chat} busy={busy} ask={ask} change={roomActions} choice={roomChoice} estimate={projectPlans ? fmtCompact(projectPlans.budget.result.totalMinor, currency) : ''} examples={roomExamples(design)} />
     </div>
   );
+}
+
+/** Things to try in the message box, named after this design's own rooms. */
+function roomExamples(d: Design): string[] {
+  const name = (kinds: string[]) => d.rooms.filter((r) => kinds.includes(r.kind)).at(-1)?.name.toLowerCase();
+  const bath = name(['bathroom', 'ensuite']); const kitchen = name(['kitchen']); const bed = name(['bedroom', 'guest-room']);
+  return [bath && `Make ${/^ensuite$/.test(bath) ? 'the ensuite' : bath} a bit bigger`, kitchen && `The ${kitchen} should be much bigger`, bed && `A little smaller for ${bed}`].filter((x): x is string => !!x);
 }
 
 // ---------------------------------------------------------------- materials and where to buy

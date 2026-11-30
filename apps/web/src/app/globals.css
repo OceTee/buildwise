@@ -993,3 +993,23 @@ input.num { width: 5.5rem; }
 /* Doing something in 3D takes the page's whole width; the concept card moves under it. */
 .result-hero.wide { grid-template-columns: minmax(0, 1fr); }
 .result-hero.wide .hero-frame { height: clamp(420px, 78vh, 860px); }
+
+/* ---------------------------------------------------------------- the message box, always in reach */
+.result { padding-bottom: 5.5rem; }
+.askbar { position: fixed; z-index: 30; left: 50%; transform: translateX(-50%); bottom: max(.75rem, env(safe-area-inset-bottom)); width: min(720px, calc(100vw - 2rem)); display: grid; gap: .5rem; }
+.askbar-form { display: flex; align-items: center; gap: .55rem; padding: .4rem .45rem .4rem .9rem; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-lg, 0 12px 32px rgb(0 0 0 / .18)); }
+.askbar-form svg { flex: none; color: var(--accent); }
+.askbar-form .btn svg { color: inherit; }
+.askbar-form input { flex: 1; min-width: 0; border: 0; background: transparent; padding: .55rem 0; box-shadow: none; }
+.askbar-form input:focus { outline: none; box-shadow: none; }
+.askbar-form:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 30%, transparent), 0 12px 32px rgb(0 0 0 / .18); }
+.askbar-form .btn { width: 44px; height: 44px; padding: 0; flex: none; border-radius: 999px; }
+.askbar-panel { border-radius: var(--radius); background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-lg, 0 12px 32px rgb(0 0 0 / .18)); padding: .6rem .8rem .8rem; display: grid; gap: .5rem; }
+.askbar-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.askbar .icon-btn { display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; }
+.askbar .icon-btn:hover { background: var(--surface-2); color: var(--text); }
+.askbar-delta { color: var(--accent); font-weight: 700; }
+.askbar-log { max-height: min(34vh, 320px); overflow-y: auto; display: grid; gap: .45rem; }
+.askbar-log > p { margin: 0; }
+.askbar .chip, .assistant-log .chip { display: inline-flex; align-items: center; gap: .3rem; }
+@media print { .askbar { display: none; } }
