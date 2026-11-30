@@ -46,7 +46,7 @@ const models: Record<FurnishingKind, Piece[]> = {
   basin: [[oak, 0.5, 0.5, 0.4, 1, 1, 0.8], [ceramic, 0.5, 0.5, 0.83, 0.8, 0.7, 0.08]],
 };
 
-export function FurnishedFloor({ design, floor }: { design: Design; floor: number }) {
+export function FurnishedFloor({ design, floor, lit = false }: { design: Design; floor: number; lit?: boolean }) {
   const rooms = useMemo(() => design.rooms.filter((room) => room.storey === floor), [design, floor]);
   const batches = useMemo(() => {
     const x0 = design.plot.widthM / 2;
@@ -88,7 +88,7 @@ export function FurnishedFloor({ design, floor }: { design: Design; floor: numbe
         mesh.computeBoundingSphere();
       }}>
         <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color={colour} roughness={0.8} />
+        <meshStandardMaterial color={colour} roughness={0.8} emissive={colour} emissiveIntensity={lit ? 0.22 : 0} />
       </instancedMesh>
     ))}
   </group>;

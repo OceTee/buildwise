@@ -2115,7 +2115,7 @@ function defaultArchitecture(d: Design, plan: { balconies: Set<string> }, cfg: D
     const e = pick((r) => LIVING_KINDS.has(r.kind), ['rear', 'left', 'right']) ?? pick((r) => HABITABLE.has(r.kind), ['rear']);
     const outdoor = (edge: Edge, label: string) => (b.style === 'tropical'
       ? { kind: 'veranda' as const, storey: 0, ...projectFrom(edge, 2.4, edge.to - edge.from), material: 'timber' as MaterialKey, label }
-      : { kind: 'pergola' as const, storey: 0, ...projectFrom(edge, 3, Math.min(6, edge.to - edge.from)), heightM: 2.7, material: (b.style === 'classic' ? 'render-white' : 'timber') as MaterialKey, label });
+      : { kind: 'pergola' as const, storey: 0, ...projectFrom(edge, 3, Math.min(6, edge.to - edge.from)), heightM: 2.5, material: (b.style === 'classic' ? 'render-white' : 'timber') as MaterialKey, label });
     if (e) els.push(outdoor(e, b.style === 'tropical' ? 'Garden veranda' : 'Garden pergola'));
     // When that outdoor room is not on the garden side (a living room at the front), the back of a home gets a
     // terrace too, off its widest ground-floor back room, so the garden elevation has an outdoor room.
@@ -2554,7 +2554,33 @@ function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], brief: Des
       if (e && e.to - e.from >= 1.2) { door(r, e, Math.min(1.8, e.to - e.from - 0.2), true, 'Main entrance'); break; }
     }
   }
-  return out;
+  return clearOfDoors(out, rooms, outsideOf);
+}
+
+/**
+ * Windows never share a piece of wall with a door (rooms are visited in turn, so a hall can get its window before the
+ * front door is put in): one that does moves to the longest clear stretch of its room's outside wall, narrower if it
+ * must be, and is left out when no stretch has room for it.
+ */
+function clearOfDoors(out: Opening[], rooms: Room[], outsideOf: Map<string, Edge[]>): Opening[] {
+  const gap = 0.15;
+  const clash = (a: Opening, b: Opening) => a !== b && a.storey === b.storey && a.dir === b.dir && Math.abs(a.at - b.at) < 1e-6 && Math.min(a.to, b.to) - Math.max(a.from, b.from) > -gap + 1e-6;
+  const kept = [...out];
+  for (const w of out) {
+    if (w.kind !== 'window' || !kept.some((o) => o.kind === 'door' && o.external && clash(w, o))) continue;
+    const room = rooms.find((r) => r.id === w.roomId);
+    const others = kept.filter((o) => o !== w && o.storey === w.storey);
+    let best: { e: Edge; from: number; to: number } | null = null;
+    for (const e of room ? outsideOf.get(room.id) ?? [] : []) {
+      let free: [number, number][] = [[e.from + 0.2, e.to - 0.2]];
+      for (const o of others) if (o.dir === e.dir && Math.abs(o.at - e.at) < 1e-3) free = free.flatMap(([p, q]) => [[p, Math.min(q, o.from - gap)], [Math.max(p, o.to + gap), q]] as [number, number][]);
+      for (const [p, q] of free) if (q - p >= 0.45 && (!best || q - p > best.to - best.from)) best = { e, from: p, to: q };
+    }
+    if (!best) { kept.splice(kept.indexOf(w), 1); continue; }
+    const width = Math.min(w.to - w.from, best.to - best.from); const mid = (best.from + best.to) / 2;
+    kept[kept.indexOf(w)] = { ...w, dir: best.e.dir, at: round(best.e.at, 3), from: round(mid - width / 2, 3), to: round(mid + width / 2, 3) };
+  }
+  return kept;
 }
 
 /**
@@ -2911,7 +2937,7 @@ export function hasMasterEnsuite(d: Pick<Design, 'rooms' | 'openings'>): boolean
 }
 
 /** Bumped whenever the generator changes what it produces, so cached AI reviews of old designs are not reused. */
-export const DESIGN_ENGINE_VERSION = 'design-2026.12v';
+export const DESIGN_ENGINE_VERSION = 'design-2026.12w';
 
 /** What an AI architect returns: an order (best first) and its notes per design. Geometry is never its to change. */
 export interface AiArchitectReview {
@@ -3061,6 +3087,9 @@ function openingHeadBands(o: Opening): { from: number; to: number; head: number 
     return { from: o.from + i * span, to: o.from + (i + 1) * span, head: o.headM - rise + rise * Math.sqrt(1 - x * x) };
   });
 }
+
+/** A porch or veranda roof sits this far below the storey height, so it tucks under the eaves and the floor band. */
+export const PORCH_DROP_M = 0.2;
 
 export function solidsFor(d: Design): Solid[] {
   const out: Solid[] = [];

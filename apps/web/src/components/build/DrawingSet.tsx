@@ -1,7 +1,7 @@
 'use client';
 import type { ReactNode } from 'react';
 import { FurnitureSymbol } from './plan-symbols';
-import { MATERIALS, WET, furnishFloor, isVerticalPlane, loggiaColumns, loggias, roofParts, roofPlanes, type ArchElement, type Design, type Landscape, type LandscapeItem, type Opening, type Room } from '@bw/domain';
+import { MATERIALS, PORCH_DROP_M, WET, furnishFloor, isVerticalPlane, loggiaColumns, loggias, roofParts, roofPlanes, type ArchElement, type Design, type Landscape, type LandscapeItem, type Opening, type Room } from '@bw/domain';
 
 /**
  * A concept drawing set for one generated design, drawn as SVG on A3 landscape sheets in millimetres: site plan,
@@ -635,7 +635,7 @@ export const elementsOf = (d: Design): ArchElement[] => (d.elements ?? []).filte
 function elementSpan(d: Design, e: ArchElement): [number, number] {
   const H = d.storeyHeightM; const z = Math.max(0, e.storey) * H;
   switch (e.kind) {
-    case 'porch': case 'veranda': return [z, z + H];
+    case 'porch': case 'veranda': return [z, z + H - PORCH_DROP_M];
     case 'balcony': return [z - 0.23, z + 1.1];
     case 'canopy': return [z, z + (e.heightM ?? 2.4) + 0.15];
     case 'pergola': return [z, z + (e.heightM ?? 2.7) + 0.14];
@@ -688,7 +688,7 @@ function elementBoxes(d: Design, e: ArchElement): ElBox[] {
   const b = (part: ElPart, bx0: number, bx1: number, by0: number, by1: number, bz0: number, bz1: number) => out.push({ part, x0: bx0, x1: bx1, y0: by0, y1: by1, z0: bz0, z1: bz1 });
   switch (e.kind) {
     case 'porch': case 'veranda': {
-      const ov = 0.15; const zt = z + H;
+      const ov = 0.15; const zt = z + H - PORCH_DROP_M;
       b('floor', x0, x1, y0, y1, z, z + 0.12);
       b('roof', x0 - (a.left ? 0 : ov), x1 + (a.right ? 0 : ov), y0 - (a.front ? 0 : ov), y1 + (a.rear ? 0 : ov), zt - 0.3, zt);
       for (const [px, py] of elPosts(e, a, 0.22, 3)) b('post', px - 0.1, px + 0.1, py - 0.1, py + 0.1, z + 0.12, zt - 0.3);

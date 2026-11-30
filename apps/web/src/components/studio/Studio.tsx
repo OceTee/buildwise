@@ -13,7 +13,7 @@ import {
   type EditableKind, type ElementKind, type Glazing, type MaterialKey, type Plot, type RoofKind,
 } from '@bw/domain';
 import { ApiFailure, call } from '@/lib/client';
-import { softwareGl } from '../build/BuildWizard';
+import { softwareGl } from '@/lib/gpu';
 
 const Scene = dynamic(() => import('../build/Scene'), { ssr: false, loading: () => <div className="scene-loading">Preparing the 3D view…</div> });
 

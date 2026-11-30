@@ -44,7 +44,9 @@ export interface LandscapeItem extends Rect {
   material?: PavingMaterial;
   use?: 'driveway' | 'walkway' | 'apron';
   heightM?: number;
+  /** A steel railing on top of the wall, and its height. */
   railing?: boolean;
+  railM?: number;
   /** Placed by the person rather than generated. */
   placed?: boolean;
 }
@@ -100,6 +102,8 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>, cfg:
   const blocks = d.blocks;
   const front = d.footprint;
   const paved: Rect[] = [];
+  // Porches, verandas, pergolas and planters on the ground: nothing is planted in them.
+  const outdoor: Rect[] = (d.elements ?? []).filter((e) => e.storey === 0 && ['porch', 'veranda', 'pergola', 'planter'].includes(e.kind)).map(({ x, y, w, d: dd }) => ({ x, y, w, d: dd }));
 
   if (o.lawn) add({ id: 'lawn', kind: 'lawn', label: 'Lawn', x: T, y: T, w: W - 2 * T, d: D - 2 * T });
 
@@ -168,11 +172,12 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>, cfg:
       add({ id: 'gate-pedestrian', kind: 'gate', label: 'Pedestrian gate', heightM: 2.1, ...pg });
     }
     const h = 2.1; const railing = o.fence === 'block-railing';
-    const label = railing ? 'Block fence with railing' : 'Block fence';
-    subtract({ x: 0, y: 0, w: W, d: T }, gates, 0.2).forEach((s, i) => add({ id: `fence-front-${i}`, kind: 'fence', label, heightM: h, railing, ...s }));
-    add({ id: 'fence-left', kind: 'fence', label, heightM: h, railing, x: 0, y: T, w: T, d: D - 2 * T });
-    add({ id: 'fence-right', kind: 'fence', label, heightM: h, railing, x: W - T, y: T, w: T, d: D - 2 * T });
-    add({ id: 'fence-rear', kind: 'fence', label, heightM: h, railing, x: 0, y: D - T, w: W, d: T });
+    // With railings the street side is a low wall you can see over; the sides and the back stay full height.
+    const label = railing ? 'Low wall with railing' : 'Block fence';
+    subtract({ x: 0, y: 0, w: W, d: T }, gates, 0.2).forEach((s, i) => add({ id: `fence-front-${i}`, kind: 'fence', label, heightM: railing ? 0.75 : h, ...(railing ? { railing, railM: 1.35 } : {}), ...s }));
+    add({ id: 'fence-left', kind: 'fence', label: 'Block fence', heightM: h, x: 0, y: T, w: T, d: D - 2 * T });
+    add({ id: 'fence-right', kind: 'fence', label: 'Block fence', heightM: h, x: W - T, y: T, w: T, d: D - 2 * T });
+    add({ id: 'fence-rear', kind: 'fence', label: 'Block fence', heightM: h, x: 0, y: D - T, w: W, d: T });
   }
 
   // Hedge along the front, inside the fence.
@@ -185,7 +190,7 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>, cfg:
   const beds: Rect[] = [];
   if (o.flowerBeds) {
     const off = o.apron ? 0.9 : 0.1;
-    const blocked = [...paved.filter((p) => !items.some((it) => it.use === 'apron' && it.x === p.x && it.y === p.y)), ...d.parking].map((r) => inflate(r, 0.3));
+    const blocked = [...paved.filter((p) => !items.some((it) => it.use === 'apron' && it.x === p.x && it.y === p.y)), ...d.parking].map((r) => inflate(r, 0.3)).concat(outdoor.map((r) => inflate(r, 0.25)));
     for (const b of blocks.filter((k) => k.kind === 'house' && !blocks.some((q) => q !== k && Math.abs(q.y + q.d - k.y) < 1e-6))) {
       const strip = { x: b.x, y: b.y - off - 0.8, w: b.w, d: 0.8 };
       if (strip.y < T + 0.2) continue;
@@ -193,7 +198,7 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>, cfg:
     }
   }
 
-  const taken = (): Rect[] => [...blocks.map((b) => inflate(b, 1)), ...paved, ...d.parking, ...beds, ...items.filter((i) => i.kind === 'pool' || i.kind === 'gazebo')];
+  const taken = (): Rect[] => [...blocks.map((b) => inflate(b, 1)), ...paved, ...outdoor, ...d.parking, ...beds, ...items.filter((i) => i.kind === 'pool' || i.kind === 'gazebo')];
   const fits = (r: Rect, clear: Rect[]) => r.x >= T + 1 && r.y >= T + 1 && r.x + r.w <= W - T - 1 && r.y + r.d <= D - T - 1 && !clear.some((c) => hits(c, r));
 
   // Pool and gazebo in the back garden.
@@ -240,7 +245,7 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>, cfg:
       const palm = p.y < 5;
       const r = palm ? 1.5 : 2;
       const c: Rect = { x: p.x - r, y: p.y - r, w: 2 * r, d: 2 * r };
-      const clear = [...blocks.map((b) => inflate(b, palm ? 1.5 : 2.5)), ...[...paved, ...d.parking, ...gates].map((q) => inflate(q, 0.6)), ...items.filter((i) => i.kind === 'pool' || i.kind === 'gazebo').map((q) => inflate(q, 0.5)), ...placed];
+      const clear = [...blocks.map((b) => inflate(b, palm ? 1.5 : 2.5)), ...[...paved, ...d.parking, ...gates].map((q) => inflate(q, 0.6)), ...outdoor.map((q) => inflate(q, palm ? 1.2 : 2)), ...items.filter((i) => i.kind === 'pool' || i.kind === 'gazebo').map((q) => inflate(q, 0.5)), ...placed];
       if (clear.some((q) => hits(q, { x: p.x - 0.4, y: p.y - 0.4, w: 0.8, d: 0.8 })) || placed.some((q) => hits(q, c))) continue;
       placed.push(c);
       add({ id: `tree-${n}`, kind: palm ? 'palm' : 'tree', label: palm ? 'Palm' : 'Shade tree', heightM: palm ? 6 : 7, ...c });
@@ -251,7 +256,7 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>, cfg:
   // Lights along the walkway and the driveway, and at the gates.
   if (o.lights) {
     let k = 0;
-    const light = (x: number, y: number) => add({ id: `light-${k++}`, kind: 'light', label: 'Garden light', heightM: 0.8, x: x - 0.12, y: y - 0.12, w: 0.25, d: 0.25 });
+    const light = (x: number, y: number) => outdoor.some((q) => hits(inflate(q, 0.1), { x: x - 0.12, y: y - 0.12, w: 0.25, d: 0.25 })) || blocks.some((q) => hits(q, { x: x - 0.12, y: y - 0.12, w: 0.25, d: 0.25 })) ? undefined : add({ id: `light-${k++}`, kind: 'light', label: 'Garden light', heightM: 0.8, x: x - 0.12, y: y - 0.12, w: 0.25, d: 0.25 });
     if (walk) for (let y = walk.y + 1.5, i = 0; y < walk.y + walk.d - 0.5; y += 3, i++) light(i % 2 ? walk.x - 0.3 : walk.x + walk.w + 0.3, y);
     if (drive) for (let y = 2; y < drive.y + drive.d - 0.5; y += 4) { light(drive.x - 0.3, y); if (drive.x + drive.w + 0.3 < W - T) light(drive.x + drive.w + 0.3, y); }
     for (const g of gates) { light(g.x - 0.2, T + 0.3); light(g.x + g.w + 0.2, T + 0.3); }
@@ -284,7 +289,9 @@ export function landscapeMaterials(l: Landscape, d: Design, cfg: DesignConfig = 
   const fence = of('fence');
   const L = fence.reduce((s, f) => s + Math.max(f.w, f.d), 0);
   if (L > 0) {
-    const h = fence[0]!.heightM ?? 2.1;
+    const lengthOf = (f: LandscapeItem) => Math.max(f.w, f.d);
+    const h = Math.round((fence.reduce((s, f) => s + lengthOf(f) * (f.heightM ?? 2.1), 0) / L) * 100) / 100; // average over its length
+    const low = fence.filter((f) => f.railing);
     const wallArea = L * (h + m.foundation.coursesBelowDpc * m.block.faceHeightM);
     const blocks = Math.ceil(wallArea / (m.block.faceLengthM * m.block.faceHeightM) * (1 + m.block.wastePct / 100));
     const pillars = Math.ceil(L / 3) + 1;
@@ -295,12 +302,12 @@ export function landscapeMaterials(l: Landscape, d: Design, cfg: DesignConfig = 
     const cement = (dry * c) / parts + mortar / (1 + m.mortarMix) + plaster / (1 + m.plasterMix);
     const sand = (dry * sd) / parts + mortar - mortar / (1 + m.mortarMix) + plaster - plaster / (1 + m.plasterMix);
     add({ key: 'fence-excavation', name: 'Fence trench excavation', unit: 'm³', quantity: Math.round(L * 0.45 * 0.6 * 10) / 10, basis: `${Math.round(L)} m of fence × 0.45 m × 0.6 m deep`, shop: { category: 'plant-hire', q: 'excavator' }, provisional: true });
-    add({ key: 'fence-blocks', name: 'Fence blocks, 9 inch sandcrete', unit: 'piece', quantity: blocks, basis: `${Math.round(L)} m of fence, ${h} m high plus ${m.foundation.coursesBelowDpc} courses below ground, + ${m.block.wastePct}% waste`, shop: { category: 'blocks', q: '9 inch block', attrs: { size: '9in' } } });
+    add({ key: 'fence-blocks', name: 'Fence blocks, 9 inch sandcrete', unit: 'piece', quantity: blocks, basis: `${Math.round(L)} m of fence, ${low.length ? `${h} m high on average` : `${h} m high`} plus ${m.foundation.coursesBelowDpc} courses below ground, + ${m.block.wastePct}% waste`, shop: { category: 'blocks', q: '9 inch block', attrs: { size: '9in' } } });
     add({ key: 'fence-cement', name: 'Cement for the fence (50 kg bags)', unit: 'bag', quantity: bags(cement), basis: `Footing and ${pillars} pillars at 1:2:4, block mortar, plaster both sides`, shop: { category: 'cement', q: 'cement', pack: { value: 50, unit: 'kg' } } });
     add({ key: 'fence-sand', name: 'Sharp sand for the fence', unit: 'tonne', quantity: tonnes(sand, m.sandTPerM3), basis: 'Concrete, mortar and plaster', shop: { category: 'sand-granite', q: 'sharp sand', attrs: { material: 'sharp-sand' } } });
     add({ key: 'fence-granite', name: 'Granite chippings for the fence', unit: 'tonne', quantity: tonnes((dry * g) / parts, m.graniteTPerM3), basis: 'Footing and pillars', shop: { category: 'sand-granite', q: 'granite', attrs: { material: 'granite-3-4' } } });
     add({ key: 'fence-rebar', name: 'Fence pillar bars, 12 mm', unit: 'piece', quantity: Math.ceil((pillars * 4 * (h + 0.9)) / m.bar.lengthM), basis: `${pillars} pillars with 4 bars each; ${m.bar.lengthM} m lengths`, shop: { category: 'reinforcement', q: '12mm' } });
-    if (fence.some((f) => f.railing)) add({ key: 'fence-railing', name: 'Steel railing on top of the fence', unit: 'm', quantity: Math.ceil(L), basis: 'Along the whole fence', shop: { q: 'railing' } });
+    if (low.length) add({ key: 'fence-railing', name: `Steel railing on the street wall (${low[0]!.railM ?? 1.35} m high)`, unit: 'm', quantity: Math.ceil(low.reduce((s, f) => s + lengthOf(f), 0)), basis: 'Along the street side', shop: { q: 'railing' } });
   }
   for (const g of of('gate')) {
     add({ key: g.id, name: g.label === 'Pedestrian gate' ? 'Pedestrian steel gate (1 m)' : `${g.label.split(' ')[0]} steel gate (${Math.round(g.w * 10) / 10} m)`, unit: 'piece', quantity: 1, basis: 'Fabricated and installed, with lock', shop: { category: 'landscaping', q: 'gate' } });

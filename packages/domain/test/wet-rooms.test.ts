@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { candidateDesigns, checkDesign, furnishFloor, generateDesigns, normaliseBrief, readBriefText, livable, remixGallery, suggestedBathrooms, walkThrough, type Design, type Furnishing, type Room } from '../src/index';
+import { candidateDesigns, checkDesign, furnishFloor, generateDesigns, normaliseBrief, readBriefText, livable, remixGallery, roofForm, suggestedBathrooms, walkThrough, type Design, type Furnishing, type Room } from '../src/index';
 
 const CASES = [
   [{ widthM: 15, depthM: 30 }, { bedrooms: 2 }], [{ widthM: 15, depthM: 30 }, { bedrooms: 3 }], [{ widthM: 18, depthM: 36 }, { bedrooms: 4, kitchen: 'open' as const }], [{ widthM: 20, depthM: 36 }, { bedrooms: 5 }],
@@ -110,5 +110,33 @@ describe('the walk-through', () => {
     const bed = d.rooms.find((r) => r.kind === 'bedroom')!;
     expect(walkThrough(copy({ openings: d.openings.filter((o) => !(o.roomId === bed.id && o.kind === 'door')) })).findings.some((f) => f.level === 'stop')).toBe(true);
     expect(livable(copy({ rooms: d.rooms.filter((r) => r.kind !== 'bathroom' && r.kind !== 'ensuite') }))).toBe(false);
+  });
+});
+
+describe('openings', () => {
+  it('never puts a window on a door, or an opening outside a wall', () => {
+    for (const storeys of [1, 2] as const) for (const style of ['modern', 'tropical', 'classic'] as const) {
+      const page = remixGallery({ widthM: 18, depthM: 36 }, { type: storeys === 1 ? 'bungalow' : 'duplex', storeys, bedrooms: 4, style }, {}, { seed: 3, count: 4 });
+      for (const { design: d } of page.options) for (const a of d.openings) {
+        for (const b of d.openings) if (a !== b && a.storey === b.storey && a.dir === b.dir && Math.abs(a.at - b.at) < 1e-6) expect(Math.min(a.to, b.to) - Math.max(a.from, b.from), `${d.id} ${a.label} / ${b.label}`).toBeLessThan(0.005);
+        expect(d.walls.some((w) => w.storey === a.storey && w.dir === a.dir && Math.abs(w.at - a.at) < 1e-6 && a.from >= w.from - 1e-6 && a.to <= w.to + 1e-6), `${d.id} ${a.label}`).toBe(true);
+      }
+    }
+  });
+});
+
+describe('the joined roof', () => {
+  it('covers every wing with one outline and has no gutter against a taller wall', () => {
+    for (const storeys of [1, 2] as const) {
+      const page = remixGallery({ widthM: 18, depthM: 36 }, { type: storeys === 1 ? 'bungalow' : 'duplex', storeys, bedrooms: 4, style: 'tropical', roof: 'hip' }, {}, { seed: 5, count: 4 });
+      for (const { design: d } of page.options) {
+        const f = roofForm(d)!;
+        expect(f.planes.length).toBeGreaterThanOrEqual(4);
+        for (const p of f.planes) for (const v of p) expect(Number.isFinite(v[2])).toBe(true);
+        // The soffits and the wings under them make up the outline: every soffit lies outside its wings.
+        for (const s of f.soffits) expect(d.blocks.some((b) => Math.round(s.z / d.storeyHeightM) === b.storeys && s.x + s.w / 2 > b.x && s.x + s.w / 2 < b.x + b.w && s.y + s.d / 2 > b.y && s.y + s.d / 2 < b.y + b.d)).toBe(false);
+        for (const e of f.eaves) { const mx = (e.x0 + e.x1) / 2 + e.nx * 0.1, my = (e.y0 + e.y1) / 2 + e.ny * 0.1; expect(d.blocks.some((b) => b.storeys * d.storeyHeightM > e.z + 0.1 && mx > b.x && mx < b.x + b.w && my > b.y && my < b.y + b.d), d.id).toBe(false); }
+      }
+    }
   });
 });

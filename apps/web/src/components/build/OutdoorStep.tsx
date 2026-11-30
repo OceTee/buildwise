@@ -43,7 +43,7 @@ export function OutdoorStep({ stepRef, kicker, design, landscape, options, setOp
           <legend className="label">Boundary</legend>
           <label htmlFor="ls-fence" className="small">Fence</label>
           <select id="ls-fence" value={options.fence} onChange={(e) => set('fence', e.target.value as LandscapeOptions['fence'])}>
-            <option value="block">Block wall, 2.1 m</option><option value="block-railing">Block wall with steel railing</option><option value="none">No fence</option>
+            <option value="block">Block wall, 2.1 m</option><option value="block-railing">Low wall with railing to the street</option><option value="none">No fence</option>
           </select>
           {options.fence !== 'none' && (
             <div className="segs" role="radiogroup" aria-label="Gate">
