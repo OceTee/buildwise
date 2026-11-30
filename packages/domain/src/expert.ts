@@ -11,7 +11,7 @@ import { conceptsOf, cosine, docText, encodeText, mlpForward, type Mlp, type Tex
 
 export interface ExpertModel { net: TextNet; ranker: Mlp; mean: number[]; std: number[]; /** Answer directly at or above this probability. */ answerAt: number; version: string }
 export interface SearchDoc extends KnowledgeDoc { asks?: string[]; discipline?: string }
-export interface ExpertHit { doc: SearchDoc; score: number; prob: number }
+export interface ExpertHit { doc: SearchDoc; score: number; prob: number; /** How likely it is that this or the next two answer it: several documents often answer one question and share its probability. */ sure: number }
 
 const STOP = new Set('a an the and or but if of to in on at for with from by as is are was were be been am i me my we our you your it its this that these those there here so do does did can could would will shall should just very really please want wants need needs like also some any about into than then how what'.split(' '));
 const stem = (w: string) => (w.length > 4 ? w.replace(/(ings?|ed|ies|es|s)$/, '') : w);
@@ -70,9 +70,11 @@ export function candidates(ix: ExpertIndex, net: TextNet, query: string, keep = 
 /** The answers to a question, likeliest first. */
 export function searchExpert(ix: ExpertIndex, model: ExpertModel, query: string, limit = 5): ExpertHit[] {
   if (!terms(query).length) return [];
-  return candidates(ix, model.net, query).map(({ i, x }) => {
+  const hits = candidates(ix, model.net, query).map(({ i, x }): ExpertHit => {
     const n = Float32Array.from(x, (v, k) => (v - model.mean[k]!) / model.std[k]!);
     const logit = mlpForward(model.ranker, n)[0]!;
-    return { doc: ix.docs[i]!, score: logit, prob: 1 / (1 + Math.exp(-logit)) };
-  }).sort((a, b) => b.score - a.score).slice(0, limit);
+    return { doc: ix.docs[i]!, score: logit, prob: 1 / (1 + Math.exp(-logit)), sure: 0 };
+  }).sort((a, b) => b.score - a.score);
+  for (let i = 0; i < hits.length; i++) hits[i]!.sure = 1 - hits.slice(i, i + 3).reduce((t, h) => t * (1 - h.prob), 1);
+  return hits.slice(0, limit);
 }

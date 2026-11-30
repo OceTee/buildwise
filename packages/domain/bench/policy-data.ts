@@ -5,7 +5,7 @@ export const pick = <T,>(r: () => number, xs: readonly T[]) => xs[Math.floor(r()
 export function randomCase(r: () => number): { plot: Plot; brief: DesignBrief } {
   const storeys = r() < 0.5 ? 2 : 1;
   const plot = { widthM: Math.round((9 + r() * 21) * 10) / 10, depthM: Math.round((18 + r() * 24) * 10) / 10 };
-  const b: Partial<DesignBrief> = { type: storeys === 2 ? 'duplex' : 'bungalow', storeys, bedrooms: pick(r, [2, 3, 3, 4, 4, 5]), bathrooms: pick(r, [0, 1, 1, 2]), ensuite: r() < 0.85, kitchen: r() < 0.4 ? 'open' : 'closed', study: r() < 0.35, guestWc: r() < 0.7, store: r() < 0.6, parking: pick(r, [0, 1, 2]), bq: r() < 0.15, roof: pick(r, ['hip', 'gable', 'flat', 'hidden'] as const), features: (['gym', 'family-lounge', 'laundry', 'prayer'] as const).filter(() => r() < 0.12) as never };
+  const b: Partial<DesignBrief> = { type: storeys === 2 ? 'duplex' : 'bungalow', storeys, bedrooms: pick(r, [2, 3, 3, 4, 4, 5]), ...(r() < 0.6 ? {} : { bathrooms: pick(r, [1, 1, 2, 3]) }), ensuite: r() < 0.85, allEnsuite: r() < 0.3, kitchen: r() < 0.4 ? 'open' : 'closed', study: r() < 0.35, guestWc: r() < 0.7, store: r() < 0.6, parking: pick(r, [0, 1, 2]), bq: r() < 0.15, roof: pick(r, ['hip', 'gable', 'flat', 'hidden'] as const), features: (['gym', 'family-lounge', 'laundry', 'prayer'] as const).filter(() => r() < 0.12) as never };
   return { plot, brief: normaliseBrief(b) };
 }
 export function randomRecipe(r: () => number, storeys: number): RemixRecipe {

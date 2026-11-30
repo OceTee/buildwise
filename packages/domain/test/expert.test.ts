@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   architectReading, buildBrain, evaluateAssistant, evaluateConversations, generateDesigns, respond, trainIntentModel, ASSISTANT_EVAL, ASSISTANT_EVAL_BLIND, SEED_EXAMPLES, SEED_KNOWLEDGE,
 } from '../src/index';
-import { BUILDING_KNOWLEDGE, EXPERT_KNOWLEDGE, MEP_KNOWLEDGE, ARCHITECTURE_KNOWLEDGE, expertIndex, expertModel, searchExpert } from '../src/expert-entry';
+import { BUILDING_KNOWLEDGE, EXPERT_KNOWLEDGE, MEP_KNOWLEDGE, ARCHITECTURE_KNOWLEDGE, EXPERT_METHODS, expertIndex, expertModel, methodDoc, searchExpert } from '../src/expert-entry';
 import { conceptsOf, cosine, encodeText, mlpForward, pack, unpack } from '../src/neural';
 import { trainMlp, trainTextNet, TEXT_DEFAULTS } from '../src/neural-train';
 import { layoutGuide, readPolicy } from '../src/layout-policy';
@@ -32,17 +32,20 @@ describe('expert library', () => {
 });
 
 describe('expert search on blind questions', () => {
-  const answerable = blind.filter((q) => q.answers.length);
-  it('puts a right answer in its top three for at least 85%, and first for at least 72%', () => {
-    let t1 = 0; let t3 = 0;
-    for (const q of answerable) { const r = searchExpert(ix, model, q.text, 3).map((h) => h.doc.id); if (q.answers.includes(r[0]!)) t1++; if (r.some((id) => q.answers.includes(id))) t3++; }
-    expect(t3 / answerable.length).toBeGreaterThanOrEqual(0.85);
-    expect(t1 / answerable.length).toBeGreaterThanOrEqual(0.72);
+  const score = (set: string, k: number) => { const g = blind.filter((q) => q.set === set && q.answers.length); return g.filter((q) => searchExpert(ix, model, q.text, k).some((h) => (q.answers as string[]).includes(h.doc.id))).length / g.length; };
+  it('finds a right answer: look-up questions and hard, real situations', () => {
+    expect(score('simple', 3)).toBeGreaterThanOrEqual(0.85); expect(score('simple', 1)).toBeGreaterThanOrEqual(0.72);
+    expect(score('hard', 3)).toBeGreaterThanOrEqual(0.88); expect(score('hard', 1)).toBeGreaterThanOrEqual(0.74);
   });
-  it('is right at least 78% of the time when it answers outright, and almost never answers what is not about building', () => {
-    const r = answerable.map((q) => ({ q, h: searchExpert(ix, model, q.text, 1)[0]! })).filter((x) => x.h.prob >= model.answerAt);
-    expect(r.filter((x) => x.q.answers.includes(x.h.doc.id)).length / r.length).toBeGreaterThanOrEqual(0.78);
-    expect(blind.filter((q) => q.discipline === 'outside' && (searchExpert(ix, model, q.text, 1)[0]?.prob ?? 0) >= model.answerAt).length).toBeLessThanOrEqual(1);
+  it('is right at least 78% of the time when it answers outright, and seldom answers what is not about building', () => {
+    const r = blind.filter((q) => q.answers.length).map((q) => ({ q, h: searchExpert(ix, model, q.text, 1)[0]! })).filter((x) => x.h.sure >= model.answerAt);
+    expect(r.filter((x) => (x.q.answers as string[]).includes(x.h.doc.id)).length / r.length).toBeGreaterThanOrEqual(0.78);
+    expect(blind.filter((q) => q.discipline === 'outside' && (searchExpert(ix, model, q.text, 1)[0]?.sure ?? 0) >= model.answerAt).length).toBeLessThanOrEqual(1);
+  });
+  it('finds the working method for a task', () => {
+    const mx = expertIndex(EXPERT_METHODS.map(methodDoc), model.net); const g = blind.filter((q) => q.methods.length);
+    expect(g.filter((q) => searchExpert(mx, model, q.text, 2).some((h) => (q.methods as string[]).includes(h.doc.id))).length / g.length).toBeGreaterThanOrEqual(0.75);
+    for (const m of EXPERT_METHODS) { expect(m.steps.length, m.id).toBeGreaterThanOrEqual(5); expect(m.checks.length, m.id).toBeGreaterThanOrEqual(3); expect(m.studied.length, m.id).toBeGreaterThanOrEqual(1); expect(JSON.stringify([m.title, m.steps, m.checks, m.mistakes]), m.id).not.toMatch(/BuildWise|https?:/); }
   });
   it('keeps the assistant at least as good as before on every other evaluation', () => {
     expect(evaluateAssistant(brain, ASSISTANT_EVAL).accuracy).toBe(1);

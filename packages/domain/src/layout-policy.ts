@@ -27,6 +27,7 @@ export function policyInputs(plot: Plot, b: DesignBrief, recipe: RemixRecipe, cf
   for (const a of ARRANGEMENTS) put(recipe.arrangement === a ? 1 : 0);
   put(recipe.kitchen === 'wing' ? 1 : 0); put(recipe.kitchen === 'row' ? 1 : 0); put(recipe.bedrooms === 'gallery' ? 1 : 0);
   put(recipe.upper === 'lounge' ? 1 : 0); put(recipe.upper === 'over-living' ? 1 : 0); put(recipe.upper === 'terrace' ? 1 : 0);
+  put(b.allEnsuite ? 1 : 0); put(b.allEnsuite ? b.bedrooms / 4 : 0);
   if (k > POLICY_INPUTS) throw new Error('POLICY_INPUTS is too small');
   return x;
 }

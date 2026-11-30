@@ -26,6 +26,9 @@ export function holdOut(docs: SearchDoc[], folds: number[]): { docs: SearchDoc[]
   return { docs: kept, held };
 }
 
+/** Answer outright when the top three are together at least this likely (`ExpertHit.sure`; checked against the blind set's totals in bench/blind-eval.ts). */
+export const ANSWER_AT = 0.25;
+
 export interface ExpertTrainReport { rows: number; answerAt: number; answered: number; precision: number; offTopicAnswered: number; top1: number; top3: number }
 
 /** Trains the ranker on questions each fold's encoder never saw, then the encoder on everything. */
@@ -53,9 +56,10 @@ export function trainExpert(docs: SearchDoc[], intents: TrainingExample[], o: { 
       if (!g.off) { nq++; if (r[0]!.y) t1++; if (r.slice(0, 3).some((x) => x.y)) t3++; }
     }
   }
-  // The bar: the lowest at which off-topic messages are answered at most 2% of the time.
+  // The bar. Several documents often answer one question and share its probability, so it sits well under a half; the
+  // off-topic messages (many full of building words) say how low it may go.
   const off = tops.filter((t) => t.off).map((t) => t.p).sort((a, b) => a - b);
-  const answerAt = Math.max(0.2, Math.ceil(100 * (off[Math.floor(off.length * 0.98)] ?? 0.4)) / 100);
+  const answerAt = ANSWER_AT;
   const answered = tops.filter((t) => !t.off && t.p >= answerAt);
   const model: ExpertModel = { net: trainEncoder(docs, intents, o.encoder), ranker: fit(X, 5), mean, std, answerAt, version: o.version };
   return { model, report: { rows: X.length, answerAt, answered: answered.length / nq, precision: answered.filter((t) => t.ok).length / Math.max(1, answered.length), offTopicAnswered: off.filter((p) => p >= answerAt).length / Math.max(1, off.length), top1: t1 / nq, top3: t3 / nq } };

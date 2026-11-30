@@ -165,7 +165,9 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   const score = (x: (typeof drawn)[number]) => x.weight * 20 + x.d.review.score * 0.2;
   const ranked = [...drawn].sort((a, b) => score(b) - score(a));
   const chosen: typeof drawn = [];
-  const clash = (d: Design, strict: boolean) => [...avoid, ...chosen.map((c) => c.d)].some((o) => o.id === d.id || (strict ? !distinctDesigns(o, d) : massingDistance(o, d) < 0.06 && planDistance(o, d) < 0.2));
+  // Never close to anything shown before; on the page, a fill-in may be a looser match than a first choice, never a twin.
+  const near = (o: Design, d: Design, strict: boolean) => o.id === d.id || (strict ? !distinctDesigns(o, d) : massingDistance(o, d) < 0.06 && planDistance(o, d) < 0.2);
+  const clash = (d: Design, strict: boolean) => avoid.some((o) => near(o, d, true)) || chosen.some((c) => near(c.d, d, strict));
   for (const x of ranked) { if (chosen.length >= count) break; if (!clash(x.d, true) && livable(x.d)) chosen.push(x); }
   // Fewer than a page of strictly different houses: fill with ones that still differ visibly, never near-twins.
   if (chosen.length < count) for (const x of ranked) { if (chosen.length >= count) break; if (!chosen.includes(x) && !clash(x.d, false) && livable(x.d)) chosen.push(x); }
