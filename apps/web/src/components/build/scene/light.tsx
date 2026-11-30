@@ -23,8 +23,8 @@ interface Mood {
 const KEYS: [number, Mood][] = [
   [-12, { sun: '#93a6d8', sunI: 0.05, sky: '#22304f', skyI: 0.16, ground: '#0d1018', env: 0.12, exposure: 1.15, zenith: '#060a16', horizon: '#16203a', haze: '#1a2236', glow: '#2c3555', glowI: 0.3, cloudLit: '#1b2338', cloudShade: '#0e1322', cover: 0.4, back: 1, stars: 1 }],
   [-4, { sun: '#ff9a6a', sunI: 0.08, sky: '#7a8cc4', skyI: 0.95, ground: '#453f42', env: 0.4, exposure: 1.3, zenith: '#1a2c57', horizon: '#8d7f9c', haze: '#6f6a80', glow: '#ff8a48', glowI: 1.1, cloudLit: '#f08f72', cloudShade: '#4d4b72', cover: 0.5, back: 0.72, stars: 0.35 }],
-  [3, { sun: '#ff9a58', sunI: 1.5, sky: '#8296c2', skyI: 1.05, ground: '#5b4d44', env: 0.45, exposure: 1.08, zenith: '#33528c', horizon: '#e0b59c', haze: '#c9a898', glow: '#ffa050', glowI: 1.2, cloudLit: '#ffc39a', cloudShade: '#8a7c93', cover: 0.5, back: 0.95, stars: 0 }],
-  [14, { sun: '#ffcf98', sunI: 3.1, sky: '#a9c3e6', skyI: 1.0, ground: '#7d7060', env: 0.5, exposure: 0.92, zenith: '#3d72bb', horizon: '#dfe0da', haze: '#d8d9d6', glow: '#ffdcae', glowI: 0.6, cloudLit: '#fff4e4', cloudShade: '#a9b0c0', cover: 0.5, back: 1, stars: 0 }],
+  [3, { sun: '#ff9a58', sunI: 1.5, sky: '#8296c2', skyI: 1.05, ground: '#6b5c50', env: 0.5, exposure: 1.34, zenith: '#33528c', horizon: '#e0b59c', haze: '#c9a898', glow: '#ffa050', glowI: 1.2, cloudLit: '#ffc39a', cloudShade: '#8a7c93', cover: 0.5, back: 0.95, stars: 0 }],
+  [14, { sun: '#ffcf98', sunI: 3.1, sky: '#a9c3e6', skyI: 1.0, ground: '#857867', env: 0.5, exposure: 1.04, zenith: '#3d72bb', horizon: '#dfe0da', haze: '#d8d9d6', glow: '#ffdcae', glowI: 0.6, cloudLit: '#fff4e4', cloudShade: '#a9b0c0', cover: 0.5, back: 1, stars: 0 }],
   [34, { sun: '#ffe9cd', sunI: 3.9, sky: '#b6cfee', skyI: 1.12, ground: '#8f836d', env: 0.5, exposure: 0.86, zenith: '#2a6fd0', horizon: '#a9cbee', haze: '#d5e2ec', glow: '#fff2dc', glowI: 0.35, cloudLit: '#ffffff', cloudShade: '#b3bfcf', cover: 0.52, back: 1.25, stars: 0 }],
   [70, { sun: '#fff6ea', sunI: 4.3, sky: '#bfd6f0', skyI: 1.2, ground: '#978b76', env: 0.5, exposure: 0.8, zenith: '#2668c8', horizon: '#a5c8ec', haze: '#d2dee8', glow: '#ffffff', glowI: 0.25, cloudLit: '#ffffff', cloudShade: '#b9c5d4', cover: 0.5, back: 1, stars: 0 }],
 ];
@@ -149,8 +149,13 @@ function Lamps({ dir, centre, half, dist, sunColor, sunI, skyColor, skyI, ground
 export interface Extent { minX: number; maxX: number; minZ: number; maxZ: number; height: number }
 
 /** Light for the photo look. */
-export function PhotoLighting({ sun, extent, reach, low }: { sun: SunPlace; extent: Extent; reach: number; low: boolean }) {
-  const mood = useMemo(() => moodAt(sun.elev), [sun.elev]);
+/** An overcast sky: grey, bright and even, with hardly any sun. */
+function overcast(m: Blend): Blend {
+  const g = (c: string) => new THREE.Color(c); return { ...m, sunI: 0.35, skyI: 1.25, sky: g('#c3ccd4'), zenith: g('#808c97'), horizon: g('#b4bec6'), haze: g('#aeb8c0'), cloudLit: g('#c2cad1'), cloudShade: g('#6c7680'), cover: 0.78, glowI: 0.05, env: 0.55, exposure: m.exposure * 0.92, back: 0.85 };
+}
+
+export function PhotoLighting({ sun, extent, reach, low, rain = false }: { sun: SunPlace; extent: Extent; reach: number; low: boolean; rain?: boolean }) {
+  const mood = useMemo(() => (rain ? overcast(moodAt(Math.max(20, sun.elev))) : moodAt(sun.elev)), [sun.elev, rain]);
   // A sun on or under the horizon still lights from just above it (its light is nearly gone by then).
   const dir = useMemo(() => sunDirection({ elev: Math.max(2, sun.elev), az: sun.az }), [sun.elev, sun.az]);
   const skyDir = useMemo(() => sunDirection(sun), [sun.elev, sun.az]); // eslint-disable-line react-hooks/exhaustive-deps

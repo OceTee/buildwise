@@ -1,5 +1,5 @@
 'use client';
-import type { Design, Plot } from '@bw/domain';
+import type { Design, Plot, ServiceSystem } from '@bw/domain';
 import { useMemo } from 'react';
 
 export type View = 'outside' | number; // a storey number shows that floor's plan with everything above removed
@@ -19,3 +19,7 @@ export const typeOfBrief = (d: Design): string | undefined => {
   const t = (d.brief as { type?: unknown }).type;
   return typeof t === 'string' ? t : undefined;
 };
+
+/** Colours close to the usual convention for pipes and services. */
+export const SYSTEM_COLOUR: Record<ServiceSystem, string> = { cooling: '#0fb5c9', air: '#8f7be0', cold: '#2f7fe0', hot: '#e0453a', waste: '#8a5a32', rain: '#3fae7c', power: '#e08a1e', light: '#e8c51f', fire: '#d9272d' };
+

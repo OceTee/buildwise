@@ -1,5 +1,5 @@
 'use client';
-import { useFrame, useThree } from '@react-three/fiber';
+import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { MATERIALS, PORCH_DROP_M, isVerticalPlane, risingStairs, roofForm, roofParts, roofSurface, solidsFor, stairRail, stairRun, stairWell, type ArchElement, type BlockFinish, type Design, type MaterialKey, type Plot } from '@bw/domain';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
@@ -696,13 +696,20 @@ export interface HouseProps {
   leaves?: boolean;
   /** See-through, so what is inside the walls can be seen. */
   ghost?: boolean;
+  /** Cut away on the near side of this plane, with the cut faces filled in. */
+  clip?: THREE.Plane | null;
+  /** Tapping a wall, base, accent or the roof. */
+  onPick?: ((t: Picked) => void) | null;
 }
-export function House({ plot, design, view, dark, photo, furnished, fullWalls, instant = false, interior = false, leaves = true, ghost = false }: HouseProps) {
+export interface Picked { part: 'walls' | 'base' | 'accent' | 'roof'; block: string }
+export function House({ plot, design, view, dark, photo, furnished, fullWalls, instant = false, interior = false, leaves = true, ghost = false, clip = null, onPick = null }: HouseProps) {
   const look = useMemo(() => lookFor(design), [design]);
   const dusk = photo && dark;
   const cutFloor = furnished && view !== 'outside' && !fullWalls ? view : null;
   const { parts, plants } = useMemo(() => buildParts(design, plot, photo, look, dusk, cutFloor, interior, leaves), [design, plot, photo, look, dusk, cutFloor, interior, leaves]);
-  const mats = useMemo(() => { const m = makeMaterials(photo, dark, look, design); if (ghost) for (const [k, x] of Object.entries(m)) fade(x, k === 'slab' || k.startsWith('floor') ? 0.22 : 0.13); return m; }, [photo, dark, look, design, ghost]);
+  const mats = useMemo(() => { const m = makeMaterials(photo, dark, look, design); if (ghost) for (const [k, x] of Object.entries(m)) fade(x, k === 'slab' || k.startsWith('floor') ? 0.22 : 0.13); if (clip) for (const x of Object.values(m)) sliced(x, clip); return m; }, [photo, dark, look, design, ghost, clip]);
+  const cap = useMemo(() => (clip ? new THREE.MeshBasicMaterial({ color: '#3b3834', side: THREE.BackSide, clippingPlanes: [clip] }) : null), [clip]);
+  useEffect(() => () => cap?.dispose(), [cap]);
   useEffect(() => () => { for (const s of parts) for (const p of s) p.geo.dispose(); }, [parts]);
   useEffect(() => () => { for (const m of new Set(Object.values(mats))) m.dispose(); }, [mats]);
   const top = view === 'outside' ? design.storeys : view + 1; // storeys shown
@@ -729,8 +736,9 @@ export function House({ plot, design, view, dark, photo, furnished, fullWalls, i
       soffit: clipTo(new THREE.MeshStandardMaterial({ color: '#f1eee8', roughness: 0.85, side: THREE.DoubleSide }), rects),
     };
     if (ghost) for (const m of Object.values(made)) fade(m, 0.08);
+    if (clip) for (const m of Object.values(made)) sliced(m, clip);
     return made;
-  }, [photo, design, plot, look, H, ghost]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [photo, design, plot, look, H, ghost, clip]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { for (const m of Object.values(covers ?? {})) m.dispose(); }, [covers]);
   const covering = covers?.roof ?? null;
   const planted = useMemo<Planted[][]>(() => Array.from({ length: design.storeys + 1 }, (_, s) => plants.filter((p) => p.s === s).map((p) => { const [X, Z] = toScene(plot)(p.x, p.y); return { x: X, z: Z, y: p.z - s * H - p.r * 0.55, size: p.r * 2.1, seed: p.seed, kind: 'shrub' as const }; })), [plants, design.storeys, plot, H]);
@@ -738,8 +746,15 @@ export function House({ plot, design, view, dark, photo, furnished, fullWalls, i
   const gable = mats[`wall:${design.blocks[0]?.id}`] ?? mats.wall;
   const plantMat = mats.green;
 
+  const tap = onPick ? (e: ThreeEvent<MouseEvent>) => {
+    if (e.delta > 6) return;
+    const px = e.point.x + plot.widthM / 2, py = plot.depthM / 2 - e.point.z; const s = Math.max(0, Math.min(design.storeys - 1, Math.floor((e.point.y - 0.02) / H)));
+    const near = [...design.blocks].sort((a, b) => out2(a, px, py) - out2(b, px, py)); const block = (near.find((b) => s < b.storeys) ?? near[0])?.id; if (!block) return;
+    const name = e.object.name; const part = name === 'roof' || name === 'eave' ? 'roof' : name.startsWith('plinth') ? 'base' : name.startsWith('m:') || name.startsWith('frame') || name === 'band' || name === 'porchTop' ? 'accent' : 'walls';
+    e.stopPropagation(); onPick({ part, block: name.includes(':') && !name.startsWith('m:') ? name.slice(name.indexOf(':') + 1) : block });
+  } : undefined;
   return (
-    <group>
+    <group onClick={tap}>
       {design.parking.map((p, i) => { const [X, Z] = at(p.x + p.w / 2, p.y + p.d / 2); return (
         <mesh key={i} rotation-x={-Math.PI / 2} position={[X, 0.04, Z]} receiveShadow>
           <planeGeometry args={[p.w, p.d]} />
@@ -752,7 +767,8 @@ export function House({ plot, design, view, dark, photo, furnished, fullWalls, i
           {(s < top || (s === design.storeys && showRoof)) && storey.filter((p) => !p.over || view === 'outside' || s < view).map((p) => (
             <mesh key={`${p.mat}${p.cast ? 1 : 0}${p.over ? 1 : 0}`} name={p.mat} geometry={p.geo} material={mats[p.mat] ?? mats.wall ?? mats.wallExt} castShadow={p.cast && !ghost} receiveShadow={p.receive && !ghost} />
           ))}
-          {!ghost && ((furnished && view === s) || (interior && view === 'outside')) && s < design.storeys && <FurnishedFloor design={design} floor={s} lit={dusk} ceiling={view !== s && !ghost} ghost={ghost} />}
+          {!ghost && ((furnished && view === s) || (interior && view === 'outside')) && s < design.storeys && <FurnishedFloor design={design} floor={s} lit={dusk} ceiling={view !== s && !ghost} ghost={ghost} clip={clip} />}
+          {cap && (s < top || (s === design.storeys && showRoof)) && storey.filter((p) => !['clear', 'rail', 'frost', 'glass', 'glassLit'].includes(p.mat)).map((p) => <mesh key={`cap${p.mat}${p.cast ? 1 : 0}${p.over ? 1 : 0}`} geometry={p.geo} material={cap} />)}
           {s < top && photo && !ghost && planted[s]!.length > 0 && <Plants items={planted[s]!} />}
           {s < top && !photo && plants.filter((p) => p.s === s).map((p) => {
             const [X, Z] = at(p.x, p.y);
@@ -765,7 +781,7 @@ export function House({ plot, design, view, dark, photo, furnished, fullWalls, i
           )}
           {s === design.storeys && showRoof && trims && covers && (
             <group position={[0, -s * H, 0]}>
-              {trims.board && <mesh geometry={trims.board} material={covers.board} castShadow receiveShadow />}
+              {trims.board && <mesh name="eave" geometry={trims.board} material={covers.board} castShadow receiveShadow />}
               {trims.gutter && <mesh geometry={trims.gutter} material={covers.board} castShadow receiveShadow />}
               {trims.soffit && <mesh geometry={trims.soffit} material={covers.soffit} castShadow receiveShadow />}
             </group>
@@ -785,6 +801,7 @@ export function House({ plot, design, view, dark, photo, furnished, fullWalls, i
   );
 }
 
+function sliced(m: THREE.Material, plane: THREE.Plane) { m.clippingPlanes = [plane]; m.clipShadows = true; m.needsUpdate = true; }
 function fade(m: THREE.Material, opacity: number) { m.transparent = true; m.opacity = opacity; m.depthWrite = false; m.needsUpdate = true; }
 
 /** The roof slopes, or (walls = true) the upright gable and infill faces under them. */
@@ -812,6 +829,8 @@ function roofGeometry(design: Design, plot: Plot, walls = false): THREE.BufferGe
 
 
 /** Fascia boards, gutters and flat soffits along the roof's outside edges (a hidden roof has none). */
+const out2 = (b: { x: number; y: number; w: number; d: number }, x: number, y: number) => Math.hypot(Math.max(b.x - x, 0, x - b.x - b.w), Math.max(b.y - y, 0, y - b.y - b.d));
+
 function eaves(design: Design, plot: Plot): { board: THREE.BufferGeometry | null; soffit: THREE.BufferGeometry | null; gutter: THREE.BufferGeometry | null } | null {
   if (design.roof.kind === 'hidden' || design.roof.kind === 'flat') return null;
   const at = toScene(plot); const V = ([x, y, z]: [number, number, number]) => { const [X, Z] = at(x, y); return new THREE.Vector3(X, z, Z); };

@@ -128,7 +128,7 @@ export class World {
   /** Doors swing on their hinges: a person in the way turns the leaf, the closer brings it back. */
   swingDoors(p: Person | null, dt: number) {
     for (const d of this.doors) {
-      let torque = -4.2 * d.angle - 3.4 * d.spin; // closer and damper
+      let torque = -8 * d.angle - 1.8 * Math.sqrt(8 * d.inertia) * d.spin; // closer, with a damper that stops it swinging to and fro
       if (p && p.z < d.z1 && p.z + p.height > d.z0) {
         const rx = p.x - d.hingeX, ry = p.y - d.hingeY;
         const near = Math.hypot(rx, ry) < d.width + p.radius + 0.35;
@@ -141,7 +141,7 @@ export class World {
           const reach = 0.5;
           if (along > 0.05 && gap < reach) {
             const side = across >= 0 ? -1 : 1; // the leaf turns away from the side the person is on
-            torque += side * (reach - gap) * 95 * (0.35 + along / d.width);
+            torque += side * (reach - gap) * 150 * (0.35 + along / d.width);
           }
         }
       }
@@ -149,7 +149,7 @@ export class World {
       d.spin = clamp(d.spin, -5, 5);
       d.angle += d.spin * dt;
       if (Math.abs(d.angle) > d.max) { d.angle = Math.sign(d.angle) * d.max; d.spin *= -0.15; }
-      if (Math.abs(d.angle) < 0.002 && Math.abs(d.spin) < 0.01) { d.angle = 0; d.spin = 0; }
+      if (Math.abs(d.angle) < 0.012 && Math.abs(d.spin) < 0.04) { d.angle = 0; d.spin = 0; }
     }
   }
 

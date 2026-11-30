@@ -18,6 +18,7 @@ import {
   BUILDING_TYPES, FEATURES, isBuildingType, isHouse, needsLift, needsTwoStairs,
   type BuildingType, type BuildingTypeInfo, type FeatureKey,
 } from './building';
+import { cladAreas } from './finishes';
 import { edgeOnStrip, hallEdges, stairOpenings, stairRun } from './stairs';
 import { affinity, planningAnalysis } from './adjacency';
 
@@ -3501,9 +3502,13 @@ export function billOfMaterials(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CO
   add({ key: 'tile-adhesive', section: 'finishes', name: 'Tile adhesive (20 kg bags)', unit: 'bag', quantity: Math.ceil((floorArea + wallTile) / m.tile.adhesiveM2PerBag), basis: `About ${m.tile.adhesiveM2PerBag} m² per bag`, shop: { q: 'tile adhesive' } });
   add({ key: 'ceiling', section: 'finishes', name: 'PVC ceiling panels', unit: 'm²', quantity: Math.ceil(allFloors * 1.05), basis: 'Ceilings on every floor + 5%', shop: { q: 'pvc ceiling' } });
   const paintInt = ((intArea * 2 + extArea) * m.paint.coats) / m.paint.m2PerLitre.internal;
-  const paintExt = ((extArea + parapetArea) * m.paint.coats) / m.paint.m2PerLitre.external;
+  const cladding = cladAreas(d); const cladM2 = cladding.reduce((s, x) => s + x.m2, 0);
+  const paintable = Math.max(0, extArea + parapetArea - cladM2);
+  const paintExt = (paintable * m.paint.coats) / m.paint.m2PerLitre.external;
   add({ key: 'paint-emulsion', section: 'finishes', name: `Emulsion paint (${m.paint.bucketLitres} L buckets)`, unit: 'bucket', quantity: Math.ceil(paintInt / m.paint.bucketLitres), basis: `${round(intArea * 2 + extArea, 0)} m² inside, ${m.paint.coats} coats`, shop: { q: 'emulsion paint' } });
-  add({ key: 'paint-exterior', section: 'finishes', name: `Exterior textured paint (${m.paint.bucketLitres} L buckets)`, unit: 'bucket', quantity: Math.ceil(paintExt / m.paint.bucketLitres), basis: `${round(extArea + parapetArea, 0)} m² outside, ${m.paint.coats} coats`, shop: { q: 'exterior paint' } });
+  add({ key: 'paint-exterior', section: 'finishes', name: `Exterior textured paint (${m.paint.bucketLitres} L buckets)`, unit: 'bucket', quantity: Math.ceil(paintExt / m.paint.bucketLitres), basis: `${round(paintable, 0)} m² outside${cladM2 ? ` (${round(cladM2, 0)} m² of cladding left out)` : ''}, ${m.paint.coats} coats`, shop: { q: 'exterior paint' } });
+  const CLAD: Partial<Record<MaterialKey, string>> = { stone: 'stone cladding', brick: 'facing brick', timber: 'timber cladding', 'metal-dark': 'aluminium cladding', 'tile-terracotta': 'terracotta tiles' };
+  for (const x of cladding) if (CLAD[x.material]) add({ key: `clad-${x.material}`, section: 'finishes', name: MATERIALS[x.material].label, unit: 'm²', quantity: Math.ceil(x.m2 * 1.08), basis: `${round(x.m2, 1)} m² of outside wall + 8% cutting`, shop: { q: CLAD[x.material]! }, provisional: true });
 
   // Services: provisional counts per room, to be confirmed by the electrician and plumber.
   const habitable = d.rooms.filter((r) => HABITABLE.has(r.kind));

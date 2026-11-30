@@ -4,7 +4,8 @@
  * to watch. All rates and factors come from the market pack's `planning` section and are [Proposed] until a
  * qualified professional confirms them for a market.
  */
-import { HABITABLE, WET, type Design, type RoomKind } from './design';
+import { HABITABLE, MATERIALS, WET, type Design, type MaterialKey, type RoomKind } from './design';
+import { cladAreas } from './finishes';
 import { BUILDING_TYPES, isHouse } from './building';
 
 // ---------------------------------------------------------------- configuration
@@ -23,10 +24,14 @@ export interface PlanningConfig {
     uncertaintyPct: number;
     solarPerKwpMinor: number; batteryPerKwhMinor: number; inverterPerKwMinor: number;
     acPerUnitMinor: Record<number, number>; boreholeMinor: number; pumpPerHpMinor: number; tankPerLitreMinor: number; heaterPerUnitMinor: number;
+    /** What cladding a square metre of wall costs above painted render, supplied and fixed. */
+    claddingExtraPerM2Minor: Partial<Record<MaterialKey, number>>;
     priceDate: string;
   };
   energy: {
     peakSunHours: number; performanceRatio: number; panelW: number;
+    /** Where the market is, for the path of the sun (degrees north). */
+    latitudeDeg: number;
     batteryDoD: number; roundTripEfficiency: number; inverterHeadroom: number; systemVoltage: number;
     nightShare: number; inverterSizesKw: number[];
     simultaneity: Record<LoadCategory, number>;
@@ -244,10 +249,11 @@ export const DEFAULT_PLANNING_CONFIG: PlanningConfig = {
     solarPerKwpMinor: 650_000_00, batteryPerKwhMinor: 450_000_00, inverterPerKwMinor: 180_000_00,
     acPerUnitMinor: { 9000: 380_000_00, 12000: 450_000_00, 18000: 680_000_00, 24000: 850_000_00 },
     boreholeMinor: 1_500_000_00, pumpPerHpMinor: 180_000_00, tankPerLitreMinor: 150_00, heaterPerUnitMinor: 120_000_00,
+    claddingExtraPerM2Minor: { stone: 26_000_00, brick: 19_000_00, timber: 42_000_00, concrete: 9_000_00, 'metal-dark': 38_000_00, 'tile-terracotta': 16_000_00 },
     priceDate: '2026-11 (illustrative)',
   },
   energy: {
-    peakSunHours: 4.8, performanceRatio: 0.75, panelW: 550, batteryDoD: 0.9, roundTripEfficiency: 0.92, inverterHeadroom: 1.25,
+    latitudeDeg: 7.5, peakSunHours: 4.8, performanceRatio: 0.75, panelW: 550, batteryDoD: 0.9, roundTripEfficiency: 0.92, inverterHeadroom: 1.25,
     systemVoltage: 48, nightShare: 0.6, inverterSizesKw: [3, 5, 6, 8, 10, 12, 15, 20],
     simultaneity: { essential: 1, comfort: 0.7, heavy: 0.4, scheduled: 0.5, future: 0 },
   },
@@ -535,7 +541,10 @@ export function budgetPlan(d: Design, input: BudgetInput, systems: { cooling?: R
     sys.solar = s.arrayKwp * c.solarPerKwpMinor + s.batteryNominalKwh * c.batteryPerKwhMinor + s.inverterKw * c.inverterPerKwMinor;
     lines.push({ key: 'solar', label: 'Solar power (panels, battery, inverter, installation)', minor: Math.round(sys.solar), basis: `${s.arrayKwp} kWp, ${s.batteryNominalKwh} kWh battery, ${s.inverterKw} kW inverter`, optional: true });
   }
-  const construction = building + sys.cooling + sys.water + sys.solar;
+  const clad = cladAreas(d).map((x) => ({ ...x, minor: Math.round(x.m2 * (c.claddingExtraPerM2Minor?.[x.material] ?? 0)) })).filter((x) => x.minor > 0);
+  const cladding = clad.reduce((s, x) => s + x.minor, 0);
+  if (cladding) lines.push({ key: 'cladding', label: 'Wall cladding above painted render', minor: cladding, basis: clad.map((x) => `${Math.round(x.m2)} m² ${MATERIALS[x.material].label.toLowerCase()}`).join(', '), optional: true });
+  const construction = building + cladding + sys.cooling + sys.water + sys.solar;
   if (input.externalWorks) lines.push({ key: 'external', label: 'Fence, gate, paving and landscaping', minor: Math.round(construction * c.externalWorksPct / 100), basis: `${c.externalWorksPct}% of construction (allowance)` });
   lines.push({ key: 'fees', label: 'Architect, engineers and quantity surveyor', minor: Math.round(construction * c.feesPct / 100), basis: `${c.feesPct}% of construction` });
   lines.push({ key: 'permits', label: 'Permits and approvals', minor: Math.round(construction * c.permitsPct / 100), basis: `${c.permitsPct}% of construction (varies by state)` });

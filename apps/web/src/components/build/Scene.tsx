@@ -3,15 +3,17 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { roofSurface, type Design, type Landscape, type Plot, type ServiceSystem, type ServicesLayout } from '@bw/domain';
+import { roofSurface, type AirFlow, type CompassPoint, type Design, type Landscape, type Plot, type ServiceSystem, type ServicesLayout, type SunFloor, type roofRunoff } from '@bw/domain';
 import { softwareGl } from '@/lib/gpu';
-import { Director } from './scene/director';
+import { Director, setIndoor } from './scene/director';
 import { ModelGrounds, PhotoGrounds } from './scene/grounds';
-import { House, lookFor } from './scene/house';
+import { House, lookFor, type Picked } from './scene/house';
 import { Exposure, FloorLighting, PhotoLighting, type SunPlace } from './scene/light';
 import { Site } from './scene/plot';
 import { toScene, typeOfBrief, useReducedMotion, type View } from './scene/shared';
+import { Rain, SunMap, WindFlow } from './scene/sims';
 import { Systems } from './scene/systems';
+import { Clipping, Measure, cutPlane, type Cut } from './scene/tools';
 import { PhotoSite, type Sight } from './scene/site';
 import { Walk, type WalkProps } from './scene/walk';
 
@@ -65,10 +67,23 @@ export interface SceneProps {
   sun?: SunPlace;
   /** Walk through the house on foot: what the page's buttons ask for, and what it can ask the walk to do. */
   walk?: WalkProps | null;
+  /** The weather on the design: sunlight on a floor, wind through it, or rain on the roof. */
+  sim?: SimProps | null;
+  /** Cut the building open. */
+  cut?: Cut | null;
+  /** Tap two points to measure. */
+  measure?: ((m: { m: number; level: number; rise: number } | null) => void) | null;
+  /** Tap a part of the building to change its material. */
+  onPick?: ((t: Picked) => void) | null;
   /** Building services to show through a see-through building. */
   systems?: { layout: ServicesLayout; show: ReadonlySet<ServiceSystem>; flow?: boolean; picked?: string | null; onPick?: (id: string | null) => void } | null;
 }
 
+
+export type SimProps =
+  | { kind: 'sun'; day: number; latitude: number; front: CompassPoint | null; onRooms?: (r: SunFloor['rooms']) => void }
+  | { kind: 'wind'; from: number; front: CompassPoint | null; windowsOpen: boolean; onRooms?: (r: ReturnType<AirFlow['rooms']>) => void }
+  | { kind: 'rain'; onRunoff?: (r: ReturnType<typeof roofRunoff>) => void };
 
 interface Label { id: string; at: [number, number, number]; text: string; sub?: string; cls: string }
 
@@ -76,6 +91,8 @@ interface Label { id: string; at: [number, number, number]; text: string; sub?: 
 const day = (side: number): SunPlace => ({ elev: 36, az: 50 * side });
 /** Just after sunset, the glow behind the building as the camera sees it. */
 const dusk = (garden: boolean, side: number): SunPlace => ({ elev: -1, az: (garden ? 330 : 150) * side });
+
+const noop = () => {};
 
 export default function Scene(props: SceneProps) {
   const { plot, design } = props;
@@ -127,8 +144,9 @@ export default function Scene(props: SceneProps) {
   const look = useMemo(() => (design ? lookFor(design) : null), [design]);
   // A full-height wall between the camera and the house: look over it.
   const overFence = !!props.landscape?.items.some((i) => i.kind === 'fence' && (i.heightM ?? 0) > 1.4 && (garden ? i.y > plot.depthM / 2 : i.y < 1) && i.w > i.d);
+  const plane = useMemo(() => (props.cut && photo ? cutPlane(props.cut, plot.widthM, plot.depthM) : null), [props.cut?.axis, props.cut?.at, photo, plot.widthM, plot.depthM]); // eslint-disable-line react-hooks/exhaustive-deps
   const ghost = !!props.systems && props.systems.show.size > 0 && photo;
-  const version = `${props.buildKey}|${design ? designSerial(design) : ''}|${props.dark}|${props.view}|${props.mode}|${floor}|${landscapeSerial(props.landscape)}|${plot.widthM}x${plot.depthM}|${sun.elev},${sun.az}|${props.fullWalls}|${props.facing}|${walking}|${props.systems ? [...props.systems.show].join() : ''}|${props.systems?.picked ?? ''}`;
+  const version = `${props.buildKey}|${design ? designSerial(design) : ''}|${props.dark}|${props.view}|${props.mode}|${floor}|${landscapeSerial(props.landscape)}|${plot.widthM}x${plot.depthM}|${sun.elev},${sun.az}|${props.fullWalls}|${props.facing}|${walking}|${props.systems ? [...props.systems.show].join() : ''}|${props.systems?.picked ?? ''}|${props.sim ? props.sim.kind + ('from' in props.sim ? props.sim.from : '') + ('day' in props.sim ? props.sim.day : '') : ''}|${props.cut ? props.cut.axis + props.cut.at : ''}`;
 
   return (
     <div className="scene-canvas">
@@ -144,17 +162,24 @@ export default function Scene(props: SceneProps) {
       {floor !== null || ghost
         ? <FloorLighting extent={ghost ? extent : cameraBounds} dark={props.dark} low={low} />
         : photo
-          ? <PhotoLighting sun={sun} extent={extent} reach={reach} low={low} />
+          ? <PhotoLighting sun={sun} extent={extent} reach={reach} low={low} rain={props.sim?.kind === 'rain'} />
           : <ModelLighting reach={reach} dark={props.dark} />}
+      <Clipping plane={plane} />
+      {plane && <IndoorFill />}
       <Director version={version} accumulate={photo && !software} software={software} captureRef={props.captureRef} />
-      {!walking && <Fit plot={plot} photo={photo} plan={props.view !== 'outside'} bounds={cameraBounds} furnished={floor !== null} reach={reach} far={Math.max(1500, reach * 30)} garden={garden} reveal={props.reveal && !reduce} over={overFence} high={ghost} />}
+      {!walking && <Fit plot={plot} photo={photo} plan={props.view !== 'outside'} bounds={cameraBounds} furnished={floor !== null} reach={reach} far={Math.max(1500, reach * 30)} garden={garden} reveal={props.reveal && !reduce} over={overFence} high={ghost} cut={props.cut?.axis ?? null} />}
       {ghost && <GhostPlot plot={plot} />}
       {floor === null && !ghost && (photo ? <PhotoSite plot={plot} reach={reach} sight={sight} elev={sun.elev} /> : <Site plot={plot} setbacks={props.setbacks} dark={props.dark} empty={!design} />)}
-      {design && <House key={props.buildKey} plot={plot} design={design} view={walking ? 'outside' : props.view} leaves={!walking} ghost={ghost} dark={photo ? lampsOn : props.dark} furnished={props.furnished} fullWalls={props.fullWalls} photo={photo} instant={instant} interior={interior} />}
+      <Measure active={!!props.measure} onMeasure={props.measure ?? noop}>
+      {design && <House clip={plane} onPick={props.onPick} key={props.buildKey} plot={plot} design={design} view={walking ? 'outside' : props.view} leaves={!walking} ghost={ghost} dark={photo ? lampsOn : props.dark} furnished={props.furnished} fullWalls={props.fullWalls} photo={photo} instant={instant} interior={interior} />}
+      </Measure>
+      {design && floor !== null && props.sim?.kind === 'sun' && <SunMap design={design} floor={floor} latitude={props.sim.latitude} day={props.sim.day} front={props.sim.front} onRooms={props.sim.onRooms} />}
+      {design && floor !== null && props.sim?.kind === 'wind' && <WindFlow design={design} floor={floor} from={props.sim.from} front={props.sim.front} windowsOpen={props.sim.windowsOpen} onRooms={props.sim.onRooms} />}
+      {design && floor === null && photo && props.sim?.kind === 'rain' && <Rain design={design} onRunoff={props.sim.onRunoff} />}
       {design && lampsOn && <HouseLamps plot={plot} design={design} gates={props.landscape?.items ?? []} />}
       {ghost && design && <Systems design={design} {...props.systems!} />}
       {walking && look && <Walk {...props.walk!} design={design} landscape={props.landscape} look={look} />}
-      {props.landscape && floor === null && !ghost && (photo ? <PhotoGrounds plot={plot} items={props.landscape.items} dusk={lampsOn} /> : <ModelGrounds plot={plot} items={props.landscape.items} dark={props.dark} />)}
+      {props.landscape && floor === null && !ghost && !plane && (photo ? <PhotoGrounds plot={plot} items={props.landscape.items} dusk={lampsOn} /> : <ModelGrounds plot={plot} items={props.landscape.items} dark={props.dark} />)}
       <OrbitControls
         makeDefault enabled={!walking} enableDamping
         maxPolarAngle={photo ? Math.PI / 2.06 : Math.PI / 2.15}
@@ -302,10 +327,10 @@ const AZ = 31;
 const plotFrameScale = (aspect: number) => Math.max(1.12, 1.24 / Math.max(0.65, aspect));
 
 /** Re-frames the camera whenever the plot, the building's size or the look changes. */
-function Fit({ plot, photo, plan, bounds, reach, far, garden = false, reveal = false, furnished = false, over = false, high = false }: { plot: Plot; photo: boolean; plan: boolean; bounds: Bounds; reach: number; far: number; garden?: boolean; reveal?: boolean; furnished?: boolean; over?: boolean; high?: boolean }) {
+function Fit({ plot, photo, plan, bounds, reach, far, garden = false, reveal = false, furnished = false, over = false, high = false, cut = null }: { plot: Plot; photo: boolean; plan: boolean; bounds: Bounds; reach: number; far: number; garden?: boolean; reveal?: boolean; furnished?: boolean; over?: boolean; high?: boolean; cut?: 'x' | 'y' | null }) {
   const { camera, controls, size } = useThree() as unknown as { camera: THREE.PerspectiveCamera; controls: { target: THREE.Vector3; update: () => void } | null; size: { width: number; height: number } };
   const portrait = size.height > size.width;
-  const aspect = Math.round((size.width / Math.max(1, size.height)) * 4) / 4;
+  const aspect = Math.floor((size.width / Math.max(1, size.height)) * 12) / 12;
   const transition = useRef<{ start: number; from: THREE.Vector3; position: THREE.Vector3; target: THREE.Vector3 } | null>(null);
   // Scenes that render on demand (software GL) draw a frame only when asked: ask after every camera move.
   const invalidate = useThree((state) => state.invalidate);
@@ -324,6 +349,10 @@ function Fit({ plot, photo, plan, bounds, reach, far, garden = false, reveal = f
     transition.current = null;
     if (photo) {
       const f = photoFrame(bounds, camera.fov, aspect, plan, garden, furnished, over, high);
+      if (cut) {
+        // Square on to the cut, a little above.
+        const d = f.position.distanceTo(f.target) * 1.02; f.target.y = bounds.height * 0.42; f.position.set(f.target.x + (cut === 'x' ? d : d * 0.16), f.target.y + d * 0.16, f.target.z + (cut === 'y' ? d : d * 0.16));
+      }
       camera.position.copy(f.position);
       camera.near = 0.5;
       camera.far = far;
@@ -349,7 +378,7 @@ function Fit({ plot, photo, plan, bounds, reach, far, garden = false, reveal = f
     }
     controls?.update();
     invalidate();
-  }, [plot.widthM, plot.depthM, camera, controls, portrait, photo, bounds.key, reach, aspect, photo && plan, far, garden, reveal, furnished, over, high]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [plot.widthM, plot.depthM, camera, controls, portrait, photo, bounds.key, reach, aspect, photo && plan, far, garden, reveal, furnished, over, high, cut]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }
 
@@ -363,6 +392,13 @@ function HouseLamps({ plot, design, gates }: { plot: Plot; design: Design; gates
     return out;
   }, [plot, design, gates]);
   return <>{spots.map(([x, y, z, i], k) => <pointLight key={k} position={[x, y, z]} color="#ffb870" intensity={i} distance={11} decay={1.8} />)}</>;
+}
+
+/** A cut-open house shows its rooms: light them as rooms. */
+function IndoorFill() {
+  const scene = useThree((s) => s.scene);
+  useEffect(() => { setIndoor(scene, 0.55); return () => setIndoor(scene, 0); }, [scene]);
+  return null;
 }
 
 /** The plot as a plain sheet, for looking at what is in the walls and under the ground. */

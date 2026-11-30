@@ -61,8 +61,9 @@ export function Walk({ design, landscape, look, input, api, onPlace }: WalkProps
     const kd = (e: KeyboardEvent) => { const k = e.key.toLowerCase(); if (typing(e) || e.ctrlKey || e.metaKey || e.altKey || !KEYS.has(k)) return; if (k.startsWith('arrow')) e.preventDefault(); down.add(k); read(); };
     const ku = (e: KeyboardEvent) => { if (down.delete(e.key.toLowerCase())) read(); };
     const off = () => { down.clear(); read(); };
+    const poke = () => invalidate(); window.addEventListener('bw-walk', poke);
     window.addEventListener('keydown', kd); window.addEventListener('keyup', ku); window.addEventListener('blur', off);
-    return () => { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', off); };
+    return () => { window.removeEventListener('bw-walk', poke); window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', off); };
   }, [input, invalidate]);
   // Dragging looks round.
   useEffect(() => {
@@ -122,7 +123,7 @@ export function Walk({ design, landscape, look, input, api, onPlace }: WalkProps
     }
     if (sim.face !== null) { let d = sim.face - sim.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); sim.yaw += d * Math.min(1, dt * 2.6); sim.pitch += (0.06 - sim.pitch) * Math.min(1, dt * 2); if (Math.abs(d) < 0.02 || fwd || side || i.turn) sim.face = null; keepBusy(gl, 60); }
     const moving = wx !== 0 || wy !== 0 || Math.hypot(p.vx, p.vy) > 0.02 || !p.onGround;
-    const swinging = world.doors.some((d) => Math.abs(d.spin) > 0.012); const flying = world.balls.some((b) => !b.resting);
+    const swinging = world.doors.some((d) => Math.abs(d.spin) > 0.03); const flying = world.balls.some((b) => !b.resting);
     world.walk(p, wx, wy, dt); if (!moving) world.swingDoors(p, 0);
     if (flying) world.stepBalls(dt, p);
     const sp = Math.hypot(p.vx, p.vy); sim.bob += sp * dt * 4.4;

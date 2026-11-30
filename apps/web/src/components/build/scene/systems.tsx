@@ -5,10 +5,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { keepBusy } from './director';
-import { useReducedMotion } from './shared';
-
-/** Colours close to the usual convention for pipes and services. */
-export const SYSTEM_COLOUR: Record<ServiceSystem, string> = { cooling: '#0fb5c9', air: '#8f7be0', cold: '#2f7fe0', hot: '#e0453a', waste: '#8a5a32', rain: '#3fae7c', power: '#e08a1e', light: '#e8c51f', fire: '#d9272d' };
+import { SYSTEM_COLOUR, useReducedMotion } from './shared';
 
 /** A run of pipe as one tube: straight lengths with a ball at each bend, carrying how far along it each point is. */
 function tube(pts: THREE.Vector3[], r: number, rect?: [number, number]): THREE.BufferGeometry {
