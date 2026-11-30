@@ -1,6 +1,6 @@
 'use client';
 import { useFrame, useThree } from '@react-three/fiber';
-import { MATERIALS, PORCH_DROP_M, isVerticalPlane, roofForm, roofParts, roofSurface, solidsFor, type ArchElement, type BlockFinish, type Design, type MaterialKey, type Plot } from '@bw/domain';
+import { MATERIALS, PORCH_DROP_M, isVerticalPlane, risingStairs, roofForm, roofParts, roofSurface, solidsFor, stairRail, stairRun, stairWell, type ArchElement, type BlockFinish, type Design, type MaterialKey, type Plot } from '@bw/domain';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { FurnishedFloor } from '../FurnishedFloor';
@@ -38,7 +38,7 @@ function useBuildUp(instant = false) {
 }
 
 
-interface Look {
+export interface Look {
   wall: string; wallInt: string; slab: string; plinth: string; band: string; bandProud: number; coping: string;
   frame: string; frameMetal: number; frameRough: number; door: string; sill: string; glass: string; spandrel: string;
   /** Office, hotel, shops, mixed use: full-height glazing reads continuous, with metal frames and dark spandrels. */
@@ -141,6 +141,8 @@ export function makeMaterials(photo: boolean, dark: boolean, look: Look, design:
     sill: std(look.sill, 0.7),
     porchTop: patterned('#b4afa5', 0.95, 0, 'concrete'),
     metal: std('#2a2d30', 0.35, 0.8),
+    trim: std('#efeae0', 0.6),
+    sillIn: std('#e2dcd0', 0.35),
     stone: patterned('#b9b1a4', 0.9, 0, 'concrete'),
     eave: std('#efece6', 0.8),
     spandrel: std(look.spandrel, 0.18, 0.5),
@@ -231,7 +233,7 @@ function postsFor(e: ArchElement, att: Sides, inset: number, spacing: number): [
 /** Lets a test see every box before they are merged (to look for surfaces that share a plane). */
 export const probe: { box?: (b: { s: number; mat: string; X: number; Y: number; Z: number; sx: number; sy: number; sz: number }) => void } = {};
 
-export function buildParts(design: Design, plot: Plot, photo: boolean, look: Look, dusk: boolean, cutFloor: number | null, interior = false): { parts: Part[][]; plants: Plant[] } {
+export function buildParts(design: Design, plot: Plot, photo: boolean, look: Look, dusk: boolean, cutFloor: number | null, interior = false, leaves = true): { parts: Part[][]; plants: Plant[] } {
   const at = toScene(plot);
   const H = design.storeyHeightM;
   const top = design.storeys;
@@ -274,8 +276,7 @@ export function buildParts(design: Design, plot: Plot, photo: boolean, look: Loo
   const wallMat = (blockId: string | undefined) => (finishOf(design, blockId) && isMaterial(finishOf(design, blockId)!.walls) ? `wall:${blockId}` : 'wall');
 
   const stairs = design.rooms.filter((r) => r.kind === 'stair');
-  /** Stairs that carry on from the floor below: the floor is open over them. */
-  const wells = (storey: number) => stairs.filter((r) => r.storey === storey - 1 && stairs.some((u) => u.storey === storey && Math.abs(u.x - r.x) < 0.3 && Math.abs(u.y - r.y) < 0.3));
+  const wells = (storey: number) => risingStairs(design.rooms).filter((r) => r.storey === storey - 1);
   for (const b of solidsFor(design)) {
     const s = b.storey;
     if (photo && b.kind === 'slab') {
@@ -283,7 +284,8 @@ export function buildParts(design: Design, plot: Plot, photo: boolean, look: Loo
       const deck = b.external ? 'deck' : 'slab';
       let pieces = [{ x0: b.cx - b.sx / 2, x1: b.cx + b.sx / 2, y0: b.cy - b.sy / 2, y1: b.cy + b.sy / 2 }];
       for (const h of holes) pieces = pieces.flatMap((q) => {
-        const a0 = Math.max(q.x0, h.x + 0.05), a1 = Math.min(q.x1, h.x + h.w - 0.05), c0 = Math.max(q.y0, h.y + 0.05), c1 = Math.min(q.y1, h.y + h.d - 0.05);
+        const k = stairWell(design.rooms, h, H);
+        const a0 = Math.max(q.x0, k.x0), a1 = Math.min(q.x1, k.x1), c0 = Math.max(q.y0, k.y0), c1 = Math.min(q.y1, k.y1);
         if (a1 <= a0 || c1 <= c0) return [q];
         return [{ ...q, x1: a0 }, { ...q, x0: a1 }, { x0: a0, x1: a1, y0: q.y0, y1: c0 }, { x0: a0, x1: a1, y0: c1, y1: q.y1 }].filter((k) => k.x1 - k.x0 > 1e-3 && k.y1 - k.y0 > 1e-3);
       });
@@ -321,7 +323,11 @@ export function buildParts(design: Design, plot: Plot, photo: boolean, look: Loo
     for (const e of ends.values()) {
       const t = e.w.thickness / 2; const s = e.w.storey; const blk = insideBlock(design, e.x, e.y, s) ?? blockOn(design, e.x, e.y, s);
       const zb = s * H; const zt = s === cutFloor ? zb + (s === 0 ? design.slabM : 0) + 0.95 : zb + H;
-      if (e.dirs.size > 1) box(s, wallMat(blk?.id), e.x - t, e.x + t, e.y - t, e.y + t, zb, zt);
+      // Quarter by quarter: plaster where it stands in a room, the facade's material outdoors.
+      if (e.dirs.size > 1) for (const qx of [-1, 1]) for (const qy of [-1, 1]) {
+        const inRoom = interior && !!insideBlock(design, e.x + qx * t * 1.2, e.y + qy * t * 1.2, s);
+        box(s, inRoom ? 'wallInt' : wallMat(blk?.id), qx < 0 ? e.x - t : e.x, qx < 0 ? e.x : e.x + t, qy < 0 ? e.y - t : e.y, qy < 0 ? e.y : e.y + t, zb, zt);
+      }
     }
   }
   if (photo && interior) {
@@ -333,22 +339,56 @@ export function buildParts(design: Design, plot: Plot, photo: boolean, look: Loo
       const here = design.openings.filter((o) => o.storey === s && o.dir === w.dir && Math.abs(o.at - w.at) < 1e-6 && o.from >= w.from - 1e-6 && o.to <= w.to + 1e-6).sort((a, b) => a.from - b.from);
       const strip = (a: number, b: number, z0: number, z1: number) => { const t1 = Math.min(z1, cut); if (b - a > 1e-3 && t1 - z0 > 1e-3) place(s, 'wallInt', w.dir, (a + b) / 2, inner, (z0 + t1) / 2, b - a, 0.012, t1 - z0, false); };
       let cur = w.from;
+      // Plastered reveals from the inner face to the frame.
+      for (const o of here) {
+        const ra = Math.min(inner, w.at + sg * 0.04), rb = Math.max(inner, w.at + sg * 0.04); const zt = Math.min(o.headM, cut);
+        if (zt > f0 + 0.05) { for (const u of [o.from + 0.005, o.to - 0.005]) place(s, 'wallInt', w.dir, u, (ra + rb) / 2, (Math.max(f0, o.sillM) + zt) / 2, 0.012, rb - ra, zt - Math.max(f0, o.sillM), false); if (o.headM < cut) place(s, 'wallInt', w.dir, (o.from + o.to) / 2, (ra + rb) / 2, o.headM - 0.005, o.to - o.from, rb - ra, 0.012, false); if (o.sillM > f0 && o.sillM < cut) place(s, 'sillIn', w.dir, (o.from + o.to) / 2, (ra + rb) / 2 - sg * 0.02, o.sillM + 0.008, o.to - o.from + 0.04, rb - ra + 0.05, 0.022, false); }
+      }
       for (const o of here) { strip(cur, o.from, f0, H); strip(o.from, o.to, f0, o.sillM); strip(o.from, o.to, o.headM, H); cur = o.to; }
       strip(cur, w.to, f0, H);
     }
+    // Skirting boards along every wall face in a room.
+    for (const w of design.walls) {
+      const s = w.storey; const f0 = s === 0 ? design.slabM : 0; const t = w.thickness / 2 + (w.external ? 0.012 : 0);
+      const gaps = design.openings.filter((o) => o.storey === s && o.dir === w.dir && Math.abs(o.at - w.at) < 1e-6 && o.sillM < 0.12).map((o): [number, number] => [o.from - 0.04, o.to + 0.04]);
+      for (const sd of [-1, 1]) {
+        const n = w.at + sd * (t + 0.006);
+        for (const [a, b] of runs(w.from + 0.08, w.to - 0.08, gaps)) {
+          const m = (a + b) / 2; const [px, py] = w.dir === 'h' ? [m, w.at + sd * 0.3] : [w.at + sd * 0.3, m];
+          if (b - a > 0.05 && design.rooms.some((r) => r.storey === s && r.kind !== 'stair' && px > r.x && px < r.x + r.w && py > r.y && py < r.y + r.d)) place(s, 'trim', w.dir, m, n, f0 + 0.05, b - a + 0.14, 0.012, 0.09, false);
+        }
+      }
+    }
     for (const r of design.rooms) {
-      const open = r.kind === 'stair' && stairs.some((u) => u.storey === r.storey + 1 && Math.abs(u.x - r.x) < 0.3 && Math.abs(u.y - r.y) < 0.3);
+      const open = r.kind === 'stair' && wells(r.storey + 1).includes(r);
       const wet = r.kind === 'bathroom' || r.kind === 'ensuite' || r.kind === 'wc';
       if (!open) { const zc = (r.storey + 1) * H - (r.storey + 1 < top ? design.slabM : 0) - 0.015; box(r.storey, dusk && !wet ? 'ceilingLit' : 'ceiling', r.x, r.x + r.w, r.y, r.y + r.d, zc - 0.02, zc, true, true); }
       else {
-        // One straight flight along the stair's longer side, rising away from its front (as the drawings show it).
-        const z0 = r.storey * H + (r.storey === 0 ? design.slabM : 0); const rise = (r.storey + 1) * H - z0; const along = r.d >= r.w; const L = (along ? r.d : r.w) - 0.2;
-        const n = Math.max(10, Math.round(rise / 0.175)); const go = L / n;
-        for (let k = 0; k < n; k++) {
-          const u0 = (along ? r.y : r.x) + 0.1 + k * go; const zt = z0 + (rise * (k + 1)) / n; const under = Math.max(z0, zt - 0.34);
-          if (r.storey === cutFloor && zt > z0 + 1.1) break;
-          const tread = (mat: string, a0: number, a1: number, zb: number, zz: number, side = 0.06) => (along ? box(r.storey, mat, r.x + side, r.x + r.w - side, a0, a1, zb, zz) : box(r.storey, mat, a0, a1, r.y + side, r.y + r.d - side, zb, zz));
-          tread('stairBase', u0, u0 + go, under, zt - 0.04); tread('stairTread', u0 - 0.025, u0 + go, zt - 0.04, zt);
+        // The flights as the stair model has them: treads with a nosing, a soffit under them, a balustrade on the open side.
+        const run = stairRun(design.rooms, r, H); const z0 = r.storey * H + (r.storey === 0 ? design.slabM : 0); const rise = (r.storey + 1) * H - z0;
+        const cutZ = r.storey === cutFloor ? z0 + 1.1 : Infinity;
+        const tread = (k: { x: number; y: number; w: number; d: number; up: number }) => {
+          const zt = z0 + k.up * rise; if (zt > cutZ) return;
+          const e = 0.012; box(r.storey, 'stairBase', k.x + e, k.x + k.w - e, k.y + e, k.y + k.d - e, Math.max(z0, zt - 0.3), zt - 0.035);
+          box(r.storey, 'stairTread', k.x + (run.axis === 'x' ? -0.015 : e), k.x + k.w - (run.axis === 'x' ? -0.015 : e), k.y + (run.axis === 'y' ? -0.015 : e), k.y + k.d - (run.axis === 'y' ? -0.015 : e), zt - 0.035, zt);
+        };
+        run.steps.forEach(tread); if (run.landing) tread(run.landing);
+        if (run.kind === 'folded' && r.storey !== cutFloor) {
+          // Two sloping handrails with uprights between the flights, and a level rail upstairs.
+          const n1 = run.steps.findIndex((k) => k.up > run.landing!.up); const fl = [run.steps.slice(0, n1), run.steps.slice(n1)];
+          const inner = (k: { x: number; y: number; w: number; d: number }, first: boolean): [number, number] => (run.axis === 'x' ? [k.x + k.w / 2, first ? k.y + k.d - 0.03 : k.y + 0.03] : [first ? k.x + k.w - 0.03 : k.x + 0.03, k.y + k.d / 2]);
+          fl.forEach((f, fi) => {
+            if (f.length < 2) return; const lowV = run.axis === 'x' ? f[0]!.y : f[0]!.x; const first = lowV < (run.axis === 'x' ? r.y + r.d / 2 : r.x + r.w / 2) - 0.3; void fi;
+            const p = (k: (typeof f)[number], up: number): [number, number, number] => { const [a, b] = inner(k, first); return [a, b, z0 + k.up * rise + up]; };
+            rod(r.storey, 'metal', p(f[0]!, 0.9), p(f[f.length - 1]!, 0.9), 0.05);
+            for (const k of f) { const a = p(k, 0), b = p(k, 0.9); box(r.storey, 'metal', a[0] - 0.01, a[0] + 0.01, a[1] - 0.01, a[1] + 0.01, a[2], b[2]); }
+          });
+        }
+        const rail = stairRail(design.rooms, r, H);
+        if (rail && r.storey + 1 !== cutFloor) {
+          const z = (r.storey + 1) * H; const L = Math.hypot(rail.x1 - rail.x0, rail.y1 - rail.y0); const n = Math.max(2, Math.round(L / 0.12));
+          rod(r.storey + 1, 'metal', [rail.x0, rail.y0, z + 0.95], [rail.x1, rail.y1, z + 0.95], 0.05);
+          for (let k = 0; k <= n; k++) { const x = rail.x0 + ((rail.x1 - rail.x0) * k) / n, y = rail.y0 + ((rail.y1 - rail.y0) * k) / n; box(r.storey + 1, 'metal', x - 0.009, x + 0.009, y - 0.009, y + 0.009, z, z + 0.95); }
         }
       }
     }
@@ -358,12 +398,15 @@ export function buildParts(design: Design, plot: Plot, photo: boolean, look: Loo
   const roomKind = new Map(design.rooms.map((r) => [r.id, r.kind]));
   for (const o of design.openings) {
     if (o.storey === cutFloor || o.passage === 'open' || o.passage === 'arch') continue;
+    // In a walk the leaves hang on real hinges and are drawn there; their frames stay.
+    const hung = !leaves && o.kind === 'door';
     const s = o.storey; const len = o.to - o.from; const h = o.headM - o.sillM; const mid = (o.from + o.to) / 2;
     if (o.passage === 'double') {
       const frame = photo ? 'frame' : 'door';
       const trim = 0.04;
       for (const end of [o.from + trim / 2, o.to - trim / 2]) place(s, frame, o.dir, end, o.at, h / 2, trim, 0.1, h);
       place(s, frame, o.dir, mid, o.at, h - trim / 2, len, 0.1, trim);
+      if (hung) continue;
       const leaf = len / 2 - trim - 0.012;
       for (const sign of [-1, 1]) {
         const centre = mid + sign * (leaf / 2 + 0.012);
@@ -372,6 +415,7 @@ export function buildParts(design: Design, plot: Plot, photo: boolean, look: Loo
       }
       continue;
     }
+    if (hung && !o.external) { if (photo) { for (const e of [o.from - 0.02, o.to + 0.02]) place(s, 'trim', o.dir, e, o.at, h / 2, 0.05, 0.19, h, false); place(s, 'trim', o.dir, mid, o.at, h + 0.02, len + 0.09, 0.19, 0.05, false); } continue; }
     if (!photo || !o.external) {
       place(s, o.kind === 'door' ? 'door' : 'glass', o.dir, mid, o.at, o.sillM + h / 2, len, o.kind === 'door' ? 0.05 : 0.02, h, false);
       continue;
@@ -405,7 +449,7 @@ export function buildParts(design: Design, plot: Plot, photo: boolean, look: Loo
     if (window) place(s, frame, o.dir, mid, fn, o.sillM + (sliding ? 0.02 : fw / 2), len, fd, sliding ? 0.04 : fw);
     const u0 = o.from + fw, u1 = o.to - fw, z0 = o.sillM + (window ? (sliding ? 0.04 : fw) : 0), z1 = o.headM - fw;
     const iw = u1 - u0, ih = z1 - z0;
-    if (iw <= 0.05 || ih <= 0.05) continue;
+    if (iw <= 0.05 || ih <= 0.05 || hung) continue;
     if (glazed) {
       const pane = sliding ? 1.2 : large ? 1.5 : look.commercial ? 1.5 : window ? 1.05 : 0.9;
       const panes = Math.max(1, Math.round(iw / pane));
@@ -648,12 +692,14 @@ export interface HouseProps {
   plot: Plot; design: Design; view: View; dark: boolean; photo: boolean; furnished?: boolean; fullWalls?: boolean; instant?: boolean;
   /** Draw the rooms behind the glass: plaster, ceilings, stairs, curtains and furniture on every floor. */
   interior?: boolean;
+  /** False in a walk, where the door leaves swing. */
+  leaves?: boolean;
 }
-export function House({ plot, design, view, dark, photo, furnished, fullWalls, instant = false, interior = false }: HouseProps) {
+export function House({ plot, design, view, dark, photo, furnished, fullWalls, instant = false, interior = false, leaves = true }: HouseProps) {
   const look = useMemo(() => lookFor(design), [design]);
   const dusk = photo && dark;
   const cutFloor = furnished && view !== 'outside' && !fullWalls ? view : null;
-  const { parts, plants } = useMemo(() => buildParts(design, plot, photo, look, dusk, cutFloor, interior), [design, plot, photo, look, dusk, cutFloor, interior]);
+  const { parts, plants } = useMemo(() => buildParts(design, plot, photo, look, dusk, cutFloor, interior, leaves), [design, plot, photo, look, dusk, cutFloor, interior, leaves]);
   const mats = useMemo(() => makeMaterials(photo, dark, look, design), [photo, dark, look, design]);
   useEffect(() => () => { for (const s of parts) for (const p of s) p.geo.dispose(); }, [parts]);
   useEffect(() => () => { for (const m of new Set(Object.values(mats))) m.dispose(); }, [mats]);
@@ -702,7 +748,7 @@ export function House({ plot, design, view, dark, photo, furnished, fullWalls, i
           {(s < top || (s === design.storeys && showRoof)) && storey.filter((p) => !p.over || view === 'outside' || s < view).map((p) => (
             <mesh key={`${p.mat}${p.cast ? 1 : 0}${p.over ? 1 : 0}`} name={p.mat} geometry={p.geo} material={mats[p.mat] ?? mats.wall ?? mats.wallExt} castShadow={p.cast} receiveShadow={p.receive} />
           ))}
-          {((furnished && view === s) || (interior && view === 'outside')) && s < design.storeys && <FurnishedFloor design={design} floor={s} lit={dusk} />}
+          {((furnished && view === s) || (interior && view === 'outside')) && s < design.storeys && <FurnishedFloor design={design} floor={s} lit={dusk} ceiling={view !== s} />}
           {s < top && photo && planted[s]!.length > 0 && <Plants items={planted[s]!} />}
           {s < top && !photo && plants.filter((p) => p.s === s).map((p) => {
             const [X, Z] = at(p.x, p.y);

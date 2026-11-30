@@ -1,7 +1,7 @@
 'use client';
 import type { ReactNode } from 'react';
 import { FurnitureSymbol } from './plan-symbols';
-import { MATERIALS, PORCH_DROP_M, WET, furnishFloor, isVerticalPlane, loggiaColumns, loggias, roofParts, roofPlanes, type ArchElement, type Design, type Landscape, type LandscapeItem, type Opening, type Room } from '@bw/domain';
+import { MATERIALS, PORCH_DROP_M, WET, furnishFloor, isVerticalPlane, loggiaColumns, loggias, risingStairs, roofParts, roofPlanes, stairRun, type ArchElement, type Design, type Landscape, type LandscapeItem, type Opening, type Room } from '@bw/domain';
 
 /**
  * A concept drawing set for one generated design, drawn as SVG on A3 landscape sheets in millimetres: site plan,
@@ -248,7 +248,7 @@ function drawPlan(d: Design, storey: number, blocks: Design['blocks'], f: Return
   // Floors: wet rooms tinted, the rest white.
   for (const r of rooms) els.push(<rect key={`f${r.id}`} x={f.X(r.x)} y={f.Y(r.y + r.d)} width={r.w * f.k} height={r.d * f.k} fill={WET.has(r.kind) ? '#eef3f7' : r.kind === 'corridor' ? '#fafafa' : '#fff'} />);
   for (const item of furnishFloor(d, storey).filter((object) => rooms.some((r) => r.id === object.roomId))) els.push(<FurnitureSymbol key={item.id} item={item} f={f} tone="line" />);
-  for (const r of rooms.filter((room) => room.kind === 'stair')) els.push(<g key={`u${r.id}`}>{stairSymbol(r, f)}</g>);
+  for (const r of rooms.filter((room) => room.kind === 'stair')) els.push(<g key={`u${r.id}`}>{stairSymbol(r, f, d.rooms)}</g>);
 
   // Architecture outside the walls: porches, verandas, pergolas and canopies on the ground floor, balconies on their floor,
   // screens and feature walls on every floor they reach (dashed where overhead or projecting).
@@ -362,17 +362,24 @@ function drawPlan(d: Design, storey: number, blocks: Design['blocks'], f: Return
 }
 
 /** Simple furniture and fittings, set in the room corner farthest from its doors. */
-export function stairSymbol(r: Room, f: ReturnType<typeof planFrame>): ReactNode {
-  const along = r.d >= r.w;
-  const n = Math.max(8, Math.round((along ? r.d : r.w) / 0.28));
-  const lines = Array.from({ length: n - 1 }, (_, i) => {
-    const t = (i + 1) / n;
-    return along
-      ? <line key={i} x1={f.X(r.x)} x2={f.X(r.x + r.w)} y1={f.Y(r.y + t * r.d)} y2={f.Y(r.y + t * r.d)} />
-      : <line key={i} y1={f.Y(r.y)} y2={f.Y(r.y + r.d)} x1={f.X(r.x + t * r.w)} x2={f.X(r.x + t * r.w)} />;
-  });
-  return <g stroke="#666" strokeWidth={0.18}>{lines}<text x={f.X(r.x + r.w / 2)} y={f.Y(r.y + 0.5)} fontSize={2} textAnchor="middle" stroke="none" fill="#666">UP</text></g>;
+/** Treads, landings and the way up, as the stair really runs; shared by the technical and the presentation plans. */
+export function StairLines({ r, f, rooms, stroke, ink, size, pen = 0.18 }: { r: Room; f: ReturnType<typeof planFrame>; rooms: Room[]; stroke: string; ink: string; size: number; pen?: number }) {
+  // Shown from the floor it rises from; on the top floor, the flight coming up from below.
+  const rises = risingStairs(rooms).some((x) => x.id === r.id);
+  const from = rises ? r : rooms.find((x) => x.kind === 'stair' && x.storey === r.storey - 1 && Math.abs(x.x - r.x) < 0.3 && Math.abs(x.y - r.y) < 0.3) ?? r;
+  const run = stairRun(rooms, from); const c = (k: { x: number; y: number; w: number; d: number }) => [f.X(k.x + k.w / 2), f.Y(k.y + k.d / 2)] as const;
+  const path = [c(run.steps[0]!), ...(run.landing ? (() => { const n1 = run.steps.findIndex((k) => k.up > run.landing!.up); const a = run.steps[n1 - 1]!, b = run.steps[n1] ?? a; const l = run.landing!; const at = (k: typeof a) => (run.axis === 'x' ? [f.X(l.x + l.w / 2), f.Y(k.y + k.d / 2)] : [f.X(k.x + k.w / 2), f.Y(l.y + l.d / 2)]) as [number, number]; return [at(a), at(b)]; })() : []), c(run.steps[run.steps.length - 1]!)];
+  const pts = rises ? path : [...path].reverse(); const [ax, ay] = pts[pts.length - 1]!; const [bx, by] = pts[pts.length - 2]!; const L = Math.hypot(ax - bx, ay - by) || 1; const ux = (ax - bx) / L, uy = (ay - by) / L; const ah = 0.16 * f.k;
+  return (
+    <g fill="none">
+      <g stroke={stroke} strokeWidth={pen}>{[...run.steps, ...(run.landing ? [run.landing] : [])].map((k, i) => <rect key={i} x={f.X(k.x)} y={f.Y(k.y + k.d)} width={k.w * f.k} height={k.d * f.k} />)}</g>
+      <polyline points={pts.map((p) => p.join(',')).join(' ')} stroke={ink} strokeWidth={0.18} />
+      <polyline points={`${ax - ux * ah - uy * ah * 0.6},${ay - uy * ah + ux * ah * 0.6} ${ax},${ay} ${ax - ux * ah + uy * ah * 0.6},${ay - uy * ah - ux * ah * 0.6}`} stroke={ink} strokeWidth={0.18} />
+      <text x={pts[0]![0] + 0.12 * f.k} y={pts[0]![1] - 0.12 * f.k} fontSize={size} fill={ink}>{rises ? 'UP' : 'DN'}</text>
+    </g>
+  );
 }
+export function stairSymbol(r: Room, f: ReturnType<typeof planFrame>, rooms: Room[]): ReactNode { return <StairLines r={r} f={f} rooms={rooms} stroke="#666" ink="#444" size={2} />; }
 
 // ---------------------------------------------------------------- A-201 elevations
 

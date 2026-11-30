@@ -105,3 +105,20 @@ export function stairOpenings(rooms: Like[], r: Like, riseM = 3): (HallEdge & { 
   if (below) { const e = pick(stairRun(rooms, below, riseM).head, r.storey); if (e && !out.some((o) => o.dir === e.dir && Math.abs(o.at - e.at) < 0.01 && Math.min(o.to, e.to) - Math.max(o.from, e.from) > 0.1)) out.push(e); }
   return out;
 }
+
+/** The opening a stair needs in the floor above it: everything but the strip at its head. */
+export function stairWell(rooms: Like[], r: Like, riseM = 3): { x0: number; x1: number; y0: number; y1: number } {
+  const run = stairRun(rooms, r, riseM); const h = { x0: r.x + 0.05, x1: r.x + r.w - 0.05, y0: r.y + 0.05, y1: r.y + r.d - 0.05 }; const g = run.head;
+  const lap = run.kind === 'folded' ? 0 : 0.25;
+  if (run.axis === 'x') { if (Math.abs(g.x - r.x) < 0.01) h.x0 = g.x + g.w - lap; else h.x1 = g.x + lap; } else if (Math.abs(g.y - r.y) < 0.01) h.y0 = g.y + g.d - lap; else h.y1 = g.y + lap;
+  return h;
+}
+/** Stairs that carry on up to the next floor. */
+export const risingStairs = <T extends Like>(rooms: T[]): T[] => rooms.filter((r) => r.kind === 'stair' && rooms.some((u) => u.kind === 'stair' && u.storey === r.storey + 1 && Math.abs(u.x - r.x) < 0.3 && Math.abs(u.y - r.y) < 0.3));
+/** Upstairs, the rail across the top of a folded stair's first flight (its ends in plan). */
+export function stairRail(rooms: Like[], r: Like, riseM = 3): { x0: number; y0: number; x1: number; y1: number } | null {
+  const run = stairRun(rooms, r, riseM); if (run.kind !== 'folded' || !run.steps.length) return null;
+  const w = stairWell(rooms, r, riseM); const f = run.steps[0]!;
+  if (run.axis === 'x') { const x = run.low ? w.x0 : w.x1; return { x0: x, x1: x, y0: f.y, y1: f.y + f.d }; }
+  const y = run.low ? w.y0 : w.y1; return { y0: y, y1: y, x0: f.x, x1: f.x + f.w };
+}

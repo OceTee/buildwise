@@ -2,7 +2,10 @@
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 
 /**
  * Who draws each frame, and how well. The picture adapts to the device:
@@ -22,9 +25,23 @@ export interface Rig {
   dir: THREE.Vector3; centre: THREE.Vector3; dist: number;
   /** Angular size of the sun's disc (radians, exaggerated a little), and the sky's light on level ground. */
   spread: number; skyColor: THREE.Color; groundColor: THREE.Color; skyI: number; sunI: number;
+  /** The sky's brightness against a clear day, and how strongly it shows in reflections. */
+  lum: number; env: number;
 }
 const RIGS = new WeakMap<THREE.Scene, Rig>();
 export function setRig(scene: THREE.Scene, rig: Rig | null) { if (rig) RIGS.set(scene, rig); else RIGS.delete(scene); }
+
+/** How far indoors the camera is (0 outside, 1 in a room): indoors the light that fills the shadows has bounced off walls. */
+const INDOOR = new WeakMap<THREE.Scene, number>();
+export function setIndoor(scene: THREE.Scene, k: number) { INDOOR.set(scene, k); }
+const WARM = new THREE.Color('#fff3e2'); const FLOOR = new THREE.Color('#efe6d8');
+function ambience(scene: THREE.Scene, rig: Rig, sky: number, ground: number) {
+  const k = INDOOR.get(scene) ?? 0;
+  rig.hemi.color.copy(rig.skyColor).multiplyScalar(sky).lerp(tmpC.copy(WARM).multiplyScalar(1.35 * rig.lum), k);
+  rig.hemi.groundColor.copy(rig.groundColor).multiplyScalar(ground).lerp(tmpC.copy(FLOOR).multiplyScalar(1.3 * rig.lum), k);
+  scene.environmentIntensity = rig.env * (1 - 0.45 * k);
+}
+const tmpC = new THREE.Color();
 
 /** Keeps the scene drawing (moving look) for a while: animations call it every frame they run. */
 const BUSY = new WeakMap<THREE.WebGLRenderer, number>();
@@ -87,6 +104,12 @@ class Accumulator {
     gl.setRenderTarget(null);
     [this.a, this.b] = [this.b, this.a];
   }
+  /** Adds a picture drawn elsewhere (the steady look with its corner shading). */
+  addFrom(gl: THREE.WebGLRenderer, tex: THREE.Texture, weight: number) {
+    this.weight += weight;
+    this.mixer.uniforms.prev!.value = this.a.texture; this.mixer.uniforms.next!.value = tex; this.mixer.uniforms.k!.value = weight / this.weight;
+    this.quad.material = this.mixer; gl.setRenderTarget(this.b); this.quad.render(gl); gl.setRenderTarget(null); [this.a, this.b] = [this.b, this.a];
+  }
   show(gl: THREE.WebGLRenderer) {
     this.shower.uniforms.map!.value = this.a.texture;
     this.quad.material = this.shower;
@@ -97,18 +120,17 @@ class Accumulator {
 }
 
 /** The steady look used while moving: the sun at its centre, half the sky as an even glow, half from overhead. */
-function steady(rig: Rig | undefined) {
+function steady(rig: Rig | undefined, scene: THREE.Scene) {
   if (!rig) return;
   rig.sun.position.copy(rig.centre).addScaledVector(rig.dir, rig.dist);
   rig.sky.position.copy(rig.centre).add(v.set(0.28, 1, 0.22).normalize().multiplyScalar(rig.dist));
   rig.sky.intensity = rig.skyI * 0.35;
-  rig.hemi.color.copy(rig.skyColor).multiplyScalar(0.72);
-  rig.hemi.groundColor.copy(rig.groundColor);
+  ambience(scene, rig, 0.72, 1);
 }
 const v = new THREE.Vector3(); const t1 = new THREE.Vector3(); const t2 = new THREE.Vector3();
 
 /** One sample: a point on the sun's disc, and one direction of the sky. */
-function sampleLights(rig: Rig | undefined, i: number) {
+function sampleLights(rig: Rig | undefined, i: number, scene: THREE.Scene) {
   if (!rig) return;
   const u1 = (0.5 + (i + 1) * R2A) % 1; const u2 = (0.5 + (i + 1) * R2B) % 1;
   t1.set(0, 1, 0).cross(rig.dir); if (t1.lengthSq() < 1e-4) t1.set(1, 0, 0); t1.normalize();
@@ -120,12 +142,24 @@ function sampleLights(rig: Rig | undefined, i: number) {
   const y = 0.04 + 0.96 * ((0.5 + (i + 1) * 0.6180339887) % 1); const s = Math.sqrt(1 - y * y); const b = ((0.25 + (i + 1) * R2B) % 1) * Math.PI * 2;
   rig.sky.position.copy(rig.centre).addScaledVector(v.set(Math.cos(b) * s, y, Math.sin(b) * s), rig.dist);
   rig.sky.intensity = rig.skyI * 2 * 0.82;
-  rig.hemi.color.copy(rig.skyColor).multiplyScalar(0.18);
-  rig.hemi.groundColor.copy(rig.groundColor);
+  ambience(scene, rig, 0.18, 1);
 }
 
 /** A real move: the last breath of a damped orbit does not count. */
 function differs(a: THREE.Matrix4, b: THREE.Matrix4) { for (let i = 0; i < 16; i++) if (Math.abs(a.elements[i]! - b.elements[i]!) > 2e-4) return true; return false; }
+
+/** The steady look through an ambient-occlusion pass. */
+const STEADY = 4;
+class Corners {
+  private c: EffectComposer; private ao: GTAOPass;
+  constructor(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
+    this.c = new EffectComposer(gl, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType })); this.c.renderToScreen = false;
+    this.c.addPass(new RenderPass(scene, camera)); this.ao = new GTAOPass(scene, camera, 8, 8); this.ao.blendIntensity = 1;
+    this.ao.updateGtaoMaterial({ radius: 0.75, distanceExponent: 1.4, thickness: 1.2, scale: 1.1, samples: 12 }); this.c.addPass(this.ao);
+  }
+  draw(w: number, h: number, ratio: number) { this.c.setPixelRatio(ratio); this.c.setSize(w, h); this.c.render(); return this.c.readBuffer.texture; }
+  dispose() { this.c.dispose(); this.ao.dispose(); }
+}
 
 export interface DirectorProps {
   /** Anything that changes what is drawn; a new value starts the picture again. */
@@ -144,7 +178,8 @@ export function Director({ version, accumulate, software, captureRef }: Director
     cam: new THREE.Matrix4(), proj: new THREE.Matrix4(),
   }), []);
   const acc = useMemo(() => (accumulate ? new Accumulator(!!gl.extensions.has('EXT_color_buffer_float')) : null), [accumulate, gl]);
-  useEffect(() => () => acc?.dispose(), [acc]);
+  const ao = useMemo(() => (accumulate ? new Corners(gl, scene, get().camera) : null), [accumulate, gl, scene, get]);
+  useEffect(() => () => { acc?.dispose(); ao?.dispose(); }, [acc, ao]);
   useEffect(() => { gl.shadowMap.autoUpdate = false; if (process.env.NODE_ENV !== 'production') (gl.domElement as unknown as { __bw: unknown }).__bw = get; return () => { window.clearTimeout(st.timer); }; }, [gl, st, get]);
   // A change of content: shadows and picture start again.
   useEffect(() => { st.dirty = true; st.samples = 0; acc?.reset(); gl.shadowMap.needsUpdate = true; invalidate(); }, [version, acc, gl, st, invalidate, size.width, size.height]);
@@ -155,7 +190,7 @@ export function Director({ version, accumulate, software, captureRef }: Director
   const target = () => (device.sample > 90 ? 40 : device.sample > 45 ? 56 : 80);
   const plain = (camera: THREE.Camera, ratio: number) => {
     setRatio(ratio);
-    steady(RIGS.get(scene));
+    steady(RIGS.get(scene), scene);
     if (st.dirty || st.samples > 0) gl.shadowMap.needsUpdate = true;
     st.dirty = false; st.samples = 0; st.done = false;
     acc?.reset();
@@ -166,11 +201,12 @@ export function Director({ version, accumulate, software, captureRef }: Director
     const i = st.samples;
     const rig = RIGS.get(scene);
     gl.shadowMap.needsUpdate = true;
-    if (i === 0) steady(rig); else sampleLights(rig, i - 1);
+    const first = STEADY; if (i < first) steady(rig, scene); else sampleLights(rig, i - first, scene);
     const jx = ((0.5 + i * R2A) % 1) - 0.5; const jy = ((0.5 + i * R2B) % 1) - 0.5;
     camera.setViewOffset(w, h, jx, jy, w, h);
-    // The first sample is the steady look; it stays in as the light that has bounced around.
-    a.add(gl, scene, camera, i === 0 ? 5 : 1);
+    // The first few samples are the steady look with soft corner shading; they stay in as the light that has bounced around.
+    if (i < first && ao) a.addFrom(gl, ao.draw(size.width, size.height, gl.getPixelRatio()), (1.4 + 8 * (INDOOR.get(scene) ?? 0)) * 1);
+    else a.add(gl, scene, camera, i < first ? 1.4 + 8 * (INDOOR.get(scene) ?? 0) : 1);
     camera.clearViewOffset();
     st.samples = i + 1;
   };
@@ -240,7 +276,7 @@ export function Director({ version, accumulate, software, captureRef }: Director
           const want = st.samples > 24 ? st.samples : 24;
           while (st.samples < want) addSample(camera, acc, w, h);
           acc.show(gl);
-        } else { steady(RIGS.get(scene)); gl.setRenderTarget(null); gl.render(scene, camera); }
+        } else { steady(RIGS.get(scene), scene); gl.setRenderTarget(null); gl.render(scene, camera); }
         const url = gl.domElement.toDataURL('image/png');
         gl.setPixelRatio(prev);
         st.samples = 0; st.dirty = true; acc?.reset(); gl.shadowMap.needsUpdate = true;

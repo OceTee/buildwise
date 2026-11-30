@@ -1,7 +1,7 @@
 'use client';
 import { memo, type ReactNode } from 'react';
 import { WET, furnishFloor, loggiaColumns, type Design, type Furnishing, type Rect, type Room } from '@bw/domain';
-import { Dim, chain, elPosts, elSides, elementsOnPlan, planFrame } from './DrawingSet';
+import { Dim, StairLines, chain, elPosts, elSides, elementsOnPlan, planFrame } from './DrawingSet';
 import { elementLabel, entranceDoor, floorName, outdoorSet, roomLabel } from './plan-board';
 import { FurnitureSymbol, type PlanFrame } from './plan-symbols';
 
@@ -96,7 +96,7 @@ function inkPlan(d: Design, storey: number, f: PlanFrame, kp: string, fine: 'car
 
   for (const r of rooms.filter((x) => WET.has(x.kind))) ground.push(<rect key={`t${r.id}`} {...R(r)} fill={`url(#${kp}-tile)`} />);
   for (const it of [...items, ...outdoors]) loose.push(<FurnitureSymbol key={it.id} item={it} f={f} tone="ink" />);
-  for (const r of rooms.filter((x) => x.kind === 'stair')) loose.push(<g key={`st${r.id}`}>{inkStair(r, f, storey, d.storeys)}</g>);
+  for (const r of rooms.filter((x) => x.kind === 'stair')) loose.push(<g key={`st${r.id}`}>{inkStair(r, f, d.rooms)}</g>);
   for (const r of rooms.filter((x) => x.kind === 'lift')) {
     const q = R({ x: r.x + 0.15, y: r.y + 0.15, w: r.w - 0.3, d: r.d - 0.3 });
     loose.push(<g key={`lf${r.id}`} stroke={INK} strokeWidth={PEN.fine} fill="none"><rect {...q} /><line x1={q.x} y1={q.y} x2={q.x + q.width} y2={q.y + q.height} /><line x1={q.x + q.width} y1={q.y} x2={q.x} y2={q.y + q.height} /></g>);
@@ -187,28 +187,7 @@ function inkPlan(d: Design, storey: number, f: PlanFrame, kp: string, fine: 'car
 }
 
 /** Treads, the walking line with its arrow, and the break line where the flight passes the cut. */
-function inkStair(r: Room, f: PlanFrame, storey: number, storeys: number): ReactNode {
-  const along = r.d >= r.w; const len = along ? r.d : r.w; const n = Math.max(8, Math.round(len / 0.28));
-  const treads = Array.from({ length: n - 1 }, (_, i) => {
-    const t = (i + 1) / n;
-    return along ? <line key={i} x1={f.X(r.x)} x2={f.X(r.x + r.w)} y1={f.Y(r.y + t * r.d)} y2={f.Y(r.y + t * r.d)} /> : <line key={i} y1={f.Y(r.y)} y2={f.Y(r.y + r.d)} x1={f.X(r.x + t * r.w)} x2={f.X(r.x + t * r.w)} />;
-  });
-  const up = storey < storeys - 1;
-  const [x0, y0, x1, y1] = along ? [r.x + r.w / 2, r.y + 0.3, r.x + r.w / 2, r.y + r.d - 0.3] : [r.x + 0.3, r.y + r.d / 2, r.x + r.w - 0.3, r.y + r.d / 2];
-  const [ax, ay] = [f.X(x1), f.Y(y1)]; const ah = 0.16 * f.k;
-  const head = along ? `${ax - ah},${ay + ah * 1.6} ${ax},${ay} ${ax + ah},${ay + ah * 1.6}` : `${ax - ah * 1.6},${ay - ah} ${ax},${ay} ${ax - ah * 1.6},${ay + ah}`;
-  const q = along ? r.y + r.d * 0.6 : r.x + r.w * 0.6;
-  return (
-    <g stroke={INK} fill="none">
-      <g strokeWidth={PEN.fine}>{treads}</g>
-      <line x1={f.X(x0)} y1={f.Y(y0)} x2={ax} y2={ay} strokeWidth={PEN.fine} /><polyline points={head} strokeWidth={PEN.mid} />
-      {up && storeys > 1 && (along
-        ? <path d={`M ${f.X(r.x)} ${f.Y(q - 0.25)} L ${f.X(r.x + r.w * 0.45)} ${f.Y(q)} l ${0.05 * f.k} ${0.18 * f.k} l ${0.08 * f.k} ${-0.36 * f.k} L ${f.X(r.x + r.w)} ${f.Y(q + 0.3)}`} strokeWidth={PEN.mid} />
-        : <path d={`M ${f.X(q - 0.25)} ${f.Y(r.y)} L ${f.X(q)} ${f.Y(r.y + r.d * 0.45)} l ${-0.18 * f.k} ${-0.05 * f.k} l ${0.36 * f.k} ${-0.08 * f.k} L ${f.X(q + 0.3)} ${f.Y(r.y + r.d)}`} strokeWidth={PEN.mid} />)}
-      <text x={f.X(x0)} y={f.Y(y0) + (along ? 2 : -1)} fontSize={1.7} fill={INK} stroke="none" textAnchor="middle">{up ? 'UP' : 'DN'}</text>
-    </g>
-  );
-}
+function inkStair(r: Room, f: PlanFrame, rooms: Room[]): ReactNode { return <StairLines r={r} f={f} rooms={rooms} stroke={INK} ink={INK} size={1.7} pen={PEN.fine} />; }
 
 // ---------------------------------------------------------------- the card: one floor
 

@@ -7,11 +7,12 @@ import { roofSurface, type Design, type Landscape, type Plot } from '@bw/domain'
 import { softwareGl } from '@/lib/gpu';
 import { Director } from './scene/director';
 import { ModelGrounds, PhotoGrounds } from './scene/grounds';
-import { House } from './scene/house';
+import { House, lookFor } from './scene/house';
 import { Exposure, FloorLighting, PhotoLighting, type SunPlace } from './scene/light';
 import { Site } from './scene/plot';
 import { toScene, typeOfBrief, useReducedMotion, type View } from './scene/shared';
 import { PhotoSite, type Sight } from './scene/site';
+import { Walk, type WalkProps } from './scene/walk';
 
 /**
  * A true-scale model of the plot and the building: one unit is one metre, so the building sits on the land exactly as
@@ -61,6 +62,8 @@ export interface SceneProps {
   fullWalls?: boolean;
   /** Where the sun is; without it, a mid-morning sun, or the minutes after sunset when `dark`. */
   sun?: SunPlace;
+  /** Walk through the house on foot: what the page's buttons ask for, and what it can ask the walk to do. */
+  walk?: WalkProps | null;
 }
 
 
@@ -78,7 +81,7 @@ export default function Scene(props: SceneProps) {
   const span = Math.max(plot.widthM, plot.depthM);
   const bounds = useMemo(() => boundsOf(plot, design, props.compare, props.landscape), [plot, design, props.compare, props.landscape]);
   // Everything that scales with the scene (camera, shadows) follows the plot, or a tall building when it is taller.
-  const floor = props.furnished && typeof props.view === 'number' ? props.view : null;
+  const floor = props.furnished && typeof props.view === 'number' && !props.walk ? props.view : null;
   const cameraBounds = useMemo(() => {
     if (!design || floor === null) return bounds;
     const rooms = design.rooms.filter((room) => room.storey === floor);
@@ -116,10 +119,12 @@ export default function Scene(props: SceneProps) {
   }, [plot.widthM, plot.depthM, bounds.height, design]);
   const sight = useMemo(() => sightOf(cameraBounds, garden), [cameraBounds, garden]);
   // Rooms behind clear glass: homes only (a tower has too many), and not in the small comparison pictures.
-  const interior = photo && !!design && !low && design.storeys <= 3 && design.rooms.length < 60;
+  const walking = !!props.walk && !!design && photo;
+  const interior = photo && !!design && (walking || !low) && (walking || (design.storeys <= 3 && design.rooms.length < 60));
+  const look = useMemo(() => (design ? lookFor(design) : null), [design]);
   // A full-height wall between the camera and the house: look over it.
   const overFence = !!props.landscape?.items.some((i) => i.kind === 'fence' && (i.heightM ?? 0) > 1.4 && (garden ? i.y > plot.depthM / 2 : i.y < 1) && i.w > i.d);
-  const version = `${props.buildKey}|${design ? designSerial(design) : ''}|${props.dark}|${props.view}|${props.mode}|${floor}|${landscapeSerial(props.landscape)}|${plot.widthM}x${plot.depthM}|${sun.elev},${sun.az}|${props.fullWalls}|${props.facing}`;
+  const version = `${props.buildKey}|${design ? designSerial(design) : ''}|${props.dark}|${props.view}|${props.mode}|${floor}|${landscapeSerial(props.landscape)}|${plot.widthM}x${plot.depthM}|${sun.elev},${sun.az}|${props.fullWalls}|${props.facing}|${walking}`;
   return (
     <div className="scene-canvas">
     <Canvas
@@ -137,13 +142,14 @@ export default function Scene(props: SceneProps) {
           ? <PhotoLighting sun={sun} extent={extent} reach={reach} low={low} />
           : <ModelLighting reach={reach} dark={props.dark} />}
       <Director version={version} accumulate={photo && !software} software={software} captureRef={props.captureRef} />
-      <Fit plot={plot} photo={photo} plan={props.view !== 'outside'} bounds={cameraBounds} furnished={floor !== null} reach={reach} far={Math.max(1500, reach * 30)} garden={garden} reveal={props.reveal && !reduce} over={overFence} />
+      {!walking && <Fit plot={plot} photo={photo} plan={props.view !== 'outside'} bounds={cameraBounds} furnished={floor !== null} reach={reach} far={Math.max(1500, reach * 30)} garden={garden} reveal={props.reveal && !reduce} over={overFence} />}
       {floor === null && (photo ? <PhotoSite plot={plot} reach={reach} sight={sight} elev={sun.elev} /> : <Site plot={plot} setbacks={props.setbacks} dark={props.dark} empty={!design} />)}
-      {design && <House key={props.buildKey} plot={plot} design={design} view={props.view} dark={photo ? lampsOn : props.dark} furnished={props.furnished} fullWalls={props.fullWalls} photo={photo} instant={instant} interior={interior} />}
+      {design && <House key={props.buildKey} plot={plot} design={design} view={walking ? 'outside' : props.view} leaves={!walking} dark={photo ? lampsOn : props.dark} furnished={props.furnished} fullWalls={props.fullWalls} photo={photo} instant={instant} interior={interior} />}
       {design && lampsOn && <HouseLamps plot={plot} design={design} gates={props.landscape?.items ?? []} />}
-      {props.landscape && (photo ? <PhotoGrounds plot={plot} items={props.landscape.items} dusk={lampsOn} /> : <ModelGrounds plot={plot} items={props.landscape.items} dark={props.dark} />)}
+      {walking && look && <Walk {...props.walk!} design={design} landscape={props.landscape} look={look} />}
+      {props.landscape && floor === null && (photo ? <PhotoGrounds plot={plot} items={props.landscape.items} dusk={lampsOn} /> : <ModelGrounds plot={plot} items={props.landscape.items} dark={props.dark} />)}
       <OrbitControls
-        makeDefault enableDamping
+        makeDefault enabled={!walking} enableDamping
         maxPolarAngle={photo ? Math.PI / 2.06 : Math.PI / 2.15}
         minDistance={4} maxDistance={reach * (photo ? 3.6 : 4)}
         autoRotate={rotate} autoRotateSpeed={0.55}
@@ -261,7 +267,7 @@ function boundsOf(plot: Plot, design: Design | null, compare = false, landscape?
 function photoFrame(b: Bounds, fovDeg: number, aspect: number, plan = false, garden = false, furnished = false, over = false) {
   // Floor plans are read from higher up; the outside view stays near eye level.
   // From the garden the camera stands behind the house, on the opposite corner.
-  const az = THREE.MathUtils.degToRad(AZ * b.side + (garden ? 180 : 0)); const el = THREE.MathUtils.degToRad(plan ? 56 : b.height > 14 ? 8 : over ? 12 : 4);
+  const az = THREE.MathUtils.degToRad((plan ? 14 : AZ) * b.side + (garden ? 180 : 0)); const el = THREE.MathUtils.degToRad(plan ? 64 : b.height > 14 ? 8 : over ? 12 : 4);
   const m = furnished ? 0.65 : 0.5; // metres of ground round the building
   const x0 = b.minX - m, x1 = b.maxX + m, z0 = b.minZ - m, z1 = b.maxZ + m, h = Math.max(b.height, 2.5);
   const target = new THREE.Vector3((x0 + x1) / 2, h * (plan ? 0.42 : 0.46), (z0 + z1) / 2);

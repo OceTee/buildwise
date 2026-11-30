@@ -88,7 +88,7 @@ function skyScene() {
 }
 
 /** The sky for a sun position, as the background and as the light in reflections. */
-function SkyMap({ dir, mood, low }: { dir: THREE.Vector3; mood: Blend; low: boolean }) {
+function SkyMap({ dir, mood, low, background = true }: { dir: THREE.Vector3; mood: Blend; low: boolean; background?: boolean }) {
   const gl = useThree((s) => s.gl); const scene = useThree((s) => s.scene); const invalidate = useThree((s) => s.invalidate);
   useEffect(() => {
     const s = skyScene(); const u = skyMesh!.material.uniforms as Record<string, { value: THREE.Vector3 & number }>;
@@ -104,23 +104,23 @@ function SkyMap({ dir, mood, low }: { dir: THREE.Vector3; mood: Blend; low: bool
       const cam = new THREE.CubeCamera(0.1, 10, rt); cam.update(gl, s);
       return rt;
     };
-    const back = draw(low ? 512 : 1024, 1, 0);
+    const back = background ? draw(low ? 512 : 1024, 1, 0) : null;
     const small = draw(256, 0.25, 1);
     const pmrem = new THREE.PMREMGenerator(gl);
     const env = pmrem.fromCubemap(small.texture);
     pmrem.dispose(); small.dispose();
     gl.toneMapping = tone;
-    scene.background = back.texture; scene.environment = env.texture;
+    if (back) scene.background = back.texture; scene.environment = env.texture;
     scene.backgroundIntensity = mood.back; scene.environmentIntensity = mood.env;
     invalidate();
-    return () => { if (scene.background === back.texture) scene.background = null; if (scene.environment === env.texture) scene.environment = null; back.dispose(); env.dispose(); };
-  }, [gl, scene, dir, mood, low, invalidate]);
+    return () => { if (back && scene.background === back.texture) scene.background = null; if (scene.environment === env.texture) scene.environment = null; back?.dispose(); env.dispose(); };
+  }, [gl, scene, dir, mood, low, background, invalidate]);
   return null;
 }
 
 /** The two shadowed lights (sun and sky) and the even fill, registered so the renderer can move them while it samples. */
-function Lamps({ dir, centre, half, dist, sunColor, sunI, skyColor, skyI, ground, spread, res }: {
-  dir: THREE.Vector3; centre: THREE.Vector3; half: number; dist: number; sunColor: THREE.Color; sunI: number; skyColor: THREE.Color; skyI: number; ground: THREE.Color; spread: number; res: number;
+function Lamps({ dir, centre, half, dist, sunColor, sunI, skyColor, skyI, ground, spread, res, env }: {
+  dir: THREE.Vector3; centre: THREE.Vector3; half: number; dist: number; sunColor: THREE.Color; sunI: number; skyColor: THREE.Color; skyI: number; ground: THREE.Color; spread: number; res: number; env: number;
 }) {
   const scene = useThree((s) => s.scene); const invalidate = useThree((s) => s.invalidate);
   const sun = useRef<THREE.DirectionalLight>(null); const sky = useRef<THREE.DirectionalLight>(null); const hemi = useRef<THREE.HemisphereLight>(null);
@@ -128,10 +128,10 @@ function Lamps({ dir, centre, half, dist, sunColor, sunI, skyColor, skyI, ground
   useEffect(() => {
     if (!sun.current || !sky.current || !hemi.current) return;
     sun.current.target = aim; sky.current.target = aim;
-    setRig(scene, { sun: sun.current, sky: sky.current, hemi: hemi.current, dir, centre, dist, spread, skyColor, groundColor: ground, skyI, sunI });
+    setRig(scene, { sun: sun.current, sky: sky.current, hemi: hemi.current, dir, centre, dist, spread, skyColor, groundColor: ground, skyI, sunI, lum: Math.min(1.15, skyI), env });
     invalidate();
     return () => setRig(scene, null);
-  }, [scene, aim, dir, centre, dist, spread, skyColor, ground, skyI, sunI, invalidate]);
+  }, [scene, aim, dir, centre, dist, spread, skyColor, ground, skyI, sunI, env, invalidate]);
   const cam: [number, number, number, number, number, number] = [-half, half, half, -half, 1, dist * 2];
   return (
     <>
@@ -159,7 +159,7 @@ export function PhotoLighting({ sun, extent, reach, low }: { sun: SunPlace; exte
     <>
       <fog attach="fog" args={[mood.haze, reach * 3, reach * 16]} />
       <SkyMap dir={skyDir} mood={mood} low={low} />
-      <Lamps dir={dir} centre={centre} half={half} dist={half * 3} sunColor={mood.sun} sunI={mood.sunI * (sun.elev <= 0 ? Math.max(0, 1 + sun.elev / 4) : 1)} skyColor={mood.sky} skyI={mood.skyI} ground={mood.ground} spread={0.011} res={low ? 1024 : half > 26 ? 4096 : 2048} />
+      <Lamps dir={dir} centre={centre} half={half} dist={half * 3} sunColor={mood.sun} sunI={mood.sunI * (sun.elev <= 0 ? Math.max(0, 1 + sun.elev / 4) : 1)} skyColor={mood.sky} skyI={mood.skyI} ground={mood.ground} spread={0.011} env={mood.env} res={low ? 1024 : half > 26 ? 4096 : 2048} />
       <Exposure value={mood.exposure} />
     </>
   );
@@ -176,10 +176,12 @@ export function FloorLighting({ extent, dark, low }: { extent: Extent; dark: boo
   const { centre, half } = useMemo(() => fit(extent), [extent.minX, extent.maxX, extent.minZ, extent.maxZ, extent.height]); // eslint-disable-line react-hooks/exhaustive-deps
   const dir = useMemo(() => new THREE.Vector3(-0.42, 1, 0.4).normalize(), []);
   const c = useMemo(() => ({ sun: new THREE.Color('#fff2dc'), sky: new THREE.Color('#f4f5f7'), ground: new THREE.Color('#8f877c') }), []);
+  const mood = useMemo(() => moodAt(40), []);
   return (
     <>
+      <SkyMap dir={dir} mood={mood} low={low} background={false} />
       <color attach="background" args={[dark ? '#24272a' : '#e9e6df']} />
-      <Lamps dir={dir} centre={centre} half={half} dist={half * 3} sunColor={c.sun} sunI={2.1} skyColor={c.sky} skyI={1.7} ground={c.ground} spread={0.05} res={low ? 1024 : 2048} />
+      <Lamps dir={dir} centre={centre} half={half} dist={half * 3} sunColor={c.sun} sunI={2.1} skyColor={c.sky} skyI={1.7} ground={c.ground} spread={0.05} env={mood.env * 0.6} res={low ? 1024 : 2048} />
       <Exposure value={0.92} />
     </>
   );

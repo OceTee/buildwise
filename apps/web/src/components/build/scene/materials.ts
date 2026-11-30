@@ -95,10 +95,9 @@ float bwH = 0.0;
   col = mix(col, base * 0.62, u.z);
   bwH = ((1.0 - u.z) * 0.006 + bwNoise(p * 9.0) * 0.002) * u.w;
 #elif BW_PAT == 9
-  // Large polished floor tiles (0.8 m) with thin joints and soft veins.
+  // Large polished floor tiles (0.8 m) with thin joints and a soft cloud.
   vec4 u = bwUnits(p, vec2(0.8, 0.8), 0.004, 0.0);
-  float vein = abs(bwNoise(p * 1.7 + bwHash(u.xy) * 9.0) - 0.5);
-  col = base * (0.985 + 0.03 * bwHash(u.xy)) * mix(1.0, 0.93, smoothstep(0.06, 0.0, vein) * detail);
+  col = base * (0.98 + 0.04 * bwHash(u.xy)) * (0.97 + 0.06 * bwNoise(p * 5.0 + bwHash(u.xy) * 9.0));
   col = mix(col, base * 0.72, u.z);
 #elif BW_PAT == 10
   // Wood floor: long boards, each its own tone.

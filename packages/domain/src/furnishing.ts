@@ -422,6 +422,64 @@ function gym(room: Room, clear: Rect[]): Piece[] {
   return fits(room, clear, [p]) ? [p] : [];
 }
 
+// ---------------------------------------------------------------- can a person get about in it?
+
+const BODY = 0.21; // half a person's width, with a little to spare
+/** Share of the room's bare floor a person can stand on and reach from every door (0 when a door is cut off). */
+function reachable(room: Room, walls: Wall[], ps: Piece[]): number {
+  const step = 0.1; const nx = Math.floor(room.w / step), ny = Math.floor(room.d / step);
+  const ways: { x: number; y: number }[] = walls.flatMap((w) => [...w.doors, ...w.open].map(([a, b]) => { const z = against(room, w.side, (a + b) / 2, 0.2, 0.2, BODY + 0.1); return { x: z.x + z.w / 2, y: z.y + z.d / 2 }; }));
+  if (!ways.length || nx < 3 || ny < 3) return 1;
+  // Furniture is taken a little smaller than it is drawn, as the walk takes it.
+  const solid = ps.filter((p) => p.kind !== 'shower').map((p) => { const m = Math.min(0.06, p.rect.w / 6, p.rect.d / 6); return grow(p.rect, BODY - m); });
+  const edge = BODY + 0.06; const bare = new Uint8Array(nx * ny); const g = new Uint8Array(nx * ny); let all = 0;
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const x = room.x + (i + 0.5) * step, y = room.y + (j + 0.5) * step;
+    if (x - room.x < edge || room.x + room.w - x < edge || y - room.y < edge || room.y + room.d - y < edge) continue;
+    bare[j * nx + i] = 1; all++;
+    if (!solid.some((r) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.d)) g[j * nx + i] = 1;
+  }
+  if (!all) return 1;
+  const cells = ways.map((w) => {
+    let k = -1, bd = 0.45 ** 2;
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { if (!g[j * nx + i]) continue; const d = (room.x + (i + 0.5) * step - w.x) ** 2 + (room.y + (j + 0.5) * step - w.y) ** 2; if (d < bd) { bd = d; k = j * nx + i; } }
+    return k;
+  });
+  if (cells.some((c) => c < 0)) return 0;
+  const seen = new Uint8Array(nx * ny); const q = [cells[0]!]; seen[cells[0]!] = 1; let n = 1;
+  for (let h = 0; h < q.length; h++) {
+    const c = q[h]!; const x = c % nx, y = Math.floor(c / nx);
+    for (const [X, Y] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]] as const) { if (X < 0 || Y < 0 || X >= nx || Y >= ny) continue; const k = Y * nx + X; if (g[k] && !seen[k]) { seen[k] = 1; n++; q.push(k); } }
+  }
+  return cells.every((c) => seen[c]) ? n / all : 0;
+}
+/** What goes first when a room is too full to walk about in, and what is only ever moved. */
+const SPARE: FurnishingKind[] = ['armchair', 'side-table', 'coffee-table', 'training-bench', 'desk', 'gaming-desk', 'tv-unit', 'sofa'];
+const ENOUGH = 0.16;
+/** Moves things along their walls, then leaves the least needed out, until every door is joined up by clear floor. */
+function keepWalkable(room: Room, walls: Wall[], psIn: Piece[]): Piece[] {
+  if (!psIn.length || WETS.has(room.kind) && room.kind === 'wc' || reachable(room, walls, psIn) >= ENOUGH) return psIn;
+  const doors = keepClear(room, walls, false, 0.55);
+  let ps = psIn;
+  for (;;) {
+    let bestPs: Piece[] | null = null, bestN = 0;
+    for (let i = 0; i < ps.length; i++) for (const d of [0.15, 0.3, 0.45, 0.6, 0.8, 1.0]) for (const [dx, dy] of [[d, 0], [-d, 0], [0, d], [0, -d]] as const) {
+      const p = ps[i]!; const moved = { ...p, rect: { ...p.rect, x: r2(p.rect.x + dx), y: r2(p.rect.y + dy) } };
+      // Things that stand against a wall only slide along it.
+      if (!['coffee-table', 'armchair', 'dining-table', 'sofa', 'side-table'].includes(p.kind) && (along(p.back) === 'x' ? dy !== 0 : dx !== 0)) continue;
+      const next = ps.map((q, k) => (k === i ? moved : q));
+      if (!inside(moved.rect, room) || next.some((q, k) => k !== i && overlaps(q.rect, moved.rect)) || doors.some((c) => overlaps(c, moved.rect) && !overlaps(c, p.rect))) continue;
+      const n = reachable(room, walls, next); if (n >= ENOUGH && n > bestN) { bestN = n; bestPs = next; }
+    }
+    if (bestPs) return bestPs;
+    const k = SPARE.find((x) => ps.some((p) => p.kind === x));
+    // A living room keeps one sofa, a study its desk: past that it stays as it is.
+    if (!k || (k === 'sofa' && ps.filter((p) => p.kind === 'sofa').length < 2) || ((k === 'desk' || k === 'gaming-desk') && ps.length === 1)) return ps;
+    ps = ps.filter((p) => p !== [...ps].reverse().find((x) => x.kind === k));
+    if (reachable(room, walls, ps) >= ENOUGH) return ps;
+  }
+}
+
 const LIVING: ReadonlySet<RoomKind> = new Set(['living', 'lounge', 'living-kitchen']);
 const BEDS: ReadonlySet<RoomKind> = new Set(['bedroom', 'master', 'guest-room']);
 const WETS: ReadonlySet<RoomKind> = new Set(['bathroom', 'ensuite', 'wc']);
@@ -467,6 +525,7 @@ function fitOut(design: Pick<Design, 'rooms' | 'openings'>, storey: number): Fur
     else if (room.kind === 'study' || room.kind === 'office') ps = study(room, walls, clear, 'desk');
     else if (room.kind === 'gaming') ps = study(room, walls, clear, 'gaming-desk');
     else if (room.kind === 'gym') ps = gym(room, clear);
+    ps = keepWalkable(room, walls, ps);
     ps.forEach((p, i) => items.push({ id: `${room.id}:${p.kind}:${i}`, roomId: room.id, kind: p.kind, ...p.rect, back: p.back, turn: p.back === 'e' || p.back === 'w' }));
   }
   return items;
