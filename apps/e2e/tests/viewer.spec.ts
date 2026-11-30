@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { expectAccessible } from './helpers';
 
 /** The design page's 3D viewer: every mode opens, says what it is doing and closes again. */
-test('3D viewer: walk, floors, section, services, sun, wind, rain, materials and measuring', async ({ page }) => {
+test('3D viewer: walk, floors, section, services, sun, wind, weather, materials, inspecting and measuring', async ({ page }) => {
   test.setTimeout(300_000);
   const errors: string[] = []; page.on('pageerror', (e) => errors.push(String(e)));
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -34,7 +34,15 @@ test('3D viewer: walk, floors, section, services, sun, wind, rain, materials and
   const wind = await mode('Wind');
   await expect(wind.getByRole('listitem').first()).toContainText(':', { timeout: 90_000 });
 
-  const rain = await mode('Rain'); await expect(rain).toContainText('litres a second', { timeout: 60_000 });
+  const weather = await mode('Weather'); await expect(weather).toContainText('litres a second', { timeout: 60_000 }); await expect(weather.getByRole('status')).toContainText('soaked', { timeout: 60_000 });
+
+  const inspect = await mode('Inspect');
+  await inspect.getByText(/The whole scene/).click();
+  await inspect.getByLabel('Find').selectOption({ label: 'Roof timbers' });
+  await expect(inspect.getByRole('status')).toContainText('Hardwood');
+  await inspect.getByLabel(/I know its mass/).fill('2500'); await inspect.getByRole('button', { name: 'Use it' }).click();
+  await expect(inspect.getByRole('status')).toContainText('2.5 t');
+  await inspect.getByText(/^Checks:/).click(); await expect(inspect).toContainText('0 problems');
   await (await mode('Cut open')).getByRole('button', { name: 'Front to back' }).click();
 
   const mats = await mode('Materials');

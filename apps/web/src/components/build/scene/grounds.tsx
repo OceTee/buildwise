@@ -4,7 +4,7 @@ import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { BoxBuilder } from './geometry';
 import { patterned } from './materials';
-import { Hedges, Plants, type Plant } from './plants';
+import { BREEZE, Hedges, Plants, type Plant } from './plants';
 import { toScene } from './shared';
 
 const GROUNDS = {
@@ -88,6 +88,23 @@ export function ModelGrounds({ plot, items, dark }: { plot: Plot; items: Landsca
   );
 }
 
+/** Pool water: ripples from several wave trains running with the wind, the bottom showing through, sky at a slant. */
+function waterMaterial() {
+  const m = new THREE.MeshStandardMaterial({ color: '#2aa3c9', roughness: 0.03, metalness: 0 });
+  m.customProgramCacheKey = () => 'bw-water';
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uT = BREEZE.time; sh.uniforms.uLean = BREEZE.lean;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec2 vW; uniform float uT; uniform vec2 uLean;
+      vec2 ripple(vec2 p) { vec2 g = vec2(0.0); vec2 w = normalize(uLean + vec2(0.31, 0.17)); float a = 0.012 + min(0.05, length(uLean) * 0.06);
+        for (int i = 0; i < 4; i++) { float f = 2.2 + float(i) * 2.1; float an = float(i) * 0.9 - 1.2; vec2 d = mat2(cos(an), -sin(an), sin(an), cos(an)) * w; g += d * f * a / (1.0 + float(i)) * cos(dot(p, d) * f + uT * sqrt(9.81 * f) * 0.6); } return g; }`)
+      .replace('#include <normal_fragment_maps>', '{ vec2 g = ripple(vW); normal = normalize((viewMatrix * vec4(normalize(vec3(-g.x, 1.0, -g.y)), 0.0)).xyz); }')
+      .replace('#include <color_fragment>', '#include <color_fragment>\n{ vec2 g = ripple(vW * 0.7 + 3.0); float c = pow(clamp(0.5 + (g.x + g.y) * 4.0, 0.0, 1.0), 3.0); diffuseColor.rgb = mix(diffuseColor.rgb * 0.8, vec3(0.62, 0.9, 0.95), c * 0.35); }');
+  };
+  return m;
+}
+
 /** Photo look: the same items in real materials, merged into one mesh per material. */
 export function PhotoGrounds({ plot, items, dusk }: { plot: Plot; items: LandscapeItem[]; dusk: boolean }) {
   const kit = useMemo(() => {
@@ -139,7 +156,7 @@ export function PhotoGrounds({ plot, items, dusk }: { plot: Plot; items: Landsca
     for (const [x, y] of lamps) box('lamp', x - 0.09, x + 0.09, y - 0.09, y + 0.09, 2.38, 2.6);
     const paving: Record<PavingMaterial, THREE.Material> = { interlock: patterned('#a58f78', 0.9, 0, 'tile'), concrete: patterned('#bdb8ad', 0.95, 0, 'concrete'), gravel: patterned('#a69d8c', 1, 0, 'render') };
     const mats: Record<string, THREE.Material> = { ...paving, fence: patterned('#e7dfd0', 0.95, 0, 'render'), coping: patterned('#cfc8bb', 0.85, 0, 'render'), metal: new THREE.MeshStandardMaterial({ color: '#23272b', roughness: 0.45, metalness: 0.6 }), soil: new THREE.MeshStandardMaterial({ color: '#4a3526', roughness: 1 }), wood: patterned('#7c5535', 0.7, 0, 'grain'),
-      lamp: new THREE.MeshStandardMaterial({ color: '#fff1cf', emissive: '#ffcf8a', emissiveIntensity: dusk ? 3.2 : 0.25 }), water: new THREE.MeshStandardMaterial({ color: '#2f9fc4', roughness: 0.06, metalness: 0.05 }), thatch: patterned('#7b5a3c', 1, 0, 'boards') };
+      lamp: new THREE.MeshStandardMaterial({ color: '#fff1cf', emissive: '#ffcf8a', emissiveIntensity: dusk ? 3.2 : 0.25 }), water: waterMaterial(), thatch: patterned('#7b5a3c', 1, 0, 'boards') };
     return { meshes: Object.entries(b).map(([k, x]) => ({ k, geo: x.geometry()!, mat: mats[k]! })).filter((x) => x.geo), mats, plants, hedges, pools, gazebos: items.filter((i) => i.kind === 'gazebo') };
   }, [plot, items, dusk]);
   useEffect(() => () => { for (const m of kit.meshes) m.geo.dispose(); for (const m of Object.values(kit.mats)) m.dispose(); }, [kit]);

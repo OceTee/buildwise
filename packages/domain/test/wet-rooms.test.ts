@@ -140,3 +140,24 @@ describe('the joined roof', () => {
     }
   });
 });
+
+describe('balconies', () => {
+  it('never hang out over the roof of a lower wing', () => {
+    for (const { design: d } of remixGallery({ widthM: 18.29, depthM: 36.58 }, { type: 'duplex', storeys: 2, bedrooms: 4 }, {}, { seed: 2, count: 8 }).options) for (const e of d.elements.filter((x) => x.kind === 'balcony' && x.label !== 'Loggia' && x.id !== 'roof-terrace'))
+      expect(d.blocks.some((b) => b.storeys <= e.storey && Math.min(e.x + e.w, b.x + b.w) - Math.max(e.x, b.x) > 0.1 && Math.min(e.y + e.d, b.y + b.d) - Math.max(e.y, b.y) > 0.1), `${d.id} ${e.label}`).toBe(false);
+  });
+});
+
+describe('building on chosen ground', () => {
+  it('keeps the house inside it, sizes it to it, and parks outside it', () => {
+    const plot = { widthM: 18, depthM: 36 }; const area = (w: number, d: number) => ({ x: (18 - w) / 2, y: 9, w, d });
+    const run = (site?: { x: number; y: number; w: number; d: number }) => remixGallery(plot, { type: 'bungalow', storeys: 1, bedrooms: 3, ...(site ? { site } : {}) }, {}, { seed: 1, count: 6 }).options.map((o) => o.design);
+    const small = run(area(13, 14)), large = run(area(15, 21)); expect(small.length).toBeGreaterThanOrEqual(4); expect(large.length).toBeGreaterThanOrEqual(4);
+    for (const [ds, z] of [[small, area(13, 14)], [large, area(15, 21)]] as const) for (const d of ds) {
+      expect(d.checks.filter((c) => c.status === 'fail')).toEqual([]); expect(d.checks.some((c) => c.code === 'chosen-area' && c.status === 'pass')).toBe(true);
+      for (const b of d.blocks) { expect(b.x).toBeGreaterThanOrEqual(z.x - 0.03); expect(b.y).toBeGreaterThanOrEqual(z.y - 0.03); expect(b.x + b.w).toBeLessThanOrEqual(z.x + z.w + 0.03); expect(b.y + b.d).toBeLessThanOrEqual(z.y + z.d + 0.03); }
+      for (const p of d.parking) for (const b of d.blocks) expect(p.x < b.x + b.w && p.x + p.w > b.x && p.y < b.y + b.d && p.y + p.d > b.y).toBe(false);
+    }
+    const mean = (ds: Design[]) => ds.reduce((s, d) => s + d.metrics.footprintM2, 0) / ds.length; expect(mean(large)).toBeGreaterThan(mean(small) * 1.2);
+  });
+});

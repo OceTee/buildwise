@@ -7,7 +7,7 @@ import {
   BUILDING_TYPES, COMMON_PLOTS, PRIORITIES, PURPOSES, TASTES, DEFAULT_BRIEF, DEFAULT_DESIGN_CONFIG, DEFAULT_LANDSCAPE, DEFAULT_PLANNING_CONFIG, DEFAULT_PROJECT, ROOF_FINISHES, ROOF_OPTIONS,
   applyAiReview, applyEdits, applyFinishes, billOfMaterials, chooseTaste, findDesign, ideaOf, conceptTitle, designConcept, describePreferences, shapedBy, tasteBrief, designFromLayout, designKey, generateDesigns, isBuildingType, isHouse, landscapeMaterials, normaliseBrief,
   normaliseLandscape, normaliseProject, planLandscape, planProject, recordDecision, remixGallery, suggestedParking, validPlot, conceptMetrics, normalisePattern,
-  type AiArchitectReview, type AiLayout, type BuildingType, type Design, type DesignBrief, type DesignConfig, type DesignEdit, type FinishChanges, type LandscapeOptions, type MaterialLine,
+  type AiArchitectReview, type AiLayout, type BuildingType, type Design, type DesignBrief, type DesignConfig, type DesignEdit, type FinishChanges, type Overrides, type LandscapeOptions, type MaterialLine,
   type LearnedPriors, type PlanningConfig, type PlanPattern, type Plot, type ProjectRecord, type PreferenceReading, type RemixOption,
 } from '@bw/domain';
 import { call, errorText } from '@/lib/client';
@@ -70,7 +70,7 @@ interface Sourcing {
 interface Saved {
   step: Step; plot: Plot | null; unit: 'ft' | 'm'; brief: DesignBrief; picked: boolean; designId: string | null; chat: Chat[];
   /** The person's edits per design (see designKey), and their landscape. */
-  edits: Record<string, DesignEdit[]>; /** Materials they changed, per design. */ finishes: Record<string, FinishChanges>; landscape: LandscapeOptions | null;
+  edits: Record<string, DesignEdit[]>; /** Materials they changed, per design. */ finishes: Record<string, FinishChanges>; /** Their own figures for things in the scene. */ matter: Record<string, Overrides>; landscape: LandscapeOptions | null;
   project: ProjectRecord;
   /** Layouts the AI designer composed for this plot and brief (they cannot be regenerated, so they are kept). */
   aiLayouts: { key: string; preferencesKey?: string; layouts: AiLayout[] } | null;
@@ -96,6 +96,7 @@ const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const placeOf = (p: ProjectRecord) => [p.location.city, p.location.state].map((x) => x.trim()).filter(Boolean).join(', ').replace(/[^\p{L}\p{M} ,.'-]/gu, '').slice(0, 80);
 
 const NO_FINISHES: FinishChanges = {};
+const NO_OVERRIDES: Overrides = {};
 
 export function BuildWizard({ initialMessage, initialType, initialPlan }: { initialMessage: string | null; initialType?: string | null; initialPlan?: string | null }) {
   const [ready, setReady] = useState(false);
@@ -109,6 +110,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const [cfg, setCfg] = useState<DesignConfig>(DEFAULT_DESIGN_CONFIG);
   const [edits, setEdits] = useState<Record<string, DesignEdit[]>>({});
   const [finishes, setFinishes] = useState<Record<string, FinishChanges>>({});
+  const [matter, setMatter] = useState<Record<string, Overrides>>({});
   const [landscapeOpts, setLandscapeOpts] = useState<LandscapeOptions | null>(null);
   const [project, setProject] = useState<ProjectRecord>(DEFAULT_PROJECT);
   const [planningCfg, setPlanningCfg] = useState<PlanningConfig>(DEFAULT_PLANNING_CONFIG);
@@ -156,6 +158,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     if (s.chat) setChat(s.chat.slice(-12));
     if (s.edits && typeof s.edits === 'object') setEdits(s.edits);
     if (s.finishes && typeof s.finishes === 'object') setFinishes(s.finishes);
+    if (s.matter && typeof s.matter === 'object') setMatter(s.matter);
     if (s.landscape) setLandscapeOpts(normaliseLandscape(s.landscape));
     if (s.project) setProject(normaliseProject(s.project));
     if (s.aiLayouts && Array.isArray(s.aiLayouts.layouts)) setAiLayouts(s.aiLayouts);
@@ -179,7 +182,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     mo.observe(html, { attributes: true, attributeFilter: ['data-theme'] });
     return () => mo.disconnect();
   }, [initialMessage, initialType]);
-  useEffect(() => { if (ready) save({ step, plot, unit, brief, picked, designId, chat, edits, finishes, landscape: landscapeOpts, project, aiLayouts, ideas, inspiration, refs, gallery }); }, [ready, step, plot, unit, brief, picked, designId, chat, edits, landscapeOpts, project, aiLayouts, ideas, inspiration, refs, gallery]);
+  useEffect(() => { if (ready) save({ step, plot, unit, brief, picked, designId, chat, edits, finishes, matter, landscape: landscapeOpts, project, aiLayouts, ideas, inspiration, refs, gallery }); }, [ready, step, plot, unit, brief, picked, designId, chat, edits, landscapeOpts, project, aiLayouts, ideas, inspiration, refs, gallery]);
 
   // While the person is still choosing (what, where, make it yours) only the count of designs that fit is shown: work
   // it out from deferred copies of the plot and brief, so a click paints first and the count follows a frame later.
@@ -780,9 +783,9 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const back = (k: Tab) => () => go(TABS[TABS.findIndex((t) => t.key === k) - 1]?.key ?? 'overview');
   return (
     <div className="build-shell result">
-      <div className="result-hero">
+      <div className={`result-hero${!paper && deskMode !== 'look' ? ' wide' : ''}`}>
         <section className="build-stage hero-stage" aria-label="3D model">
-          <div className="scene-frame glass hero-frame">{plot && design ? <Viewer design={design} Scene={Scene} scene={{ plot, setbacks: cfg.setbacksM, landscape, buildKey: design.id, dark: dusk, facing, captureRef: capture }} view={view} setView={setView} project={project} setProject={setProject} plans={projectPlans} planning={planningCfg} brief={brief} setRoof={touchBrief} finishes={myFinishes} setFinishes={(f) => setFinishes((x) => ({ ...x, [editKey]: f }))} costOf={(f) => (edited ? planProject(applyFinishes(edited.design, f), project, planningCfg).budget.result.totalMinor : 0)} money={(m) => fmtCompact(m, currency)} hidden={paper} onMode={setDeskMode} lookKey={`${facing}:${dusk}:${lookAgain}`} /> : scene(true)}{!paper && deskMode === 'look' && hud}{paper && <div className="hero-paper"><PaperSheet design={design} title={conceptTitle(design)} project={BUILDING_TYPES[design.brief.type].label} /></div>}</div>
+          <div className="scene-frame glass hero-frame">{plot && design ? <Viewer design={design} Scene={Scene} scene={{ plot, setbacks: cfg.setbacksM, landscape, buildKey: design.id, dark: dusk, facing, captureRef: capture }} view={view} setView={setView} project={project} setProject={setProject} plans={projectPlans} planning={planningCfg} brief={brief} setRoof={touchBrief} overrides={(editKey && matter[editKey]) || NO_OVERRIDES} setOverrides={(o) => setMatter((x) => ({ ...x, [editKey]: o }))} finishes={myFinishes} setFinishes={(f) => setFinishes((x) => ({ ...x, [editKey]: f }))} costOf={(f) => (edited ? planProject(applyFinishes(edited.design, f), project, planningCfg).budget.result.totalMinor : 0)} money={(m) => fmtCompact(m, currency)} hidden={paper} onMode={setDeskMode} lookKey={`${facing}:${dusk}:${lookAgain}`} /> : scene(true)}{!paper && deskMode === 'look' && hud}{paper && <div className="hero-paper"><PaperSheet design={design} title={conceptTitle(design)} project={BUILDING_TYPES[design.brief.type].label} /></div>}</div>
           <p className="small muted scene-hint">{paper ? 'The plan, drawn to scale. The full drawing set is under Concept drawings.' : 'Drag to turn, scroll or pinch to zoom. Use the buttons in the picture to walk inside, cut it open, or see its systems, sun, wind and rain.'}</p>
         </section>
         <ConceptCard design={design} location={place} plans={projectPlans} currency={currency} aiPending={aiBusy && !aiNow}

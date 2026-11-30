@@ -130,10 +130,24 @@ const RELIEF = /* glsl */ `
 }
 `;
 
+/** The weather on every outdoor surface: how wet it is (0 to 1). Shared by all scenes; set from the environment. */
+export const WET = { value: 0 };
+/** Rain darkens a surface, fills its pores so it shines, and stands in puddles on the flat. */
+const WET_COLOUR = /* glsl */ `
+#include <color_fragment>
+float bwPud = 0.0;
+if (uWet > 0.001) { float up = smoothstep(0.4, 0.9, vBwNor.y); bwPud = up * smoothstep(0.56, 0.7, bwNoise(vBwPos.xz * 0.55) * 0.75 + bwNoise(vBwPos.xz * 2.1) * 0.25) * smoothstep(0.45, 1.0, uWet);
+  diffuseColor.rgb *= 1.0 - uWet * mix(0.2, 0.36, up); diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55, bwPud); }`;
+const WET_GLOSS = /* glsl */ `
+#include <roughnessmap_fragment>
+if (uWet > 0.001) { float up = smoothstep(0.4, 0.9, vBwNor.y); roughnessFactor = mix(roughnessFactor, roughnessFactor * mix(0.62, 0.36, up), uWet); roughnessFactor = mix(roughnessFactor, 0.04, bwPud); }`;
+
 export function patterned(color: string, roughness: number, metalness: number, pattern: Pattern): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ color, roughness, metalness });
   if (pattern === 'none') return m;
   const id = PATTERN_ID[pattern];
+  // Render, stone, brick, boards, concrete, tiles and paving stand outdoors; floors, cloth and furniture do not.
+  const outdoors = id <= 8 && id !== 5;
   m.customProgramCacheKey = () => `bw-pattern-${id}`;
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
@@ -141,8 +155,9 @@ export function patterned(color: string, roughness: number, metalness: number, p
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBwPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvBwNor = normalize(mat3(modelMatrix) * objectNormal);');
     sh.fragmentShader = `#define BW_PAT ${id}\n` + sh.fragmentShader
       .replace('#include <common>', `#include <common>\n${PATTERN_COMMON}`)
-      .replace('#include <color_fragment>', `#include <color_fragment>\n${PATTERN_APPLY}`)
+      .replace('#include <color_fragment>', `${outdoors ? WET_COLOUR : '#include <color_fragment>'}\n${PATTERN_APPLY.replace('diffuseColor.rgb = col;', outdoors ? 'diffuseColor.rgb = mix(col, base, bwPud * 0.6);' : 'diffuseColor.rgb = col;')}`)
       .replace('#include <normal_fragment_maps>', RELIEF);
+    if (outdoors) { sh.uniforms.uWet = WET; sh.fragmentShader = sh.fragmentShader.replace('void main() {', 'uniform float uWet;\nvoid main() {').replace('#include <roughnessmap_fragment>', WET_GLOSS); }
   };
   return m;
 }

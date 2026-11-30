@@ -2098,6 +2098,15 @@ export function loggias(blocks: Block[], rooms: Pick<Room, 'storey' | 'block' | 
   return out;
 }
 
+/** A room's front and back outside walls with nothing lower built in front of them: a balcony there stands over open ground, not over a roof. */
+function balconyEdges(r: Room, rooms: Room[], blocks: Block[], least: number): Edge[] {
+  return outsidePieces(r, rooms).filter((e) => (e.side === 'front' || e.side === 'rear') && e.to - e.from >= least && !blocks.some((b) => {
+    if (b.storeys > r.storey) return false;
+    const y0 = e.side === 'front' ? e.at - 2.1 : e.at - 0.05, y1 = e.side === 'front' ? e.at + 0.05 : e.at + 2.1;
+    return Math.min(b.y + b.d, y1) - Math.max(b.y, y0) > 0.1 && Math.min(b.x + b.w + 0.7, e.to) - Math.max(b.x - 0.7, e.from) > 0.1;
+  })).sort((p, q) => (q.to - q.from) - (p.to - p.from));
+}
+
 /** Which rooms get generous glazing, and which get a balcony, before the windows are placed. */
 function architecturePlan(rooms: Room[], brief: DesignBrief, blocks: Block[] = []): { glazing: Map<string, Glazing>; balconies: Set<string> } {
   const glazing = new Map<string, Glazing>();
@@ -2114,7 +2123,7 @@ function architecturePlan(rooms: Room[], brief: DesignBrief, blocks: Block[] = [
     }
   }
   const house = isHouse(brief.type) || brief.type === 'terrace';
-  const outer = (r: Room) => outsidePieces(r, rooms).filter((e) => (e.side === 'front' || e.side === 'rear') && e.to - e.from >= 2.4);
+  const outer = (r: Room) => balconyEdges(r, rooms, blocks, 2.4);
   for (const r of rooms) {
     if (r.storey === 0 && LIVING_KINDS.has(r.kind)) glazing.set(r.id, brief.style === 'classic' ? 'large' : 'full-height');
     if (r.storey === 0 && r.kind === 'shop') glazing.set(r.id, 'full-height');
@@ -2171,7 +2180,7 @@ function defaultArchitecture(d: Design, plan: { balconies: Set<string> }, cfg: D
   for (const id of plan.balconies) {
     const r = d.rooms.find((x) => x.id === id);
     if (!r) continue;
-    const e = outsidePieces(r, d.rooms).filter((x) => x.side === 'front' || x.side === 'rear').sort((p, q) => (q.to - q.from) - (p.to - p.from))[0];
+    const e = balconyEdges(r, d.rooms, d.blocks, 1.8)[0];
     if (e) els.push({ kind: 'balcony', storey: r.storey, ...projectFrom(e, house ? 1.5 : 1.2, house ? 4.2 : Math.max(2, (e.to - e.from) * 0.75)), material: 'metal-dark', label: `${r.name} balcony` });
   }
   // Loggias: covered terraces upstairs over a projecting wing, railed on their open sides.
@@ -3031,7 +3040,7 @@ export function hasMasterEnsuite(d: Pick<Design, 'rooms' | 'openings'>): boolean
 }
 
 /** Bumped whenever the generator changes what it produces, so cached AI reviews of old designs are not reused. */
-export const DESIGN_ENGINE_VERSION = 'design-2026.12w';
+export const DESIGN_ENGINE_VERSION = 'design-2026.12x';
 
 /** What an AI architect returns: an order (best first) and its notes per design. Geometry is never its to change. */
 export interface AiArchitectReview {

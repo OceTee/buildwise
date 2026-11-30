@@ -33,6 +33,8 @@ export class World {
   private grid = new Map<number, number[]>();
   /** Below this nothing falls (the ground). */
   groundZ = 0;
+  /** The weather on it: wind (m/s in plan), what wetness leaves of every surface's grip, and bodies of water (their tops). */
+  wind = { x: 0, y: 0 }; grip = 1; readonly waters: Solid3[] = [];
 
   add(s: Solid3) {
     if (!(s.x1 - s.x0 > 1e-4 && s.y1 - s.y0 > 1e-4 && s.z1 - s.z0 > 1e-4)) return;
@@ -162,9 +164,18 @@ export class World {
         if (b.resting) continue;
         const sp = Math.hypot(b.vx, b.vy, b.vz); const drag = 1 / (1 + b.drag * sp * h);
         b.vx *= drag; b.vy *= drag; b.vz = (b.vz - GRAVITY * h) * drag;
+        const area = Math.PI * b.r * b.r;
+        if (this.wind.x || this.wind.y) { const rx = this.wind.x - b.vx, ry = this.wind.y - b.vy; const f = (0.5 * 1.16 * 0.47 * area * Math.hypot(rx, ry)) / b.mass; b.vx += rx * f * h; b.vy += ry * f * h; }
+        for (const w of this.waters) {
+          if (b.x < w.x0 || b.x > w.x1 || b.y < w.y0 || b.y > w.y1 || b.z - b.r > w.z1 || b.z + b.r < w.z0) continue;
+          // Archimedes: it is pushed up by the weight of the water its sunken cap takes the place of, and slowed by it.
+          const d = clamp(w.z1 - (b.z - b.r), 0, 2 * b.r); const v = (Math.PI * d * d * (3 * b.r - d)) / 3; b.vz += ((998 * v * GRAVITY) / b.mass) * h; const slow = 1 / (1 + (v * 998 * 4 * h) / b.mass); b.vx *= slow; b.vy *= slow; b.vz *= slow;
+        }
         b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h;
-        if (b.z - b.r < this.groundZ) this.bounce(b, 0, 0, 1, this.groundZ + b.r - b.z, h);
+        const inPool = this.waters.some((w) => b.x > w.x0 && b.x < w.x1 && b.y > w.y0 && b.y < w.y1);
+        if (b.z - b.r < (inPool ? -1.4 : this.groundZ)) this.bounce(b, 0, 0, 1, (inPool ? -1.4 : this.groundZ) + b.r - b.z, h);
         for (const s of this.near(b.x, b.y, b.r)) {
+          if (s.tag === 'pool') continue;
           const cx = clamp(b.x, s.x0, s.x1), cy = clamp(b.y, s.y0, s.y1), cz = clamp(b.z, s.z0, s.z1);
           const dx = b.x - cx, dy = b.y - cy, dz = b.z - cz; const d2 = dx * dx + dy * dy + dz * dz;
           if (d2 >= b.r * b.r) continue;
@@ -199,7 +210,7 @@ export class World {
     const e = -into > 0.35 ? b.bounce : 0;
     const tx = b.vx - into * nx, ty = b.vy - into * ny, tz = b.vz - into * nz; const t = Math.hypot(tx, ty, tz);
     // Coulomb friction at the impact, rolling resistance while in contact.
-    const cut = t > 1e-9 ? Math.max(0, 1 - (b.friction * (1 + e) * -into) / t - b.friction * 0.6 * h) : 0;
+    const cut = t > 1e-9 ? Math.max(0, 1 - (b.friction * this.grip * (1 + e) * -into) / t - b.friction * 0.6 * h) : 0;
     b.vx = tx * cut - into * e * nx; b.vy = ty * cut - into * e * ny; b.vz = tz * cut - into * e * nz;
   }
 }
@@ -268,7 +279,7 @@ export function worldFor(d: Design, land?: Landscape | null): World {
     if (i.kind === 'fence') w.add({ ...b, z0: 0, z1: (i.heightM ?? 2.1) + (i.railM ?? 0), tag: 'fence' });
     else if (i.kind === 'gate') w.add({ ...b, z0: 0, z1: i.heightM ?? 2.1, tag: 'gate' });
     else if (i.kind === 'hedge' || i.kind === 'bed') w.add({ ...b, z0: 0, z1: i.heightM ?? 0.4, tag: i.kind });
-    else if (i.kind === 'tree' || i.kind === 'palm') { const x = i.x + i.w / 2, y = i.y + i.d / 2; w.add({ x0: x - 0.18, x1: x + 0.18, y0: y - 0.18, y1: y + 0.18, z0: 0, z1: 3, tag: 'tree' }); } else if (i.kind === 'pool') w.add({ ...b, z0: 0, z1: 0.5, tag: 'pool' });
+    else if (i.kind === 'tree' || i.kind === 'palm') { const x = i.x + i.w / 2, y = i.y + i.d / 2; w.add({ x0: x - 0.18, x1: x + 0.18, y0: y - 0.18, y1: y + 0.18, z0: 0, z1: 3, tag: 'tree' }); } else if (i.kind === 'pool') { w.add({ ...b, z0: 0, z1: 0.5, tag: 'pool' }); w.waters.push({ ...b, z0: -1.4, z1: 0.04, tag: 'water' }); }
   }
   return w;
 }

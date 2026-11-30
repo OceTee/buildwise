@@ -17,6 +17,16 @@ export function Clipping({ plane }: { plane: THREE.Plane | null }) {
   return null;
 }
 
+/** Tap anything to ask what it is: where was tapped, in scene metres. A box marks the thing found. */
+export function Inspect({ children, onTap, box }: { children: React.ReactNode; onTap: ((p: THREE.Vector3) => void) | null; box: { at: [number, number, number]; size: [number, number, number] } | null }) {
+  return (
+    <>
+      <group onClick={onTap ? (e) => { if (e.delta > 6) return; e.stopPropagation(); onTap(e.point.clone()); } : undefined}>{children}</group>
+      {box && <mesh position={box.at} renderOrder={8}><boxGeometry args={[box.size[0] + 0.03, box.size[1] + 0.03, box.size[2] + 0.03]} /><meshBasicMaterial color="#e2571c" transparent opacity={0.22} depthTest={false} depthWrite={false} toneMapped={false} /></mesh>}
+    </>
+  );
+}
+
 /** Tap two points to measure between them; heights and level distances are given too. */
 export function Measure({ children, active, onMeasure }: { children: React.ReactNode; active: boolean; onMeasure: (m: { m: number; level: number; rise: number } | null) => void }) {
   const [pts, setPts] = useState<THREE.Vector3[]>([]); const invalidate = useThree((s) => s.invalidate);

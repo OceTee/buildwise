@@ -1,9 +1,9 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, CircleDot, CloudRain, Eye, Footprints, Layers, Maximize, Palette, Plug, RotateCcw, RotateCw, Ruler, Slice, Sun, Wind, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, CircleDot, CloudRain, Eye, Download, Footprints, Layers, Maximize, Palette, Plug, RotateCcw, RotateCw, Ruler, ScanSearch, Slice, Sun, Wind, X } from 'lucide-react';
 import {
-  COMPASS_POINTS, MATERIALS, ROOF_COLOURS, ROOF_FINISHES, SERVICE_LABEL, SERVICE_SYSTEMS, bearingOf, engineeringPlans, servicesLayout, sunOnPlot,
-  type BlockFinish, type CompassPoint, type Design, type DesignBrief, type FinishChanges, type FinishPart, type MaterialKey, type PlanningConfig, type ProjectPlans, type ProjectRecord, type RoofColour, type RoofFinish, type ServiceSystem, type ServicesLayout,
+  CALM, COMPASS_POINTS, MATERIALS, MATTER, entityAt, floats, gripOn, physicalScene, visibilityM, windForce, windToMove, ROOF_COLOURS, ROOF_FINISHES, SERVICE_LABEL, SERVICE_SYSTEMS, bearingOf, engineeringPlans, servicesLayout, sunOnPlot,
+  type BlockFinish, type CompassPoint, type Design, type DesignBrief, type Entity, type Environment, type Overrides, type PhysicalScene, type FinishChanges, type FinishPart, type MaterialKey, type PlanningConfig, type ProjectPlans, type ProjectRecord, type RoofColour, type RoofFinish, type ServiceSystem, type ServicesLayout,
 } from '@bw/domain';
 import { softwareGl } from '@/lib/gpu';
 import type { SceneProps, SimProps, View } from './Scene';
@@ -11,7 +11,7 @@ import type { Picked } from './scene/house';
 import { SYSTEM_COLOUR } from './scene/shared';
 import type { WalkApi, WalkInput } from './scene/walk';
 
-export type ViewerMode = 'look' | 'walk' | 'floor' | 'section' | 'systems' | 'sun' | 'wind' | 'rain' | 'materials' | 'measure';
+export type ViewerMode = 'look' | 'walk' | 'floor' | 'section' | 'systems' | 'sun' | 'wind' | 'weather' | 'materials' | 'inspect' | 'measure';
 const MODES: { key: ViewerMode; label: string; icon: ReactNode; hint: string }[] = [
   { key: 'look', label: 'Look', icon: <Eye size={17} />, hint: 'Drag to turn, scroll or pinch to zoom.' },
   { key: 'walk', label: 'Walk inside', icon: <Footprints size={17} />, hint: 'Choose a room, or use the arrow keys or W A S D. Drag to look round; doors open as you reach them.' },
@@ -20,8 +20,9 @@ const MODES: { key: ViewerMode; label: string; icon: ReactNode; hint: string }[]
   { key: 'systems', label: 'HVAC and MEP', icon: <Plug size={17} />, hint: 'Where cooling, water, drains and power run. Tap equipment to see what it is.' },
   { key: 'sun', label: 'Sun', icon: <Sun size={17} />, hint: 'The real path of the sun over this plot.' },
   { key: 'wind', label: 'Wind', icon: <Wind size={17} />, hint: 'Air moving through the rooms, worked out as a fluid on the plan.' },
-  { key: 'rain', label: 'Rain', icon: <CloudRain size={17} />, hint: 'Rain running off the roof under gravity.' },
+  { key: 'weather', label: 'Weather', icon: <CloudRain size={17} />, hint: 'Wind and rain on everything at once: trees lean, the ground wets, water runs off the roof.' },
   { key: 'materials', label: 'Materials', icon: <Palette size={17} />, hint: 'Tap a wall, its base or the roof, then choose a material.' },
+  { key: 'inspect', label: 'Inspect', icon: <ScanSearch size={17} />, hint: 'Tap anything: what it is, what it is made of, what it weighs and what holds it up.' },
   { key: 'measure', label: 'Measure', icon: <Ruler size={17} />, hint: 'Tap two points.' },
 ];
 const COMPASS: Record<CompassPoint, string> = { n: 'north', ne: 'north-east', e: 'east', se: 'south-east', s: 'south', sw: 'south-west', w: 'west', nw: 'north-west' };
@@ -36,6 +37,8 @@ export interface ViewerProps {
   view: View; setView: (v: View) => void;
   project: ProjectRecord; setProject: (f: (p: ProjectRecord) => ProjectRecord) => void; plans: ProjectPlans | null; planning: PlanningConfig;
   brief: DesignBrief; setRoof: (p: Partial<Pick<DesignBrief, 'roofColour' | 'roofFinish'>>) => void;
+  /** The person's own figures for things in the scene. */
+  overrides: Overrides; setOverrides: (o: Overrides) => void;
   finishes: FinishChanges; setFinishes: (f: FinishChanges) => void;
   /** What the house would cost with these changes, for saying what one does to it. */
   costOf: (f: FinishChanges) => number; money: (minor: number) => string;
@@ -45,13 +48,48 @@ export interface ViewerProps {
   lookKey: string;
 }
 
+const KNOWN: Record<string, string> = { verified: 'from the design', calculated: 'worked out', estimated: 'estimated', unknown: 'not known' };
+const num = (v: number, d = 1) => v.toLocaleString('en', { maximumFractionDigits: d });
+/** One thing: what it is, what it is made of, how it moves, and how sure any of that is. */
+function PhysicalCard({ e, scene, pick, override, clear, changed }: { e: Entity; scene: PhysicalScene; pick: (id: string) => void; override: (o: { massKg?: number }) => void; clear: () => void; changed: boolean }) {
+  const of = (id: string) => scene.entities.find((x) => x.id === id); const link = (id: string) => { const x = of(id); return x ? <button key={id} type="button" className="vw-link" onClick={() => pick(id)}>{x.name}</button> : null; };
+  const loose = e.body === 'sleeping' || e.body === 'dynamic'; const move = loose ? windToMove(e, CALM, e.outdoors ? 'paver' : 'ceramic') : null; const fl = e.parts.length ? floats(e) : null; const main = [...e.parts].sort((a, b) => b.massKg - a.massKg)[0]; const m = main ? MATTER[main.material] : null;
+  const body = { static: 'Fixed in place', dynamic: 'Free to move', kinematic: 'Driven (moves as it is made to)', sleeping: 'Free to move, at rest', constrained: 'Held by a joint' }[e.body];
+  return (
+    <div className="vw-thing" role="status">
+      <p className="vw-here"><strong>{e.name}</strong><br /><span className="vw-note">{e.cls}, {e.tags.origin.replace('_', ' ')}, {e.physique}{e.structure.role ? `, ${e.structure.role}` : ''}</span></p>
+      <dl>
+        <div><dt>Size</dt><dd>{num(e.size.x, 2)} × {num(e.size.y, 2)} × {num(e.size.z, 2)} m <em>{KNOWN[e.known.size]}</em></dd></div>
+        {e.massKg > 0 && <div><dt>Mass</dt><dd>{e.massKg >= 1000 ? `${num(e.massKg / 1000, 2)} t` : `${num(e.massKg)} kg`} <em>{e.known.mass === 'verified' ? 'yours' : KNOWN[e.known.mass]}</em></dd></div>}
+        {e.massKg > 0 && <div><dt>Weight</dt><dd>{e.weightN >= 1000 ? `${num(e.weightN / 1000)} kN` : `${num(e.weightN, 0)} N`}</dd></div>}
+        {e.parts.length > 0 && <div><dt>Made of</dt><dd>{e.parts.map((p) => `${MATTER[p.material].label} ${Math.round(p.share * 100)}%`).join(', ')} <em>{e.known.material === 'verified' ? 'yours' : KNOWN[e.known.material]}</em></dd></div>}
+        {e.volumeM3 > 0 && <div><dt>Material</dt><dd>{num(e.volumeM3, 3)} m³ at {num(e.densityKgM3, 0)} kg/m³</dd></div>}
+        <div><dt>Moves</dt><dd>{body}{e.joint ? `: ${{ fixed: 'fixed', revolute: 'turns on hinges', prismatic: 'slides', spherical: 'swivels', attachment: 'hung' }[e.joint.kind]}` : ''} {e.joint ? link(e.joint.to) : null}</dd></div>
+        {e.structure.supportedBy.length > 0 && <div><dt>Stands on</dt><dd>{e.structure.supportedBy.slice(0, 3).map(link)}</dd></div>}
+        {e.structure.loadKn ? <div><dt>Carries</dt><dd>about {num(e.structure.loadKn, 0)} kN <em>concept loads</em></dd></div> : null}
+        {m && m.state === 'solid' && <div><dt>Grip</dt><dd>{m.friction.static} dry{e.outdoors || e.tags.origin === 'natural' ? `, ${num(gripOn(main!.material, 1), 2)} wet` : ''}; bounces back {Math.round(m.restitution * 100)}%</dd></div>}
+        {m && (m.mech.compressiveMPa || m.mech.youngGPa) ? <div><dt>Strength</dt><dd>{[m.mech.youngGPa ? `stiffness ${m.mech.youngGPa} GPa` : '', m.mech.compressiveMPa ? `crushes near ${m.mech.compressiveMPa} MPa` : '', m.mech.tensileMPa ? `tears near ${m.mech.tensileMPa} MPa` : ''].filter(Boolean).join(', ')} <em>reference</em></dd></div> : null}
+        {e.inertia.z > 0 && e.massKg > 0 && <div><dt>Inertia</dt><dd>{num(e.inertia.x, 1)}, {num(e.inertia.y, 1)}, {num(e.inertia.z, 1)} kg·m² <em>as a box</em></dd></div>}
+        {move && <div><dt>Wind</dt><dd>slides at {num(move.slideMs)} m/s, tips at {num(move.tipMs)} m/s, if it stood outdoors</dd></div>}
+        {fl && e.body !== 'static' && e.cls !== 'vegetation' && <div><dt>In water</dt><dd>{fl.floats ? 'floats' : 'sinks'}</dd></div>}
+        {e.flex > 0.02 && <div><dt>Bends</dt><dd>{e.flex > 0.6 ? 'freely' : e.flex > 0.2 ? 'some' : 'a little'}; answers {e.tags.environmental_dependencies.filter((x) => x !== 'gravity').join(', ') || 'a push'}</dd></div>}
+        {e.parent && <div><dt>Part of</dt><dd>{link(e.parent)}</dd></div>}
+        {e.children.length > 0 && <div><dt>Has</dt><dd>{e.children.slice(0, 4).map(link)}{e.children.length > 4 ? ` and ${e.children.length - 4} more` : ''}</dd></div>}
+        <div><dt>Sure of it</dt><dd>{Math.round(e.tags.confidence_score * 100)}%</dd></div>
+      </dl>
+      {e.notes.map((n) => <p key={n} className="vw-note">{n}</p>)}
+      {e.massKg > 0 && <form className="row wrap" onSubmit={(ev) => { ev.preventDefault(); const v = Number(new FormData(ev.currentTarget).get('kg')); if (v > 0 && Number.isFinite(v)) override({ massKg: v }); }}><label className="vw-field">I know its mass (kg)<input name="kg" className="num" type="number" min={0.01} step="any" defaultValue={Math.round(e.massKg * 10) / 10} key={e.id + e.massKg} /></label><button type="submit" className="btn btn-small">Use it</button>{changed && <button type="button" className="btn btn-small btn-ghost" onClick={clear}>Undo</button>}</form>}
+    </div>
+  );
+}
+
 /** The design page's 3D view with everything that can be done in it. */
 export function Viewer(p: ViewerProps) {
   const { design, Scene } = p;
   const [mode, setMode] = useState<ViewerMode>('look');
   const go = (m: ViewerMode) => { setMode(m); p.onMode?.(m); if (m === 'floor' || m === 'wind') { if (typeof p.view !== 'number') p.setView(0); } else p.setView('outside'); };
   useEffect(() => { setMode('look'); }, [p.lookKey]);
-  useEffect(() => { if (p.view === 'outside' && (mode === 'floor' || mode === 'wind')) setMode('look'); if (typeof p.view === 'number' && !['floor', 'wind', 'sun'].includes(mode)) setMode('floor'); }, [p.view]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (p.view === 'outside' && (mode === 'floor' || mode === 'wind')) setMode('look'); if (typeof p.view === 'number' && !['floor', 'wind', 'sun', 'inspect'].includes(mode)) setMode('floor'); }, [p.view]); // eslint-disable-line react-hooks/exhaustive-deps
   const front = p.project.systems.site.frontFaces;
   const latitude = p.planning.energy.latitudeDeg ?? 7.5;
   const software = useMemo(() => softwareGl(), []);
@@ -65,6 +103,18 @@ export function Viewer(p: ViewerProps) {
   // Wind.
   const [from, setFrom] = useState(225); const [open, setOpen] = useState(true); const [airRooms, setAirRooms] = useState<{ name: string; verdict: string; speed: number }[]>([]);
   useEffect(() => { setAirRooms([]); }, [from, open, p.view, design]);
+  // Weather: one environment for the whole scene.
+  const [windMs, setWindMs] = useState(6); const [rain, setRain] = useState(40); const [wet, setWet] = useState(0); const [fromW, setFromW] = useState(225);
+  const env: Environment = useMemo(() => ({ ...CALM, latitude, day, hour, windMs, windFrom: fromW, gust: 0.4, rainMmH: rain, cloud: rain > 0 ? 0.95 : 0.4, humidityPct: rain > 0 ? 95 : 70, wetness: wet }), [latitude, day, hour, windMs, fromW, rain]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Inspecting: the design as physical things.
+  const [found, setFound] = useState<string | null>(null);
+  const physical: PhysicalScene | null = useMemo(() => {
+    if (mode !== 'inspect' && mode !== 'weather') return null; const eng = p.plans ? engineeringPlans(design, p.project, p.plans, p.planning) : null;
+    return physicalScene(design, { landscape: p.scene.landscape, services: eng ? servicesLayout(design, eng, { borehole: p.project.systems.borehole }, p.scene.landscape) : null, structure: eng?.structure ?? null, overrides: p.overrides });
+  }, [mode, design, p.plans, p.project, p.planning, p.scene.landscape, p.overrides]);
+  const thing = physical?.entities.find((e) => e.id === found) ?? null;
+  const onTap = useCallback((q: { x: number; y: number; z: number }) => setFound(physical ? entityAt(physical, q)?.id ?? null : null), [physical]);
+  const inspect = useMemo(() => (mode === 'inspect' ? { onTap, mark: thing ? { at: thing.at, size: thing.size } : null } : null), [mode, onTap, thing]);
   // Rain, section, measuring.
   const [runoff, setRunoff] = useState<{ totalLps: number; edges: { lps: number }[] } | null>(null);
   const [axis, setAxis] = useState<'x' | 'y'>('y'); const [at, setAt] = useState(0.45); const [measured, setMeasured] = useState<{ m: number; level: number; rise: number } | null>(null);
@@ -84,7 +134,8 @@ export function Viewer(p: ViewerProps) {
   const finishOf = (b: string): BlockFinish | undefined => design.finishes.find((f) => f.block === b) ?? design.finishes[0];
   const base = useMemo(() => (mode === 'materials' ? p.costOf(p.finishes) : 0), [mode, p.finishes, design]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const sim: SimProps | null = useMemo(() => (mode === 'sun' && map && typeof p.view === 'number' ? { kind: 'sun', day, latitude, front, onRooms: setSunRooms } : mode === 'wind' ? { kind: 'wind', from, front, windowsOpen: open, onRooms: setAirRooms } : mode === 'rain' ? { kind: 'rain', onRunoff: setRunoff } : null), [mode, map, p.view, day, latitude, front, from, open]);
+  const sim: SimProps | null = useMemo(() => (mode === 'sun' && map && typeof p.view === 'number' ? { kind: 'sun', day, latitude, front, onRooms: setSunRooms } : mode === 'wind' ? { kind: 'wind', from, front, windowsOpen: open, onRooms: setAirRooms } : mode === 'weather' && rain > 0 ? { kind: 'rain', onRunoff: setRunoff } : null), [mode, map, p.view, day, latitude, front, from, open, rain]);
+  const weather = useMemo(() => (mode === 'weather' && !p.hidden ? { env, hurry: 14, onWet: setWet } : null), [mode, env, p.hidden]);
   const floorOn = typeof p.view === 'number';
   const frame = useRef<HTMLDivElement>(null);
   const [folded, setFolded] = useState(false);
@@ -102,8 +153,8 @@ export function Viewer(p: ViewerProps) {
 
   return (
     <div className="vw" ref={frame}>
-      <Scene {...p.scene} design={design} mode="photo" view={mode === 'walk' || mode === 'section' || mode === 'systems' || mode === 'rain' || mode === 'materials' ? 'outside' : p.view} dark={mode === 'look' || mode === 'walk' || mode === 'materials' ? p.scene.dark : false} furnished={floorOn} showRoomLabels={mode !== 'wind' && !(mode === 'sun' && map)}
-        quality={software ? 'live' : 'still'} renderOnDemand={floorOn || software} {...(mode === 'sun' && !map ? { sun: sunAt } : {})} walk={mode === 'walk' && !p.hidden ? walk : null} sim={p.hidden ? null : sim} cut={cut} measure={mode === 'measure' ? setMeasured : null} onPick={mode === 'materials' ? onPick : null} systems={p.hidden ? null : systems} />
+      <Scene {...p.scene} design={design} mode="photo" view={mode === 'walk' || mode === 'section' || mode === 'systems' || mode === 'weather' || mode === 'materials' ? 'outside' : p.view} dark={mode === 'look' || mode === 'walk' || mode === 'materials' ? p.scene.dark : false} furnished={floorOn} showRoomLabels={mode !== 'wind' && !(mode === 'sun' && map)}
+        quality={software ? 'live' : 'still'} renderOnDemand={floorOn || software} {...(mode === 'sun' && !map ? { sun: sunAt } : {})} walk={mode === 'walk' && !p.hidden ? walk : null} sim={p.hidden ? null : sim} cut={cut} measure={mode === 'measure' ? setMeasured : null} onPick={mode === 'materials' ? onPick : null} systems={p.hidden ? null : systems} env={weather} frontFaces={front} inspect={inspect} />
       {!p.hidden && <>
         <button type="button" className="vw-full" aria-label="Full screen" title="Full screen" onClick={() => { const el = frame.current?.closest('.scene-frame') as HTMLElement | null; if (document.fullscreenElement) void document.exitFullscreen(); else void el?.requestFullscreen?.().catch(() => undefined); }}><Maximize size={16} aria-hidden="true" /></button>
         {mode !== 'look' && (
@@ -147,7 +198,15 @@ export function Viewer(p: ViewerProps) {
               {airRooms.length > 0 ? <ul className="vw-list">{(['airy', 'gentle', 'still'] as const).map((v) => { const l = [...new Set(airRooms.filter((r) => r.verdict === v && !QUIET.test(r.name)).map((r) => r.name))]; return l.length ? <li key={v}><strong>{v === 'airy' ? 'Airy' : v === 'gentle' ? 'A gentle breeze' : 'Still air'}:</strong> {l.join(', ')}</li> : null; })}</ul> : <p className="vw-note" role="status">The air is settling…</p>}
               {facingPick}
             </>}
-            {mode === 'rain' && <p className="vw-note">{runoff ? `In a heavy storm (150 mm an hour) the roof sheds ${runoff.totalLps.toFixed(1)} litres a second, most at ${Math.min(4, runoff.edges.length)} places along its eaves (up to ${runoff.edges[0]?.lps.toFixed(1) ?? 0} l/s at one). Gutters and downpipes go there.` : 'Working it out…'}</p>}
+            {mode === 'weather' && <>
+              <label className="vw-field">Wind {windMs} m/s{windMs >= 14 ? ', a gale' : windMs >= 8 ? ', strong' : windMs >= 3 ? ', a breeze' : ', calm'}<input type="range" min={0} max={22} step={1} value={windMs} aria-valuetext={`${windMs} metres a second`} onChange={(e) => setWindMs(Number(e.target.value))} /></label>
+              <label className="vw-field">From<select value={fromW} onChange={(e) => setFromW(Number(e.target.value))}>{COMPASS_POINTS.map((c) => <option key={c} value={bearingOf(c)}>the {COMPASS[c]}</option>)}</select></label>
+              <label className="vw-field">Rain {rain} mm an hour{rain === 0 ? ', dry' : rain < 10 ? ', light' : rain < 50 ? ', heavy' : ', a storm'}<input type="range" min={0} max={150} step={5} value={rain} aria-valuetext={`${rain} millimetres an hour`} onChange={(e) => setRain(Number(e.target.value))} /></label>
+              <p className="vw-note" role="status">The ground is {wet > 0.7 ? 'soaked' : wet > 0.25 ? 'wet' : wet > 0.04 ? 'damp' : 'dry'}; one can see about {visibilityM(env) >= 1000 ? `${Math.round(visibilityM(env) / 1000)} km` : `${visibilityM(env)} m`}. A dry tile floor grips {Math.round(gripOn('ceramic', 0) * 100)}%, a wet one {Math.round(gripOn('ceramic', 1) * 100)}%.</p>
+              {physical && windMs > 0 && (() => { const crown = physical.entities.find((e) => e.kind === 'tree'); const loose = physical.entities.filter((e) => e.outdoors && e.body === 'sleeping' && windToMove(e, env, 'paver').slideMs < windMs * 1.4); return <p className="vw-note">{crown ? `This wind pushes a shade tree with about ${Math.round(windForce(crown, env))} N. ` : ''}{loose.length ? `It could move: ${loose.map((e) => e.name).join(', ')}.` : ''}</p>; })()}
+              <p className="vw-note">Wetting and drying run 14 times faster than life.</p>
+            </>}
+            {mode === 'weather' && rain > 0 && <p className="vw-note">{runoff ? `In a heavy storm (150 mm an hour) the roof sheds ${runoff.totalLps.toFixed(1)} litres a second, most at ${Math.min(4, runoff.edges.length)} places along its eaves (up to ${runoff.edges[0]?.lps.toFixed(1) ?? 0} l/s at one). Gutters and downpipes go there.` : 'Working it out…'}</p>}
             {mode === 'materials' && (picked ? (picked.part === 'roof' ? <>
               <p className="vw-here"><strong>The roof</strong></p>
               <label className="vw-field">Covering<select value={p.brief.roofFinish} onChange={(e) => p.setRoof({ roofFinish: e.target.value as RoofFinish })}>{(Object.keys(ROOF_FINISHES) as RoofFinish[]).map((k) => <option key={k} value={k}>{ROOF_FINISHES[k].label}</option>)}</select></label>
@@ -166,6 +225,14 @@ export function Viewer(p: ViewerProps) {
               <p className="vw-note">Tap a part of the house, or choose one:</p>
               <div className="row wrap">{design.blocks.slice(0, 4).map((b) => <button key={b.id} type="button" className="btn btn-small" onClick={() => setPicked({ part: 'walls', block: b.id })}>{b.name}</button>)}<button type="button" className="btn btn-small" onClick={() => setPicked({ part: 'roof', block: design.blocks[0]!.id })}>Roof</button></div>
             </>)}
+            {mode === 'inspect' && physical && <>
+              {design.storeys > 0 && <div className="segs vw-segs" role="group" aria-label="Where to look"><button type="button" className={`seg${p.view === 'outside' ? ' on' : ''}`} aria-pressed={p.view === 'outside'} onClick={() => p.setView('outside')}>Outside</button>{Array.from({ length: design.storeys }, (_, s) => <button key={s} type="button" className={`seg${p.view === s ? ' on' : ''}`} aria-pressed={p.view === s} onClick={() => p.setView(s)}>{floorName(s)}</button>)}</div>}
+              {thing ? <PhysicalCard e={thing} scene={physical} pick={setFound} override={(o) => p.setOverrides({ ...p.overrides, [thing.id]: { ...p.overrides[thing.id], ...o } })} clear={() => { const { [thing.id]: _, ...rest } = p.overrides; p.setOverrides(rest); }} changed={!!p.overrides[thing.id]} /> : <p className="vw-note" role="status">Tap anything, or open the list.</p>}
+              <details><summary>The whole scene: {physical.totals.entities} things, {physical.totals.massT.toLocaleString('en')} t</summary><ul className="vw-list">{Object.entries(physical.totals.byClass).map(([k, x]) => <li key={k}>{k}: {x!.n}, {x!.massT.toLocaleString('en', { maximumFractionDigits: 1 })} t</li>)}</ul>
+                <label className="vw-field">Find<select value={found ?? ''} onChange={(e) => setFound(e.target.value || null)}><option value="">Choose a thing</option>{physical.entities.filter((e) => e.kind !== 'group').map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label></details>
+              <details><summary>Checks: {physical.findings.filter((f) => f.severity === 'problem').length} problems, {physical.findings.filter((f) => f.severity === 'warning').length} warnings</summary><ul className="vw-list">{physical.findings.map((f, i) => <li key={i}>{f.ids[0] ? <button type="button" onClick={() => setFound(f.ids[0]!)}>{f.text}</button> : f.text}</li>)}</ul></details>
+              <button type="button" className="btn btn-small" onClick={() => { const u = URL.createObjectURL(new Blob([JSON.stringify(physical, null, 1)], { type: 'application/json' })); const a = document.createElement('a'); a.href = u; a.download = `${design.id}-scene.json`; a.click(); setTimeout(() => URL.revokeObjectURL(u), 2000); }}><Download size={14} aria-hidden="true" /> Download as data (JSON)</button>
+            </>}
             {mode === 'measure' && <p className="vw-note" role="status">{measured ? <><strong>{measured.m.toFixed(2)} m</strong> apart ({measured.level.toFixed(2)} m along, {measured.rise.toFixed(2)} m up)</> : 'Tap one point, then another.'}</p>}
           </section>
         )}

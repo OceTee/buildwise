@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { roofSurface, type AirFlow, type CompassPoint, type Design, type Landscape, type Plot, type ServiceSystem, type ServicesLayout, type SunFloor, type roofRunoff } from '@bw/domain';
+import { bearingOf, roofSurface, type AirFlow, type CompassPoint, type Design, type Environment, type Landscape, type Plot, type ServiceSystem, type ServicesLayout, type SunFloor, type roofRunoff } from '@bw/domain';
 import { softwareGl } from '@/lib/gpu';
 import { Director, setIndoor } from './scene/director';
 import { ModelGrounds, PhotoGrounds } from './scene/grounds';
@@ -13,7 +13,8 @@ import { Site } from './scene/plot';
 import { toScene, typeOfBrief, useReducedMotion, type View } from './scene/shared';
 import { Rain, SunMap, WindFlow } from './scene/sims';
 import { Systems } from './scene/systems';
-import { Clipping, Measure, cutPlane, type Cut } from './scene/tools';
+import { Weather } from './scene/weather';
+import { Clipping, Inspect, Measure, cutPlane, type Cut } from './scene/tools';
 import { PhotoSite, type Sight } from './scene/site';
 import { Walk, type WalkProps } from './scene/walk';
 
@@ -69,10 +70,16 @@ export interface SceneProps {
   walk?: WalkProps | null;
   /** The weather on the design: sunlight on a floor, wind through it, or rain on the roof. */
   sim?: SimProps | null;
+  /** Which way the street side faces, for the wind. */
+  frontFaces?: CompassPoint | null;
   /** Cut the building open. */
   cut?: Cut | null;
   /** Tap two points to measure. */
   measure?: ((m: { m: number; level: number; rise: number } | null) => void) | null;
+  /** One weather for everything in the scene. */
+  env?: { env: Environment; hurry?: number; onWet?: (w: number) => void } | null;
+  /** Tap anything to ask what it is (plan metres, z up), and the thing to mark. */
+  inspect?: { onTap: (p: { x: number; y: number; z: number }) => void; mark: { at: { x: number; y: number; z: number }; size: { x: number; y: number; z: number } } | null } | null;
   /** Tap a part of the building to change its material. */
   onPick?: ((t: Picked) => void) | null;
   /** Building services to show through a see-through building. */
@@ -146,7 +153,7 @@ export default function Scene(props: SceneProps) {
   const overFence = !!props.landscape?.items.some((i) => i.kind === 'fence' && (i.heightM ?? 0) > 1.4 && (garden ? i.y > plot.depthM / 2 : i.y < 1) && i.w > i.d);
   const plane = useMemo(() => (props.cut && photo ? cutPlane(props.cut, plot.widthM, plot.depthM) : null), [props.cut?.axis, props.cut?.at, photo, plot.widthM, plot.depthM]); // eslint-disable-line react-hooks/exhaustive-deps
   const ghost = !!props.systems && props.systems.show.size > 0 && photo;
-  const version = `${props.buildKey}|${design ? designSerial(design) : ''}|${props.dark}|${props.view}|${props.mode}|${floor}|${landscapeSerial(props.landscape)}|${plot.widthM}x${plot.depthM}|${sun.elev},${sun.az}|${props.fullWalls}|${props.facing}|${walking}|${props.systems ? [...props.systems.show].join() : ''}|${props.systems?.picked ?? ''}|${props.sim ? props.sim.kind + ('from' in props.sim ? props.sim.from : '') + ('day' in props.sim ? props.sim.day : '') : ''}|${props.cut ? props.cut.axis + props.cut.at : ''}`;
+  const version = `${props.buildKey}|${design ? designSerial(design) : ''}|${props.dark}|${props.view}|${props.mode}|${floor}|${landscapeSerial(props.landscape)}|${plot.widthM}x${plot.depthM}|${sun.elev},${sun.az}|${props.fullWalls}|${props.facing}|${walking}|${props.systems ? [...props.systems.show].join() : ''}|${props.systems?.picked ?? ''}|${props.env ? `w${props.env.env.windMs},${props.env.env.rainMmH}` : ''}|${props.inspect?.mark ? `${props.inspect.mark.at.x},${props.inspect.mark.at.y},${props.inspect.mark.at.z}` : ''}|${props.sim ? props.sim.kind + ('from' in props.sim ? props.sim.from : '') + ('day' in props.sim ? props.sim.day : '') : ''}|${props.cut ? props.cut.axis + props.cut.at : ''}`;
 
   return (
     <div className="scene-canvas">
@@ -162,7 +169,7 @@ export default function Scene(props: SceneProps) {
       {floor !== null || ghost
         ? <FloorLighting extent={ghost ? extent : cameraBounds} dark={props.dark} low={low} />
         : photo
-          ? <PhotoLighting sun={sun} extent={extent} reach={reach} low={low} rain={props.sim?.kind === 'rain'} />
+          ? <PhotoLighting sun={sun} extent={extent} reach={reach} low={low} rain={props.sim?.kind === 'rain' || (props.env?.env.rainMmH ?? 0) > 0} />
           : <ModelLighting reach={reach} dark={props.dark} />}
       <Clipping plane={plane} />
       {plane && <IndoorFill />}
@@ -170,16 +177,19 @@ export default function Scene(props: SceneProps) {
       {!walking && <Fit plot={plot} photo={photo} plan={props.view !== 'outside'} bounds={cameraBounds} furnished={floor !== null} reach={reach} far={Math.max(1500, reach * 30)} garden={garden} reveal={props.reveal && !reduce} over={overFence} high={ghost} cut={props.cut?.axis ?? null} />}
       {ghost && <GhostPlot plot={plot} />}
       {floor === null && !ghost && (photo ? <PhotoSite plot={plot} reach={reach} sight={sight} elev={sun.elev} /> : <Site plot={plot} setbacks={props.setbacks} dark={props.dark} empty={!design} />)}
+      {props.env && photo && <Weather env={props.env.env} hurry={props.env.hurry} onWet={props.env.onWet} frontBearing={bearingOf(props.frontFaces ?? null)} />}
+      <Inspect onTap={props.inspect ? (p) => props.inspect!.onTap({ x: p.x + plot.widthM / 2, y: plot.depthM / 2 - p.z, z: p.y }) : null} box={props.inspect?.mark ? { at: [props.inspect.mark.at.x - plot.widthM / 2, props.inspect.mark.at.z, plot.depthM / 2 - props.inspect.mark.at.y], size: [props.inspect.mark.size.x, props.inspect.mark.size.z, props.inspect.mark.size.y] } : null}>
       <Measure active={!!props.measure} onMeasure={props.measure ?? noop}>
       {design && <House clip={plane} onPick={props.onPick} key={props.buildKey} plot={plot} design={design} view={walking ? 'outside' : props.view} leaves={!walking} ghost={ghost} dark={photo ? lampsOn : props.dark} furnished={props.furnished} fullWalls={props.fullWalls} photo={photo} instant={instant} interior={interior} />}
       </Measure>
+      {props.landscape && floor === null && !ghost && !plane && (photo ? <PhotoGrounds plot={plot} items={props.landscape.items} dusk={lampsOn} /> : <ModelGrounds plot={plot} items={props.landscape.items} dark={props.dark} />)}
+      </Inspect>
       {design && floor !== null && props.sim?.kind === 'sun' && <SunMap design={design} floor={floor} latitude={props.sim.latitude} day={props.sim.day} front={props.sim.front} onRooms={props.sim.onRooms} />}
       {design && floor !== null && props.sim?.kind === 'wind' && <WindFlow design={design} floor={floor} from={props.sim.from} front={props.sim.front} windowsOpen={props.sim.windowsOpen} onRooms={props.sim.onRooms} />}
       {design && floor === null && photo && props.sim?.kind === 'rain' && <Rain design={design} onRunoff={props.sim.onRunoff} />}
       {design && lampsOn && <HouseLamps plot={plot} design={design} gates={props.landscape?.items ?? []} />}
       {ghost && design && <Systems design={design} {...props.systems!} />}
       {walking && look && <Walk {...props.walk!} design={design} landscape={props.landscape} look={look} />}
-      {props.landscape && floor === null && !ghost && !plane && (photo ? <PhotoGrounds plot={plot} items={props.landscape.items} dusk={lampsOn} /> : <ModelGrounds plot={plot} items={props.landscape.items} dark={props.dark} />)}
       <OrbitControls
         makeDefault enabled={!walking} enableDamping
         maxPolarAngle={photo ? Math.PI / 2.06 : Math.PI / 2.15}

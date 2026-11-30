@@ -4,6 +4,7 @@ import { AirFlow, roofHeights, roofRunoff, sunHours, type CompassPoint, type Des
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { keepBusy } from './director';
+import { BREEZE } from './plants';
 import { random } from './textures';
 import { useReducedMotion } from './shared';
 
@@ -78,10 +79,12 @@ export function Rain({ design, onRunoff }: { design: Design; onRunoff?: (r: Retu
   const last = useRef(0);
   useFrame(() => {
     const now = performance.now(); const dt = reduce ? 0 : Math.min(0.04, (now - last.current) / 1000); last.current = now; const { roof, r } = sim;
+    // The same wind that leans the trees slants the rain (scene z runs against plan y).
+    const wx = 0.4 + BREEZE.lean.value.x * 7, wy = -BREEZE.lean.value.y * 7;
     const a = gFall.attributes.position!.array as Float32Array;
     sim.fall.forEach((p, k) => {
-      p.z -= 8.2 * dt; p.x += 0.8 * dt; const s = roof.surface(p.x, p.y); if (p.z < (s?.z ?? 0)) { p.z = 12 + r() * 4; p.x = (r() - 0.5) * sim.span + W2; p.y = (r() - 0.5) * sim.span + D2; }
-      a.set([p.x - W2, p.z, D2 - p.y, p.x - 0.045 - W2, p.z + 0.46, D2 - p.y], k * 6);
+      p.z -= 8.2 * dt; p.x += wx * dt; p.y += wy * dt; const s = roof.surface(p.x, p.y); if (p.z < (s?.z ?? 0)) { p.z = 12 + r() * 4; p.x = (r() - 0.5) * sim.span + W2; p.y = (r() - 0.5) * sim.span + D2; }
+      a.set([p.x - W2, p.z, D2 - p.y, p.x - wx * 0.056 - W2, p.z + 0.46, D2 - p.y + wy * 0.056], k * 6);
     });
     const b = gRun.attributes.position!.array as Float32Array;
     sim.run.forEach((p, k) => {

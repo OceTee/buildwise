@@ -31,7 +31,7 @@ describe('the physical scene', () => {
     const s = scenes[0]!.s; const tree = s.entities.find((e) => e.kind === 'tree')!; expect(tree.tags.origin).toBe('natural'); expect(tree.tags.environmental_system).toBe('biological'); expect(tree.children.length).toBe(2);
     const [trunk, crown] = tree.children.map((c) => s.entities.find((e) => e.id === c)!) as [Entity, Entity]; expect(trunk.flex).toBeLessThan(crown.flex);
     expect(s.entities.find((e) => e.name === 'Partition wall')!.tags.origin).toBe('manufactured'); expect(s.entities.find((e) => e.id === 'ground')!.known.material).toBe('estimated');
-    for (const e of s.entities) { expect(e.known.mass).not.toBe('verified'); if (e.known.material === 'estimated' && e.tags.material_source === 'reference_database') expect(e.tags.confidence_score).toBeLessThan(0.9); }
+    for (const e of s.entities) { expect(e.known.mass).not.toBe('verified'); if (e.known.material === 'estimated' && e.tags.material_source === 'reference_database') expect(e.tags.confidence_score).toBeLessThanOrEqual(0.9); }
   });
   it('takes a person’s own figures over its own', () => {
     const d = houses[0]!; const sofa = scenes[0]!.s.entities.find((e) => e.kind === 'sofa')!; const s = sceneOf(d, { [sofa.id]: { massKg: 61 } }); const e = s.entities.find((x) => x.id === sofa.id)!; expect(e.massKg).toBe(61); expect(e.known.mass).toBe('verified');

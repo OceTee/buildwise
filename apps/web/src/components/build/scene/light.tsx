@@ -151,7 +151,7 @@ export interface Extent { minX: number; maxX: number; minZ: number; maxZ: number
 /** Light for the photo look. */
 /** An overcast sky: grey, bright and even, with hardly any sun. */
 function overcast(m: Blend): Blend {
-  const g = (c: string) => new THREE.Color(c); return { ...m, sunI: 0.35, skyI: 1.25, sky: g('#c3ccd4'), zenith: g('#808c97'), horizon: g('#b4bec6'), haze: g('#aeb8c0'), cloudLit: g('#c2cad1'), cloudShade: g('#6c7680'), cover: 0.78, glowI: 0.05, env: 0.55, exposure: m.exposure * 0.92, back: 0.85 };
+  const g = (c: string) => new THREE.Color(c); return { ...m, sunI: 0.35, skyI: 1.25, sky: g('#c3ccd4'), zenith: g('#808c97'), horizon: g('#b4bec6'), haze: g('#aeb8c0'), cloudLit: g('#c2cad1'), cloudShade: g('#6c7680'), cover: 0.78, glowI: 0.05, env: 0.55, exposure: m.exposure * 1.22, back: 0.9 };
 }
 
 export function PhotoLighting({ sun, extent, reach, low, rain = false }: { sun: SunPlace; extent: Extent; reach: number; low: boolean; rain?: boolean }) {

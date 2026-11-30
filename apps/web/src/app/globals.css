@@ -964,7 +964,7 @@ input.num { width: 5.5rem; }
 .place-board { width: min(100%, calc(72vh * var(--land-ratio))); margin: 0 auto; border-radius: 18px; overflow: hidden; box-shadow: var(--shadow-sm); border: 1px solid var(--hairline); touch-action: none; background: #7f9f5d; }
 @media (min-width: 760px) { .place-board { width: min(100%, calc(88vh * var(--land-ratio))); } }
 .place-board svg { display: block; width: 100%; height: 100%; }
-.place-t { font-family: var(--font); font-weight: 700; user-select: none; pointer-events: none; }
+.place-t { font-family: var(--font); font-weight: 700; letter-spacing: 0; user-select: none; pointer-events: none; }
 .place-dim { fill: #fff; paint-order: stroke; stroke: rgb(40 60 20 / .65); stroke-width: .22px; }
 .place-sh { paint-order: stroke; stroke: rgb(40 60 20 / .6); stroke-width: .2px; }
 .place-size { fill: #1f1b16; }
@@ -972,7 +972,8 @@ input.num { width: 5.5rem; }
 .place-house:focus-visible rect:first-child { stroke: #d4501a; stroke-width: .34px; }
 .place-side { display: grid; gap: .7rem; padding: 1rem; }
 .place-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .6rem; }
-.place-fields .field { margin: 0; }
+.place-fields .field { margin: 0; display: grid; gap: .25rem; align-content: start; }
+.place-fields .num { width: 100%; text-align: left; }
 @media (prefers-reduced-motion: no-preference) {
   .place-board { animation: land-flat 1s cubic-bezier(.2, .75, .2, 1) both; transform-origin: 50% 60%; }
   .place-house { animation: house-down .55s .75s cubic-bezier(.2, .9, .3, 1.2) both; }
@@ -981,3 +982,14 @@ input.num { width: 5.5rem; }
 @keyframes land-flat { from { transform: perspective(1500px) rotateX(58deg) rotateZ(-16deg) scale(.55); border-radius: 4px; } to { transform: none; } }
 @keyframes house-down { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: none; } }
 @keyframes place-in { from { opacity: 0; } to { opacity: 1; } }
+
+.vw-thing { display: grid; gap: .4rem; }
+.vw-thing dl { margin: 0; display: grid; gap: .22rem; font-size: .82rem; }
+.vw-thing dl > div { display: grid; grid-template-columns: 5.2rem 1fr; gap: .4rem; }
+.vw-thing dt { color: var(--text-2); } .vw-thing dd { margin: 0; }
+.vw-thing em { font-style: normal; color: var(--text-2); font-size: .74rem; border: 1px solid var(--hairline); border-radius: 999px; padding: 0 .35rem; white-space: nowrap; }
+.vw-link { border: 0; background: none; padding: 0 .3rem 0 0; color: var(--text); text-decoration: underline; font: inherit; cursor: pointer; min-height: 24px; }
+
+/* Doing something in 3D takes the page's whole width; the concept card moves under it. */
+.result-hero.wide { grid-template-columns: minmax(0, 1fr); }
+.result-hero.wide .hero-frame { height: clamp(420px, 78vh, 860px); }

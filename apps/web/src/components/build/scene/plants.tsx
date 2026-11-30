@@ -48,11 +48,26 @@ function limb(a: V3, b: V3, r0: number, r1: number) {
   return g;
 }
 
+/** The wind on every plant: the time, and how far and which way crowns lean. Set from the environment. */
+export const BREEZE = { time: { value: 0 }, lean: { value: new THREE.Vector2(0, 0) } };
+/** Crowns lean with the wind and spring back, higher parts more than lower; leaves flutter on their own. */
+const SWAY = /* glsl */ `
+#include <begin_vertex>
+{ vec3 org = vec3(0.0);
+#ifdef USE_INSTANCING
+  org = instanceMatrix[3].xyz;
+#endif
+  float h = max(transformed.y, 0.0); float ph = org.x * 0.7 + org.z * 0.9; float gust = 0.62 + 0.28 * sin(uT * 1.1 + ph) + 0.1 * sin(uT * 2.7 + ph * 1.7);
+  vec2 l = uLean * gust * h * h * 0.16;
+  float fl = length(uLean) * 0.05 * sin(uT * 7.0 + transformed.x * 9.0 + transformed.z * 11.0 + ph); transformed.xz += l; transformed.y -= dot(l, l) * 0.25; transformed += normal * fl * FLUTTER; }`;
+function breezy(sh: THREE.WebGLProgramParametersWithUniforms, flutter: number) { sh.uniforms.uT = BREEZE.time; sh.uniforms.uLean = BREEZE.lean; sh.vertexShader = `#define FLUTTER ${flutter.toFixed(2)}\n` + sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uT; uniform vec2 uLean;').replace('#include <begin_vertex>', SWAY); }
+
 /** Shading that treats both faces of a card alike (the normals already say which way the crown faces). */
 function leafMaterial(map: THREE.Texture, color: string) {
   const m = new THREE.MeshStandardMaterial({ map, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.85, vertexColors: true, color });
   m.customProgramCacheKey = () => 'bw-leaf';
   m.onBeforeCompile = (sh) => {
+    breezy(sh, 1);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'))
       // Leaves let a little light through from behind.
@@ -60,6 +75,8 @@ function leafMaterial(map: THREE.Texture, color: string) {
   };
   return m;
 }
+
+const woody = (color: string) => { const m = new THREE.MeshStandardMaterial({ color, roughness: 1 }); m.customProgramCacheKey = () => 'bw-wood'; m.onBeforeCompile = (sh) => breezy(sh, 0); return m; };
 
 interface Species { wood: THREE.BufferGeometry; leaves: THREE.BufferGeometry; leafMat: THREE.Material }
 let species: { tree: Species[]; tall: Species[]; palm: Species[]; shrub: Species[]; bark: THREE.Material; palmBark: THREE.Material } | null = null;
@@ -112,7 +129,7 @@ function kinds() {
   species = {
     tree: [broad(1, greens[0]!), broad(2, greens[1]!), broad(3, greens[2]!)], tall: [upright(4, '#94b862'), upright(5, '#a1c468')],
     palm: [palm(6), palm(7)], shrub: [shrub(8, '#abd06a'), shrub(9, '#95c060'), shrub(10, '#c4d070')],
-    bark: new THREE.MeshStandardMaterial({ color: '#6d5540', roughness: 1 }), palmBark: new THREE.MeshStandardMaterial({ color: '#8d7a62', roughness: 1 }),
+    bark: woody('#6d5540'), palmBark: woody('#8d7a62'),
   };
   return species;
 }
