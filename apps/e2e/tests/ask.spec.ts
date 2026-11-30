@@ -22,7 +22,7 @@ test('message box: change rooms in your own words, see the estimate, undo', asyn
   await expect(bar.getByRole('log')).toContainText(/The estimate (goes from|stays at)/);
   await bar.getByRole('button', { name: 'A little more' }).click();
   await expect(bar.getByRole('log')).toContainText('A little more');
-  await expectAccessible(page);
+  await expectAccessible(page, 'message box');
 
   // The words fit several rooms: it asks which.
   await say('the bathroom is too small');

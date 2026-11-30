@@ -326,8 +326,9 @@ test('the plot stays empty until Design it for me, then a gallery of distinct co
   const house = page.getByRole('slider', { name: /Your building/ });
   await expect(page.getByRole('status')).toContainText('fits here', { timeout: 30_000 });
   await page.getByLabel('Width (m)').fill('12'); await page.getByLabel('Depth (m)').fill('17'); await page.getByLabel('From the street (m)').fill('9');
+  // This plot lies on its side on a wide screen, the street at the left.
   const before = await house.getAttribute('aria-valuetext');
-  await house.focus(); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Shift+ArrowUp');
+  await house.focus(); await page.keyboard.press('ArrowLeft'); await page.keyboard.press('Shift+ArrowRight');
   await expect(house).not.toHaveAttribute('aria-valuetext', before!);
   await expect(page.getByRole('status')).toContainText('fits here', { timeout: 30_000 });
   await expectAccessible(page, 'build: place');
