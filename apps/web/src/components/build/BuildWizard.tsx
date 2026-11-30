@@ -1,36 +1,51 @@
 'use client';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Check, FileText, Moon, Ruler, ShoppingCart, Sparkles, Sun, Trees } from 'lucide-react';
 import {
   BUILDING_TYPES, COMMON_PLOTS, PRIORITIES, PURPOSES, TASTES, DEFAULT_BRIEF, DEFAULT_DESIGN_CONFIG, DEFAULT_LANDSCAPE, DEFAULT_PLANNING_CONFIG, DEFAULT_PROJECT, ROOF_FINISHES, ROOF_OPTIONS,
   applyAiReview, applyEdits, applyFinishes, billOfMaterials, chooseTaste, findDesign, ideaOf, conceptTitle, designConcept, describePreferences, shapedBy, tasteBrief, designFromLayout, designKey, generateDesigns, isBuildingType, isHouse, landscapeMaterials, normaliseBrief,
-  normaliseLandscape, normaliseProject, planLandscape, planProject, recordDecision, remixGallery, suggestedParking, validPlot, conceptMetrics, normalisePattern, nudge, readFollowUp, readRoomRequests, tryRoomRequest,
+  normaliseLandscape, normaliseProject, planLandscape, planProject, recordDecision, remixGallery, suggestedParking, validPlot, conceptMetrics, normalisePattern, nudge, readFollowUp, readRoomRequests,
   type AiArchitectReview, type AiLayout, type BuildingType, type Design, type DesignBrief, type DesignConfig, type DesignEdit, type FinishChanges, type Overrides, type LandscapeOptions, type MaterialLine,
   type LearnedPriors, type PlanningConfig, type PlanPattern, type Plot, type ProjectRecord, type PreferenceReading, type RemixOption, type RoomRequest,
 } from '@bw/domain';
 import { call, errorText } from '@/lib/client';
 import { money } from '@/lib/format';
 import { softwareGl } from '@/lib/gpu';
-import { Viewer, type ViewerMode } from './Viewer';
+import { engine, warmEngine } from '@/lib/engine';
+import type { ViewerMode } from './Viewer';
 import type { View } from './Scene';
-import { EditStep } from './EditStep';
-import { OutdoorStep } from './OutdoorStep';
 import { Nav, StepHead, type StepRef } from './ui';
 import { AskBar, ChangeButtons, type RoomActions, type RoomChoice } from './AskBar';
 import { ChatPanel, type Chat, type RevisionProposal } from './ChatPanel';
-import { SystemsStep } from './SystemsStep';
-import { BudgetStep } from './BudgetStep';
-import { RecordStep } from './RecordStep';
 import { WhatStep, WhereStep, YoursStep } from './CreateSteps';
-import { PlaceStep } from './PlaceStep';
 import { ConceptCard, GeneratingPanel, OverviewTab, type GenTask, type PlanCard } from './DesignReveal';
 import { PaperPlan, PaperSheet } from './paper-plan';
 import { fmtCompact } from './planning-ui';
-import { DreamGallery } from './DreamGallery';
 import { LocalRequirements, type SourceReview } from './LocalRequirements';
-import { InspirationUpload } from './InspirationUpload';
+
+// Each page of the flow arrives when it is needed (and is fetched ahead of need once the page is quiet).
+const LATER = {
+  viewer: () => import('./Viewer'), place: () => import('./PlaceStep'), edit: () => import('./EditStep'), outdoor: () => import('./OutdoorStep'), systems: () => import('./SystemsStep'),
+  budget: () => import('./BudgetStep'), record: () => import('./RecordStep'), dream: () => import('./DreamGallery'), upload: () => import('./InspirationUpload'),
+};
+const loading = () => <p className="muted small" role="status">Opening…</p>;
+const Viewer = dynamic(() => LATER.viewer().then((m) => m.Viewer), { ssr: false, loading: () => <div className="scene-loading">Preparing the 3D view…</div> });
+const PlaceStep = dynamic(() => LATER.place().then((m) => m.PlaceStep), { ssr: false, loading });
+const EditStep = dynamic(() => LATER.edit().then((m) => m.EditStep), { ssr: false, loading });
+const OutdoorStep = dynamic(() => LATER.outdoor().then((m) => m.OutdoorStep), { ssr: false, loading });
+const SystemsStep = dynamic(() => LATER.systems().then((m) => m.SystemsStep), { ssr: false, loading });
+const BudgetStep = dynamic(() => LATER.budget().then((m) => m.BudgetStep), { ssr: false, loading });
+const RecordStep = dynamic(() => LATER.record().then((m) => m.RecordStep), { ssr: false, loading });
+const DreamGallery = dynamic(() => LATER.dream().then((m) => m.DreamGallery), { ssr: false });
+const InspirationUpload = dynamic(() => LATER.upload().then((m) => m.InspirationUpload), { ssr: false });
+/** Runs when the page has nothing better to do. */
+function whenQuiet(f: () => void): () => void {
+  const ric = (window as { requestIdleCallback?: (f: () => void, o: { timeout: number }) => number }).requestIdleCallback;
+  const id = ric ? ric(f, { timeout: 4000 }) : window.setTimeout(f, 1500);
+  return () => { if (ric) window.cancelIdleCallback(id); else window.clearTimeout(id); };
+}
 
 const Scene = dynamic(() => import('./Scene'), { ssr: false, loading: () => <div className="scene-loading">Preparing the 3D view…</div> });
 
@@ -198,6 +213,16 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     const more = remixGallery(genPlot, genBrief, {}, { seed: 1, count: 3, budget: 400, cfg }).options.map((o) => o.design);
     return more.length ? { designs: more, notes: [] } : g;
   }, [genPlot, genBrief, cfg]);
+  // What comes next is fetched while the page is quiet, so it opens at once.
+  useEffect(() => {
+    if (!ready) return;
+    return whenQuiet(() => {
+      warmEngine();
+      if (step === 'yours') void LATER.place();
+      if (step === 'reveal') { void LATER.viewer(); void import('./Scene'); }
+      if (isTab(step)) for (const f of [LATER.edit, LATER.outdoor, LATER.systems, LATER.budget, LATER.record]) void f();
+    });
+  }, [ready, step]);
   const place = placeOf(project);
   const { purpose, taste, priorities, plotUnknown } = project.preferences;
   const generationPreferences = { purpose, taste, priorities: [...priorities].sort(), plotUnknown, budgetMinor: project.budget.amountMinor || null, finish: project.budget.finish };
@@ -233,7 +258,8 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
 
   // Designs the AI designer composed (first), then BuildWise's own, re-ranked by the AI architect when it reviewed them.
   // Rebuilt only when its inputs change, not on every tab switch (a new design here rebuilds everything after it, 3D included).
-  const revealing = step === 'reveal';
+  const [preparing, setPreparing] = useState(false);
+  const revealing = step === 'reveal' || preparing;
   const aiDesigns = useMemo(() => (plot && aiLayouts && aiLayouts.key === aiKey
     && (!revealing || aiLayouts.preferencesKey === preferencesKey)
     ? aiLayouts.layouts.map((l, i) => designFromLayout(plot, brief, l, `ai-${i + 1}`, cfg).design).filter((d): d is Design => !!d)
@@ -262,8 +288,10 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     return () => window.clearTimeout(t);
   }, [step, webOk, refsKey, refs, fetchRefs]);
   const patterns = useMemo(() => [...inspiration, ...(refs && refs.key === refsKey ? refs.patterns : [])], [inspiration, refs, refsKey]);
+  const [pagesDrawn, setPagesDrawn] = useState(0);
   const options = useMemo(() => {
     if (!plot || !revealing) return null;
+    let pending: { key: string; args: Parameters<typeof engine<'gallery'>>[1] } | null = null;
     const pages = gallery.length ? gallery : [{ seed: ideas.seed }];
     const shown: string[] = [];
     const out: RemixOption[] = [];
@@ -275,9 +303,9 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       // A page keeps the patterns it was drawn with: web plans that arrive later never change a page already shown.
       const use = pg.web ? patterns : inspiration;
       const key = JSON.stringify([plot, brief, project.preferences.taste, project.preferences.priorities, project.preferences.purpose, pg, use.map((x) => x.id), ideas.seen, shown.length, cfg === DEFAULT_DESIGN_CONFIG]);
-      const page = pageCache.current.get(key) ?? remixGallery(plot, brief, project.preferences, { cfg, seed: pg.seed, patterns: use, avoidIds: [...ideas.seen, ...shown], ...(pg.likeId ? { likeId: pg.likeId } : {}), count: 12 });
-      pageCache.current.set(key, page);
-      if (pageCache.current.size > 24) pageCache.current.delete(pageCache.current.keys().next().value!);
+      const page = pageCache.current.get(key);
+      // Drawn in the worker; the pages before it stay on show meanwhile.
+      if (!page) { pending = { key, args: { plot, brief, prefs: project.preferences, opts: { cfg, seed: pg.seed, patterns: use, avoidIds: [...ideas.seen, ...shown], ...(pg.likeId ? { likeId: pg.likeId } : {}), count: 12 } } }; more = true; break; }
       // Copies: the names below are adjusted per gallery, never on the cached page.
       out.push(...page.options.map((o) => ({ ...o }))); shown.push(...page.options.map((o) => o.design.id)); more = page.more && page.options.length > 0;
     }
@@ -289,15 +317,31 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       named.add(o.title);
     }
     const n = out.length;
-    const note = n === 0 ? (generated.notes[0] ?? 'Nothing fits this plot with this brief.') : n < 6 && pages.length === 1 ? `Only ${n} genuinely different layout${n > 1 ? 's' : ''} fit this ${plot.widthM} × ${plot.depthM} m plot with this brief. A wider plot, fewer rooms or another storey would open up more.` : null;
-    return { options: out, more, note };
-  }, [plot, revealing, brief, project.preferences, cfg, aiDesigns, gallery, ideas, patterns, inspiration, generated.notes]);
+    const note = pending ? null : n === 0 ? (generated.notes[0] ?? 'Nothing fits this plot with this brief.') : n < 6 && pages.length === 1 ? `Only ${n} genuinely different layout${n > 1 ? 's' : ''} fit this ${plot.widthM} × ${plot.depthM} m plot with this brief. A wider plot, fewer rooms or another storey would open up more.` : null;
+    return { options: out, more, note, pending };
+  }, [plot, revealing, brief, project.preferences, cfg, aiDesigns, gallery, ideas, patterns, inspiration, generated.notes, pagesDrawn]);
+  const pendingPage = options?.pending ?? null;
+  useEffect(() => {
+    if (!pendingPage) return;
+    let live = true; const { key, args } = pendingPage;
+    void engine('gallery', args).then((page) => {
+      pageCache.current.set(key, page);
+      if (pageCache.current.size > 24) pageCache.current.delete(pageCache.current.keys().next().value!);
+      if (live) setPagesDrawn((n) => n + 1);
+    }).catch(() => undefined);
+    return () => { live = false; };
+  }, [pendingPage?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Options already drawn for this plot and brief are kept, so choosing one never draws it again.
+  const drawn = useRef(new Map<string, Design>()); const drawnFor = useRef('');
+  const drawnKey = JSON.stringify([plot, brief, cfg]);
+  if (drawnFor.current !== drawnKey) { drawnFor.current = drawnKey; drawn.current = new Map(); }
+  options?.options.forEach((o) => { if (!o.design.id.startsWith('ai-')) drawn.current.set(o.design.id, o.design); });
   const result = useMemo(() => {
-    const engine = aiNow ? applyAiReview(generated.designs, aiNow) : generated.designs;
-    const others = plot && designId && !engine.some((d) => d.id === designId) && !aiDesigns.some((d) => d.id === designId)
-      ? [findDesign(plot, brief, designId, cfg)].filter((d): d is Design => !!d) : [];
+    const own = aiNow ? applyAiReview(generated.designs, aiNow) : generated.designs;
+    const others = plot && designId && !own.some((d) => d.id === designId) && !aiDesigns.some((d) => d.id === designId)
+      ? [drawn.current.get(designId) ?? findDesign(plot, brief, designId, cfg)].filter((d): d is Design => !!d) : [];
     const alternatives = options?.options.map((o) => o.design) ?? [];
-    const all = [...aiDesigns, ...engine, ...others, ...alternatives];
+    const all = [...aiDesigns, ...own, ...others, ...alternatives];
     return { ...generated, designs: [...new Map(all.map((d) => [d.id, d])).values()] };
   }, [generated, aiNow, aiDesigns, options, plot, designId, brief, cfg]);
   // The design BuildWise picked stays the person's until they choose another direction; a late AI pick replaces it.
@@ -394,6 +438,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     return () => window.clearTimeout(timer);
   }, [step, animateReveal]);
   const go = (s: Step) => {
+    setPreparing(false);
     setStep(s);
     if (s !== 'overview' && s !== 'adjust') setView('outside');
     requestAnimationFrame(() => {
@@ -463,16 +508,16 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     mark(1, 'done', web ? (found.length ? `${sourcesN} plan${sourcesN === 1 ? '' : 's'} found` : 'using Kọ́léNest\'s own library for now') : undefined);
     await pause(500);
     mark(2, 'done', `${found.length + inspiration.length + 14} ideas${inspiration.length ? `, ${inspiration.length} from your picture${inspiration.length > 1 ? 's' : ''}` : ''}`);
-    await pause(600); mark(3, 'done');
-    await pause(400); mark(4, 'done');
-    await pause(300); mark(5, 'done');
+    await pause(300);
     await Promise.race([sources, wait(1500)]);
     if (me !== run.current) return;
     setGallery([{ seed: runSeed, web: found.length > 0 }]);
     setAiLayouts(null);
     setAnimateReveal(!reduce);
-    go('reveal');
+    // The gallery opens as soon as its first page is drawn (in the worker).
+    setPreparing(true);
   };
+  useEffect(() => { if (preparing && options && !options.pending) { setPreparing(false); go('reveal'); } }, [preparing, options]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [busy, setBusy] = useState(false);
   const [pendingRevision, setPendingRevision] = useState<{ key: string; proposal: RevisionProposal } | null>(null);
@@ -502,12 +547,13 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const [choice, setChoice] = useState<{ key: string; request: RoomRequest; options: { id: string; name: string }[] } | null>(null);
   const tell = (text: string) => setChat((c) => [...c, { from: 'assistant', text, source: 'local' }]);
   const estimateOf = (d: Design) => planProject(applyFinishes(d, myFinishes), project, planningCfg).budget.result.totalMinor;
-  const changeRooms = (requests: RoomRequest[]) => {
+  const changeRooms = async (requests: RoomRequest[]) => {
     if (!chosen || !edited) return;
+    setBusy(true);
+    try {
     let now = myEdits; let shown: Design = edited.design; const said: string[] = []; let name = ''; let storey = 0;
     const was = estimateOf(shown);
-    for (const q of requests.slice(0, 6)) {
-      const c = tryRoomRequest(chosen, now, q, cfg);
+    for (const c of await engine('rooms', { base: chosen, edits: myEdits, requests: requests.slice(0, 6), cfg })) {
       said.push(c.message);
       if (c.ok) { now = [...now, ...c.edits]; shown = c.design; name = c.name; storey = shown.rooms.find((r) => r.id === c.room)?.storey ?? 0; }
     }
@@ -520,31 +566,32 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       setChoice(null);
     }
     tell(said.join('\n\n'));
+    } catch { tell('Sorry, that change could not be worked out. Please try again.'); } finally { setBusy(false); }
   };
   const undoChange = () => { if (!lastChange) return; setMyEdits(lastChange.before); setLastChange(null); tell(`${lastChange.name} is back as it was.`); };
   const changeNow = lastChange && lastChange.key === editKey && JSON.stringify(lastChange.after) === JSON.stringify(myEdits) ? lastChange : null;
   const roomActions: RoomActions | null = changeNow ? {
     name: changeNow.name, estimate: changeNow.delta, busy,
     undo: undoChange,
-    more: () => { setChat((c) => [...c, { from: 'you', text: 'A little more' }]); changeRooms(changeNow.requests.map((q) => nudge(q, true))); },
-    less: () => { setChat((c) => [...c, { from: 'you', text: 'A little less' }]); changeRooms(changeNow.requests.map((q) => nudge(q, false))); },
+    more: () => { setChat((c) => [...c, { from: 'you', text: 'A little more' }]); void changeRooms(changeNow.requests.map((q) => nudge(q, true))); },
+    less: () => { setChat((c) => [...c, { from: 'you', text: 'A little less' }]); void changeRooms(changeNow.requests.map((q) => nudge(q, false))); },
     show: () => { setPaper(false); setDeskMode('floor'); setView(changeNow.storey); window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); },
   } : null;
   const roomChoice: RoomChoice | null = choice && choice.key === editKey ? { options: choice.options, pick: (id) => {
     const o = choice.options.find((x) => x.id === id)!; setChoice(null);
     setChat((c) => [...c, { from: 'you', text: o.name }]);
-    changeRooms([{ ...choice.request, rooms: [id] }]);
+    void changeRooms([{ ...choice.request, rooms: [id] }]);
   } } : null;
   /** A message that changes rooms, answered here; false when it is anything else. */
-  const tryChange = (message: string): boolean => {
+  const tryChange = async (message: string): Promise<boolean> => {
     if (!isTab(step) || !chosen || !edited) return false;
     const follow = changeNow ? readFollowUp(message) : null;
     if (follow === 'undo') { undoChange(); return true; }
-    if (follow) { changeRooms(changeNow!.requests.map((q) => nudge(q, follow === 'more'))); return true; }
+    if (follow) { await changeRooms(changeNow!.requests.map((q) => nudge(q, follow === 'more'))); return true; }
     const read = readRoomRequests(message, edited.design, changeNow?.requests.at(-1)?.rooms[0]);
     if (read.kind === 'none') return false;
     if (read.kind === 'which') { setChoice({ key: editKey, request: read.request, options: read.options }); tell('Which room do you mean?'); return true; }
-    changeRooms(read.requests);
+    await changeRooms(read.requests);
     return true;
   };
   const ask = async (message: string) => {
@@ -556,7 +603,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     try {
       // Let the message show before the walls are worked out.
       await new Promise((r) => setTimeout(r, 30));
-      if (tryChange(message)) return;
+      if (await tryChange(message)) return;
       const layout = chosen?.id.startsWith('ai-') && aiLayouts?.key === aiKey ? aiLayouts.layouts[Number(chosen.id.slice(3)) - 1] : undefined;
       const r = await call<{ source: 'ai' | 'local'; messageId: string; reply: string; proposal?: RevisionProposal }>('/v1/build/chat', { body: { message, history, step, plot, brief, designId: chosen?.id ?? null, edits: myEdits, project, ...(layout ? { layout } : {}) } });
       setChat((c) => [...c, { from: 'assistant', text: r.reply, messageId: r.messageId, source: r.source }]);
@@ -650,6 +697,9 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   );
   const createIndex = CREATE.findIndex((c) => c.key === step);
 
+  if (step === 'reveal' && plot && options?.pending && !options.options.length) {
+    return <div className="build-shell stack"><section className="card stack-sm"><StepHead stepRef={stepRef} kicker="Concept designs" title="Drawing your options" /><p className="muted" role="status">Remixing plan ideas into houses for your plot and checking every one…</p></section></div>;
+  }
   if (step === 'reveal' && plot && options) {
     const selected = options.options.find((o) => o.design.id === designId) ?? options.options[0];
     const costOf = (o: RemixOption) => planProject(o.design, project, planningCfg).budget.result;
@@ -701,7 +751,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
           const on = selected === o;
           return <li key={o.design.id}>
             <article className={`card concept-option${on ? ' selected' : ''}`} aria-labelledby={`opt-${i}`}>
-              <div className="concept-plan-thumb"><PaperPlan design={o.design} storey={0} label={o.title} />{on && <span className="concept-selected"><Check size={14} aria-hidden="true" /> Selected</span>}</div>
+              <div className="concept-plan-thumb"><SoonPlan design={o.design} label={o.title} after={i} />{on && <span className="concept-selected"><Check size={14} aria-hidden="true" /> Selected</span>}</div>
               <div className="concept-option-body">
                 <div className="concept-title"><h2 id={`opt-${i}`}>{o.title}</h2><span className="concept-tag">{o.tag}</span></div>
                 <ul className="small concept-points">{o.points.slice(0, 2).map((point) => <li key={point}>{point}</li>)}</ul>
@@ -742,7 +792,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
         {animateReveal && <button type="button" className="btn btn-ghost" onClick={() => setAnimateReveal(false)}>Skip animation</button>}
         <button className="btn btn-ghost" type="button" onClick={() => go('yours')}>Change the brief</button>
         {compared.length > 1 && <button className="btn" type="button" aria-pressed={compare} onClick={() => setCompare(!compare)}>{compare ? 'Hide comparison' : 'Compare designs'}</button>}
-        {(options.more || webLate) && <button className="btn" type="button" onClick={() => setGallery((g) => [...(g.length ? g : [{ seed: ideas.seed }]), { seed: newSeed(), web: webNow > 0 }])}><Sparkles size={16} aria-hidden="true" /> {webLate ? 'Show houses from plans found online' : 'Show me more'}</button>}
+        {(options.more || webLate) && <button className="btn" type="button" disabled={!!options.pending} onClick={() => setGallery((g) => [...(g.length ? g : [{ seed: ideas.seed }]), { seed: newSeed(), web: webNow > 0 }])}><Sparkles size={16} aria-hidden="true" /> {options.pending ? 'Drawing more…' : webLate ? 'Show houses from plans found online' : 'Show me more'}</button>}
       </div>
       <LocalRequirements key={sourceLocation} type={brief.type} taste={taste} discovered={discovered} />
     </div>;
@@ -900,6 +950,14 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     </div>
   );
 }
+
+/** A card's plan, drawn a moment after the ones before it, so a long gallery never holds the page up. */
+function SoonPlan({ design, label, after }: { design: Design; label: string; after: number }) {
+  const [now, setNow] = useState(after < 3);
+  useEffect(() => { if (now) return; const t = window.setTimeout(() => startTransition(() => setNow(true)), 60 + (after % 12) * 70); return () => window.clearTimeout(t); }, [now, after]);
+  return now ? <Plan design={design} storey={0} label={label} /> : <div className="plan-soon" aria-hidden="true" />;
+}
+const Plan = memo(PaperPlan);
 
 /** Things to try in the message box, named after this design's own rooms. */
 function roomExamples(d: Design): string[] {

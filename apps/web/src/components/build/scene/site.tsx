@@ -16,16 +16,16 @@ const off = (s: Sight, x: number, z: number) => { const vx = x - s.cx, vz = z - 
 export function grassMaterial(color: string, repeat: number) {
   const map = grassTexture();
   const m = new THREE.MeshStandardMaterial({ color, roughness: 1 });
-  m.customProgramCacheKey = () => `bw-grass-${repeat}`;
+  m.customProgramCacheKey = () => 'bw-grass';
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.uGrass = { value: map };
+    sh.uniforms.uGrass = { value: map }; sh.uniforms.uRep = { value: repeat };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vG;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvG = (modelMatrix * vec4(transformed, 1.0)).xz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-      uniform sampler2D uGrass; uniform float uWet; varying vec2 vG;
+      uniform sampler2D uGrass; uniform float uWet; uniform float uRep; varying vec2 vG;
       float gh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float gn(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3. - 2. * f); return mix(mix(gh(i), gh(i + vec2(1., 0.)), u.x), mix(gh(i + vec2(0., 1.)), gh(i + vec2(1., 1.)), u.x), u.y); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-      { vec3 g = texture2D(uGrass, vG / ${repeat.toFixed(2)}).rgb; vec3 g2 = texture2D(uGrass, vG.yx / ${(repeat * 3.7).toFixed(2)}).rgb;
+      { vec3 g = texture2D(uGrass, vG / uRep).rgb; vec3 g2 = texture2D(uGrass, vG.yx / (uRep * 3.7)).rgb;
         float n = gn(vG * 0.35) * 0.6 + gn(vG * 0.09) * 0.4;
         diffuseColor.rgb *= (0.12 + 1.3 * g.g) * (0.72 + 0.45 * g2.g);
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.22, 1.06, 0.74), smoothstep(0.45, 0.85, n)); diffuseColor.rgb *= 1.0 - 0.24 * uWet; }`)

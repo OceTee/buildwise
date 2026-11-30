@@ -7,7 +7,7 @@ import { FurnishedFloor } from '../FurnishedFloor';
 import { BoxBuilder, hash2 } from './geometry';
 import { clipTo, glassMaterial, patterned, roofMaterial, type Pattern } from './materials';
 import { Plants, type Plant as Planted } from './plants';
-import { keepBusy } from './director';
+import { isWarming, keepBusy } from './director';
 import { PALETTE, toScene, typeOfBrief, useReducedMotion, type View } from './shared';
 
 // ---------------------------------------------------------------- the building
@@ -21,7 +21,7 @@ function useBuildUp(instant = false) {
   const invalidate = useThree((s) => s.invalidate);
   useEffect(() => { invalidate(); }, [invalidate]);
   useFrame(({ clock, gl }) => {
-    if (finished.current) return;
+    if (finished.current || isWarming(gl)) return;
     if (start.current === null) start.current = clock.elapsedTime;
     const t = clock.elapsedTime - start.current;
     const last = refs.current.length * 0.55 + 0.75;

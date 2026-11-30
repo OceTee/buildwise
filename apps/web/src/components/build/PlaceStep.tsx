@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { Move, Sparkles, Wand2 } from 'lucide-react';
-import { BUILDING_TYPES, buildingLines, generateDesigns, isHouse, remixGallery, suggestedSite, type Design, type DesignBrief, type DesignConfig, type Plot, type Rect } from '@bw/domain';
+import { engine } from '@/lib/engine';
+import { BUILDING_TYPES, buildingLines, isHouse, suggestedSite, type Design, type DesignBrief, type DesignConfig, type Plot, type Rect } from '@bw/domain';
 import { StepHead, type StepRef } from './ui';
 
 const SNAP = 0.25; const MIN = 5;
@@ -58,10 +59,8 @@ export function PlaceStep({ stepRef, plot, brief, cfg, costPerM2, money, example
   const [fit, setFit] = useState<{ key: string; design: Design | null } | null>(null); const siteKey = JSON.stringify(site);
   useEffect(() => {
     let live = true; const t = setTimeout(() => {
-      const b = { ...brief, site }; const house = isHouse(brief.type) && brief.storeys <= 2;
-      const d = house ? remixGallery(plot, b, {}, { seed: 11, count: 1, budget: 170, cfg }).options[0]?.design ?? null : generateDesigns(plot, b, cfg).designs[0] ?? null;
-      if (live) setFit({ key: siteKey, design: d });
-    }, 450);
+      void engine('fit', { plot, brief: { ...brief, site }, cfg }).then((d) => { if (live) setFit({ key: siteKey, design: d }); });
+    }, 350);
     return () => { live = false; clearTimeout(t); };
   }, [siteKey, plot, brief, cfg]); // eslint-disable-line react-hooks/exhaustive-deps
   const known = fit?.key === siteKey; const ok = known ? !!fit!.design : null; const ghost = fit?.design ?? null;

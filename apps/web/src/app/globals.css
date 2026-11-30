@@ -1013,3 +1013,8 @@ input.num { width: 5.5rem; }
 .askbar-log > p { margin: 0; }
 .askbar .chip, .assistant-log .chip { display: inline-flex; align-items: center; gap: .3rem; }
 @media print { .askbar { display: none; } }
+
+/* Cards far down the gallery are not laid out or painted until they are near. */
+.concept-grid > li { content-visibility: auto; contain-intrinsic-size: auto 420px; }
+.scene-canvas:has(canvas[data-picture="preparing"])::after { content: "Preparing the 3D view…"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: .95rem; pointer-events: none; }
+.plan-soon { aspect-ratio: 4 / 3; border-radius: var(--radius-sm); background: var(--surface-2); }

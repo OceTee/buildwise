@@ -129,30 +129,33 @@ export function createLocalStorage(dir: string): Storage {
  * Browser uploads use presigned PUT URLs, so large drawings never pass through a function.
  */
 export async function createBlobStorage(): Promise<Storage> {
-  const blob = await import('@vercel/blob');
+  // Loaded with the first file, not at start-up (it is half a second of a cold start, and most requests touch no file).
+  let loading: Promise<typeof import('@vercel/blob')> | null = null;
+  const load = () => (loading ??= import('@vercel/blob').catch((e) => { loading = null; throw e; }));
   const opts = { access: 'private' as const };
   return {
     kind: 'blob',
     async put(key, data, contentType) {
-      await blob.put(key, data, { ...opts, contentType, addRandomSuffix: false, allowOverwrite: true });
+      await (await load()).put(key, data, { ...opts, contentType, addRandomSuffix: false, allowOverwrite: true });
     },
     async read(key) {
-      const r = await blob.get(key, { ...opts, useCache: false });
+      const r = await (await load()).get(key, { ...opts, useCache: false });
       if (!r || r.statusCode !== 200 || !r.stream) return null;
       return Buffer.from(await new Response(r.stream).arrayBuffer());
     },
     async stream(key) {
-      const r = await blob.get(key, opts);
+      const r = await (await load()).get(key, opts);
       if (!r || r.statusCode !== 200 || !r.stream) return null;
       const { Readable } = await import('node:stream');
       return { body: Readable.fromWeb(r.stream as never), contentType: r.blob.contentType ?? null };
     },
     async exists(key) {
-      try { return !!(await blob.head(key)); } catch { return false; }
+      try { return !!(await (await load()).head(key)); } catch { return false; }
     },
-    async remove(key) { await blob.del(key).catch(() => undefined); },
+    async remove(key) { await (await load()).del(key).catch(() => undefined); },
     async directUploadUrl(key, maxBytes, ttlSeconds) {
       const validUntil = Date.now() + ttlSeconds * 1000;
+      const blob = await load();
       const token = await blob.issueSignedToken({ pathname: key, operations: ['put'], maximumSizeInBytes: maxBytes, validUntil });
       const { presignedUrl } = await blob.presignUrl(token, { operation: 'put', pathname: key, access: 'private', maximumSizeInBytes: maxBytes, addRandomSuffix: false, allowOverwrite: true, validUntil });
       return presignedUrl;

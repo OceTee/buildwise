@@ -15,7 +15,10 @@ await build({
   platform: 'node',
   format: 'esm',
   target: 'node22',
-  sourcemap: 'inline',
+  // Smaller source starts faster: names are kept (stack traces stay readable), and nothing reads an inline source map.
+  minifyWhitespace: true,
+  minifySyntax: true,
+  legalComments: 'none',
   external: ['fastify', 'zod', 'jose', 'pg', 'sharp', 'pdfjs-dist', '@electric-sql/pglite', '@vercel/blob', '@vercel/functions', '@anthropic-ai/sdk', '@sentry/node'],
   // Some dependencies still use require(); give the ESM bundle one.
   banner: { js: "import { createRequire as __bwCreateRequire } from 'node:module'; const require = __bwCreateRequire(import.meta.url);" },

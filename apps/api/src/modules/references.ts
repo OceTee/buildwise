@@ -1,6 +1,5 @@
 import Exa from 'exa-js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import sharp from 'sharp';
 import { z } from 'zod';
 import { ARRANGEMENTS, PATTERN_TAGS, normalisePattern, type PlanPattern } from '@bw/domain';
 import { PERSONA } from '../ai/persona.js';
@@ -8,7 +7,7 @@ import { one, many } from '../db/database.js';
 import { clientOf, type Services } from '../http/route.js';
 import { interactionText } from '../platform/designer.js';
 import { interact, type GeminiSettings } from '../platform/gemini.js';
-import { ApiError, badRequest, sha256 } from '../platform/platform.js';
+import { ApiError, badRequest, loadSharp, sha256 } from '../platform/platform.js';
 import { recordAiOutcome } from './ops.js';
 
 /**
@@ -257,6 +256,7 @@ export function sniffImage(b: Buffer): keyof typeof IMAGE_TYPES | null {
 
 /** Re-encoded for the model: orientation applied, at most 1600 px on the long side, JPEG, every metadata block dropped. */
 async function reencode(input: Buffer): Promise<Buffer> {
+  const sharp = await loadSharp();
   return sharp(input, { limitInputPixels: 40_000_000 }).rotate()
     .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
     .flatten({ background: '#ffffff' })

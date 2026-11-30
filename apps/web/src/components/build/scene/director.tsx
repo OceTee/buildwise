@@ -1,6 +1,6 @@
 'use client';
 import { useFrame, useThree } from '@react-three/fiber';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
@@ -50,6 +50,34 @@ export function keepBusy(gl: THREE.WebGLRenderer, ms = 120) { BUSY.set(gl, Math.
 /** What the device has shown it can do, remembered for the visit. */
 const device = { ratio: 1, frame: 16, sample: 30 };
 
+/** Scenes whose shaders are still being compiled: nothing is drawn (and no animation runs) until they are. */
+const WARMING = new WeakSet<THREE.WebGLRenderer>();
+export const isWarming = (gl: THREE.WebGLRenderer) => WARMING.has(gl);
+const FLAT = new THREE.PlaneGeometry(1, 1);
+/** Compiles every shader the scene needs off the main thread (where the browser can), then calls back. */
+function warm(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, target: THREE.WebGLRenderTarget | null, passes: { onto: THREE.WebGLRenderTarget | null; materials: THREE.Material[] }[], done: () => void): () => void {
+  let timer = 0; const until = performance.now() + 15_000; let left = new Set<THREE.Material>();
+  const before = gl.getRenderTarget();
+  // The programs depend on what they draw into.
+  gl.setRenderTarget(target);
+  try { left = new Set(gl.compile(scene, camera) as Set<THREE.Material>); } catch { /* drawn (and compiled) as it comes */ }
+  for (const pass of passes) {
+    const s = new THREE.Scene(); for (const m of pass.materials) s.add(new THREE.Mesh(FLAT, m));
+    gl.setRenderTarget(pass.onto);
+    try { for (const m of gl.compile(s, camera) as Set<THREE.Material>) left.add(m); } catch { /* as above */ }
+  }
+  gl.setRenderTarget(before);
+  const poll = () => {
+    for (const m of left) {
+      const p = (gl.properties.get(m) as { currentProgram?: { isReady(): boolean } } | undefined)?.currentProgram;
+      if (!p || p.isReady()) left.delete(m);
+    }
+    if (!left.size || performance.now() > until) done(); else timer = window.setTimeout(poll, 12);
+  };
+  timer = window.setTimeout(poll, 0);
+  return () => window.clearTimeout(timer);
+}
+
 const R2A = 0.7548776662466927; const R2B = 0.5698402909980532;
 
 class Accumulator {
@@ -57,8 +85,8 @@ class Accumulator {
   private a: THREE.WebGLRenderTarget;
   private b: THREE.WebGLRenderTarget;
   private quad = new FullScreenQuad();
-  private mixer: THREE.ShaderMaterial;
-  private shower: THREE.ShaderMaterial;
+  readonly mixer: THREE.ShaderMaterial;
+  readonly shower: THREE.ShaderMaterial;
   weight = 0;
   constructor(float: boolean) {
     const opts = { type: float ? THREE.FloatType : THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false } as const;
@@ -110,8 +138,8 @@ class Accumulator {
     this.mixer.uniforms.prev!.value = this.a.texture; this.mixer.uniforms.next!.value = tex; this.mixer.uniforms.k!.value = weight / this.weight;
     this.quad.material = this.mixer; gl.setRenderTarget(this.b); this.quad.render(gl); gl.setRenderTarget(null); [this.a, this.b] = [this.b, this.a];
   }
-  show(gl: THREE.WebGLRenderer) {
-    this.shower.uniforms.map!.value = this.a.texture;
+  show(gl: THREE.WebGLRenderer, map: THREE.Texture = this.a.texture) {
+    this.shower.uniforms.map!.value = map;
     this.quad.material = this.shower;
     gl.setRenderTarget(null);
     this.quad.render(gl);
@@ -157,6 +185,7 @@ class Corners {
     this.c.addPass(new RenderPass(scene, camera)); this.ao = new GTAOPass(scene, camera, 8, 8); this.ao.blendIntensity = 1;
     this.ao.updateGtaoMaterial({ radius: 0.75, distanceExponent: 1.4, thickness: 1.2, scale: 1.1, samples: 12 }); this.c.addPass(this.ao);
   }
+  get materials(): THREE.Material[] { return [this.ao.gtaoMaterial, this.ao.pdMaterial, this.ao.normalMaterial, this.ao.blendMaterial, this.ao.copyMaterial].filter(Boolean) as THREE.Material[]; }
   draw(w: number, h: number, ratio: number) { this.c.setPixelRatio(ratio); this.c.setSize(w, h); this.c.render(); return this.c.readBuffer.texture; }
   dispose() { this.c.dispose(); this.ao.dispose(); }
 }
@@ -164,13 +193,15 @@ class Corners {
 export interface DirectorProps {
   /** Anything that changes what is drawn; a new value starts the picture again. */
   version: string;
+  /** Anything that can bring new materials or lights into the scene: their shaders are compiled before it is drawn again. */
+  content: string;
   /** Sample the light when still (photo looks on a real GPU). */
   accumulate: boolean;
   software: boolean;
   captureRef?: { current: (() => string | null) | null };
 }
 
-export function Director({ version, accumulate, software, captureRef }: DirectorProps) {
+export function Director({ version, content, accumulate, software, captureRef }: DirectorProps) {
   const gl = useThree((s) => s.gl); const scene = useThree((s) => s.scene); const size = useThree((s) => s.size);
   const invalidate = useThree((s) => s.invalidate); const get = useThree((s) => s.get);
   const st = useMemo(() => ({
@@ -178,8 +209,17 @@ export function Director({ version, accumulate, software, captureRef }: Director
     cam: new THREE.Matrix4(), proj: new THREE.Matrix4(),
   }), []);
   const acc = useMemo(() => (accumulate ? new Accumulator(!!gl.extensions.has('EXT_color_buffer_float')) : null), [accumulate, gl]);
+  // Moving frames are drawn into the same kind of target as the still samples, so every material has one shader, not two.
+  const motion = useMemo(() => (accumulate && gl.extensions.has('EXT_color_buffer_float') ? new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }) : null), [accumulate, gl]);
   const ao = useMemo(() => (accumulate ? new Corners(gl, scene, get().camera) : null), [accumulate, gl, scene, get]);
-  useEffect(() => () => { acc?.dispose(); ao?.dispose(); }, [acc, ao]);
+  useEffect(() => () => { acc?.dispose(); ao?.dispose(); motion?.dispose(); }, [acc, ao, motion]);
+  const ready = useRef('');
+  useEffect(() => {
+    WARMING.add(gl); if (!ready.current) gl.domElement.dataset.picture = 'preparing';
+    // A moment for the scene's own effects (the sky, textures) to be in place.
+    let stop = () => {}; const t = window.setTimeout(() => { stop = warm(gl, scene, get().camera, motion, acc && motion ? [{ onto: null, materials: [acc.shower] }, { onto: motion, materials: [acc.mixer, ...(ao?.materials ?? [])] }] : [], () => { WARMING.delete(gl); ready.current = content; invalidate(); }); }, 0);
+    return () => { window.clearTimeout(t); stop(); WARMING.delete(gl); };
+  }, [content, gl, scene, get, motion, acc, ao, invalidate]);
   useEffect(() => { gl.shadowMap.autoUpdate = false; if (process.env.NODE_ENV !== 'production') (gl.domElement as unknown as { __bw: unknown }).__bw = get; return () => { window.clearTimeout(st.timer); }; }, [gl, st, get]);
   // A change of content: shadows and picture start again.
   useEffect(() => { st.dirty = true; st.samples = 0; acc?.reset(); gl.shadowMap.needsUpdate = true; invalidate(); }, [version, acc, gl, st, invalidate, size.width, size.height]);
@@ -194,6 +234,12 @@ export function Director({ version, accumulate, software, captureRef }: Director
     if (st.dirty || st.samples > 0) gl.shadowMap.needsUpdate = true;
     st.dirty = false; st.samples = 0; st.done = false;
     acc?.reset();
+    if (acc && motion) {
+      const w = Math.max(1, Math.floor(size.width * ratio)), h = Math.max(1, Math.floor(size.height * ratio));
+      if (motion.width !== w || motion.height !== h) motion.setSize(w, h);
+      gl.setRenderTarget(motion); gl.render(scene, camera); acc.show(gl, motion.texture);
+      return;
+    }
     gl.setRenderTarget(null);
     gl.render(scene, camera);
   };
@@ -212,6 +258,7 @@ export function Director({ version, accumulate, software, captureRef }: Director
   };
 
   useFrame(() => {
+    if (WARMING.has(gl)) return;
     const camera = get().camera as THREE.PerspectiveCamera;
     const now = performance.now();
     camera.updateMatrixWorld();

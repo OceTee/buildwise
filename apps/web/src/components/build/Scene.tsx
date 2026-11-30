@@ -155,6 +155,8 @@ export default function Scene(props: SceneProps) {
   const ghost = !!props.systems && props.systems.show.size > 0 && photo;
   const version = `${props.buildKey}|${design ? designSerial(design) : ''}|${props.dark}|${props.view}|${props.mode}|${floor}|${landscapeSerial(props.landscape)}|${plot.widthM}x${plot.depthM}|${sun.elev},${sun.az}|${props.fullWalls}|${props.facing}|${walking}|${props.systems ? [...props.systems.show].join() : ''}|${props.systems?.picked ?? ''}|${props.env ? `w${props.env.env.windMs},${props.env.env.rainMmH}` : ''}|${props.inspect?.mark ? `${props.inspect.mark.at.x},${props.inspect.mark.at.y},${props.inspect.mark.at.z}` : ''}|${props.sim ? props.sim.kind + ('from' in props.sim ? props.sim.from : '') + ('day' in props.sim ? props.sim.day : '') : ''}|${props.cut ? props.cut.axis + props.cut.at : ''}`;
 
+  const content = `${props.buildKey}|${design ? designSerial(design) : ''}|${lampsOn}|${props.mode}|${floor}|${landscapeSerial(props.landscape)}|${props.fullWalls}|${walking}|${ghost}|${props.sim?.kind}|${!!props.env}|${!!props.inspect?.mark}|${!!plane}|${still}`;
+
   return (
     <div className="scene-canvas">
     <Canvas
@@ -163,6 +165,7 @@ export default function Scene(props: SceneProps) {
       dpr={1}
       gl={{ antialias: true, powerPreference: 'high-performance' }}
       camera={{ fov: 38, near: 0.1, far: span * 20, position: [span * 0.75, span * 0.85, span * 1.15] }}
+      onCreated={({ gl }) => { if (process.env.NODE_ENV === 'production') gl.debug.checkShaderErrors = false; }}
       aria-label={description(props)}
       role="img"
     >
@@ -173,7 +176,7 @@ export default function Scene(props: SceneProps) {
           : <ModelLighting reach={reach} dark={props.dark} />}
       <Clipping plane={plane} />
       {plane && <IndoorFill />}
-      <Director version={version} accumulate={photo && !software} software={software} captureRef={props.captureRef} />
+      <Director version={version} content={content} accumulate={photo && !software} software={software} captureRef={props.captureRef} />
       {!walking && <Fit plot={plot} photo={photo} plan={props.view !== 'outside'} bounds={cameraBounds} furnished={floor !== null} reach={reach} far={Math.max(1500, reach * 30)} garden={garden} reveal={props.reveal && !reduce} over={overFence} high={ghost} cut={props.cut?.axis ?? null} />}
       {ghost && <GhostPlot plot={plot} />}
       {floor === null && !ghost && (photo ? <PhotoSite plot={plot} reach={reach} sight={sight} elev={sun.elev} /> : <Site plot={plot} setbacks={props.setbacks} dark={props.dark} empty={!design} />)}
