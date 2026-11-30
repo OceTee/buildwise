@@ -3282,8 +3282,9 @@ export function solidsFor(d: Design): Solid[] {
     // Parapets stand on the outside walls of each block's top floor (on the roof slab, or hiding a pitched roof).
     const t = 0.225; const ph = d.roof.parapetM;
     for (const w of d.walls.filter((x) => x.external)) {
-      const b = d.blocks.find((k) => onRect(k, w));
-      if (!b || w.storey !== b.storeys - 1) continue;
+      // Where a lower wing meets a taller block they share this line: the parapet belongs to the block whose top floor the wall is on.
+      const b = d.blocks.find((k) => w.storey === k.storeys - 1 && onRect(k, w));
+      if (!b) continue;
       const z = b.storeys * H; const zc = z + (d.roof.kind === 'flat' ? d.slabM : 0) + ph / 2; const len = w.to - w.from + t; const mid = (w.from + w.to) / 2;
       out.push(w.dir === 'h'
         ? { kind: 'parapet', storey: b.storeys, external: true, cx: mid, cy: w.at, cz: zc, sx: len, sy: t, sz: ph }

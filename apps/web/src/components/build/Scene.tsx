@@ -179,7 +179,7 @@ export default function Scene(props: SceneProps) {
       <Director version={version} content={content} accumulate={photo && !software} software={software} captureRef={props.captureRef} />
       {!walking && <Fit plot={plot} photo={photo} plan={props.view !== 'outside'} bounds={cameraBounds} furnished={floor !== null} reach={reach} far={Math.max(1500, reach * 30)} garden={garden} reveal={props.reveal && !reduce} over={overFence} high={ghost} cut={props.cut?.axis ?? null} />}
       {ghost && <GhostPlot plot={plot} />}
-      {floor === null && !ghost && (photo ? <PhotoSite plot={plot} reach={reach} sight={sight} elev={sun.elev} /> : <Site plot={plot} setbacks={props.setbacks} dark={props.dark} empty={!design} />)}
+      {floor === null && !ghost && (photo ? <PhotoSite plot={plot} reach={reach} sight={sight} elev={sun.elev} walled={!!props.landscape?.items.some((i) => i.kind === 'fence') && !plane} /> : <Site plot={plot} setbacks={props.setbacks} dark={props.dark} empty={!design} />)}
       {props.env && photo && <Weather env={props.env.env} hurry={props.env.hurry} onWet={props.env.onWet} frontBearing={bearingOf(props.frontFaces ?? null)} />}
       <Inspect onTap={props.inspect ? (p) => props.inspect!.onTap({ x: p.x + plot.widthM / 2, y: plot.depthM / 2 - p.z, z: p.y }) : null} box={props.inspect?.mark ? { at: [props.inspect.mark.at.x - plot.widthM / 2, props.inspect.mark.at.z, plot.depthM / 2 - props.inspect.mark.at.y], size: [props.inspect.mark.size.x, props.inspect.mark.size.z, props.inspect.mark.size.y] } : null}>
       <Measure active={!!props.measure} onMeasure={props.measure ?? noop}>

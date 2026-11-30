@@ -78,7 +78,7 @@ function neighbours(plot: Plot, sight: Sight | undefined) {
   return { b, roof, plants };
 }
 
-export function PhotoSite({ plot, reach, sight, elev }: { plot: Plot; reach: number; sight?: Sight; elev: number }) {
+export function PhotoSite({ plot, reach, sight, elev, walled = false }: { plot: Plot; reach: number; sight?: Sight; elev: number; /** The plot has its own garden wall. */ walled?: boolean }) {
   const W = plot.widthM; const D = plot.depthM;
   const G = Math.max(900, reach * 18);
   const roadW = 7; const road0 = D / 2 + 1.3; const roadZ = road0 + roadW / 2;
@@ -93,13 +93,18 @@ export function PhotoSite({ plot, reach, sight, elev }: { plot: Plot; reach: num
     const wall = new BoxBuilder(); const L = 70;
     for (const s of [-1, 1]) {
       const z = D / 2 - 0.1;
-      for (let x = W / 2 + 0.2; x < L; x += 9) {
-        const cx = s * (x + 4.4);
+      // It starts at the plot's own corner pillar when there is one, and each bay ends in a pillar of its own.
+      let first = true;
+      for (let x = W / 2; x < L; x += 9) {
+        const cx = s * (x + 4.5);
         if (sight) { const o = off(sight, cx, z); if (o.along > 0 && o.across < 12) continue; }
-        wall.add(cx, 0.8, z, 8.8, 2.2, 0.2); wall.add(s * x, 1.05, z, 0.34, 2.1, 0.34);
+        wall.add(cx, 0.8, z, 9, 2.2, 0.2); if (!(first && walled && x === W / 2)) wall.add(s * x, 1.05, z, 0.34, 2.1, 0.34); first = false;
       }
     }
-    for (let x = -L; x < L; x += 9) wall.add(x + 4.5, 0.8, -D / 2 - 0.35, 9, 2.2, 0.2);
+    // Behind, the same line as the plot's rear wall; the plot's own stretch is its own wall, never a second one beside it.
+    const back = -D / 2 + 0.11;
+    for (const s of [-1, 1]) for (let x = W / 2; x < L; x += 9) wall.add(s * (x + 4.5), 0.8, back, 9, 2.2, 0.2);
+    if (!walled) wall.add(0, 0.8, -D / 2 - 0.12, W, 2.2, 0.2);
     const wg = wall.geometry(); if (wg) built.push({ key: 'fences', geo: wg, mat: patterned('#d3c9b6', 0.95, 0, 'render'), cast: true });
     const street: Record<string, BoxBuilder> = { kerb: new BoxBuilder(), slab: new BoxBuilder(), mark: new BoxBuilder(), pole: new BoxBuilder(), lamp: new BoxBuilder() };
     const S = Math.min(G / 2, 160);
@@ -141,7 +146,7 @@ export function PhotoSite({ plot, reach, sight, elev }: { plot: Plot; reach: num
       line: new THREE.MeshBasicMaterial({ map: line, transparent: true, alphaTest: 0.35, side: THREE.BackSide, fog: true }),
     };
     return { built, wires, plants: clear, grounds };
-  }, [plot, sight?.cx, sight?.cz, sight?.dx, sight?.dz, G, reach]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [plot, sight?.cx, sight?.cz, sight?.dx, sight?.dz, G, reach, walled]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => {
     for (const b of kit.built) { b.geo.dispose(); b.mat.dispose(); }
     kit.wires?.geometry.dispose(); for (const m of Object.values(kit.grounds)) m.dispose();

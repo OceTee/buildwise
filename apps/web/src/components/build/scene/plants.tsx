@@ -182,7 +182,9 @@ export function Hedges({ items }: { items: { x: number; z: number; w: number; d:
           else if ((k -= sideZ) < 0) { p.set(u * it.w, (w + 0.5) * it.h, it.d / 2); nrm.set(0, 0.3, 1); } else { p.set(u * it.w, (w + 0.5) * it.h, -it.d / 2); nrm.set(0, 0.3, -1); }
           nrm.normalize();
           q.set(r() - 0.5, r() - 0.5 + (flowers ? 0.2 : 0), r() - 0.5).multiplyScalar(1.6).add(nrm).normalize(); a.set(r() - 0.5, r() - 0.5, r() - 0.5).cross(q).normalize(); b.crossVectors(q, a);
-          const s = flowers ? 0.2 + r() * 0.1 : 0.13 + r() * 0.07; const tone = 0.75 + r() * 0.35;
+          const s = flowers ? 0.2 + r() * 0.1 : 0.13 + r() * 0.07; const inX = Math.min(it.w / 2, s * 1.1), inZ = Math.min(it.d / 2, s * 1.1);
+          // Leaves grow from inside the clipped face, so they never reach through a wall it stands against.
+          p.x = Math.max(-it.w / 2 + inX, Math.min(it.w / 2 - inX, p.x)); p.z = Math.max(-it.d / 2 + inZ, Math.min(it.d / 2 - inZ, p.z)); const tone = 0.75 + r() * 0.35;
           for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]] as const) {
             out.pos.push(it.x + p.x + (a.x * x + b.x * y) * s, it.y + p.y + (a.y * x + b.y * y) * s, it.z + p.z + (a.z * x + b.z * y) * s);
             out.nor.push(nrm.x, nrm.y, nrm.z); out.uv.push((x + 1) / 2, (y + 1) / 2); out.col.push(tone, tone, tone);

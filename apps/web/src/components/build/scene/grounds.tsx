@@ -120,6 +120,8 @@ export function PhotoGrounds({ plot, items, dusk }: { plot: Plot; items: Landsca
           const np = Math.max(1, Math.round(L / 3)); const rail = it.railing ? it.railM ?? 0.6 : 0; const t = Math.min(it.w, it.d) / 2 + 0.06;
           const cx = it.x + it.w / 2, cy = it.y + it.d / 2;
           for (let k = 0; k <= np; k++) {
+            // The corner pillars belong to the front and rear walls; a side wall starts one bay in.
+            if (!long && (k === 0 || k === np)) continue;
             const u = (long ? it.x : it.y) + (L * k) / np; const px = long ? u : cx, py = long ? cy : u;
             box('fence', px - t, px + t, py - t, py + t, -0.25, h + rail + 0.12); box('coping', px - t - 0.04, px + t + 0.04, py - t - 0.04, py + t + 0.04, h + rail + 0.12, h + rail + 0.19);
           }
@@ -153,6 +155,19 @@ export function PhotoGrounds({ plot, items, dusk }: { plot: Plot; items: Landsca
         default: break;
       }
     });
+    // Foliage spreads wider than the spot it is planted in: a crown that hangs lower than a garden wall keeps to its own
+    // side of it, moved in a little and, where that is not enough, grown smaller.
+    const walls = items.filter((i) => i.kind === 'fence').map((i) => { const [X0, Z1] = at(i.x, i.y); const [X1, Z0] = at(i.x + i.w, i.y + i.d); return { x0: Math.min(X0, X1), x1: Math.max(X0, X1), z0: Math.min(Z0, Z1), z1: Math.max(Z0, Z1), h: (i.heightM ?? 2.1) + (i.railing ? i.railM ?? 0 : 0) }; });
+    const spread = { tree: 1.36, tall: 0.95, palm: 0, shrub: 1.2 } as const; const under = { tree: 0.95, tall: 0.5, palm: 9, shrub: 0 } as const;
+    for (const p of plants) {
+      for (const w of walls) {
+        const s = p.size / 2; const R = spread[p.kind] * s; if (!R || under[p.kind] * s > w.h) continue;
+        const nx = Math.min(w.x1, Math.max(w.x0, p.x)), nz = Math.min(w.z1, Math.max(w.z0, p.z)); const dx = p.x - nx, dz = p.z - nz; const gap = Math.hypot(dx, dz) || 1e-3;
+        const short = R + 0.08 - gap; if (short <= 0) continue;
+        const move = Math.min(short, 0.5); p.x += (dx / gap) * move; p.z += (dz / gap) * move;
+        if (short > move) p.size *= Math.max(0.4, (gap + move - 0.08) / R);
+      }
+    }
     for (const [x, y] of lamps) box('lamp', x - 0.09, x + 0.09, y - 0.09, y + 0.09, 2.38, 2.6);
     const paving: Record<PavingMaterial, THREE.Material> = { interlock: patterned('#a58f78', 0.9, 0, 'tile'), concrete: patterned('#bdb8ad', 0.95, 0, 'concrete'), gravel: patterned('#a69d8c', 1, 0, 'render') };
     const mats: Record<string, THREE.Material> = { ...paving, fence: patterned('#e7dfd0', 0.95, 0, 'render'), coping: patterned('#cfc8bb', 0.85, 0, 'render'), metal: new THREE.MeshStandardMaterial({ color: '#23272b', roughness: 0.45, metalness: 0.6 }), soil: new THREE.MeshStandardMaterial({ color: '#4a3526', roughness: 1 }), wood: patterned('#7c5535', 0.7, 0, 'grain'),
