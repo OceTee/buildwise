@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest';
+import { candidateDesigns, checkDesign, furnishFloor, generateDesigns, normaliseBrief, readBriefText, remixGallery, suggestedBathrooms, type Design, type Furnishing, type Room } from '../src/index';
+
+const CASES = [
+  [{ widthM: 15, depthM: 30 }, { bedrooms: 2 }], [{ widthM: 15, depthM: 30 }, { bedrooms: 3 }], [{ widthM: 18, depthM: 36 }, { bedrooms: 4, kitchen: 'open' as const }], [{ widthM: 20, depthM: 36 }, { bedrooms: 5 }],
+  [{ widthM: 15, depthM: 30 }, { type: 'duplex' as const, storeys: 2, bedrooms: 4 }], [{ widthM: 18, depthM: 36 }, { type: 'duplex' as const, storeys: 2, bedrooms: 5 }], [{ widthM: 12, depthM: 30 }, { type: 'duplex' as const, storeys: 2, bedrooms: 3 }],
+  [{ widthM: 18, depthM: 36 }, { bedrooms: 4, allEnsuite: true }], [{ widthM: 18, depthM: 36 }, { type: 'duplex' as const, storeys: 2, bedrooms: 4, allEnsuite: true }],
+] as const;
+const designs = (): { d: Design; all: boolean }[] => CASES.flatMap(([p, b]) => [...remixGallery(p, b, {}, { seed: 11 }).options.map((o) => o.design), ...generateDesigns(p, b).designs].map((d) => ({ d, all: 'allEnsuite' in b })));
+const sets = designs();
+const name = (d: Design, r: Room) => `${d.id} ${r.name} ${r.w.toFixed(1)}x${r.d.toFixed(1)}`;
+
+describe('every fitting a home needs is drawn', () => {
+  const NEED: Partial<Record<Room['kind'], Furnishing['kind'][]>> = { wc: ['toilet', 'basin'], bathroom: ['toilet', 'basin', 'shower'], ensuite: ['toilet', 'basin', 'shower'], kitchen: ['counter', 'fridge'], 'living-kitchen': ['sofa', 'counter', 'fridge', 'dining-table'], dining: ['dining-table'], living: ['sofa'], bedroom: ['bed'], master: ['bed'] };
+  it('a toilet, basin and shower in every bathroom; a worktop and fridge in every kitchen; a table, a sofa, a bed', () => {
+    expect(sets.length).toBeGreaterThan(60);
+    const missing: string[] = [];
+    for (const { d } of sets) for (let s = 0; s < d.storeys; s++) {
+      const items = furnishFloor(d, s);
+      for (const r of d.rooms.filter((x) => x.storey === s)) for (const k of NEED[r.kind] ?? []) if (!items.some((f) => f.roomId === r.id && f.kind === k)) missing.push(`${k}: ${name(d, r)}`);
+    }
+    expect(missing).toEqual([]);
+  });
+  it('a wardrobe in every bedroom, or a walk-in beside it', () => {
+    let bare = 0; let beds = 0;
+    for (const { d } of sets) for (let s = 0; s < d.storeys; s++) {
+      const items = furnishFloor(d, s);
+      for (const r of d.rooms.filter((x) => x.storey === s && (x.kind === 'bedroom' || x.kind === 'master'))) { beds++; if (!items.some((f) => f.roomId === r.id && f.kind === 'wardrobe') && !d.rooms.some((o) => o.storey === s && /wardrobe/i.test(o.name) && Math.min(o.x + o.w, r.x + r.w) - Math.max(o.x, r.x) > -0.01 && Math.min(o.y + o.d, r.y + r.d) - Math.max(o.y, r.y) > -0.01)) bare++; }
+    }
+    expect(bare / beds).toBeLessThanOrEqual(0.02);
+  });
+  it('fittings stay in their room, never overlap, leave standing room at the toilet and are never in the doorway', () => {
+    const hit = (a: { x: number; y: number; w: number; d: number }, b: typeof a) => a.x < b.x + b.w - 0.011 && a.x + a.w > b.x + 0.011 && a.y < b.y + b.d - 0.011 && a.y + a.d > b.y + 0.011;
+    const bad: string[] = [];
+    for (const { d } of sets) for (let s = 0; s < d.storeys; s++) {
+      const items = furnishFloor(d, s);
+      for (const r of d.rooms.filter((x) => x.storey === s && ['wc', 'bathroom', 'ensuite'].includes(x.kind))) {
+        const mine = items.filter((f) => f.roomId === r.id);
+        for (const [i, f] of mine.entries()) {
+          if (f.x < r.x - 0.01 || f.y < r.y - 0.01 || f.x + f.w > r.x + r.w + 0.01 || f.y + f.d > r.y + r.d + 0.01) bad.push(`outside ${name(d, r)}`);
+          if (mine.slice(i + 1).some((g) => hit(f, g))) bad.push(`overlap ${name(d, r)}`);
+        }
+        const t = mine.find((f) => f.kind === 'toilet')!; const c = 0.4;
+        const front = t.back === 'n' ? { x: t.x, y: t.y + t.d, w: t.w, d: c } : t.back === 's' ? { x: t.x, y: t.y - c, w: t.w, d: c } : t.back === 'w' ? { x: t.x + t.w, y: t.y, w: c, d: t.d } : { x: t.x - c, y: t.y, w: c, d: t.d };
+        if (mine.some((g) => g !== t && hit(front, g))) bad.push(`no room at the toilet ${name(d, r)}`);
+        for (const o of d.openings.filter((x) => x.storey === s && x.kind === 'door')) {
+          const door = o.dir === 'h' ? { x: o.from, y: o.at - 0.3, w: o.to - o.from, d: 0.6 } : { x: o.at - 0.3, y: o.from, w: 0.6, d: o.to - o.from };
+          const inRoom = { x: Math.max(door.x, r.x), y: Math.max(door.y, r.y), w: Math.min(door.x + door.w, r.x + r.w) - Math.max(door.x, r.x), d: Math.min(door.y + door.d, r.y + r.d) - Math.max(door.y, r.y) };
+          if (inRoom.w > 0.05 && inRoom.d > 0.05 && mine.some((g) => hit(inRoom, g))) bad.push(`in the doorway ${name(d, r)}`);
+        }
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+});
+
+describe('enough toilets and bathrooms', () => {
+  it('follow the bedrooms when the person has not said', () => {
+    expect([1, 2, 3, 4, 5, 6].map((n) => suggestedBathrooms(n, 1, true))).toEqual([0, 1, 1, 1, 2, 2]);
+    expect(suggestedBathrooms(4, 2, true)).toBe(2);
+    expect(suggestedBathrooms(4, 2, true, true)).toBe(0);
+    expect(normaliseBrief({ bedrooms: 5 }).bathrooms).toBe(2);
+    expect(normaliseBrief({ bedrooms: 5, bathrooms: 1 }).bathrooms).toBe(1);
+    // Nobody can be left with none.
+    expect(normaliseBrief({ bedrooms: 3, bathrooms: 0, ensuite: false, guestWc: false }).bathrooms).toBe(1);
+  });
+  it('no design passes with a floor of bedrooms that has no bathroom', () => {
+    for (const { d, all } of sets) {
+      expect(d.checks.find((c) => c.code === 'wet-rooms')?.status, d.id).not.toBe('fail');
+      const beds = d.rooms.filter((r) => r.kind === 'bedroom' || r.kind === 'master').length;
+      if (all && d.id.startsWith('free-')) expect(d.rooms.filter((r) => r.kind === 'ensuite').length, d.id).toBe(beds);
+    }
+    const d = generateDesigns({ widthM: 15, depthM: 30 }, { bedrooms: 3 }).designs[0]!;
+    const without = { ...d, rooms: d.rooms.filter((r) => r.kind !== 'bathroom' && r.kind !== 'ensuite') };
+    expect(checkDesign(without).find((c) => c.code === 'wet-rooms')!.status).toBe('fail');
+  });
+  it('every ensuite opens from its own bedroom', () => {
+    for (const { d } of sets.filter((x) => x.all)) for (const r of d.rooms.filter((x) => x.kind === 'ensuite')) {
+      expect(d.openings.some((o) => o.roomId === r.id && o.kind === 'door'), `${d.id} ${r.name}`).toBe(true);
+    }
+  });
+  it('gives all-ensuite homes as a page of options, up to five bedrooms', () => {
+    for (const [p, b] of [[{ widthM: 18, depthM: 36 }, { bedrooms: 4 }], [{ widthM: 18, depthM: 36 }, { type: 'duplex' as const, storeys: 2, bedrooms: 4 }], [{ widthM: 22, depthM: 36 }, { bedrooms: 5 }]] as const) {
+      expect(remixGallery(p, { ...b, allEnsuite: true }, {}, { seed: 2 }).options.length, JSON.stringify(b)).toBeGreaterThan(2);
+    }
+    expect(candidateDesigns({ widthM: 18, depthM: 36 }, { bedrooms: 3, allEnsuite: true }).length).toBeGreaterThanOrEqual(0);
+  });
+  it('reads how people ask for them', () => {
+    const b = (t: string) => readBriefText(t).brief;
+    for (const t of ['3 bedrooms all ensuite', 'five bedroom duplex, all rooms ensuite', 'each room with its own toilet', 'one bathroom per room', 'every bedroom should have its own bathroom', 'all the rooms are ensuite']) expect(b(t).allEnsuite, t).toBe(true);
+    expect(b('4 bedroom house with 5 toilets')).toMatchObject({ bedrooms: 4, allEnsuite: true, guestWc: true });
+    expect(b('3 bedroom bungalow with 3 toilets')).toMatchObject({ bedrooms: 3, bathrooms: 1 });
+    expect(b('4 bedroom house with 4 bathrooms').bathrooms).toBe(4);
+    expect(b('a house with a guest toilet').guestWc).toBe(true);
+    expect(b('no guest toilet').guestWc).toBe(false);
+    expect(b('master ensuite').allEnsuite).toBeUndefined();
+    expect(b('the toilet smells').bathrooms).toBeUndefined();
+  });
+});

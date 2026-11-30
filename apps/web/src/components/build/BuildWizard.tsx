@@ -310,11 +310,18 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const bom = useMemo(() => (design ? [...billOfMaterials(design, cfg), ...(landscape ? landscapeMaterials(landscape, design, cfg) : [])] : []), [design, landscape, cfg]);
   const projectPlans = useMemo(() => (design ? planProject(design, project, planningCfg) : null), [design, project, planningCfg]);
 
+  const bathroomsSet = useRef(false);
   /** A brief change by the person: it becomes a confirmed fact. */
   const touchBrief = useCallback((patch: Partial<DesignBrief>) => {
     const keys = Object.keys(patch) as (keyof DesignBrief)[];
     if (!keys.length) return;
-    setBrief((b) => normaliseBrief({ ...b, ...patch }));
+    setBrief((b) => {
+      // Bathrooms the person has not set follow the bedrooms: more bedrooms, more bathrooms.
+      const follow = patch.bathrooms === undefined && bathroomsSet.current !== true && ['bedrooms', 'storeys', 'type', 'ensuite', 'allEnsuite'].some((k) => k in patch);
+      if (patch.bathrooms !== undefined) bathroomsSet.current = true;
+      const { bathrooms, ...rest } = b;
+      return normaliseBrief({ ...(follow ? rest : { ...rest, bathrooms }), ...patch, ...(patch.ensuite === false ? { allEnsuite: false } : {}) });
+    });
     setProject((p) => ({ ...p, briefSource: { ...p.briefSource, ...Object.fromEntries(keys.map((k) => [k, 'you'])) } }));
   }, []);
   /** Choosing a type starts from that type's sensible defaults. */
