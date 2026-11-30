@@ -81,7 +81,7 @@ function inkPlan(d: Design, storey: number, f: PlanFrame, kp: string, fine: 'car
         cut.push(<rect key={`c${e.id}${i}`} x={f.X(px) - s / 2} y={f.Y(py) - s / 2} width={s} height={s} fill={INK} />);
       }
       outdoors.push(...outdoorSet(e));
-      if (fine === 'sheet' && Math.max(e.w, e.d) * k > 12) words.push(<g key={`w${e.id}`} stroke={PAPER} strokeWidth={0.6} paintOrder="stroke" strokeLinejoin="round">{elementLabel(e, a, f, `el${e.id}`, [...outdoors, ...elPosts(e, a, 0.22, 3).map(([x, y], i) => ({ id: `x${i}`, roomId: e.id, kind: 'side-table' as const, back: 'n' as const, turn: false, x: x - 0.25, y: y - 0.25, w: 0.5, d: 0.5 }))], fine === 'card' ? 1.8 : Math.max(1.5, Math.min(2.2, k * 0.19)))}</g>);
+      if (fine === 'sheet' && Math.max(e.w, e.d) * k > 12) words.push(<g key={`w${e.id}`} stroke={PAPER} strokeWidth={0.6} paintOrder="stroke" strokeLinejoin="round">{elementLabel(e, a, f, `el${e.id}`, [...outdoors, ...elPosts(e, a, 0.22, 3).map(([x, y], i) => ({ id: `x${i}`, roomId: e.id, kind: 'side-table' as const, back: 'n' as const, turn: false, x: x - 0.25, y: y - 0.25, w: 0.5, d: 0.5 }))], Math.max(1.5, Math.min(2.2, k * 0.19)))}</g>);
     } else if (e.kind === 'canopy' || ((e.kind === 'porch' || e.kind === 'veranda') && !own)) {
       ground.push(<rect key={`v${e.id}`} {...R(e)} fill="none" stroke={FINE} strokeWidth={PEN.fine} strokeDasharray="1.6 0.9" />);
     } else if (e.kind === 'screen') {
