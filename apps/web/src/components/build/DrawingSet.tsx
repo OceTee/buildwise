@@ -97,7 +97,7 @@ export function planFrame(minX: number, minY: number, maxX: number, maxY: number
   return { k, X: (x: number) => ox + (x - minX) * k, Y: (y: number) => oy + (maxY - y) * k };
 }
 
-function Dim({ x1, y1, x2, y2, label, off, k }: { x1: number; y1: number; x2: number; y2: number; label: string; off: number; k: number }) {
+export function Dim({ x1, y1, x2, y2, label, off, k }: { x1: number; y1: number; x2: number; y2: number; label: string; off: number; k: number }) {
   // Horizontal or vertical dimension line, offset from the measured points, with architectural ticks.
   const h = Math.abs(y1 - y2) < 1e-6;
   const [ax, ay, bx, by] = h ? [x1, y1 + off, x2, y2 + off] : [x1 + off, y1, x2 + off, y2];
@@ -117,7 +117,7 @@ function Dim({ x1, y1, x2, y2, label, off, k }: { x1: number; y1: number; x2: nu
 }
 
 /** A dimension chain: one line split at every break point, plus the overall length. */
-function chain(points: number[], fixed: number, dir: 'h' | 'v', off: number, f: ReturnType<typeof planFrame>, key: string): ReactNode[] {
+export function chain(points: number[], fixed: number, dir: 'h' | 'v', off: number, f: ReturnType<typeof planFrame>, key: string): ReactNode[] {
   const ps = [...new Set(points.map((p) => Math.round(p * 1000)))].sort((a, b) => a - b).map((p) => p / 1000);
   const out: ReactNode[] = [];
   for (let i = 0; i + 1 < ps.length; i++) {

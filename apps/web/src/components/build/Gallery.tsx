@@ -2,17 +2,13 @@
 import dynamic from 'next/dynamic';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  BUILDING_TYPES, BUILDING_TYPE_KEYS, DEFAULT_DESIGN_CONFIG, FT, WET, candidateDesigns, planningAnalysis,
-  type BuildingType, type Design, type DesignBrief, type RoomKind,
+  BUILDING_TYPES, BUILDING_TYPE_KEYS, DEFAULT_DESIGN_CONFIG, FT, candidateDesigns, planningAnalysis,
+  type BuildingType, type Design, type DesignBrief,
 } from '@bw/domain';
+import { PaperPlan } from './paper-plan';
 import type { View } from './Scene';
 
 const Scene = dynamic(() => import('./Scene'), { ssr: false, loading: () => <div className="scene-loading">Preparing the 3D view…</div> });
-
-/** Which part of the home a room belongs to, for colouring the plans. */
-const PUBLIC: ReadonlySet<RoomKind> = new Set(['living', 'living-kitchen', 'dining', 'lounge', 'lobby', 'gaming', 'cinema', 'restaurant', 'meeting', 'hall']);
-const SERVICE: ReadonlySet<RoomKind> = new Set(['kitchen', 'laundry', 'store', 'plant', 'loading']);
-const zone = (k: RoomKind) => (k === 'corridor' || k === 'stair' || k === 'lift' ? 'circ' : WET.has(k) ? 'wet' : PUBLIC.has(k) ? 'public' : SERVICE.has(k) ? 'service' : 'private');
 
 const PLOTS: { label: string; w: number; d: number }[] = [
   { label: '50 × 100 ft', w: 50 * FT, d: 100 * FT },
@@ -22,8 +18,8 @@ const PLOTS: { label: string; w: number; d: number }[] = [
 ];
 
 /**
- * Every design the engine can make for one brief, side by side: plans coloured by zone with the planning logic's
- * conflicts marked, the scores, and any one of them in 3D. A tool for judging and improving the engine offline.
+ * Every design the engine can make for one brief, side by side: plans drawn in ink with the planning logic's
+ * conflicts listed, the scores, and any one of them in 3D. A tool for judging and improving the engine offline.
  */
 export function Gallery() {
   const [plotIdx, setPlotIdx] = useState(1);
@@ -122,40 +118,10 @@ function GalleryCard({ design: d, rank, on, pick }: { design: Design; rank: numb
         <div><dt>Works</dt><dd>{a.good.length}</dd></div>
         <div><dt>Conflicts</dt><dd className={a.bad.length ? 'bad' : ''}>{a.bad.length}</dd></div>
       </dl>
-      <div className="gal-plans">{Array.from({ length: d.storeys }, (_, s) => <Plan key={s} design={d} storey={s} />)}</div>
+      <div className="gal-plans">{Array.from({ length: d.storeys }, (_, s) => <PaperPlan key={s} design={d} storey={s} label={d.name} />)}</div>
       {a.bad.length > 0 && <ul className="plain small gal-bad">{a.bad.map((r) => <li key={`${r.a}-${r.b}`}>{r.a} / {r.b}: {r.why}</li>)}</ul>}
       <p className="small">{d.review.highlights[0]}</p>
       <button type="button" className="btn btn-small" onClick={pick} aria-pressed={on}>{on ? 'Showing in 3D' : 'Show in 3D'}</button>
     </article>
-  );
-}
-
-/** One floor as a plan: rooms coloured by zone, doors as gaps in light, conflicting shared walls in red. */
-export function Plan({ design: d, storey }: { design: Design; storey: number }) {
-  const rooms = d.rooms.filter((r) => r.storey === storey);
-  const fp = d.footprint;
-  const pad = 0.6;
-  const vb = `${fp.x - pad} ${fp.y - pad} ${fp.w + 2 * pad} ${fp.d + 2 * pad}`;
-  const bad = planningAnalysis(rooms).bad;
-  const badRooms = new Set(bad.flatMap((r) => [r.a, r.b]));
-  const doors = d.openings.filter((o) => o.storey === storey && o.kind === 'door');
-  return (
-    <figure className="gal-plan">
-      <svg viewBox={vb} role="img" aria-label={`${storey === 0 ? 'Ground' : `Floor ${storey}`} plan of ${d.name}`}>
-        {d.blocks.filter((b) => b.storeys > storey).map((b) => <rect key={b.id} x={b.x} y={b.y} width={b.w} height={b.d} className="gp-block" />)}
-        {rooms.map((r) => (
-          <g key={r.id}>
-            <rect x={r.x} y={r.y} width={r.w} height={r.d} className={`gp-room z-${zone(r.kind)}${badRooms.has(r.name) ? ' gp-badroom' : ''}`} />
-            {r.kind !== 'corridor' && Math.min(r.w, r.d) >= 1.4 && (
-              <text x={r.x + r.w / 2} y={r.y + r.d / 2} className="gp-label" textAnchor="middle" dominantBaseline="middle" fontSize={Math.min(0.55, r.w / 7)}>{r.name.replace(/^Master bedroom$/, 'Master').replace(/ room$/, '')}</text>
-            )}
-          </g>
-        ))}
-        {doors.map((o) => (o.dir === 'h'
-          ? <line key={o.id} x1={o.from} x2={o.to} y1={o.at} y2={o.at} className={`gp-door${o.external ? ' ext' : ''}`} />
-          : <line key={o.id} y1={o.from} y2={o.to} x1={o.at} x2={o.at} className={`gp-door${o.external ? ' ext' : ''}`} />))}
-      </svg>
-      <figcaption className="small muted">{storey === 0 ? 'Ground floor' : `Floor ${storey}`}</figcaption>
-    </figure>
   );
 }

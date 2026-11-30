@@ -313,7 +313,7 @@ test('the plot stays empty until Design it for me, then a gallery of distinct co
   await page.getByRole('button', { name: /Tropical & open/ }).click();
   await page.getByRole('button', { name: 'Bigger garden', exact: true }).click();
   await expect(onlyPlot).toBeVisible();
-  await expect(page.locator('.gal-plan')).toHaveCount(0);
+  await expect(page.locator('.paper-plan')).toHaveCount(0);
   const recap = page.getByRole('region', { name: 'Your choices' });
   await expect(recap).toContainText('Tropical & open');
   await expect(recap).toContainText('Bigger garden');
@@ -332,9 +332,21 @@ test('the plot stays empty until Design it for me, then a gallery of distinct co
   expect(count).toBeGreaterThanOrEqual(3);
   const titles = await page.locator('.concept-option h2').allTextContents();
   expect(new Set(titles).size).toBe(count);
-  await expect(page.locator('.concept-option .gal-plan')).toHaveCount(count);
+  await expect(page.locator('.concept-option .paper-plan')).toHaveCount(count);
+  // The drawn plan comes first; the 3D model is built only when asked for.
+  const sheet = page.getByRole('img', { name: /^Floor plan drawing of/ });
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toContainText('GROUND FLOOR PLAN');
+  await expect(sheet).toContainText(/SCALE 1:\d+/);
+  await expect(page.locator('.concept-feature canvas')).toHaveCount(0);
   await expect(page.getByText(/different houses, each checked against the building rules/)).toBeVisible();
   await expectAccessible(page, 'build: choose your design');
+
+  await page.getByRole('button', { name: 'Build it in 3D' }).click();
+  await expect(page.locator('.concept-feature .scene-frame')).toBeVisible();
+  await expect(sheet).toHaveCount(0);
+  await page.getByRole('button', { name: 'Plan drawing' }).click();
+  await expect(sheet).toBeVisible();
 
   await page.getByRole('button', { name: 'Compare designs' }).click();
   for (const row of ['Footprint', 'Halls, landings and stairs', 'Room relationships', 'Open ground', 'Indicative cost']) await expect(page.getByRole('rowheader', { name: row })).toBeVisible();
@@ -344,7 +356,9 @@ test('the plot stays empty until Design it for me, then a gallery of distinct co
   await expect(page.getByRole('navigation', { name: 'Your design' })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole('heading', { name: 'How your choices shaped it' })).toBeVisible();
   // One name everywhere: the concept chosen on the reveal heads the design page and the drawings.
-  await expect(page.getByRole('heading', { level: 1, name: titles[1], exact: true })).toBeVisible();
+  // (A second house of the same name carries its size in the gallery only.)
+  const chosenName = titles[1]!.replace(/, \d+ m²$/, '');
+  await expect(page.getByRole('heading', { level: 1, name: chosenName, exact: true })).toBeVisible();
   await expect(page.getByText(/You chose Tropical & open/)).toBeVisible();
   for (const view of ['From the street', 'From the garden', 'At dusk']) await expect(page.getByRole('group', { name: 'View of your design' }).getByRole('button', { name: view })).toBeVisible();
   const area = (await page.locator('.stat-tiles').getByText(/ m²$/).first().textContent())!.replace(/[^\d]/g, '');
@@ -355,5 +369,5 @@ test('the plot stays empty until Design it for me, then a gallery of distinct co
   const drawn = page.getByText(/[\d.]+ m² on a [\d.]+ × [\d.]+ m plot/).first();
   await expect(drawn).toBeVisible({ timeout: 60_000 });
   expect(Math.round(Number((await drawn.textContent())!.match(/([\d.]+) m² on a/)![1]))).toBe(Number(area));
-  await expect(page.getByRole('heading', { level: 1, name: `Concept drawings: ${titles[1]}` })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: `Concept drawings: ${chosenName}` })).toBeVisible();
 });
