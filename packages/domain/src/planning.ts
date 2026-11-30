@@ -209,7 +209,7 @@ export const DEFAULT_MEP_CONFIG: MepConfig = {
     stacks: [{ mm: 110, maxLps: 4 }, { mm: 160, maxLps: 9.5 }, { mm: 200, maxLps: 16 }],
     drains: [{ mm: 110, fall: 40, maxLps: 6 }, { mm: 160, fall: 80, maxLps: 14 }, { mm: 225, fall: 100, maxLps: 32 }, { mm: 300, fall: 150, maxLps: 60 }], branches: { wc: 110, shower: 50, sink: 50, washer: 50, basin: 40 },
     maxBranchM: 3, chamberSpacingM: 15, minDrainFallM: 0.6,
-    septicLPerPerson: 180, septicBaseL: 2000, percolationSPerMm: 25, soakawayFactor: 0.25, treatmentPlantPersons: 100, boreholeClearanceM: 30, septicClearanceM: 3,
+    septicLPerPerson: 180, septicBaseL: 2000, percolationSPerMm: 25, soakawayFactor: 0.25, treatmentPlantPersons: 100, boreholeClearanceM: 30, septicClearanceM: 5,
     rainMmPerHour: 150, gutters: [{ mm: 125, maxLps: 1.9 }, { mm: 150, maxLps: 2.9 }, { mm: 200, maxLps: 5.5 }, { mm: 300, maxLps: 14 }], downpipes: [{ mm: 75, maxLps: 2.8 }, { mm: 110, maxLps: 6 }, { mm: 160, maxLps: 14 }], outletSpacingM: 12, pavedRunoff: 0.9, stormMinutes: 20,
   },
   fire: {

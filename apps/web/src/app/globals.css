@@ -824,17 +824,24 @@ input.num { width: 5.5rem; }
 .gal-plan { margin: 0; }
 .gal-plan svg { width: 100%; height: auto; max-height: 15rem; display: block; background: var(--surface-2); border-radius: 8px; }
 .gal-plan figcaption { margin-top: .2rem; }
-.gp-block { fill: none; stroke: var(--text); stroke-width: .12; }
-.gp-room { stroke: var(--text-2); stroke-width: .05; }
-.gp-room.z-public { fill: #f6c98f; }
-.gp-room.z-private { fill: #b9cdf0; }
-.gp-room.z-service { fill: #e8b9a4; }
-.gp-room.z-wet { fill: #a8dcd6; }
-.gp-room.z-circ { fill: var(--surface-3); }
-.gp-badroom { stroke: var(--bad); stroke-width: .18; }
-.gp-label { fill: #1c1917; font-family: var(--font); font-weight: 600; }
-.gp-door { stroke: var(--surface); stroke-width: .16; }
-.gp-door.ext { stroke: var(--accent); }
+/* Plans drawn in ink on paper: the sheet stays paper-coloured in dark mode, like a real drawing. */
+.paper-plan, .paper-sheet svg { display: block; width: 100%; height: auto; background: #fcfbf7; border-radius: 3px; box-shadow: 0 1px 2px rgba(0, 0, 0, .18), 0 6px 18px rgba(0, 0, 0, .1); }
+.paper-sheet { margin: 0; overflow-x: auto; }
+.paper-sheet svg { min-width: 38rem; max-height: 46rem; }
+.ink-word text { paint-order: stroke; }
+/* Drawn in: walls, then doors and windows, then fittings, then words. */
+.paper-sheet.drawing .ink-a { animation: ink .5s ease-out both; }
+.paper-sheet.drawing .ink-b { animation: ink .4s ease-out .45s both; }
+.paper-sheet.drawing .ink-c { animation: ink .5s ease-out .8s both; }
+.paper-sheet.drawing .ink-d { animation: ink .4s ease-out 1.15s both; }
+@keyframes ink { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .paper-sheet.drawing * { animation: none; } }
+.concept-show { display: grid; gap: .7rem; padding: .9rem; background: var(--surface-2); align-content: start; min-width: 0; }
+.concept-show > .segs { justify-self: start; }
+.hero-paper { position: absolute; inset: 0; z-index: 3; padding: .8rem; background: var(--surface-2); }
+.hero-paper .paper-sheet { height: 100%; overflow: auto; }
+.hero-paper .paper-sheet svg { height: 100%; max-height: none; min-width: 0; }
+@media (max-width: 48rem) { .hero-paper .paper-sheet svg { height: auto; min-width: 34rem; } }
 
 /* Taste intake and concept comparison */
 .taste-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
@@ -868,8 +875,8 @@ input.num { width: 5.5rem; }
 .concept-plan .gal-plan svg { width: 100%; height: auto; max-height: 15rem; display: block; }
 .concept-plan .gal-plan figcaption { display: none; }
 .concept-plan p { margin: 0 0 .3rem; }
-/* The options gallery: one large 3D view of the selected house, then a grid of plan cards (no 3D per card). */
-.concept-feature { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 0; padding: 0; overflow: hidden; }
+/* The options gallery: the selected house's plan sheet (3D on request), then a grid of plan cards. */
+.concept-feature { display: grid; grid-template-columns: minmax(0, 2.6fr) minmax(0, 1fr); gap: 0; padding: 0; overflow: hidden; }
 .concept-feature .concept-viewport.scene-frame { height: clamp(16rem, 34vw, 26rem); }
 .concept-feature .concept-option-body { padding: 1rem 1.1rem; }
 @media (max-width: 48rem) { .concept-feature { grid-template-columns: 1fr; } }

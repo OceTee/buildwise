@@ -919,7 +919,7 @@ export function firePlan(d: Design, cfg: PlanningConfig = DEFAULT_PLANNING_CONFI
       extinguishers: { water, co2: house ? 0 : Math.max(1, d.storeys), blankets: kitchens }, emergencyLights, hoseReels, riser, tankL, sprinklers, alarm,
       separation: [
         'Keep LPG cylinders outside, upright, in open air at ground level, at least 1.5 m from doors, windows, drains and sparks; pipe the gas in with a shut-off valve.',
-        'Keep the generator outside, at least 3 m from windows and doors with the exhaust away from bedrooms, and store its fuel apart from it.',
+        'Keep the generator outside, at least 6 m from windows, doors and vents (yours and the neighbours\') with the exhaust away from bedrooms, and store its fuel apart from it.',
         'Never run a generator in a garage, store or under a window: the exhaust kills.',
       ],
     },

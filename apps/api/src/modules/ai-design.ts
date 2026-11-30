@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
-  DESIGN_ENGINE_VERSION, aiLayoutSchema, designFromLayout, designerBrief, distinctDesigns, isHouse, normaliseBrief, planningAnalysis, requiredRooms, underlitRooms, validPlot,
-  type AiLayout, type DesignBrief, type RuledKind,
+  DESIGN_ENGINE_VERSION, aiLayoutSchema, designFromLayout, designerBrief, distinctDesigns, isHouse, normaliseBrief, planningAnalysis, requiredRooms, underlitRooms, validPlot, walkThrough,
+  type AiLayout, type Design, type DesignBrief, type RuledKind,
 } from '@bw/domain';
 import { CRITIQUE_INSTRUCTIONS, DESIGNER_PROMPT_VERSION, DESIGNER_SYSTEM_PROMPT } from '../ai/designer-prompt.js';
 import { one } from '../db/database.js';
@@ -61,6 +61,13 @@ function promptFor(s: Services, plot: { widthM: number; depthM: number }, brief:
 /** Problems first, as a short numbered list the model can act on. */
 const problemList = (ps: string[]) => ps.slice(0, 14).map((p, i) => `${i + 1}. ${p}`).join('\n');
 
+/** A layout's problems with what the walk-through found that would stop someone living there. */
+function lived<T extends { design: Design | null; problems: string[] }>(r: T): T {
+  if (!r.design) return r;
+  const stops = walkThrough(r.design).findings.filter((f) => f.level === 'stop').slice(0, 8).map((f) => `Walk-through: ${f.room}: ${f.text}`);
+  return stops.length ? { ...r, problems: [...r.problems, ...stops] } : r;
+}
+
 export function registerAiDesign(app: FastifyInstance, s: Services) {
   app.post('/v1/build/design', async (req, reply) => {
     const client = clientOf(req, s);
@@ -115,16 +122,17 @@ export function registerAiDesign(app: FastifyInstance, s: Services) {
       await saveLayouts(s, cacheKey, layouts);
       return { source: 'ai' as const, composition, model: s.designer.model, cached: false, layouts, conceptSite, planningSources };
     }
+    // The engine walks through every AI layout as the family would; what nobody could live with goes back to the model.
     const check = (opts: unknown) => (Array.isArray((opts as { options?: unknown })?.options) ? (opts as { options: AiLayout[] }).options : [])
       .filter((o) => o && Array.isArray(o.blocks) && Array.isArray(o.rooms))
       .map((o, i) => {
         const id = `ai-${cacheKey.slice(0, 8)}-${i + 1}`;
-        const original = designFromLayout(plot, brief, o, id, s.pack.design);
+        const original = lived(designFromLayout(plot, brief, o, id, s.pack.design));
         if (!original.design?.checks.some((c) => c.code === 'daylight' && c.status === 'fail')) return original;
         const dark = new Set(underlitRooms(original.design, s.pack.design).map((room) => room.id));
         const rooms = original.layout.rooms.map((room, j) => dark.has(`r${j + 1}`)
           ? { ...room, glazing: 'full-height' as const } : room);
-        const repaired = designFromLayout(plot, brief, { ...original.layout, rooms }, id, s.pack.design);
+        const repaired = lived(designFromLayout(plot, brief, { ...original.layout, rooms }, id, s.pack.design));
         return repaired.problems.length < original.problems.length ? repaired : original;
       });
     let answer: unknown = null;
@@ -232,7 +240,7 @@ export function registerCritique(app: FastifyInstance, s: Services) {
     const notes = (a.review?.notes ?? []).map((n) => String(n).slice(0, 240)).slice(0, 5);
     const option = a.options?.[0];
     if (!a.review?.improved || !option) return { source: 'ai' as const, improved: false, notes };
-    const checked = designFromLayout(plot, brief, option, 'ai-critique', s.pack.design);
+    const checked = lived(designFromLayout(plot, brief, option, 'ai-critique', s.pack.design));
     if (!checked.design || checked.problems.length) return { source: 'ai' as const, improved: false, notes, problems: checked.problems.slice(0, 6) };
     return { source: 'ai' as const, improved: true, notes, layout: checked.layout };
   });

@@ -20,7 +20,7 @@ import { DESIGN_IDEAS, ideaWeight, type DesignIdea, type IdeaPrefs, type IdeaPri
 import { recipeFromKey, recipeIdea } from './patterns';
 import { planningAnalysis } from './adjacency';
 import {
-  DEFAULT_DESIGN_CONFIG, ENGINE, candidateDesigns, conceptFor, normaliseBrief, validPlot,
+  DEFAULT_DESIGN_CONFIG, ENGINE, candidateDesigns, conceptFor, ensuiteName, normaliseBrief, validPlot,
   type Block, type Design, type DesignBrief, type DesignConfig, type EngineFiller, type EngineItem, type EnginePlaced, type Plot, type Rect, type RoomKind,
 } from './design';
 
@@ -55,8 +55,11 @@ const round = (n: number, dp = 3) => { const k = 10 ** dp; return Math.round(n *
 /** A room in a zone's own frame: `a` runs from the zone's entry along its lobby (or along the street for the public
  * zone), `b` across it. */
 interface ZRoom { kind: RoomKind; name: string; storey: number; a: number; b: number; la: number; lb: number }
-interface Zone { la: number; lb: number; rooms: ZRoom[]; /** Where the zone is entered, across `b` (its lobby). */ entry: [number, number]; storeys: number }
+interface Zone { la: number; lb: number; rooms: ZRoom[]; /** Where the zone is entered, across `b` (its lobby). */ entry: [number, number]; storeys: number; /** Rooms down one side of its lobby only. */ singleLoaded?: boolean }
 
+/** A bedroom with its own bathroom, and the two rooms it is laid as. */
+const suite = (i: Item) => i.kind === 'bedroom' && !!i.withEnsuite;
+const suiteOf = (cfg: DesignConfig, i: Item): [Item, Item] => [{ ...i, withEnsuite: false, target: cfg.rooms.bedroom.targetM2 }, { ...item(cfg, 'ensuite', `${i.name} ensuite`) }];
 const BED: ReadonlySet<RoomKind> = new Set(['bedroom', 'master']);
 const STUDY_FILLER: EngineFiller = { big: { kind: 'study', name: 'Study' }, small: { kind: 'store', name: 'Linen store' } };
 
@@ -71,7 +74,7 @@ function lay(itemsIn: Item[], band: { a: number; b: number; la: number; lb: numb
   const fill: EngineFiller = studied && filler.big?.kind === 'study' ? { big: null, small: filler.small } : filler;
   for (const p of layBand(items, band, side, cfg, fill)) {
     out.push({ kind: p.item.kind, name: p.item.name, storey, a: p.r.a, b: p.r.b, la: p.r.la, lb: p.r.lb });
-    if (p.ensuite) out.push({ kind: 'ensuite', name: 'Ensuite', storey, a: p.ensuite.a, b: p.ensuite.b, la: p.ensuite.la, lb: p.ensuite.lb });
+    if (p.ensuite) out.push({ kind: 'ensuite', name: ensuiteName(p.item), storey, a: p.ensuite.a, b: p.ensuite.b, la: p.ensuite.la, lb: p.ensuite.lb });
   }
 }
 
@@ -82,14 +85,18 @@ function lay(itemsIn: Item[], band: { a: number; b: number; la: number; lb: numb
  */
 function privateZone(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: boolean; single: boolean; names: string[]; endLounge?: boolean }): Zone | null {
   // A single-loaded wing that would need too long a lobby is laid with rooms down both sides instead.
-  if (o.single) return privateZoneOf(cfg, floors, r, o) ?? privateZoneOf(cfg, floors, r, { ...o, single: false });
+  if (o.single) {
+    const one = privateZoneOf(cfg, floors, r, o);
+    if (one) return { ...one, singleLoaded: true };
+    return privateZoneOf(cfg, floors, r, { ...o, single: false });
+  }
   return privateZoneOf(cfg, floors, r, o);
 }
 function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: boolean; single: boolean; names: string[]; endLounge?: boolean }): Zone | null {
   const run = cfg.stair.minRunM;
   const stairItem = (): Item => ({ kind: 'stair', name: 'Stair', target: cfg.stair.widthM * run, min: 0, minDim: cfg.stair.widthM, fixedW: cfg.stair.widthM });
   const flip = r() < 0.5;
-  const planFor = (sdL: number, sdR: number) => floors.map((items, f) => {
+  const planFor = (sdL: number, sdR: number, pair = false) => floors.map((items, f) => {
     const all = items.filter((i) => i.kind !== 'stair' && i.kind !== 'lift');
     const mi = all.findIndex((i) => i.kind === 'master');
     let master = mi >= 0 ? all.splice(mi, 1)[0]! : null;
@@ -107,6 +114,9 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: 
     // A floor without a master suite puts its largest room across the end (a guest bedroom, else a family room).
     const ei = master || food.length ? -1 : all.findIndex((i) => i.kind === 'bedroom');
     const endItem = master ?? lounge ?? (ei >= 0 ? all.splice(ei, 1)[0]! : { ...item(cfg, 'lounge', 'Family room') });
+    // Two rooms across the end, side by side, when the lobby would be too long with one.
+    const ti = pair && endItem.kind !== 'lounge' && !food.length ? all.findIndex((i) => i.kind === 'bedroom') : -1;
+    const twin = ti >= 0 ? all.splice(ti, 1)[0]! : null;
     const L: Item[] = []; const R: Item[] = [];
     const stairSide = o.single ? R : L;
     if (o.stair) stairSide.push(stairItem());
@@ -115,10 +125,10 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: 
       // Dining nearest the lobby's start (the hall), the kitchen beyond it, by the family room.
       const foodSide = stairSide === L ? R : L;
       foodSide.push(...food.filter((i) => i.kind === 'dining'), ...food.filter((i) => i.kind !== 'dining'));
-      stairSide.push(...all.filter((i) => BED.has(i.kind) || i.kind === 'bathroom' || i.kind === 'wc'));
+      stairSide.push(...all.filter((i) => BED.has(i.kind) || i.kind === 'bathroom' || i.kind === 'wc').flatMap((i) => (suite(i) ? suiteOf(cfg, i) : [i])));
       const rest = all.filter((i) => !BED.has(i.kind) && i.kind !== 'bathroom' && i.kind !== 'wc');
       for (const it of rest) (bandLength(proportioned(L, sdL), sdL) <= bandLength(proportioned(R, sdR), sdR) ? L : R).push(it);
-      return { master, endItem, L: stairSide === L ? arrangeKeepStair(L) : L, R: stairSide === R ? arrangeKeepStair(R) : R, f };
+      return { master, endItem, twin, L: stairSide === L ? arrangeKeepStair(L) : L, R: stairSide === R ? arrangeKeepStair(R) : R, f };
     }
     // Bedrooms first, each followed by the bathroom nearest it; then studies, stores and the rest. The side with less
     // length so far takes the next room, so both sides of the lobby end level.
@@ -127,14 +137,22 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: 
     const order: Item[] = [];
     while (beds.length || wet.length) { if (beds.length) order.push(beds.shift()!); if (wet.length) order.push(wet.shift()!); }
     order.push(...rest);
+    const put = (side: Item[], it: Item) => {
+      if (!suite(it)) { side.push(it); return; }
+      // A suite's bathroom stands beside its bedroom on the outside wall (the bedroom keeps its windows), back to back
+      // with the next suite's where two meet.
+      const [bed, bath] = suiteOf(cfg, it);
+      const last = side[side.length - 1];
+      side.push(...(last && last.kind === 'ensuite' ? [bath, bed] : [bed, bath]));
+    };
     for (const it of order) {
-      if (o.single) { R.push(it); continue; }
+      if (o.single) { put(R, it); continue; }
       const lenL = bandLength(proportioned(L, sdL), sdL); const lenR = bandLength(proportioned(R, sdR), sdR);
-      ((lenL < lenR) !== flip ? L : R).push(it);
+      put((lenL < lenR) !== flip ? L : R, it);
     }
     // A stair never stands alone in its band (spare length would push it to the far end on one floor only).
     if (o.stair && stairSide.length === 1) stairSide.push({ ...item(cfg, 'store', 'Store') });
-    return { master, endItem, L: o.single ? L : arrangeKeepStair(L), R: arrangeKeepStair(R), f };
+    return { master, endItem, twin, L: o.single ? L : arrangeKeepStair(L), R: arrangeKeepStair(R), f };
   });
   // Band depths and lobby width: the seed's choice first, then deeper bands (shorter rooms along the lobby) until the
   // lobby stays within a lobby's length.
@@ -142,13 +160,14 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: 
   const start = pick(r, depths.slice(0, 4));
   const wl0 = pick(r, [1.6, 1.8, 2.0]);
   let sdL = 0; let sdR = 0; let wl = wl0; let plans: ReturnType<typeof planFor> | null = null; let Lc = 0;
-  for (const d of depths.filter((x) => x >= start)) {
+  for (const pair of o.single ? [false] : [false, true]) { if (plans) break; for (const d of depths.filter((x) => x >= (pair ? 3.3 : start))) {
+    if (pair) wl = 2.2; // each room at the end gets a metre of the lobby's end wall for its door
     sdL = o.single ? 0 : o.stair ? Math.max(run, d) : d;
     sdR = o.single && o.stair ? Math.max(run, d) : d;
-    const ps = planFor(sdL, sdR);
+    const ps = planFor(sdL, sdR, pair);
     const len = round(Math.max(2.4, ...ps.map((p) => Math.max(sdL ? bandLength(proportioned(p.L, sdL), sdL) : 0, bandLength(proportioned(p.R, sdR), sdR)))), 2);
     if (len <= (wl >= 1.6 - 1e-6 ? cfg.maxHouseHallM : cfg.maxHousePassageM)) { plans = ps; Lc = len; break; }
-  }
+  } }
   if (!plans) return null;
   const Lb = round(sdL + wl + sdR, 2);
   // The end band: the master bedroom across the lobby's end, its ensuite and walk-in wardrobe in a column beside it.
@@ -157,8 +176,8 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: 
   const ensD = pick(r, [1.8, 2.0, 2.2]);
   const endD = round(Math.max(3.3, ...plans.map((p) => {
     const w = Lb - colW;
-    const t = p.master ? cfg.rooms.master.targetM2 : p.endItem.target;
-    return Math.max(p.endItem.minDim, t / Math.max(1, w), p.master && colW ? ensD + 1.5 : 0) + (p.master?.withEnsuite && !colW ? ensD : 0);
+    const t = p.master ? cfg.rooms.master.targetM2 : p.endItem.withEnsuite ? cfg.rooms.bedroom.targetM2 : p.endItem.target;
+    return Math.max(p.endItem.minDim, t / Math.max(1, w), (p.master || p.endItem.withEnsuite) && colW ? ensD + 1.5 : 0) + (p.endItem.withEnsuite && (!colW || p.twin) ? ensD : 0);
   })) + pick(r, [0, 0, 0.3, 0.6]), 2);
   const La = round(Lc + endD, 2);
   const rooms: ZRoom[] = [];
@@ -171,21 +190,40 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: 
     const mainB = colRight ? 0 : colW;
     const mainW = round(Lb - colW, 3);
     const endName = p.master ? p.master.name : p.endItem.name;
-    if (!colW && p.master?.withEnsuite) {
+    if (p.twin) {
+      // The end shared by two rooms meeting at the middle of the lobby, each with side windows; behind each, on the
+      // outside wall, its bathroom and a wardrobe. A room without its own bathroom takes the whole depth.
+      const mid = round(sdL + wl / 2, 3);
+      const sides = [{ it: p.endItem, b: mid, w: round(Lb - mid, 3), outer: true }, { it: p.twin, b: 0, w: mid, outer: false }];
+      for (const q of sides) {
+        const own = !!q.it.withEnsuite;
+        rooms.push({ kind: q.it.kind, name: q.it.name, storey: st, a: Lc, b: q.b, la: own ? round(endD - ensD, 3) : endD, lb: q.w });
+        if (!own) continue;
+        const ew = q.w - 2.4 >= 1.2 ? 2.4 : q.w;
+        rooms.push({ kind: 'ensuite', name: ensuiteName(q.it), storey: st, a: round(La - ensD, 3), b: q.outer ? round(q.b + q.w - ew, 3) : q.b, la: ensD, lb: ew });
+        if (ew < q.w) rooms.push({ kind: 'store', name: 'Walk-in wardrobe', storey: st, a: round(La - ensD, 3), b: q.outer ? q.b : ew, la: ensD, lb: round(q.w - ew, 3) });
+      }
+      continue;
+    }
+    if (!colW && p.endItem.withEnsuite) {
       // No column beside it (a single-loaded wing): the ensuite and a wardrobe go across the far end.
       const ew = Lb - 2.4 >= 1.2 ? 2.4 : Lb;
-      rooms.push({ kind: 'master', name: endName, storey: st, a: Lc, b: 0, la: round(endD - ensD, 3), lb: Lb });
-      rooms.push({ kind: 'ensuite', name: 'Ensuite', storey: st, a: round(La - ensD, 3), b: 0, la: ensD, lb: ew });
+      rooms.push({ kind: p.endItem.kind, name: endName, storey: st, a: Lc, b: 0, la: round(endD - ensD, 3), lb: Lb });
+      rooms.push({ kind: 'ensuite', name: ensuiteName(p.endItem), storey: st, a: round(La - ensD, 3), b: 0, la: ensD, lb: ew });
       if (ew < Lb) rooms.push({ kind: 'store', name: 'Walk-in wardrobe', storey: st, a: round(La - ensD, 3), b: ew, la: ensD, lb: round(Lb - ew, 3) });
       continue;
     }
     rooms.push({ kind: p.master ? 'master' : p.endItem.kind, name: endName, storey: st, a: Lc, b: mainB, la: endD, lb: mainW });
     if (colW) {
-      if (p.master?.withEnsuite) {
-        rooms.push({ kind: 'ensuite', name: 'Ensuite', storey: st, a: round(La - ensD, 3), b: colB, la: ensD, lb: colW });
+      if (p.endItem.withEnsuite) {
+        rooms.push({ kind: 'ensuite', name: ensuiteName(p.endItem), storey: st, a: round(La - ensD, 3), b: colB, la: ensD, lb: colW });
         rooms.push({ kind: 'store', name: 'Walk-in wardrobe', storey: st, a: Lc, b: colB, la: round(endD - ensD, 3), lb: colW });
       } else if (p.master) {
         rooms.push({ kind: 'store', name: 'Walk-in wardrobe', storey: st, a: Lc, b: colB, la: endD, lb: colW });
+      } else if (p.endItem.kind === 'bedroom') {
+        // Beside a bedroom this corner can only be entered from it: it is that bedroom's own bathroom and wardrobe.
+        rooms.push({ kind: 'ensuite', name: ensuiteName(p.endItem), storey: st, a: round(La - ensD, 3), b: colB, la: ensD, lb: colW });
+        rooms.push({ kind: 'store', name: 'Walk-in wardrobe', storey: st, a: Lc, b: colB, la: round(endD - ensD, 3), lb: colW });
       } else {
         rooms.push({ kind: 'study', name: 'Study', storey: st, a: Lc, b: colB, la: endD, lb: colW });
       }
@@ -195,6 +233,8 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: 
 }
 /** The engine's affinity order for a band, keeping a stair at its head. */
 function arrangeKeepStair(xs: Item[]): Item[] {
+  // Suites keep the order they were laid in: each bathroom beside its own bedroom.
+  if (xs.some((i) => i.kind === 'ensuite' && i.name !== 'Ensuite')) return [...xs.filter((i) => i.kind === 'stair'), ...xs.filter((i) => i.kind !== 'stair')];
   const stair = xs.filter((i) => i.kind === 'stair');
   return [...stair, ...arrange(xs.filter((i) => i.kind !== 'stair'), stair.length ? 'stair' : 'corridor')];
 }
@@ -234,7 +274,11 @@ function publicZone(cfg: DesignConfig, items: Item[], wc: Item | null, r: Rng, h
       rooms.push({ kind: 'corridor', name: 'Entrance hall', storey: 0, a: hA, b: 0, la: hallW, lb: Dp });
       if (wc) {
         rooms.push({ kind: 'wc', name: wc.name, storey: 0, a: colA, b: 0, la: colW, lb: 1.8 });
-        rooms.push({ kind: 'store', name: 'Cloaks', storey: 0, a: colA, b: 1.8, la: colW, lb: round(Dp - 1.8, 3) });
+        // Between the hall and the living room the column stops behind the WC: the hall widens there and opens into the
+        // living room (a full-depth column would wall the living room off). On the hall's outer side it holds cloaks.
+        const inside = hallAt === 'middle' || (hallAt === 'start' && wingAtStart);
+        rooms.push(inside ? { kind: 'corridor', name: 'Entrance hall', storey: 0, a: colA, b: 1.8, la: colW, lb: round(Dp - 1.8, 3) }
+          : { kind: 'store', name: 'Cloaks', storey: 0, a: colA, b: 1.8, la: colW, lb: round(Dp - 1.8, 3) });
       }
       hall = [hA, round(hA + hallW, 3)];
       a = round(a + hallW + colW, 3);
@@ -358,6 +402,7 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
 
   // The private side: one zone, or for split wings a master wing and a children's wing.
   const zones: { z: Zone; o: Orient; x0: number; y0: number; name: string }[] = [];
+  let gallery = false;
   const names = two ? ['Stair hall', 'Landing'] : ['Bedroom lobby'];
   // Master above the living room: the back block's upper floor keeps the children's rooms round the family lounge.
   const aboveLiving = two && idea.upper === 'over-living' ? upper.find((i) => i.kind === 'master') ?? null : null;
@@ -437,6 +482,7 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
     const singleDraw = r() < 0.3;
     const single = !two && (idea.single ?? singleDraw);
     const Z = privateZone(cfg, privateFloors, r, { stair: two, single, names, endLounge });
+    if (Z?.singleLoaded) gallery = true;
     if (!Z) return null;
     const slack = Math.max(0, (hallW + (Z.entry[1] - Z.entry[0])) / 2 - 1.2);
     let x0: number;
@@ -528,7 +574,10 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
     d.elements = [...d.elements, { id: 'roof-terrace', kind: 'balcony', storey: 1, ...t, label: 'Roof terrace', material: d.finishes[0]?.accent ?? 'timber' }];
   }
   // The idea is the design's concept: its name, its story and its moves; the palette follows the style.
-  d.concept = { designId: d.id, title: idea.title, story: idea.story, moves: idea.moves, palette: conceptFor(d).palette, source: 'engine' };
+  // The words follow the drawing: a gallery is claimed only where the bedrooms really line one side of it.
+  if (!two && idea.single && !gallery && !recipe) return null;
+  const told = !two && idea.single && !gallery && recipe ? recipeIdea({ ...recipe, bedrooms: 'lobby' }, 1) : idea;
+  d.concept = { designId: d.id, title: told.title, story: told.story, moves: told.moves, palette: conceptFor(d).palette, source: 'engine' };
   void PARTI_NAMES;
   return d;
 }

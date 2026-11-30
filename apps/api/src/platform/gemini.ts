@@ -114,7 +114,7 @@ export function createGeminiBuilder(cfg: GeminiSettings): BuilderProvider {
           system_instruction: `${PERSONA}\n\n${input.system}`,
           input: steps,
           tools,
-          generation_config: { thinking_level: 'low', max_output_tokens: 8000 },
+          generation_config: { thinking_level: 'high', max_output_tokens: 24000 },
         }, model);
         if (!res) return null;
         model = res.model;
@@ -150,7 +150,7 @@ export function createGeminiArchitect(cfg: GeminiSettings): ArchitectProvider {
       const res = await interact(cfg, 'architect', {
         system_instruction: `${PERSONA}\n\n${ARCHITECT_SYSTEM}`,
         input: architectMessage(input),
-        generation_config: { thinking_level: 'medium', max_output_tokens: 16000 },
+        generation_config: { thinking_level: 'high', max_output_tokens: 24000 },
         response_format: { type: 'text', mime_type: 'application/json', schema },
       });
       const parsed = ArchitectOutput.safeParse(jsonOf(res ? interactionText(res.body) : null));
@@ -178,7 +178,7 @@ export interface BrainProvider { live: boolean; model: string; read(input: Brain
 
 export const noBrain: BrainProvider = { live: false, model: 'local', read: async () => null };
 
-const BRIEF_FIELDS = ['type', 'storeys', 'units', 'bedrooms', 'bathrooms', 'ensuite', 'kitchen', 'study', 'guestWc', 'store', 'parking', 'style', 'roof', 'bq', 'features'] as const;
+const BRIEF_FIELDS = ['type', 'storeys', 'units', 'bedrooms', 'bathrooms', 'ensuite', 'allEnsuite', 'kitchen', 'study', 'guestWc', 'store', 'parking', 'style', 'roof', 'bq', 'features'] as const;
 
 export const BrainOutput = z.object({
   intent: z.enum(ASSISTANT_INTENTS as [AssistantIntent, ...AssistantIntent[]]),
@@ -195,6 +195,7 @@ export const BrainOutput = z.object({
     bedrooms: z.number().int().optional(),
     bathrooms: z.number().int().optional(),
     ensuite: z.boolean().optional(),
+    allEnsuite: z.boolean().optional(),
     kitchen: z.enum(['open', 'closed']).optional(),
     study: z.boolean().optional(),
     guestWc: z.boolean().optional(),
@@ -217,7 +218,7 @@ export function createGeminiBrain(cfg: GeminiSettings, system: string): BrainPro
       const res = await interact(cfg, 'brain', {
         system_instruction: `${PERSONA}\n\n${system}`,
         input: `<state>${JSON.stringify(input.state)}</state>\n<local_reading>${JSON.stringify(input.local)}</local_reading>\n<message>${input.message}</message>`,
-        generation_config: { thinking_level: 'low', max_output_tokens: 2000 },
+        generation_config: { thinking_level: 'medium', max_output_tokens: 6000 },
         response_format: { type: 'text', mime_type: 'application/json', schema },
       });
       if (!res) return null;
@@ -226,7 +227,11 @@ export function createGeminiBrain(cfg: GeminiSettings, system: string): BrainPro
       const o = parsed.data;
       const plot = o.plotWidthM > 0 && o.plotDepthM > 0 && validPlot({ widthM: o.plotWidthM, depthM: o.plotDepthM }) ? { widthM: o.plotWidthM, depthM: o.plotDepthM } : null;
       // Keep only the fields the person gave, each normalised to a value the design engine accepts.
-      const given = Object.fromEntries(Object.entries(o.brief).filter(([k, v]) => (BRIEF_FIELDS as readonly string[]).includes(k) && v !== undefined && v !== null)) as Partial<DesignBrief>;
+      // A model filling in its form can say "no" to things nobody mentioned (no guest toilet, no ensuite, no bathroom):
+      // taking a room out needs the person's own words.
+      const refuses = /\b(no|not|without|don'?t|remove|drop|skip|minus|less|fewer|only one|just one)\b/i.test(input.message);
+      const given = Object.fromEntries(Object.entries(o.brief).filter(([k, v]) => (BRIEF_FIELDS as readonly string[]).includes(k) && v !== undefined && v !== null
+        && (refuses || (v !== false && !(k === 'bathrooms' && Number(v) < 1))))) as Partial<DesignBrief>;
       const n = normaliseBrief(given);
       const brief = Object.fromEntries(Object.keys(given).map((k) => [k, n[k as keyof DesignBrief]])) as Partial<DesignBrief>;
       const reply = o.reply.trim().replace(/\s+/g, ' ').slice(0, 600);

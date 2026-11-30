@@ -165,7 +165,9 @@ export function designFromLayout(plot: Plot, briefIn: Partial<DesignBrief>, raw:
   if (isHouse(brief.type) && brief.bq && !layout.blocks.some((b) => b.outbuilding)) problems.push('The brief asks for separate staff quarters.');
   if (isHouse(brief.type) && count(['master', 'bedroom']) < brief.bedrooms) problems.push(`Only ${count(['master', 'bedroom'])} bedrooms; the brief asks for ${brief.bedrooms} (one master).`);
   if (isHouse(brief.type) && brief.ensuite && !count(['ensuite'])) problems.push('The master bedroom needs its own ensuite (kind "ensuite", entered from the master bedroom).');
-  if (isHouse(brief.type) && count(['bathroom']) < brief.bathrooms) problems.push(`Only ${count(['bathroom'])} shared bathroom(s); the brief asks for ${brief.bathrooms} besides the ensuite.`);
+  if (isHouse(brief.type) && brief.allEnsuite && count(['ensuite']) < count(['master', 'bedroom'])) problems.push('Every bedroom needs its own ensuite (kind "ensuite", entered from that bedroom).');
+  // A bedroom's own bathroom stands in for a shared one.
+  if (isHouse(brief.type) && count(['bathroom']) + Math.max(0, count(['ensuite']) - 1) < brief.bathrooms) problems.push(`Only ${count(['bathroom'])} shared bathroom(s); the brief asks for ${brief.bathrooms} besides the ensuite.`);
   const unitKind: Partial<Record<string, RoomKind>> = { apartments: 'flat', hotel: 'guest-room', school: 'classroom', shops: 'shop' };
   const uk = unitKind[brief.type];
   if (uk && info.units?.perFloor) {
@@ -286,7 +288,7 @@ export function designerBrief(plot: Plot, briefIn: Partial<DesignBrief>, cfg: De
     maxSiteCoveragePct: cfg.maxCoveragePct,
     maxFootprintM2: r2((plot.widthM * plot.depthM * cfg.maxCoveragePct) / 100),
     storeyHeightM: isHouse(brief.type) ? cfg.storeyHeightM : info.storeyHeightM,
-    ...(isHouse(brief.type) ? { houseOptions: { sharedBathrooms: brief.bathrooms, masterEnsuite: brief.ensuite, kitchen: brief.kitchen, study: brief.study, guestWc: brief.guestWc, store: brief.store, boysQuarters: brief.bq } } : {}),
+    ...(isHouse(brief.type) ? { houseOptions: { sharedBathrooms: brief.bathrooms, masterEnsuite: brief.ensuite, everyBedroomEnsuite: brief.allEnsuite, kitchen: brief.kitchen, study: brief.study, guestWc: brief.guestWc, store: brief.store, boysQuarters: brief.bq } } : {}),
   };
 }
 

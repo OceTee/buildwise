@@ -154,7 +154,7 @@ export function addNote(p: ProjectRecord, label: string, value: string, status: 
 // ---------------------------------------------------------------- facts, derived
 
 const BRIEF_LABELS: Record<keyof DesignBrief, string> = {
-  type: 'Building type', units: 'Size', features: 'Extra rooms and services', storeys: 'Storeys', bedrooms: 'Bedrooms', bathrooms: 'Shared bathrooms', ensuite: 'Master ensuite', kitchen: 'Kitchen', study: 'Study', guestWc: 'Guest toilet',
+  type: 'Building type', units: 'Size', features: 'Extra rooms and services', storeys: 'Storeys', bedrooms: 'Bedrooms', bathrooms: 'Shared bathrooms', ensuite: 'Master ensuite', allEnsuite: 'Every bedroom ensuite', kitchen: 'Kitchen', study: 'Study', guestWc: 'Guest toilet',
   store: 'Store room', parking: 'Parking spaces', style: 'Style', roof: 'Roof form', roofFinish: 'Roof covering', roofColour: 'Roof colour', roofPitch: 'Roof pitch', bq: "Boys' quarters",
 };
 
@@ -169,7 +169,7 @@ export function projectFacts(p: ProjectRecord, plot: Plot | null, brief: DesignB
   f('budget', 'Budget', p.budget.amountMinor === null ? 'Not given yet' : `${Math.round(p.budget.amountMinor / 100).toLocaleString('en')}${p.budget.includesLand ? ' including land' : ''}`, p.budget.amountMinor === null ? 'assumed' : 'confirmed', 'you', 'understand');
   const info = BUILDING_TYPES[brief.type] ?? BUILDING_TYPES.bungalow;
   const house = isHouse(brief.type);
-  const HOUSE_ONLY = new Set<keyof DesignBrief>(['bathrooms', 'ensuite', 'kitchen', 'study', 'guestWc', 'store', 'bq']);
+  const HOUSE_ONLY = new Set<keyof DesignBrief>(['bathrooms', 'ensuite', 'allEnsuite', 'kitchen', 'study', 'guestWc', 'store', 'bq']);
   for (const k of Object.keys(BRIEF_LABELS) as (keyof DesignBrief)[]) {
     if (!house && HOUSE_ONLY.has(k)) continue;
     if (k === 'units' && !info.units) continue;

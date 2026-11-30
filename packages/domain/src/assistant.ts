@@ -220,7 +220,7 @@ export interface Brain {
   /** Words seen in the building domain (training examples, knowledge, listing titles): the scope guard. */
   domain: Set<string>;
   /** Expert search (expert.ts), when loaded: likeliest answers first, with how sure it is. `answerAt` is the bar. */
-  expert?: { find: (text: string, limit?: number) => { doc: KnowledgeDoc; prob: number }[]; answerAt: number };
+  expert?: { find: (text: string, limit?: number) => { doc: KnowledgeDoc; prob: number; sure: number }[]; answerAt: number; /** Working methods for a task: how an expert goes about it, step by step. */ methods?: (text: string, limit?: number) => { title: string; text: string; prob: number }[] };
 }
 
 /** The knowledge that answers a question, or nothing when no answer is likely enough. */
@@ -230,7 +230,7 @@ export function answerFor(brain: Brain, text: string): KnowledgeDoc | null {
     // Live prices and answers staff wrote came after the search was trained: when the words match one, it wins.
     if (hit && hit.doc.source !== 'seed' && hit.score >= MIN_ANSWER_SCORE) return hit.doc;
     const best = brain.expert.find(text, 1)[0];
-    return best && best.prob >= brain.expert.answerAt ? best.doc : null;
+    return best && best.sure >= brain.expert.answerAt ? best.doc : null;
   }
   return hit && hit.score >= MIN_ANSWER_SCORE ? hit.doc : null;
 }
@@ -277,7 +277,7 @@ const QUESTION_START = /^(how|what|whats|why|when|where|which|who|can|could|shou
 const GREETING = /^(hi|hello|hey|hiya|yo|howdy|greetings|good (?:morning|afternoon|evening|day)|morning|evening|how far|how you dey|how are you(?: doing)?)\b[\s\w!.,?]{0,20}$/;
 const MIN_ANSWER_SCORE = 2.2;
 /** An answer this share of the way to the bar is offered as the closest thing known. */
-const NEAR = 0.65;
+const NEAR = 0.4;
 /** Work to be done, not a problem to understand: the marketplace is the answer. */
 const JOB = /^(?:please |abeg )?(?:i (?:need|want|wan)(?: to)? |help me )?(?:build|renovate|repair|fix|paint|repaint|install|construct|drill|dig|erect|remodel|replace)\b/;
 
@@ -345,7 +345,7 @@ export function respond(brain: Brain, text: string, state: AssistantState): Assi
   // The expert search knows its subject better than the message-type model: a question it can answer, or a described
   // problem ("the bottom of my wall is always wet"), is a question, unless the person is shopping or briefing a building.
   const expert = brain.expert && !revision ? brain.expert.find(clean, 1)[0] ?? null : null;
-  if (expert && expert.prob >= brain.expert!.answerAt && !['greeting', 'thanks'].includes(intent)
+  if (expert && expert.sure >= brain.expert!.answerAt && !['greeting', 'thanks'].includes(intent)
     && !(intent === 'shopping' && /\b(buy|buying|sells?|sellers?|price[sd]?|order|hire|rent|find|get|suppl\w+|need|where|who|cheap\w*|market)\b/.test(lower))
     && (looksLikeQuestion || intent !== 'build_home') && !(plot && intent === 'build_home')) intent = 'question';
 
@@ -363,7 +363,7 @@ export function respond(brain: Brain, text: string, state: AssistantState): Assi
       return { ...base, reply: 'I can only help with building: your land, designs, materials, quantities and prices. What would you like to build?' };
     case 'other_project':
       // A problem or a job BuildWise does not design: what is known about it, then who can do it.
-      if (expert && expert.prob >= brain.expert!.answerAt * NEAR && !JOB.test(lower)) return { ...base, knowledgeId: expert.doc.id, reply: `${expert.prob >= brain.expert!.answerAt ? '' : 'The closest thing I know: '}${expert.doc.answer} The marketplace lists tradespeople near you for the work.` };
+      if (expert && expert.sure >= brain.expert!.answerAt * NEAR && !JOB.test(lower)) return { ...base, knowledgeId: expert.doc.id, reply: `${expert.sure >= brain.expert!.answerAt ? '' : 'The closest thing I know: '}${expert.doc.answer} The marketplace lists tradespeople near you for the work.` };
       return { ...base, reply: 'I design new buildings: homes, flats, shops, offices, hotels, schools, clinics, halls and more. For repairs, renovations, fences, boreholes and finishing work, the marketplace lists materials, tradespeople and professionals near you.' };
     case 'shopping': {
       const hit = searchKnowledge(brain.index, clean, 1)[0];
@@ -372,9 +372,14 @@ export function respond(brain: Brain, text: string, state: AssistantState): Assi
     }
     case 'question': {
       const doc = answerFor(brain, clean);
-      if (doc) return { ...base, knowledgeId: doc.id, reply: doc.answer };
+      if (doc) {
+        // A long question often has two parts: the next answer is given too when it is nearly as likely.
+        const second = brain.expert && words(clean).length >= 12 ? brain.expert.find(clean, 2)[1] : undefined;
+        const also = second && expert && expert.doc.id === doc.id && second.prob >= expert.prob * 0.5 && second.prob >= 0.08 ? `\n\nAlso: ${second.doc.answer}` : '';
+        return { ...base, knowledgeId: doc.id, reply: `${doc.answer}${also}` };
+      }
       // Not sure enough to call it the answer, close enough to help: said as such, and still noted for the team.
-      if (expert && expert.prob >= brain.expert!.answerAt * NEAR) return { ...base, knowledgeId: expert.doc.id, unanswered: true, reply: `The closest thing I know: ${expert.doc.answer}` };
+      if (expert && expert.sure >= brain.expert!.answerAt * NEAR) return { ...base, knowledgeId: expert.doc.id, unanswered: true, reply: `The closest thing I know: ${expert.doc.answer}` };
       return { ...base, unanswered: true, reply: 'I do not know that one yet. I have noted your question so our team can add an answer. Meanwhile, I can design your home and count the materials.' };
     }
     case 'build_home':

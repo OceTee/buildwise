@@ -255,7 +255,7 @@ export function YoursStep({ stepRef, kicker, brief, setBrief, project, setProjec
         <details className="checklist">
           <summary><strong>More about the rooms</strong> <span className="small muted">optional</span></summary>
           <div className="brief-grid">
-            <Stepper id="st-bath" label="Shared bathrooms" value={brief.bathrooms} min={0} max={4} onChange={(n) => setBrief({ bathrooms: n })} />
+            <Stepper id="st-bath" label="Shared bathrooms" value={brief.bathrooms} min={brief.allEnsuite || (brief.ensuite && brief.bedrooms === 1) ? 0 : 1} max={4} onChange={(n) => setBrief({ bathrooms: n })} />
             <fieldset className="field">
               <legend className="label">Kitchen</legend>
               <div className="segs">
@@ -264,7 +264,7 @@ export function YoursStep({ stepRef, kicker, brief, setBrief, project, setProjec
             </fieldset>
             <fieldset className="field checks">
               <legend className="label">Also include</legend>
-              {([['ensuite', 'Ensuite for the master bedroom'], ['study', 'Study or home office'], ['guestWc', 'Guest toilet'], ['store', 'Store room'], ['bq', "Boys' quarters (detached, at the back)"]] as const).map(([key, l]) => (
+              {([['ensuite', 'Ensuite for the master bedroom'], ['allEnsuite', 'Every bedroom ensuite'], ['study', 'Study or home office'], ['guestWc', 'Guest toilet'], ['store', 'Store room'], ['bq', "Boys' quarters (detached, at the back)"]] as const).map(([key, l]) => (
                 <label key={key} className="check"><input type="checkbox" checked={brief[key]} onChange={(e) => setBrief({ [key]: e.target.checked })} /> {l}</label>
               ))}
             </fieldset>

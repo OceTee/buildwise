@@ -202,6 +202,8 @@ export interface DesignBrief {
   bedrooms: number;            // 1–6, including the master (per home or flat for terraces and flats)
   bathrooms: number;           // shared bathrooms, besides the master's ensuite
   ensuite: boolean;
+  /** Every bedroom has its own bathroom (houses), not only the master. */
+  allEnsuite: boolean;
   kitchen: 'open' | 'closed';
   study: boolean;
   guestWc: boolean;
@@ -220,7 +222,7 @@ export interface DesignBrief {
 }
 
 export const DEFAULT_BRIEF: DesignBrief = {
-  type: 'bungalow', storeys: 1, units: 0, features: [], bedrooms: 3, bathrooms: 1, ensuite: true, kitchen: 'closed', study: false, guestWc: true, store: true,
+  type: 'bungalow', storeys: 1, units: 0, features: [], bedrooms: 3, bathrooms: 1, ensuite: true, allEnsuite: false, kitchen: 'closed', study: false, guestWc: true, store: true,
   parking: 1, style: 'modern', roof: 'hip', roofFinish: 'aluminium', roofColour: 'auto', roofPitch: 25, bq: false,
 };
 
@@ -282,6 +284,19 @@ export function validPlot(p: Plot): boolean {
   return Number.isFinite(p.widthM) && Number.isFinite(p.depthM) && p.widthM >= 6 && p.depthM >= 6 && p.widthM <= 200 && p.depthM <= 400;
 }
 
+/**
+ * Shared bathrooms a home should have: one for every two or three bedrooms without their own, and in a storeyed home
+ * with a bedroom downstairs (four bedrooms or more) one on each floor. None when every bedroom has its own.
+ */
+export function suggestedBathrooms(bedrooms: number, storeys: number, ensuite: boolean, allEnsuite = false): number {
+  const own = allEnsuite ? bedrooms : ensuite ? 1 : 0;
+  const sharing = Math.max(0, bedrooms - own);
+  if (!sharing) return 0;
+  return Math.min(4, Math.max(Math.ceil(sharing / 3), storeys > 1 && bedrooms >= 4 ? 2 : 1));
+}
+/** Never fewer than this: a bedroom without its own bathroom always has one to use. */
+const leastBathrooms = (bedrooms: number, ensuite: boolean, allEnsuite: boolean) => (bedrooms - (allEnsuite ? bedrooms : ensuite ? 1 : 0) > 0 ? 1 : 0);
+
 export function normaliseBrief(b: Partial<DesignBrief>): DesignBrief {
   const x = { ...DEFAULT_BRIEF, ...b };
   // Older briefs have no type: two storeys meant a duplex. A house asked for on another number of floors switches.
@@ -293,14 +308,20 @@ export function normaliseBrief(b: Partial<DesignBrief>): DesignBrief {
   const offered = new Set(info.features);
   const features = [...new Set(Array.isArray(x.features) ? x.features : [])].filter((f): f is FeatureKey => Object.hasOwn(FEATURES, f) && offered.has(f as FeatureKey));
   const house = isHouse(type);
+  const storeys = clampInt(x.storeys, info.storeys.min, info.storeys.max);
+  const bedrooms = info.bedrooms ? clampInt(x.bedrooms, info.bedrooms.min, info.bedrooms.max) : clampInt(x.bedrooms, 1, 6);
+  const allEnsuite = house && !!x.allEnsuite;
+  const ensuite = !!x.ensuite || allEnsuite;
   return {
     type,
-    storeys: clampInt(x.storeys, info.storeys.min, info.storeys.max),
+    storeys,
     units,
     features,
-    bedrooms: info.bedrooms ? clampInt(x.bedrooms, info.bedrooms.min, info.bedrooms.max) : clampInt(x.bedrooms, 1, 6),
-    bathrooms: clampInt(x.bathrooms, 0, 4),
-    ensuite: !!x.ensuite,
+    bedrooms,
+    // Not chosen: as many as the bedrooms need. Chosen: never so few that a bedroom has none to use.
+    bathrooms: house && b.bathrooms === undefined ? suggestedBathrooms(bedrooms, storeys, ensuite, allEnsuite)
+      : Math.max(house ? leastBathrooms(bedrooms, ensuite, allEnsuite) : 0, clampInt(x.bathrooms ?? 1, 0, 4)),
+    ensuite, allEnsuite,
     kitchen: x.kitchen === 'open' ? 'open' : 'closed',
     study: !!x.study, guestWc: !!x.guestWc, store: !!x.store,
     parking: clampInt(x.parking, 0, house ? 2 : 60),
@@ -453,7 +474,7 @@ function programme(cfg: DesignConfig, b: DesignBrief): { front: Item[]; rear: It
     ? [{ ...item(cfg, 'living-kitchen', 'Living, dining and kitchen'), target: cfg.rooms['living-kitchen'].targetM2 + b.bedrooms * 2 }]
     : [{ ...item(cfg, 'living', 'Living room'), target: cfg.rooms.living.targetM2 + b.bedrooms * 1.5 }, item(cfg, 'dining', 'Dining'), item(cfg, 'kitchen', 'Kitchen')];
   const master: Item = { ...item(cfg, 'master', 'Master bedroom'), withEnsuite: b.ensuite, ...(b.ensuite ? { target: cfg.rooms.master.targetM2 + cfg.rooms.ensuite.targetM2 } : {}) };
-  const bedrooms = Array.from({ length: b.bedrooms - 1 }, (_, i) => item(cfg, 'bedroom', `Bedroom ${i + 2}`));
+  const bedrooms = Array.from({ length: b.bedrooms - 1 }, (_, i): Item => ({ ...item(cfg, 'bedroom', `Bedroom ${i + 2}`), ...(b.allEnsuite ? { withEnsuite: true, target: cfg.rooms.bedroom.targetM2 + cfg.rooms.ensuite.targetM2 } : {}) }));
   const baths = Array.from({ length: b.bathrooms }, (_, i) => ({ ...item(cfg, 'bathroom', b.bathrooms > 1 ? `Bathroom ${i + 1}` : 'Bathroom'), lobby: true }));
   const extras = [...(b.study ? [item(cfg, 'study', 'Study')] : []), ...(b.store ? [item(cfg, 'store', 'Store')] : [])];
   const wc = b.guestWc ? [{ ...item(cfg, 'wc', 'Guest WC'), lobby: true }] : [];
@@ -914,6 +935,9 @@ function layBand(itemsIn: Item[], band: Local, corridorSide: 'start' | 'end', cf
   return out;
 }
 
+/** The master's is simply the ensuite; any other says whose it is. */
+export const ensuiteName = (i: { kind: RoomKind; name: string }) => (i.kind === 'master' ? 'Ensuite' : `${i.name} ensuite`);
+
 interface Variant {
   key: string; name: string; orient: 'across' | 'along'; depth: number; mirror: boolean; single?: boolean; blurb: string;
   /** Depth of the rear band when it differs from the front (deep halls behind a shallow foyer band). */
@@ -1138,7 +1162,7 @@ function layout(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Variant): 
     }
     for (const x of layBand(order(f.rear), { a: a0, b, la: L, lb: Dr }, 'start', cfg, P.filler)) {
       place(x.item.kind, x.item.name, s, x.r);
-      if (x.ensuite) place('ensuite', 'Ensuite', s, x.ensuite);
+      if (x.ensuite) place('ensuite', ensuiteName(x.item), s, x.ensuite);
     }
   });
   const typology: Design['typology'] = isHouse(brief.type) ? 'hallway' : P.noCorridor ? 'row' : 'core';
@@ -1197,7 +1221,7 @@ function lPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: LVariant): 
   const putBand = (items: Item[], b: number, side: 'start' | 'end') => {
     for (const x of layBand(items, { a: y1, b, la: Lb, lb: D }, side, cfg)) {
       rooms.push({ kind: x.item.kind, name: x.item.name, storey: 0, block: bedBlock.id, ...along(x.r) });
-      if (x.ensuite) rooms.push({ kind: 'ensuite', name: 'Ensuite', storey: 0, block: bedBlock.id, ...along(x.ensuite) });
+      if (x.ensuite) rooms.push({ kind: 'ensuite', name: ensuiteName(x.item), storey: 0, block: bedBlock.id, ...along(x.ensuite) });
     }
   };
   putBand(bands.front, x0, 'end');
@@ -1294,7 +1318,7 @@ function pavilion(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: PVariant
     rooms.push({ kind: 'corridor', name: s === 0 ? 'Hallway' : 'Landing', storey: s, block: main.id, ...roundRect({ x: x0, y: yB, w: L, d: c }) });
     for (const x of layBand(f.rear, { a: x0, b: round(yB + c, 3), la: L, lb: Dr }, 'start', cfg, s === 0 ? service : HOME_FILLER)) {
       rooms.push({ kind: x.item.kind, name: x.item.name, storey: s, block: main.id, ...toPlan(x.r) });
-      if (x.ensuite) rooms.push({ kind: 'ensuite', name: 'Ensuite', storey: s, block: main.id, ...toPlan(x.ensuite) });
+      if (x.ensuite) rooms.push({ kind: 'ensuite', name: ensuiteName(x.item), storey: s, block: main.id, ...toPlan(x.ensuite) });
     }
   });
   let y = yB;
@@ -1639,7 +1663,7 @@ function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: HubVarian
   const stack = (items: Item[], x: number, w: number, s: number, side: 'start' | 'end') => {
     for (const p of layBand(items, { a: yM, b: x, la: m, lb: w }, side, cfg, { big: null, small: { kind: 'store', name: 'Store' } })) {
       put(p.item.kind, p.item.name, s, { x: p.r.b, y: p.r.a, w: p.r.lb, d: p.r.la });
-      if (p.ensuite) put('ensuite', 'Ensuite', s, { x: p.ensuite.b, y: p.ensuite.a, w: p.ensuite.lb, d: p.ensuite.la });
+      if (p.ensuite) put('ensuite', ensuiteName(p.item), s, { x: p.ensuite.b, y: p.ensuite.a, w: p.ensuite.lb, d: p.ensuite.la });
     }
   };
   // A suite: the room on the inner side (towards the centre), its ensuite and wardrobe in a strip on the outer side.
@@ -1808,7 +1832,7 @@ function narrowPlanAt(plot: Plot, brief: DesignBrief, cfg: DesignConfig, mirror:
   const lay = (items: Item[], x: number, w: number, y: number, d: number, sideC: 'start' | 'end', st: number, filler: Filler) => {
     for (const p of layBand(items, { a: x, b: y, la: w, lb: d }, sideC, cfg, filler)) {
       put(p.item.kind, p.item.name, st, { x: p.r.a, y: p.r.b, w: p.r.la, d: p.r.lb });
-      if (p.ensuite) put('ensuite', 'Ensuite', st, { x: p.ensuite.a, y: p.ensuite.b, w: p.ensuite.la, d: p.ensuite.lb });
+      if (p.ensuite) put('ensuite', ensuiteName(p.item), st, { x: p.ensuite.a, y: p.ensuite.b, w: p.ensuite.la, d: p.ensuite.lb });
     }
   };
   const none: Filler = { big: null, small: null };
@@ -2671,6 +2695,23 @@ export function checkDesign(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG
     const missing = [...(has('living', 'living-kitchen') ? [] : ['a living room']), ...(has('kitchen', 'living-kitchen') ? [] : ['a kitchen']), ...(beds >= d.brief.bedrooms ? [] : [`${d.brief.bedrooms - beds} bedroom(s)`])];
     push('programme', 'Every room asked for', !missing.length, missing.length ? `Missing ${missing.join(', ')}.` : `A living room, a kitchen and all ${d.brief.bedrooms} bedrooms.`);
   }
+  if (house) {
+    // Toilets and showers: every bedroom has its own bathroom or a shared one on its floor, at most three to a shared
+    // bathroom, and never a floor of bedrooms with none.
+    const home = d.rooms.filter((r) => d.blocks.find((b) => b.id === r.block)?.kind !== 'outbuilding');
+    const bedsOn = (s: number) => home.filter((r) => r.storey === s && (r.kind === 'bedroom' || r.kind === 'master')).length;
+    const on = (s: number, k: RoomKind) => home.filter((r) => r.storey === s && r.kind === k).length;
+    const bare: string[] = []; const crowded: string[] = [];
+    for (let s = 0; s < d.storeys; s++) {
+      const beds = bedsOn(s); const sharing = beds - Math.min(beds, on(s, 'ensuite')); const label = s === 0 ? 'the ground floor' : s === 1 ? 'upstairs' : `floor ${s}`;
+      if (sharing > 0 && on(s, 'bathroom') === 0) bare.push(label);
+      else if (sharing > 3 * on(s, 'bathroom')) crowded.push(label);
+    }
+    const showers = home.filter((r) => r.kind === 'bathroom' || r.kind === 'ensuite').length; const toilets = showers + home.filter((r) => r.kind === 'wc').length;
+    push('wet-rooms', 'Enough toilets and bathrooms', bare.length || !showers ? 'fail' : crowded.length ? 'warn' : 'pass',
+      bare.length || !showers ? `Bedrooms with no bathroom to use: ${bare.join(', ') || 'the whole house'}.`
+        : crowded.length ? `More than three bedrooms share a bathroom on ${crowded.join(', ')}.` : `${toilets} toilets, ${showers} of them with a bath or shower, for ${home.filter((r) => r.kind === 'bedroom' || r.kind === 'master').length} bedrooms.`);
+  }
   if (house) push('ground-wc', 'Toilet on the entrance floor', groundWc ? 'pass' : 'warn', groundWc ? 'There is a toilet on the ground floor.' : 'No toilet on the ground floor; consider a guest WC.');
   if (d.storeys > 1) {
     // Every stair (and lift) must sit in the same place on every floor it serves.
@@ -2870,7 +2911,7 @@ export function hasMasterEnsuite(d: Pick<Design, 'rooms' | 'openings'>): boolean
 }
 
 /** Bumped whenever the generator changes what it produces, so cached AI reviews of old designs are not reused. */
-export const DESIGN_ENGINE_VERSION = 'design-2026.12u';
+export const DESIGN_ENGINE_VERSION = 'design-2026.12v';
 
 /** What an AI architect returns: an order (best first) and its notes per design. Geometry is never its to change. */
 export interface AiArchitectReview {
@@ -3497,8 +3538,20 @@ export function readBriefText(text: string): BriefReading {
   const num = (s: string) => NUMBER_WORDS[s] ?? Number(s);
   const beds = t.match(/(\d|one|two|three|four|five|six)\s*-?\s*(?:bed(?:room)?s?|br)\b/);
   if (beds) brief.bedrooms = num(beds[1]!);
-  const baths = t.match(/(\d|one|two|three|four)\s*-?\s*bath(?:room)?s?\b/);
-  if (baths) brief.bathrooms = num(baths[1]!);
+  // "All ensuite", "every room with its own toilet", "one bathroom per room": a bathroom for each bedroom.
+  const everyRoom = /\b(?:all|every|each)(?: the| of the)?(?: (?:bed)?rooms?)?(?: (?:is|are|be|to be|should be|must be|being|get|gets|has|have|having|with))?(?: (?:its|their|his|her) own)? (?:en-?suites?|en suite)\b|\ben-?suites? (?:all through|throughout|for (?:all|every|each))\b|\b(?:all|every|each) (?:bed)?rooms? (?:with|has|have|having|get|gets|to have|should have|must have)(?: (?:its|their|an?|his|her))?(?: own)? (?:toilets?|bathrooms?|baths?)\b|\b(?:one|1|a) (?:toilet|bathroom|bath)s? (?:per|for each|for every|in each|in every) (?:bed)?rooms?\b/.test(t);
+  if (everyRoom) { brief.allEnsuite = true; brief.ensuite = true; }
+  const noWc = /\b(?:no|without|remove|drop|don'?t (?:need|want))(?: the| an?)? (?:guest|visitors?'?s?) (?:toilet|wc)\b/.test(t);
+  if (noWc) brief.guestWc = false;
+  else if (/\b(?:guest|visitors?'?s?|down ?stairs?) (?:toilet|wc|convenience|cloakroom)\b|\btoilet (?:for (?:guests?|visitors?)|down ?stairs)\b/.test(t)) brief.guestWc = true;
+  // "5 toilets" counts them all: the ensuites and the guest toilet first, the rest shared.
+  const baths = t.match(/(\d|one|two|three|four)\s*-?\s*bath(?:room)?s?\b(?! (?:per|for each|for every|in each|in every))/);
+  const toilets = t.match(/(\d|one|two|three|four|five|six)\s*-?\s*(?:toilets?|wcs?)\b(?! (?:per|for each|for every|in each|in every|down|up))/);
+  if (baths && !everyRoom) brief.bathrooms = num(baths[1]!);
+  else if (toilets && !everyRoom) {
+    const n = num(toilets[1]!); const rooms = brief.bedrooms ?? 3;
+    if (n > rooms) { brief.allEnsuite = true; brief.ensuite = true; brief.guestWc = true; } else brief.bathrooms = Math.max(1, Math.min(4, n - 1 - (noWc ? 0 : 1)));
+  }
   const type = TYPE_WORDS.find(([, re]) => re.test(t))?.[0];
   if (type) brief.type = type;
   // Storeys: "4-storey", "four floors", or the Nigerian "G+3" (ground plus three = four storeys).
@@ -3573,7 +3626,7 @@ export function readBriefText(text: string): BriefReading {
  * @internal The parts the free-form solver (`solver.ts`) builds with: the room programme, band layout, site frame and
  * the shared finishing pipeline (walls, openings, checks, review). Not a public API.
  */
-export const ENGINE = { item, programme, layBand, arrange, siteFrame, cmInside, finish, bandLength, baseWidth, HOME_FILLER, roundRect, liftItem };
+export const ENGINE = { item, programme, layBand, arrange, siteFrame, cmInside, finish, bandLength, baseWidth, HOME_FILLER, roundRect, liftItem, shared, openLivingBoundary };
 /** @internal */ export type EngineItem = Item;
 /** @internal */ export type EngineFiller = Filler;
 /** @internal */ export type EnginePlaced = Placed;

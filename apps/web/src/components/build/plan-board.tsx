@@ -300,7 +300,7 @@ function stair(r: Room, f: PlanFrame): ReactNode {
 }
 
 /** Outdoor furniture for a terrace, veranda, porch or balcony: lounge chairs round a low table, and a dining set when long enough. */
-function outdoorSet(e: ArchElement): Furnishing[] {
+export function outdoorSet(e: ArchElement): Furnishing[] {
   const long = Math.max(e.w, e.d); const short = Math.min(e.w, e.d);
   if (short < 1.9 || e.w * e.d < 5) return [];
   const horiz = e.w >= e.d;
@@ -325,14 +325,16 @@ function outdoorSet(e: ArchElement): Furnishing[] {
   return out;
 }
 
-function elementLabel(e: ArchElement, a: ReturnType<typeof elSides>, f: PlanFrame, key: string, furniture: Furnishing[]): ReactNode {
+export function elementLabel(e: ArchElement, a: ReturnType<typeof elSides>, f: PlanFrame, key: string, furniture: Furnishing[], size?: number): ReactNode {
   const name = (e.label === 'Loggia' ? 'LOGGIA' : e.label && e.label.length < 18 ? e.label.toUpperCase() : EL_NAME[e.kind]);
-  const fs = Math.max(1.2, Math.min(1.9, f.k * 0.14));
+  const fs = size ?? Math.max(1.2, Math.min(1.9, f.k * 0.14));
   const w = (Math.max(name.length * 0.66, 13 * 0.56) * fs) / f.k; const h = (fs * 2.3) / f.k;
   // At the open edge, clear of the furniture.
   const spots = [
     !a.front && { x: e.x + e.w / 2, y: e.y + h / 2 + 0.15 }, !a.rear && { x: e.x + e.w / 2, y: e.y + e.d - h / 2 - 0.15 },
-    !a.left && { x: e.x + w / 2 + 0.15, y: e.y + e.d / 2 }, !a.right && { x: e.x + e.w - w / 2 - 0.15, y: e.y + e.d / 2 }, { x: e.x + e.w / 2, y: e.y + e.d / 2 },
+    !a.left && { x: e.x + w / 2 + 0.15, y: e.y + e.d / 2 }, !a.right && { x: e.x + e.w - w / 2 - 0.15, y: e.y + e.d / 2 },
+    // Clear of the corner and middle posts of a long open edge.
+    ...(size ? [{ x: e.x + e.w * 0.27, y: e.y + h / 2 + 0.4 }, { x: e.x + e.w * 0.73, y: e.y + h / 2 + 0.4 }, { x: e.x + e.w / 2, y: e.y + e.d * 0.8 }, { x: e.x + e.w / 2, y: e.y + e.d * 0.2 }] : []), { x: e.x + e.w / 2, y: e.y + e.d / 2 },
   ].filter(Boolean) as { x: number; y: number }[];
   const box = (p: { x: number; y: number }) => ({ x: p.x - w / 2, y: p.y - h / 2, w, d: h });
   const best = spots.map((p) => ({ p, s: furniture.reduce((t, i) => t + overlapArea(box(p), i), 0) })).sort((p, q) => p.s - q.s)[0]!.p;
@@ -345,7 +347,7 @@ function elementLabel(e: ArchElement, a: ReturnType<typeof elSides>, f: PlanFram
 }
 
 /** A room's name and size where the furniture leaves space: centre first, then round it; turned in a tall narrow room. */
-function roomLabel(r: Room, name: string, size: string | null, mine: Rect[], f: PlanFrame, base: number): ReactNode {
+export function roomLabel(r: Room, name: string, size: string | null, mine: Rect[], f: PlanFrame, base: number): ReactNode {
   const measure = (fs: number) => ({ w: (Math.max(name.length * 0.8 * fs, size ? size.length * 0.5 * fs * 0.82 : 0)) / f.k, h: (fs * (size ? 2.2 : 1.2)) / f.k });
   let fs = base; let rot = false;
   for (; fs >= 1.05; fs -= 0.1) {
@@ -378,7 +380,7 @@ function roomLabel(r: Room, name: string, size: string | null, mine: Rect[], f: 
 }
 
 /** The house's front door: an outside door on the ground floor, from the entrance hall or lobby if there is one, nearest the street. */
-function entranceDoor(d: Design, rooms: Room[]): { o: Design['openings'][number]; room: Room } | null {
+export function entranceDoor(d: Design, rooms: Room[]): { o: Design['openings'][number]; room: Room } | null {
   const doors = d.openings.filter((o) => o.storey === 0 && o.kind === 'door' && o.external)
     .map((o) => ({ o, room: rooms.find((r) => r.id === o.roomId) }))
     .filter((x): x is { o: Design['openings'][number]; room: Room } => !!x.room);

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { EXPERT_KNOWLEDGE, expertIndex, expertModel, searchExpert, type SearchDoc } from '@bw/domain/expert';
+import { EXPERT_KNOWLEDGE, EXPERT_METHODS, expertIndex, expertModel, methodDoc, methodText, searchExpert, type SearchDoc } from '@bw/domain/expert';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
@@ -83,7 +83,11 @@ export async function getBrain(s: Services, sqlIn?: Sql, force = false): Promise
     const brain = buildBrain(model, lexicon, docs, domain);
     const expert = expertModel();
     const ix = expertIndex(docs.map((d): SearchDoc => { const e = ASKS.get(d.id); return e && d.source === 'seed' ? { ...d, asks: e.asks, discipline: e.discipline } : d; }), expert.net);
-    brain.expert = { answerAt: expert.answerAt, find: (text, limit = 3) => searchExpert(ix, expert, text, limit) };
+    const mx = expertIndex(EXPERT_METHODS.map(methodDoc), expert.net); const byId = new Map(EXPERT_METHODS.map((m) => [m.id, m]));
+    brain.expert = {
+      answerAt: expert.answerAt, find: (text, limit = 3) => searchExpert(ix, expert, text, limit),
+      methods: (text, limit = 1) => searchExpert(mx, expert, text, limit).map((h) => ({ title: h.doc.question, text: methodText(byId.get(h.doc.id)!), prob: h.prob })),
+    };
     cache = { brain, modelId: Number(row.id), model, at: Date.now(), lexicon };
     return brain;
   });

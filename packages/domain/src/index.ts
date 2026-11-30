@@ -43,3 +43,4 @@ export * from './feedback';
 export * from './privacy';
 export * from './engineering';
 export * from './architecture-reading';
+export * from './design-walk';

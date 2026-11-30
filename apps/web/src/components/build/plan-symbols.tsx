@@ -11,10 +11,11 @@ import type { Furnishing, Rect, Room } from '@bw/domain';
 
 /** Sheet frame: plan metres to sheet millimetres, the street (y = 0) at the bottom. */
 export interface PlanFrame { k: number; X: (x: number) => number; Y: (y: number) => number }
-export type Tone = 'board' | 'line';
+export type Tone = 'board' | 'line' | 'ink';
 
 const PAL = {
   board: { line: '#6c6964', fill: '#fff', soft: '#ebe8e3', dark: '#5d5a55', sw: 0.13 },
+  ink: { line: '#4b4f56', fill: '#fcfbf7', soft: '#fcfbf7', dark: '#4b4f56', sw: 0.14 },
   line: { line: '#8a8a8a', fill: '#fff', soft: '#fff', dark: '#8a8a8a', sw: 0.16 },
 };
 

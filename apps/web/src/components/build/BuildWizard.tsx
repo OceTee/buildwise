@@ -2,7 +2,7 @@
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Moon, Ruler, ShoppingCart, Sparkles, Sun, Trees } from 'lucide-react';
+import { Box, Check, FileText, Moon, Ruler, ShoppingCart, Sparkles, Sun, Trees } from 'lucide-react';
 import {
   BUILDING_TYPES, COMMON_PLOTS, PRIORITIES, PURPOSES, TASTES, DEFAULT_BRIEF, DEFAULT_DESIGN_CONFIG, DEFAULT_LANDSCAPE, DEFAULT_PLANNING_CONFIG, DEFAULT_PROJECT, ROOF_FINISHES, ROOF_OPTIONS,
   applyAiReview, applyEdits, billOfMaterials, chooseTaste, findDesign, ideaOf, conceptTitle, designConcept, describePreferences, shapedBy, tasteBrief, designFromLayout, designKey, generateDesigns, isBuildingType, isHouse, landscapeMaterials, normaliseBrief,
@@ -22,7 +22,7 @@ import { BudgetStep } from './BudgetStep';
 import { RecordStep } from './RecordStep';
 import { WhatStep, WhereStep, YoursStep } from './CreateSteps';
 import { ConceptCard, GeneratingPanel, OverviewTab, type GenTask, type PlanCard } from './DesignReveal';
-import { Plan } from './Gallery';
+import { PaperPlan, PaperSheet } from './paper-plan';
 import { fmtCompact } from './planning-ui';
 import { DreamGallery } from './DreamGallery';
 import { LocalRequirements, type SourceReview } from './LocalRequirements';
@@ -179,7 +179,14 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const choosing = CREATE.some((c) => c.key === step);
   const deferredPlot = useDeferredValue(plot); const deferredBrief = useDeferredValue(brief);
   const genPlot = choosing ? deferredPlot : plot; const genBrief = choosing ? deferredBrief : brief;
-  const generated = useMemo(() => (genPlot ? generateDesigns(genPlot, genBrief, cfg) : { designs: [], notes: [] }), [genPlot, genBrief, cfg]);
+  const generated = useMemo(() => {
+    if (!genPlot) return { designs: [], notes: [] };
+    const g = generateDesigns(genPlot, genBrief, cfg);
+    if (g.designs.length || !isHouse(genBrief.type)) return g;
+    // The layout families have nothing (every bedroom ensuite, say): the house solver may, so ask it before saying no.
+    const more = remixGallery(genPlot, genBrief, {}, { seed: 1, count: 3, budget: 400, cfg }).options.map((o) => o.design);
+    return more.length ? { designs: more, notes: [] } : g;
+  }, [genPlot, genBrief, cfg]);
   const place = placeOf(project);
   const { purpose, taste, priorities, plotUnknown } = project.preferences;
   const generationPreferences = { purpose, taste, priorities: [...priorities].sort(), plotUnknown, budgetMinor: project.budget.amountMinor || null, finish: project.budget.finish };
@@ -310,11 +317,22 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const bom = useMemo(() => (design ? [...billOfMaterials(design, cfg), ...(landscape ? landscapeMaterials(landscape, design, cfg) : [])] : []), [design, landscape, cfg]);
   const projectPlans = useMemo(() => (design ? planProject(design, project, planningCfg) : null), [design, project, planningCfg]);
 
+  /** The design on the reveal that has been built in 3D (plans are drawn first). */
+  /** The design page's main view: the drawn plan, or the 3D model. */
+  const [paper, setPaper] = useState(false);
+  const [built, setBuilt] = useState<string | null>(null);
+  const bathroomsSet = useRef(false);
   /** A brief change by the person: it becomes a confirmed fact. */
   const touchBrief = useCallback((patch: Partial<DesignBrief>) => {
     const keys = Object.keys(patch) as (keyof DesignBrief)[];
     if (!keys.length) return;
-    setBrief((b) => normaliseBrief({ ...b, ...patch }));
+    setBrief((b) => {
+      // Bathrooms the person has not set follow the bedrooms: more bedrooms, more bathrooms.
+      const follow = patch.bathrooms === undefined && bathroomsSet.current !== true && ['bedrooms', 'storeys', 'type', 'ensuite', 'allEnsuite'].some((k) => k in patch);
+      if (patch.bathrooms !== undefined) bathroomsSet.current = true;
+      const { bathrooms, ...rest } = b;
+      return normaliseBrief({ ...(follow ? rest : { ...rest, bathrooms }), ...patch, ...(patch.ensuite === false ? { allEnsuite: false } : {}) });
+    });
     setProject((p) => ({ ...p, briefSource: { ...p.briefSource, ...Object.fromEntries(keys.map((k) => [k, 'you'])) } }));
   }, []);
   /** Choosing a type starts from that type's sensible defaults. */
@@ -588,8 +606,15 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       {webLate && <p className="notice" role="status">{webNow} plan ideas like yours just arrived from the web. Press &ldquo;Show houses from plans found online&rdquo; below to see new houses remixed from them.</p>}
       {options.note && <p className="notice">{options.note}</p>}
       {selected && <section className="card concept-feature" aria-labelledby="sel-h">
-        <div className="concept-viewport scene-frame">
+        <div className="concept-show">
+          <div className="segs" role="group" aria-label="How to see it">
+            <button type="button" className={`seg${built === selected.design.id ? '' : ' on'}`} aria-pressed={built !== selected.design.id} onClick={() => setBuilt(null)}><FileText size={14} aria-hidden="true" /> Plan drawing</button>
+            <button type="button" className={`seg${built === selected.design.id ? ' on' : ''}`} aria-pressed={built === selected.design.id} onClick={() => setBuilt(selected.design.id)}><Box size={14} aria-hidden="true" /> Build it in 3D</button>
+          </div>
+          {built !== selected.design.id ? <PaperSheet key={selected.design.id} design={selected.design} title={selected.title} project={`${isHouse(brief.type) ? `${brief.bedrooms}-bedroom ${brief.storeys === 1 ? 'bungalow' : 'house'}` : BUILDING_TYPES[brief.type].label}${place ? `, ${place}` : ''}`} draw />
+            : <div className="concept-viewport scene-frame">
           <Scene plot={plot} setbacks={cfg.setbacksM} design={selected.design} view="outside" buildKey={selected.design.id} dark={dark} mode="photo" compare reveal={animateReveal} />
+        </div>}
         </div>
         <div className="concept-option-body stack-sm">
           <div className="concept-title"><h2 id="sel-h">{selected.title}</h2><span className="concept-tag">{selected.tag}</span></div>
@@ -604,7 +629,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
           const on = selected === o;
           return <li key={o.design.id}>
             <article className={`card concept-option${on ? ' selected' : ''}`} aria-labelledby={`opt-${i}`}>
-              <div className="concept-plan-thumb"><Plan design={o.design} storey={0} />{on && <span className="concept-selected"><Check size={14} aria-hidden="true" /> Selected</span>}</div>
+              <div className="concept-plan-thumb"><PaperPlan design={o.design} storey={0} label={o.title} />{on && <span className="concept-selected"><Check size={14} aria-hidden="true" /> Selected</span>}</div>
               <div className="concept-option-body">
                 <div className="concept-title"><h2 id={`opt-${i}`}>{o.title}</h2><span className="concept-tag">{o.tag}</span></div>
                 <ul className="small concept-points">{o.points.slice(0, 2).map((point) => <li key={point}>{point}</li>)}</ul>
@@ -739,8 +764,8 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     <div className="build-shell result">
       <div className="result-hero">
         <section className="build-stage hero-stage" aria-label="3D model">
-          <div className="scene-frame glass hero-frame">{scene(true)}{hud}</div>
-          <p className="small muted scene-hint">Drag to turn, scroll or pinch to zoom.</p>
+          <div className="scene-frame glass hero-frame">{scene(true)}{!paper && hud}{paper && <div className="hero-paper"><PaperSheet design={design} title={conceptTitle(design)} project={BUILDING_TYPES[design.brief.type].label} /></div>}</div>
+          <p className="small muted scene-hint">{paper ? 'The plan, drawn to scale. The full drawing set is under Concept drawings.' : 'Drag to turn, scroll or pinch to zoom.'}</p>
         </section>
         <ConceptCard design={design} location={place} plans={projectPlans} currency={currency} aiPending={aiBusy && !aiNow}
           capture={() => capture.current?.() ?? null} renderConnected={renderOn} onChange={() => go('yours')} onAdjust={() => go('adjust')} />
@@ -754,10 +779,11 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
         </ul>
       </section>}
       <div className="row wrap">
-        <div className="segs" role="group" aria-label="View of your design">
-          <button type="button" className={`seg${view === 'outside' && facing === 'street' && !dusk ? ' on' : ''}`} aria-pressed={view === 'outside' && facing === 'street' && !dusk} onClick={() => { setView('outside'); setFacing('street'); setDusk(false); }}><Sun size={14} aria-hidden="true" /> From the street</button>
-          <button type="button" className={`seg${view === 'outside' && facing === 'garden' && !dusk ? ' on' : ''}`} aria-pressed={view === 'outside' && facing === 'garden' && !dusk} onClick={() => { setView('outside'); setFacing('garden'); setDusk(false); }}><Trees size={14} aria-hidden="true" /> From the garden</button>
-          <button type="button" className={`seg${view === 'outside' && dusk ? ' on' : ''}`} aria-pressed={view === 'outside' && dusk} onClick={() => { setView('outside'); setDusk(true); }}><Moon size={14} aria-hidden="true" /> At dusk</button>
+        <div className="segs" role="group" aria-label="View of your design" onClickCapture={() => setPaper(false)}>
+          <button type="button" className={`seg${paper ? ' on' : ''}`} aria-pressed={paper} onClick={() => setPaper(true)}><FileText size={14} aria-hidden="true" /> Plan drawing</button>
+          <button type="button" className={`seg${!paper && view === 'outside' && facing === 'street' && !dusk ? ' on' : ''}`} aria-pressed={!paper && view === 'outside' && facing === 'street' && !dusk} onClick={() => { setView('outside'); setFacing('street'); setDusk(false); }}><Sun size={14} aria-hidden="true" /> From the street</button>
+          <button type="button" className={`seg${!paper && view === 'outside' && facing === 'garden' && !dusk ? ' on' : ''}`} aria-pressed={!paper && view === 'outside' && facing === 'garden' && !dusk} onClick={() => { setView('outside'); setFacing('garden'); setDusk(false); }}><Trees size={14} aria-hidden="true" /> From the garden</button>
+          <button type="button" className={`seg${!paper && view === 'outside' && dusk ? ' on' : ''}`} aria-pressed={!paper && view === 'outside' && dusk} onClick={() => { setView('outside'); setDusk(true); }}><Moon size={14} aria-hidden="true" /> At dusk</button>
         </div>
         <button type="button" className="btn" onClick={() => go('reveal')}>Review design options</button>
       </div>

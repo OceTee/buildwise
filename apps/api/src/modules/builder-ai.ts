@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
-  ENGINEERING_KEYS, EDITABLE_KINDS, PRIORITIES, PURPOSES, TASTES, applyEdits, architectReading, conceptSet, engineeringPlans, engineeringSummary, designDigest, designFromLayout, formatMoney, findDesign, generateDesigns, normaliseBrief, normaliseProject, planProject,
+  ENGINEERING_KEYS, EDITABLE_KINDS, PRIORITIES, PURPOSES, TASTES, walkThrough, applyEdits, architectReading, conceptSet, engineeringPlans, engineeringSummary, designDigest, designFromLayout, formatMoney, findDesign, generateDesigns, normaliseBrief, normaliseProject, planProject,
   projectChecks, projectFacts, redact, respond, reviseBrief, uuidv7, validPlot,
   type AiLayout, type BriefRevision, type Design, type DesignBrief, type DesignEdit, type EngineeringKey, type Plot, type ProjectRecord, type RevisedBrief,
 } from '@bw/domain';
@@ -90,7 +90,7 @@ const TOOLS: BuilderTool[] = [
   },
   {
     name: 'search_knowledge',
-    description: 'Search Kọ́léNest\'s knowledge base of architecture, building and structure, MEP (mechanical, electrical, plumbing) and HVAC, plus live prices. Use it for any how, why, which or what-went-wrong question about building, and before giving technical guidance from memory. Returns the likeliest answers with how sure the search is (0 to 1): prefer them to memory, put them in the person\'s terms, and say so when nothing fits.',
+    description: 'Search Kọ́léNest\'s knowledge base of architecture, building and structure, MEP (mechanical, electrical, plumbing) and HVAC, plus live prices. Use it for any how, why, which or what-went-wrong question about building, and before giving technical guidance from memory. Returns the likeliest answers with how sure the search is (0 to 1), and the working method an expert follows for the task when there is one: prefer them to memory, put them in the person\'s terms, and say so when nothing fits.',
     input_schema: { type: 'object', properties: { query: { type: 'string', description: 'The question in plain words, with the building term when you know it (for example "rising damp at the foot of a wall").' }, limit: { type: 'number' } }, required: ['query'] },
   },
   {
@@ -238,6 +238,10 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
       if (plans && route === 'calculate:cooling') { const c = plans.cooling.result; return `This design needs about ${c.acUnits} air conditioner${c.acUnits === 1 ? '' : 's'}, drawing roughly ${c.inputKw} kW together and ${c.kwhPerDay} kWh a day. Room-by-room sizes are in the Cooling, water, power tab; an installer confirms them.`; }
       const key = ENGINEERING_KEYS.find((k) => route === `calculate:${k}`);
       if (key) { const eng = engineeringFor(s, ctx); if (eng) { const watch = [...eng[key].warnings, ...eng.coordination.filter((x) => x.level === 'action').map((x) => x.text)].slice(0, 2); return `${engineeringSummary(eng)[key]}${watch.length ? `\n${watch.map((w) => `- ${w}`).join('\n')}` : ''}\nThis is a concept size from your own rooms; the Systems section shows the working, and a licensed engineer must confirm it.`; } }
+      // A task to go about rather than a fact to look up: the expert's working method, step by step.
+      const how = /\b(how (?:do|can|should|would|to|i)|steps?|step by step|go about|plan|check|choose|decide|work out|find out|size|design)\b/i.test(b.message);
+      const m = how || local.unanswered ? (brain.expert?.methods?.(b.message, 1) ?? []).find((x) => x.prob >= (how ? 0.15 : 0.3)) : null;
+      if (m && local.intent === 'question') return `${local.unanswered && !local.knowledgeId ? '' : `${local.reply}\n\n`}**${m.title}**, the way an expert goes about it:\n${m.text}`;
       return local.reply;
     };
     const fallback = (reason: string) => { const reply = localReply(); return { source: 'local' as const, reason, messageId, intent: local.intent, route: local.route, reply, promptVersion: BUILDER_PROMPT_VERSION, ...(proposal ? { proposal } : {}) }; };
@@ -282,28 +286,29 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
       if (name === 'search_knowledge') {
         const q = String(args.query ?? '').slice(0, 300);
         const hits = brain.expert?.find(q, Math.min(6, Math.max(1, Number(args.limit) || 4))) ?? [];
-        return compact({ results: hits.filter((h) => h.prob >= 0.1).map((h) => ({ question: h.doc.question, answer: h.doc.answer, sure: h.prob, source: h.doc.source })) });
+        return compact({ results: hits.filter((h) => h.prob >= 0.04).map((h) => ({ question: h.doc.question, answer: h.doc.answer, sure: h.prob, source: h.doc.source })), method: (brain.expert?.methods?.(q, 1) ?? []).filter((m) => m.prob >= 0.12).map((m) => ({ title: m.title, steps: m.text, sure: m.prob }))[0] ?? null });
       }
       if (name === 'review_design') {
         if (!ctx.design) return { error: 'No design yet.' };
-        return compact({ ...architectReading(ctx.design), notes: ctx.design.review, coordination: engineeringFor(s, ctx)?.coordination ?? [] });
+        return compact({ ...architectReading(ctx.design), notes: ctx.design.review, walkThrough: { findings: walkThrough(ctx.design).findings, did: walkThrough(ctx.design).did }, coordination: engineeringFor(s, ctx)?.coordination ?? [] });
       }
       return { error: `Unknown tool ${name}` };
     };
 
     const context = contextFor(s, ctx, b.step);
     // What the knowledge base says about this message, so the model starts from it.
-    const known = (brain.expert?.find(b.message, 3) ?? []).filter((h) => h.prob >= 0.25).map((h) => ({ question: h.doc.question, answer: h.doc.answer, sure: Math.round(h.prob * 100) / 100 }));
+    const known = (brain.expert?.find(b.message, 4) ?? []).filter((h) => h.prob >= 0.1).map((h) => ({ question: h.doc.question, answer: h.doc.answer, sure: Math.round(h.prob * 100) / 100 }));
+    const method = (brain.expert?.methods?.(b.message, 1) ?? []).find((m) => m.prob >= 0.15) ?? null;
     const hint = { intent: local.intent, plot: local.plot, brief: local.brief, preferences: local.preferences, revision: local.revision, suggestedTool: local.route };
     let out = null;
     try {
       out = await s.builder.chat({
         system: BUILDER_SYSTEM_PROMPT,
         history: b.history.map((h) => ({ role: h.role, text: redact(h.text) })),
-        message: `<project_context>\n${JSON.stringify(compact(context))}\n</project_context>\n${known.length ? `<knowledge>\n${JSON.stringify(known)}\n</knowledge>\n` : ''}<local_reading>${JSON.stringify(hint)}</local_reading>\n\n${message}`,
+        message: `<project_context>\n${JSON.stringify(compact(context))}\n</project_context>\n${known.length ? `<knowledge>\n${JSON.stringify(known)}\n</knowledge>\n` : ''}${method ? `<method title="${method.title}">\n${method.text}\n</method>\n` : ''}<local_reading>${JSON.stringify(hint)}</local_reading>\n\n${message}`,
         tools: TOOLS,
         runTool,
-        maxSteps: 5,
+        maxSteps: 8,
       });
     } catch (err) {
       req.log.warn({ err: String(err) }, 'Builder AI failed; using the local assistant');

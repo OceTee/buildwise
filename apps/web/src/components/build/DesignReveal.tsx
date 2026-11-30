@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { Check, CircleAlert, Download, FileText, Layers, Loader2, PencilRuler, RefreshCw, TriangleAlert } from 'lucide-react';
-import { BUILDING_TYPES, designConcept, type Design, type DesignConcept, type ProjectPlans } from '@bw/domain';
+import { BUILDING_TYPES, designConcept, isHouse, walkThrough, type Design, type DesignConcept, type ProjectPlans } from '@bw/domain';
 import { money } from '@/lib/format';
 import { fmtCompact } from './planning-ui';
 import { RenderButton } from './RenderButton';
@@ -99,6 +99,7 @@ export function OverviewTab({ design, designs, notes, overview, choose, view, se
   design: Design; designs: Design[]; notes: string[]; overview: string | null; choose: (id: string) => void; view: View; setView: (v: View) => void;
   facing?: 'street' | 'garden'; setFacing?: (f: 'street' | 'garden') => void; plans: PlanCard[];
 }) {
+  const walk = walkThrough(design);
   const warns = design.checks.filter((c) => c.status !== 'pass');
   const others = designs.filter((d) => d.id !== design.id);
   return (
@@ -137,6 +138,15 @@ export function OverviewTab({ design, designs, notes, overview, choose, view, se
           {design.review.considerations.map((h) => <li key={h} className="check-row warn"><CircleAlert size={16} aria-hidden="true" /><span className="small"><span className="sr-only">To consider: </span>{h}</span></li>)}
         </ul>
       </details>
+      {isHouse(design.brief.type) && (
+        <details className="checklist">
+          <summary><strong>The walk-through</strong> <span className="small muted">{walk.findings.length ? `${walk.findings.length} to note` : 'nothing in the way'}</span></summary>
+          <p className="small">Before showing it, Kọ́léNest went through this house as a family would: {walk.did.join(', ')}.</p>
+          <ul className="plain stack-sm">
+            {walk.findings.map((f) => <li key={f.room + f.text} className="check-row warn"><CircleAlert size={16} aria-hidden="true" /><span className="small"><span className="sr-only">To note: </span><strong>{f.room}.</strong> {f.text}</span></li>)}
+          </ul>
+        </details>
+      )}
       <details className="checklist">
         <summary><strong>Architect&rsquo;s checklist</strong> <span className="small muted">{design.checks.length - warns.length} of {design.checks.length} pass{warns.length ? `, ${warns.length} to note` : ''}</span></summary>
         <ul className="plain stack-sm">
