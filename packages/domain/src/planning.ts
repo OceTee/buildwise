@@ -24,6 +24,8 @@ export interface PlanningConfig {
     uncertaintyPct: number;
     solarPerKwpMinor: number; batteryPerKwhMinor: number; inverterPerKwMinor: number;
     acPerUnitMinor: Record<number, number>; boreholeMinor: number; pumpPerHpMinor: number; tankPerLitreMinor: number; heaterPerUnitMinor: number;
+    /** Bathrooms and kitchens cost more per m² than dry rooms. The rate per m² already holds a usual share of them (`share` of the floor); a plan with more or less of them moves the estimate by the difference. */
+    wetRooms: { share: number; extraPerM2Minor: number }; kitchens: { share: number; extraPerM2Minor: number };
     /** What cladding a square metre of wall costs above painted render, supplied and fixed. */
     claddingExtraPerM2Minor: Partial<Record<MaterialKey, number>>;
     priceDate: string;
@@ -249,6 +251,7 @@ export const DEFAULT_PLANNING_CONFIG: PlanningConfig = {
     solarPerKwpMinor: 650_000_00, batteryPerKwhMinor: 450_000_00, inverterPerKwMinor: 180_000_00,
     acPerUnitMinor: { 9000: 380_000_00, 12000: 450_000_00, 18000: 680_000_00, 24000: 850_000_00 },
     boreholeMinor: 1_500_000_00, pumpPerHpMinor: 180_000_00, tankPerLitreMinor: 150_00, heaterPerUnitMinor: 120_000_00,
+    wetRooms: { share: 0.068, extraPerM2Minor: 160_000_00 }, kitchens: { share: 0.053, extraPerM2Minor: 110_000_00 },
     claddingExtraPerM2Minor: { stone: 26_000_00, brick: 19_000_00, timber: 42_000_00, concrete: 9_000_00, 'metal-dark': 38_000_00, 'tile-terracotta': 16_000_00 },
     priceDate: '2026-11 (illustrative)',
   },
@@ -519,12 +522,15 @@ export function budgetPlan(d: Design, input: BudgetInput, systems: { cooling?: R
   // Larger and specialist buildings cost more or less per m² than a home (frames, services, finishes).
   const type = BUILDING_TYPES[d.brief.type];
   const factor = type?.costFactor ?? 1;
-  const building = gfa * c.perM2Minor[input.finish] * factor;
+  const floorOf = (ks: RoomKind[]) => d.rooms.reduce((s, r) => s + (ks.includes(r.kind) ? r.w * r.d : 0), 0); const fit = c.perM2Minor[input.finish] / c.perM2Minor.standard;
+  // A home's own mix of bathrooms and kitchen against the usual one.
+  const mix = isHouse(d.brief.type) && c.wetRooms && c.kitchens ? Math.round(((floorOf(['bathroom', 'ensuite', 'wc']) - c.wetRooms.share * gfa) * c.wetRooms.extraPerM2Minor + (floorOf(['kitchen']) + floorOf(['living-kitchen']) * 0.28 - c.kitchens.share * gfa) * c.kitchens.extraPerM2Minor) * fit) : 0;
+  const building = gfa * c.perM2Minor[input.finish] * factor + mix;
   // Whole currency units: an estimate with kobo in it claims a precision it does not have.
   const whole = (minor: number) => Math.round(minor / 100) * 100;
   const stages = (Object.keys(c.split) as CostStage[]).map((k) => ({ stage: k, minor: whole(building * c.split[k]) }));
   const lines: { key: string; label: string; minor: number; basis: string; optional?: boolean }[] = [
-    { key: 'building', label: 'Building (structure to finishes)', minor: Math.round(building), basis: `${gfa} m² × ${Math.round((c.perM2Minor[input.finish] * factor) / 100).toLocaleString('en')} per m² (${input.finish} finish${factor !== 1 ? `, ${type!.label.toLowerCase()} rate ×${factor}` : ''})` },
+    { key: 'building', label: 'Building (structure to finishes)', minor: Math.round(building), basis: `${gfa} m² × ${Math.round((c.perM2Minor[input.finish] * factor) / 100).toLocaleString('en')} per m² (${input.finish} finish${factor !== 1 ? `, ${type!.label.toLowerCase()} rate ×${factor}` : ''})${Math.abs(mix) >= 100_00 ? `, ${mix > 0 ? 'plus' : 'less'} ${Math.round(Math.abs(mix) / 100).toLocaleString('en')} for ${mix > 0 ? 'more' : 'less'} bathroom and kitchen than usual` : ''}` },
   ];
   const sys = { cooling: 0, water: 0, solar: 0 };
   if (systems.cooling) {

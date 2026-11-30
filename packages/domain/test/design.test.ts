@@ -1,7 +1,7 @@
 import { hasPlanAccess } from './plan-access';
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_DESIGN_CONFIG, MAX_DESIGNS, applyAiReview, assembleFromRooms, billOfMaterials, designDigest, generateDesigns, parsePlotSize, readBriefText, roofPlanes, solidsFor,
+  DEFAULT_DESIGN_CONFIG, MAX_DESIGNS, applyAiReview, assembleFromRooms, billOfMaterials, designDigest, generateDesigns, linkBetween, parsePlotSize, readBriefText, roofPlanes, solidsFor,
   type Block, type Design, type DesignBrief, type Plot, type Room,
 } from '../src/index';
 
@@ -17,7 +17,7 @@ const CASES: [string, Plot, Partial<DesignBrief>][] = [
   ['big plot, 1-bed', { widthM: 30, depthM: 40 }, { bedrooms: 1, bathrooms: 0, ensuite: true, guestWc: false, store: false }],
 ];
 
-it('opens modern public rooms in the built geometry while keeping a separate kitchen and bedroom enclosed', () => {
+it('opens modern public rooms, and the kitchen beside the dining room, while keeping the bedroom enclosed', () => {
   const block: Block = { id: 'house', name: 'House', kind: 'house', x: 3, y: 6, w: 16, d: 5, storeys: 1, ridge: 'x' };
   const kinds = ['living', 'dining', 'kitchen', 'bedroom'] as const;
   const rooms: Room[] = kinds.map((kind, i) => ({ id: kind, name: kind, kind, block: block.id, storey: 0, x: 3 + 4 * i, y: 6, w: 4, d: 5 }));
@@ -26,12 +26,16 @@ it('opens modern public rooms in the built geometry while keeping a separate kit
   const at = (design: Design, x: number) => design.walls.some((w) => w.dir === 'v' && w.at === x);
   const modern = make('modern', 'closed');
   expect(at(modern, 7)).toBe(false);
-  expect(at(modern, 11)).toBe(true);
+  expect(at(modern, 11)).toBe(false);
   expect(at(modern, 15)).toBe(true);
   expect(modern.openings.some((o) => o.dir === 'v' && o.at === 7)).toBe(false);
   expect(solidsFor(modern).some((solid) => solid.kind === 'wall' && solid.cx === 7 && solid.cy === 8.5)).toBe(false);
   expect(at(make('modern', 'open'), 11)).toBe(false);
-  expect(at(make('classic', 'closed'), 7)).toBe(true);
+  // A classic house keeps the walls, with an archway from the kitchen to the dining room.
+  const classic = make('classic', 'closed');
+  expect(at(classic, 7)).toBe(true);
+  expect(at(classic, 11)).toBe(true);
+  expect(classic.openings.some((o) => o.dir === 'v' && o.at === 11 && o.passage === 'arch')).toBe(true);
 });
 
 it('opens the living wing into the dining room across a block join', () => {
@@ -66,7 +70,7 @@ it('uses wall-free family spaces beside dining and the upstairs landing while en
   expect(assemble('classic').walls.some((wall) => wall.storey === 1 && wall.dir === 'v' && wall.at === 7)).toBe(true);
 });
 
-it('creates archways, open passages and double-door sets in residential plans', () => {
+it('creates archways and open passages, and no wall between the kitchen and the dining room, in residential plans', () => {
   const plot = { widthM: 18.29, depthM: 36.58 };
   const brief = { type: 'duplex', storeys: 2, bedrooms: 4, study: true, features: ['gym', 'gaming'] } as const;
   const classic = generateDesigns(plot, { ...brief, features: [...brief.features], style: 'classic' }).designs[0]!;
@@ -74,9 +78,9 @@ it('creates archways, open passages and double-door sets in residential plans', 
   const arch = classic.openings.find((opening) => opening.passage === 'arch')!;
   expect(arch.archRiseM).toBeGreaterThan(0);
   expect(modern.openings.some((opening) => opening.passage === 'open')).toBe(true);
-  expect(modern.openings.some((opening) => opening.passage === 'double' && opening.label === 'Kitchen to dining door')).toBe(true);
+  const kitchen = modern.rooms.find((room) => room.kind === 'kitchen')!; const dining = modern.rooms.find((room) => room.kind === 'dining')!;
+  expect(linkBetween(modern, kitchen, dining)).toBe('open');
   expect(modern.openings.filter((opening) => modern.rooms.some((room) => room.id === opening.roomId && ['bedroom', 'wc', 'ensuite'].includes(room.kind))).every((opening) => !opening.passage)).toBe(true);
-  expect(billOfMaterials(modern).find((line) => line.key === 'door-double')?.quantity).toBe(1);
 });
 
 const overlap = (a: { x: number; y: number; w: number; d: number }, b: typeof a) =>

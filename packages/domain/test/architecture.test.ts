@@ -1,6 +1,6 @@
 import { hasPlanAccess } from './plan-access';
 import { describe, expect, it } from 'vitest';
-import { billOfMaterials, candidateDesigns, designFromLayout, generateDesigns, roofParts, type AiLayout } from '../src/index';
+import { billOfMaterials, candidateDesigns, designFromLayout, generateDesigns, linkBetween, roofParts, type AiLayout } from '../src/index';
 
 describe('architecture beyond the rooms', () => {
   it('every engine design gets an entrance, balconies, a garden-side room, materials and generous glazing', () => {
@@ -66,7 +66,7 @@ describe('architecture beyond the rooms', () => {
     for (const bed of upBeds) expect(d.rooms.some((x) => x.kind === 'ensuite' && x.storey === 1 && d.openings.some((o) => o.roomId === x.id && o.kind === 'door')), bed.name).toBe(true);
     expect(d.rooms.filter((x) => x.kind === 'ensuite' && x.storey === 1).length).toBeGreaterThanOrEqual(upBeds.length);
     const door = (label: RegExp) => d.openings.some((o) => o.kind === 'door' && label.test(o.label));
-    expect(door(/^Kitchen to dining door$/)).toBe(true);
+    expect(linkBetween(d, d.rooms.find((x) => x.kind === 'kitchen')!, d.rooms.find((x) => x.kind === 'dining')!)).toBe('open');
     expect(d.checks.filter((c) => c.status !== 'pass')).toEqual([]);
     // A working kitchen and a proper guest WC off the entrance hall, with a window.
     const kitchen = d.rooms.find((x) => x.kind === 'kitchen')!;

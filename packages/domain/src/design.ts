@@ -19,6 +19,7 @@ import {
   type BuildingType, type BuildingTypeInfo, type FeatureKey,
 } from './building';
 import { cladAreas } from './finishes';
+import { linkProblems } from './links';
 import { edgeOnStrip, hallEdges, stairOpenings, stairRun } from './stairs';
 import { affinity, planningAnalysis } from './adjacency';
 
@@ -1594,6 +1595,12 @@ function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: HubVarian
       k.ml.push(...k.mr.splice(i, 1));
     }
   }
+  // Beside a lift the hall only starts behind its shaft: upstairs the rooms that need the hall go to the back of that stack.
+  if (hasLift) for (const k of cells.slice(1)) {
+    const rank = (i: Item) => (i.kind === 'ensuite' ? 0 : i.kind === 'store' || i.kind === 'laundry' ? 2 : WET.has(i.kind) ? 3 : 1);
+    k.mr = [...k.mr].sort((x, y) => rank(x) - rank(y) || y.target - x.target);
+    const end = k.mr[k.mr.length - 1]; if (end && WET.has(end.kind) && end.kind !== 'ensuite') k.mr[k.mr.length - 1] = { ...end, pinEnd: true };
+  }
   // A stack whose first room would fight the room in front of it (a bathroom behind an open kitchen) starts with a
   // store as a buffer, taken from the other side's stores when there are any.
   for (const k of cells) {
@@ -1630,7 +1637,7 @@ function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: HubVarian
   if (m > limit + 1e-6) tighten((i) => SECONDARY.has(i.kind));
   if (m > limit + 1e-6) tighten((i) => (S === 1 ? true : i.kind === 'kitchen'));
   // Beside the stair the halls stay short: a middle row deeper than a passage may run gets a proper landing behind.
-  if (S > 1 && m > cfg.maxHousePassageM + 1e-6) m = round(Math.max(m, run + cfg.corridorM), 2);
+  if (S > 1 && m > cfg.maxHousePassageM + 1e-6) m = round(Math.max(m, run + (hasLift ? Math.max(1.6, cfg.corridorM) : cfg.corridorM)), 2);
   if (S === 1 && m > cfg.maxHouseHallM + 1e-6) return null;
   // Back row: two suites, the left one from the house's side to the middle of the centre column, the right one on to
   // the other side, each wider by however far the wing runs past that side. A bedroom gives up a strip on its outer
@@ -1781,7 +1788,8 @@ function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: HubVarian
       } else {
         put('corridor', s === 0 ? 'Stair hall' : 'Landing', s, { x: sx + stairW, y: yM, w: 1.2, d: hallD });
       }
-      if (deep) put(twoRows ? 'store' : 'corridor', twoRows ? (s === 0 ? 'Store' : 'Linen cupboard') : s === 0 ? 'Back hall' : 'Back landing', s, { x: xC, y: yM + run, w: c, d: m - run });
+      const closet = twoRows && !hasLift;
+      if (deep) put(closet ? 'store' : 'corridor', closet ? (s === 0 ? 'Store' : 'Linen cupboard') : s === 0 ? 'Back hall' : 'Back landing', s, { x: xC, y: yM + run, w: c, d: m - run });
     }
     // Back row: two suites opening off the end of the lobby.
     if (twoRows) return;
@@ -1817,6 +1825,19 @@ function narrowPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, mirror: b
     if (d && !d.checks.some((c) => c.status === 'fail')) return d;
   }
   return null;
+}
+/**
+ * The end of a narrow house's back row lies behind the stair, so a bathroom there opens only off the room beside it.
+ * Downstairs, where there is a guest WC for everyone else, it becomes that guest room's ensuite; upstairs a wide room
+ * takes the corner and the bathroom moves in front of the lounge or landing.
+ */
+function clearOfStair(items: Item[], ground: boolean): Item[] {
+  const last = items[items.length - 1];
+  if (!last || (last.kind !== 'bathroom' && last.kind !== 'wc')) return items;
+  const bed = ground && last.kind === 'bathroom' ? items.find((i) => i.kind === 'bedroom') : undefined;
+  if (bed) return [...items.filter((i) => i !== bed && i !== last), bed, { ...last, kind: 'ensuite', name: ensuiteName(bed) }];
+  const wide = items.map((i) => i.kind).findLastIndex((k) => k === 'bedroom' || k === 'master' || k === 'study' || k === 'lounge');
+  return wide < 0 ? items : [...items.slice(0, wide), ...items.slice(wide + 1), items[wide]!];
 }
 function narrowPlanAt(plot: Plot, brief: DesignBrief, cfg: DesignConfig, mirror: boolean, width: number): Design | null {
   if (!isHouse(brief.type) || brief.storeys < 2) return null;
@@ -1910,7 +1931,7 @@ function narrowPlanAt(plot: Plot, brief: DesignBrief, cfg: DesignConfig, mirror:
     // Back: kitchen and stores below, bedrooms above, across the width.
     const back = u ? u.z3 : z3g;
     // Spare length at the back becomes a study: each floor already has its living room or family lounge in front.
-    lay(back.length ? arrange(back, u ? 'lounge' : z2g[0]!.kind) : [item(cfg, 'study', 'Study')], x0, W, y3, Z3, 'start', st, { big: { kind: 'study', name: 'Study' }, small: { kind: 'store', name: 'Linen store' } });
+    lay(back.length ? clearOfStair(arrange(back, u ? 'lounge' : z2g[0]!.kind), !u && wc.length > 0) : [item(cfg, 'study', 'Study')], x0, W, y3, Z3, 'start', st, { big: { kind: 'study', name: 'Study' }, small: { kind: 'store', name: 'Linen store' } });
   }
   let blocks = [block]; let placed = rooms;
   if (mirror) {
@@ -2340,6 +2361,8 @@ function openLivingBoundary(a: Room, b: Room, brief: DesignBrief, cfg: DesignCon
     if (kitchen(from)) return publicRoom(to);
     return (publicRoom(from) || familyLounge(from)) && (publicRoom(to) || familyLounge(to) || entry(to));
   };
+  // A kitchen beside the dining room is one space with it: no wall between (an archway in a classic house).
+  if (brief.style !== 'classic' && a.storey === 0 && ((a.kind === 'kitchen' && b.kind === 'dining') || (b.kind === 'kitchen' && a.kind === 'dining'))) { const e = shared(a, b); return !!e && e.to - e.from >= 1.2; }
   if (brief.style === 'classic' && (a.storey > 0 || brief.kitchen !== 'open')) return false;
   const edge = opensInto(a, b) || opensInto(b, a) ? shared(a, b) : null;
   return !!edge && edge.to - edge.from >= cfg.minDoorM;
@@ -2471,7 +2494,7 @@ function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], brief: Des
       ? ((LIVING_KINDS.has(r.kind) && (LIVING_KINDS.has(neighbour.kind) || neighbour.kind === 'corridor'))
           || (LIVING_KINDS.has(neighbour.kind) && r.kind === 'corridor'))
         ? (brief.style === 'classic' || (brief.style === 'tropical' && (r.kind === 'lounge' || neighbour.kind === 'lounge'))) ? 'arch' : 'open'
-        : r.kind === 'kitchen' && neighbour.kind === 'dining' && brief.kitchen === 'closed' ? 'double' : undefined
+        : r.kind === 'kitchen' && neighbour.kind === 'dining' ? 'arch' : undefined
       : undefined;
     const fitsWall = (a: number, b: number) => external || walls.some((wall) => wall.storey === r.storey && wall.dir === e.dir
       && wall.at === atM && wall.from <= a && wall.to >= b);
@@ -2486,7 +2509,7 @@ function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], brief: Des
     const rise = passage === 'arch' ? Math.max(0, Math.min(wide / 4, cfg.storeyHeightM - cfg.slabM - cfg.doorHeightM)) : 0;
     const suffix = passage === 'arch' ? 'archway' : 'open passage';
     add({ storey: r.storey, kind: 'door', dir: e.dir, at: atM, from: a, to: b, sillM: 0, headM: cfg.doorHeightM + rise,
-      external, roomId: r.id, label: passage && passage !== 'double' ? `${r.name} ${suffix}` : label,
+      external, roomId: r.id, label: passage ? `${r.name} ${suffix}` : label,
       ...(passage ? { passage } : {}), ...(rise > 0 ? { archRiseM: rise } : {}) });
 
   };
@@ -2637,6 +2660,7 @@ function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], brief: Des
     }
   }
   connect(rooms, out, add, cfg, brief);
+  if (house) ownDoors(rooms, out, add, cfg);
   // Larger buildings: a main entrance into the lobby, else into the ground-floor corridor.
   if (!house && !out.some((o) => o.label === 'Front door' || o.label === 'Main entrance')) {
     const lobby = rooms.find((r) => r.storey === 0 && r.kind === 'lobby');
@@ -2682,6 +2706,17 @@ function clearOfDoors(out: Opening[], rooms: Room[], outsideOf: Map<string, Edge
  * stairs, and gives any room or hall it cannot reach a door to a reachable neighbour (a hall first, then a living
  * space). Generated plans fail most often by leaving rooms unreachable; this makes every plan walkable.
  */
+/** Every bathroom that belongs to a bedroom has its door to that bedroom, and every room its own way in. */
+function ownDoors(rooms: Room[], out: Opening[], add: (o: Omit<Opening, 'id'>) => void, cfg: DesignConfig) {
+  for (const r of rooms.filter((x) => x.kind === 'ensuite')) {
+    const beds = rooms.filter((b) => b.storey === r.storey && (b.kind === 'master' || b.kind === 'bedroom') && (shared(r, b)?.to ?? 0) - (shared(r, b)?.from ?? 0) >= cfg.minDoorM + 0.2);
+    const own = beds.find((b) => r.name.startsWith(b.name)) ?? beds.find((b) => b.kind === 'master') ?? beds[0]; if (!own) continue;
+    const e = shared(r, own)!; if (out.some((o) => o.kind === 'door' && o.storey === r.storey && o.dir === e.dir && Math.abs(o.at - e.at) < 1e-3 && Math.min(o.to, e.to) - Math.max(o.from, e.from) > 0.35)) continue;
+    const w = Math.min(cfg.doorM.wet, e.to - e.from - 0.2); const c = (e.from + e.to) / 2;
+    add({ storey: r.storey, kind: 'door', dir: e.dir, at: round(e.at, 3), from: round(c - w / 2, 3), to: round(c + w / 2, 3), sillM: 0, headM: cfg.doorHeightM, external: false, roomId: r.id, label: 'Ensuite door' });
+  }
+}
+
 function connect(rooms: Room[], out: Opening[], add: (o: Omit<Opening, 'id'>) => void, cfg: DesignConfig, brief: DesignBrief) {
   const byId = new Map(rooms.map((r) => [r.id, r]));
   // The room on the other side of each door, worked out once per door (doors are only ever added between passes).
@@ -2796,6 +2831,7 @@ export function checkDesign(d: Design, base: DesignConfig = DEFAULT_DESIGN_CONFI
       ? `Rooms open off halls, lobbies and living spaces; the longest is ${round(longestHall, 1)} m.`
       : `${tooLong[0]!.name} runs ${round(len(tooLong[0]!), 1)} m; homes are planned round halls and short lobbies (passages at most ${cfg.maxHousePassageM} m, lobbies ${cfg.maxHouseHallM} m).`);
   }
+  if (house) { const bad = linkProblems(d); push('connections', 'How the rooms connect', !bad.length, bad.length ? bad.slice(0, 3).join(' ') : 'Every room has its own door, arch or open side; bathrooms open to the rooms they serve.'); }
   push('corridors', 'Corridor width', corridors.every((c) => Math.min(c.w, c.d) >= cfg.minCorridorM - 1e-6), `Hallways are ${cfg.corridorM} m wide (minimum ${cfg.minCorridorM} m).`);
   const narrow = d.openings.filter((o) => o.kind === 'door' && o.to - o.from < cfg.minDoorM - 1e-6);
   push('doors', 'Door widths', !narrow.length, narrow.length ? `${narrow.length} door(s) narrower than ${cfg.minDoorM} m.` : `Every door is at least ${cfg.minDoorM} m wide; the front door is ${cfg.doorM.entrance} m.`);
@@ -3040,7 +3076,7 @@ export function hasMasterEnsuite(d: Pick<Design, 'rooms' | 'openings'>): boolean
 }
 
 /** Bumped whenever the generator changes what it produces, so cached AI reviews of old designs are not reused. */
-export const DESIGN_ENGINE_VERSION = 'design-2026.12x';
+export const DESIGN_ENGINE_VERSION = 'design-2026.12y';
 
 /** What an AI architect returns: an order (best first) and its notes per design. Geometry is never its to change. */
 export interface AiArchitectReview {
