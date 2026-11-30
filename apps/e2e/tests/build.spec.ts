@@ -15,10 +15,11 @@ test('the welcome screen asks what to build and offers the marketplace to shoppe
 
 /** From the taste step: design it, then choose the first concept, landing on the design. */
 async function openSavedDesign(page: import('@playwright/test').Page) {
-  const go = page.getByRole('button', { name: 'Design it for me' });
+  const go = page.getByRole('button', { name: 'Place it on your land' });
   await expect(go).toBeVisible();
   if (!(await go.isEnabled())) await page.getByRole('button', { name: 'Choose for me' }).click();
   await go.click();
+  await page.getByRole('button', { name: 'Let Kọ́léNest place it' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Choose your design' })).toBeVisible({ timeout: 60_000 });
   // The concept the person is choosing: its name follows the design everywhere.
   const chosen = await page.locator('.concept-feature h2').textContent();
@@ -309,7 +310,7 @@ test('the plot stays empty until Design it for me, then a gallery of distinct co
   await expect(onlyPlot).toBeVisible({ timeout: 60_000 });
   await page.getByRole('button', { name: 'Next: make it yours' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'What should it feel like?' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Design it for me' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Place it on your land' })).toBeDisabled();
   await page.getByRole('button', { name: /Tropical & open/ }).click();
   await page.getByRole('button', { name: 'Bigger garden', exact: true }).click();
   await expect(onlyPlot).toBeVisible();
@@ -319,12 +320,25 @@ test('the plot stays empty until Design it for me, then a gallery of distinct co
   await expect(recap).toContainText('Bigger garden');
   await expectAccessible(page, 'build: taste');
 
+  // The land lies flat, with the building above it to place and size.
+  await page.getByRole('button', { name: 'Place it on your land' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Place your building on the land' })).toBeVisible();
+  const house = page.getByRole('slider', { name: /Your building/ });
+  await expect(page.getByRole('status')).toContainText('fits here', { timeout: 30_000 });
+  await page.getByLabel('Width (m)').fill('12'); await page.getByLabel('Depth (m)').fill('17'); await page.getByLabel('From the street (m)').fill('9');
+  // This plot lies on its side on a wide screen, the street at the left.
+  const before = await house.getAttribute('aria-valuetext');
+  await house.focus(); await page.keyboard.press('ArrowLeft'); await page.keyboard.press('Shift+ArrowRight');
+  await expect(house).not.toHaveAttribute('aria-valuetext', before!);
+  await expect(page.getByRole('status')).toContainText('fits here', { timeout: 30_000 });
+  await expectAccessible(page, 'build: place');
   await page.getByRole('button', { name: 'Design it for me' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Choose your design' })).toBeVisible({ timeout: 60_000 });
   // The taste survives into generation: the brief is drawn in its style.
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('bw-build-v1')!));
   expect(saved.project.preferences).toMatchObject({ purpose: 'family', taste: 'tropical', priorities: ['garden'] });
   expect(saved.brief.style).toBe('tropical');
+  expect(saved.brief.site).toMatchObject({ w: 12, d: 17.25, y: 8.75 });
   // A gallery of checked houses remixed from plan ideas, each with its own name and plan; the first is shown in 3D.
   const cards = page.getByRole('list', { name: 'Concept designs' }).locator(':scope > li');
   await expect(cards.first()).toBeVisible();

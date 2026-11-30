@@ -1,0 +1,15 @@
+import { generateDesigns, isHouse, remixGallery, tryRoomRequest, type Design, type DesignBrief, type DesignConfig, type DesignEdit, type Plot, type RoomChange, type RoomRequest } from '@bw/domain';
+
+/** The slow parts of designing, run away from the page (see `engine.ts`). Everything in and out is plain data. */
+export const TASKS = {
+  gallery: (a: { plot: Plot; brief: DesignBrief; prefs: Parameters<typeof remixGallery>[2]; opts: Parameters<typeof remixGallery>[3] }) => remixGallery(a.plot, a.brief, a.prefs, a.opts),
+  fit: (a: { plot: Plot; brief: DesignBrief; cfg: DesignConfig }): Design | null => (isHouse(a.brief.type) && a.brief.storeys <= 2
+    ? remixGallery(a.plot, a.brief, {}, { seed: 11, count: 1, budget: 170, cfg: a.cfg }).options[0]?.design ?? null
+    : generateDesigns(a.plot, a.brief, a.cfg).designs[0] ?? null),
+  rooms: (a: { base: Design; edits: DesignEdit[]; requests: RoomRequest[]; cfg: DesignConfig }): RoomChange[] => {
+    let now = a.edits;
+    return a.requests.map((q) => { const c = tryRoomRequest(a.base, now, q, a.cfg); if (c.ok) now = [...now, ...c.edits]; return c; });
+  },
+};
+export type Tasks = typeof TASKS;
+export type TaskName = keyof Tasks;

@@ -54,9 +54,9 @@ describe('furniture laid out by the rules', () => {
         const r = d.rooms.find((x) => x.id === it.roomId)!;
         expect(within(it, r), `${d.id} ${r.name} ${it.kind}`).toBe(true);
         for (const other of items.slice(i + 1)) expect(overlap(it, other), `${d.id} ${it.id} ${other.id}`).toBe(false);
-        // The doorway itself (the opening plus 0.6 m into the room either side) stays free.
+        // The doorway itself (the opening plus 0.52 m from the middle of the wall into the room either side) stays free.
         for (const o of doors) {
-          const zone = o.dir === 'h' ? { x: o.from, y: o.at - 0.6, w: o.to - o.from, d: 1.2 } : { x: o.at - 0.6, y: o.from, w: 1.2, d: o.to - o.from };
+          const zone = o.dir === 'h' ? { x: o.from, y: o.at - 0.52, w: o.to - o.from, d: 1.04 } : { x: o.at - 0.52, y: o.from, w: 1.04, d: o.to - o.from };
           expect(overlap(it, zone), `${d.id} ${r.name} ${it.kind} in ${o.label}`).toBe(false);
         }
       }

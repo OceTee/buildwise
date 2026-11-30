@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { Check, Crown, Home, Leaf, MapPin, Plus, Sparkles, Wand2 } from 'lucide-react';
+import { Check, Crown, Home, LandPlot, Leaf, MapPin, Plus, Sparkles, Wand2 } from 'lucide-react';
 import {
   BUILDING_FAMILIES, BUILDING_TYPES, BUILDING_TYPE_KEYS, FEATURES, FT, TASTES, TASTE_KEYS, PRIORITIES, PRIORITY_KEYS, chooseTaste, describePreferences, purposeQuestion, tasteBrief, isHouse, needsLift, suggestedParking, validPlot,
   type BuildingFamily, type BuildingType, type DesignBrief, type FeatureKey, type FinishBand, type Plot, type ProjectRecord, type Taste, type Purpose,
@@ -259,7 +259,7 @@ export function YoursStep({ stepRef, kicker, brief, setBrief, project, setProjec
             <fieldset className="field">
               <legend className="label">Kitchen</legend>
               <div className="segs">
-                {(['closed', 'open'] as const).map((k) => <label key={k} className={`seg${brief.kitchen === k ? ' on' : ''}`}><input type="radio" name="kitchen" checked={brief.kitchen === k} onChange={() => setBrief({ kitchen: k })} />{k === 'open' ? 'Open plan' : 'Separate'}</label>)}
+                {(['closed', 'open'] as const).map((k) => <label key={k} className={`seg${brief.kitchen === k ? ' on' : ''}`}><input type="radio" name="kitchen" checked={brief.kitchen === k} onChange={() => setBrief({ kitchen: k })} />{k === 'open' ? 'One room with living' : 'Opens to dining'}</label>)}
               </div>
             </fieldset>
             <fieldset className="field checks">
@@ -294,7 +294,7 @@ export function YoursStep({ stepRef, kicker, brief, setBrief, project, setProjec
         </p>
         <div className="build-nav">
           <button type="button" className="btn btn-ghost" onClick={onBack}>Back</button>
-          <button type="button" className="btn btn-primary btn-big" onClick={onGenerate} disabled={!fit.count || !project.preferences.taste}><Sparkles size={18} aria-hidden="true" /> Design it for me</button>
+          <button type="button" className="btn btn-primary btn-big" onClick={onGenerate} disabled={!fit.count || !project.preferences.taste}><LandPlot size={18} aria-hidden="true" /> Place it on your land</button>
         </div>
       </div>
     </div>

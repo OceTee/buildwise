@@ -23,6 +23,7 @@ import {
   DEFAULT_DESIGN_CONFIG, ENGINE, candidateDesigns, conceptFor, ensuiteName, normaliseBrief, validPlot,
   type Block, type Design, type DesignBrief, type DesignConfig, type EngineFiller, type EngineItem, type EnginePlaced, type Plot, type Rect, type RoomKind,
 } from './design';
+import { sizedConfig } from './design';
 
 type Item = EngineItem;
 const { item, programme, layBand, arrange, siteFrame, cmInside, finish, bandLength } = ENGINE;
@@ -94,7 +95,7 @@ function privateZone(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: bo
 }
 function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: boolean; single: boolean; names: string[]; endLounge?: boolean }): Zone | null {
   const run = cfg.stair.minRunM;
-  const stairItem = (): Item => ({ kind: 'stair', name: 'Stair', target: cfg.stair.widthM * run, min: 0, minDim: cfg.stair.widthM, fixedW: cfg.stair.widthM });
+  const stairItem = (): Item => ({ kind: 'stair', name: 'Stair', target: cfg.stair.foldedM * run, min: 0, minDim: cfg.stair.foldedM, fixedW: cfg.stair.foldedM });
   const flip = r() < 0.5;
   const planFor = (sdL: number, sdR: number, pair = false) => floors.map((items, f) => {
     const all = items.filter((i) => i.kind !== 'stair' && i.kind !== 'lift');
@@ -156,7 +157,9 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: 
   });
   // Band depths and lobby width: the seed's choice first, then deeper bands (shorter rooms along the lobby) until the
   // lobby stays within a lobby's length.
-  const depths = [3.0, 3.3, 3.6, 3.9, 4.2];
+  // A house sized to a larger area is deeper in proportion.
+  const k = cfg.sizeScale ?? 1;
+  const depths = [3.0, 3.3, 3.6, 3.9, 4.2].map((x) => round(x * k, 2));
   const start = pick(r, depths.slice(0, 4));
   const wl0 = pick(r, [1.6, 1.8, 2.0]);
   let sdL = 0; let sdR = 0; let wl = wl0; let plans: ReturnType<typeof planFor> | null = null; let Lc = 0;
@@ -166,7 +169,7 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: 
     sdR = o.single && o.stair ? Math.max(run, d) : d;
     const ps = planFor(sdL, sdR, pair);
     const len = round(Math.max(2.4, ...ps.map((p) => Math.max(sdL ? bandLength(proportioned(p.L, sdL), sdL) : 0, bandLength(proportioned(p.R, sdR), sdR)))), 2);
-    if (len <= (wl >= 1.6 - 1e-6 ? cfg.maxHouseHallM : cfg.maxHousePassageM)) { plans = ps; Lc = len; break; }
+    if (len <= (wl >= 1.6 - 1e-6 ? cfg.maxHouseHallM + (o.stair ? cfg.stairHallExtraM : 0) : cfg.maxHousePassageM)) { plans = ps; Lc = len; break; }
   } }
   if (!plans) return null;
   const Lb = round(sdL + wl + sdR, 2);
@@ -249,7 +252,7 @@ function publicZone(cfg: DesignConfig, items: Item[], wc: Item | null, r: Rng, h
   const hallAt = hallAtIn;
   const living = items.filter((i) => i.kind === 'living' || i.kind === 'living-kitchen');
   const rest = arrange(items.filter((i) => !living.includes(i)), 'corridor');
-  const Dp = round(Math.max(pick(r, [4.2, 4.5, 4.8, 5.1, 5.4, 6.0]), dpMin, ...items.map((i) => i.minDim)), 2);
+  const Dp = round(Math.max(pick(r, [4.2, 4.5, 4.8, 5.1, 5.4, 6.0]) * (cfg.sizeScale ?? 1), dpMin, ...items.map((i) => i.minDim)), 2);
   const hallW = wc ? pick(r, [1.6, 1.8]) : pick(r, [1.8, 2.1, 2.4]);
   const colW = wc ? 1.2 : 0;
   const column = stacked && rest.length > 1;
@@ -287,7 +290,7 @@ function publicZone(cfg: DesignConfig, items: Item[], wc: Item | null, r: Rng, h
     const xs = p.items!;
     if (!xs.length) continue;
     if (p.kind === 'column') {
-      const cw = round(Math.max(pick(r, [3.3, 3.6, 3.9]), ...xs.map((i) => i.minDim)), 2);
+      const cw = round(Math.max(pick(r, [3.3, 3.6, 3.9]) * (cfg.sizeScale ?? 1), ...xs.map((i) => i.minDim)), 2);
       const cd = round(Math.max(Dp, bandLength(proportioned(xs, cw), cw)) + pick(r, [0, 0, 0.3]), 3);
       for (const q of layBand(proportioned(xs, cw), { a: 0, b: a, la: cd, lb: cw }, 'start', cfg, { big: null, small: { kind: 'store', name: 'Store' } })) {
         rooms.push({ kind: q.item.kind, name: q.item.name, storey: 0, a: q.r.b, b: q.r.a, la: q.r.lb, lb: q.r.la });
@@ -345,8 +348,10 @@ function draw<T>(r: Rng, xs: readonly T[], weight: (x: T) => number): T | null {
   return xs[xs.length - 1] ?? null;
 }
 
-export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: number, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG, opts: FreeOptions = {}): Design | null {
+export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: number, base: DesignConfig = DEFAULT_DESIGN_CONFIG, opts: FreeOptions = {}): Design | null {
   const brief = normaliseBrief(briefIn);
+  // On chosen ground the seed also says how nearly the rooms try to fill it.
+  const cfg = brief.site ? sizedConfig(plot, brief, base, [1, 0.88, 0.78, 0.68, 0.6][(seed >>> 3) % 5]!) : base;
   if (!validPlot(plot) || !isHouse(brief.type) || brief.storeys > 2) return null;
   const r = seededRandom(seed);
   const two = brief.storeys === 2;
@@ -394,7 +399,7 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   // rooms along the street) is tried before giving up.
   const widthOf = (z: NonNullable<ReturnType<typeof publicZone>>) => z.zone.la;
   let P: ReturnType<typeof publicZone> = null;
-  for (const dpMin of [0, 5.4, 6.0, 6.6]) {
+  for (const dpMin of [0, 5.4, 6.0, 6.6].map((x) => x * (cfg.sizeScale ?? 1))) {
     P = publicZone(cfg, pub, wc, r, hallAt, wingSide, stacked, dpMin);
     if (P && widthOf(P) <= env.w + 1e-6) break;
   }

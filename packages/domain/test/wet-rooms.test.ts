@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { candidateDesigns, checkDesign, furnishFloor, generateDesigns, normaliseBrief, readBriefText, livable, remixGallery, suggestedBathrooms, walkThrough, type Design, type Furnishing, type Room } from '../src/index';
+import { candidateDesigns, checkDesign, furnishFloor, generateDesigns, normaliseBrief, readBriefText, livable, remixGallery, roofForm, suggestedBathrooms, walkThrough, type Design, type Furnishing, type Room } from '../src/index';
 
 const CASES = [
   [{ widthM: 15, depthM: 30 }, { bedrooms: 2 }], [{ widthM: 15, depthM: 30 }, { bedrooms: 3 }], [{ widthM: 18, depthM: 36 }, { bedrooms: 4, kitchen: 'open' as const }], [{ widthM: 20, depthM: 36 }, { bedrooms: 5 }],
@@ -110,5 +110,54 @@ describe('the walk-through', () => {
     const bed = d.rooms.find((r) => r.kind === 'bedroom')!;
     expect(walkThrough(copy({ openings: d.openings.filter((o) => !(o.roomId === bed.id && o.kind === 'door')) })).findings.some((f) => f.level === 'stop')).toBe(true);
     expect(livable(copy({ rooms: d.rooms.filter((r) => r.kind !== 'bathroom' && r.kind !== 'ensuite') }))).toBe(false);
+  });
+});
+
+describe('openings', () => {
+  it('never puts a window on a door, or an opening outside a wall', () => {
+    for (const storeys of [1, 2] as const) for (const style of ['modern', 'tropical', 'classic'] as const) {
+      const page = remixGallery({ widthM: 18, depthM: 36 }, { type: storeys === 1 ? 'bungalow' : 'duplex', storeys, bedrooms: 4, style }, {}, { seed: 3, count: 4 });
+      for (const { design: d } of page.options) for (const a of d.openings) {
+        for (const b of d.openings) if (a !== b && a.storey === b.storey && a.dir === b.dir && Math.abs(a.at - b.at) < 1e-6) expect(Math.min(a.to, b.to) - Math.max(a.from, b.from), `${d.id} ${a.label} / ${b.label}`).toBeLessThan(0.005);
+        expect(d.walls.some((w) => w.storey === a.storey && w.dir === a.dir && Math.abs(w.at - a.at) < 1e-6 && a.from >= w.from - 1e-6 && a.to <= w.to + 1e-6), `${d.id} ${a.label}`).toBe(true);
+      }
+    }
+  });
+});
+
+describe('the joined roof', () => {
+  it('covers every wing with one outline and has no gutter against a taller wall', () => {
+    for (const storeys of [1, 2] as const) {
+      const page = remixGallery({ widthM: 18, depthM: 36 }, { type: storeys === 1 ? 'bungalow' : 'duplex', storeys, bedrooms: 4, style: 'tropical', roof: 'hip' }, {}, { seed: 5, count: 4 });
+      for (const { design: d } of page.options) {
+        const f = roofForm(d)!;
+        expect(f.planes.length).toBeGreaterThanOrEqual(4);
+        for (const p of f.planes) for (const v of p) expect(Number.isFinite(v[2])).toBe(true);
+        // The soffits and the wings under them make up the outline: every soffit lies outside its wings.
+        for (const s of f.soffits) expect(d.blocks.some((b) => Math.round(s.z / d.storeyHeightM) === b.storeys && s.x + s.w / 2 > b.x && s.x + s.w / 2 < b.x + b.w && s.y + s.d / 2 > b.y && s.y + s.d / 2 < b.y + b.d)).toBe(false);
+        for (const e of f.eaves) { const mx = (e.x0 + e.x1) / 2 + e.nx * 0.1, my = (e.y0 + e.y1) / 2 + e.ny * 0.1; expect(d.blocks.some((b) => b.storeys * d.storeyHeightM > e.z + 0.1 && mx > b.x && mx < b.x + b.w && my > b.y && my < b.y + b.d), d.id).toBe(false); }
+      }
+    }
+  });
+});
+
+describe('balconies', () => {
+  it('never hang out over the roof of a lower wing', () => {
+    for (const { design: d } of remixGallery({ widthM: 18.29, depthM: 36.58 }, { type: 'duplex', storeys: 2, bedrooms: 4 }, {}, { seed: 2, count: 8 }).options) for (const e of d.elements.filter((x) => x.kind === 'balcony' && x.label !== 'Loggia' && x.id !== 'roof-terrace'))
+      expect(d.blocks.some((b) => b.storeys <= e.storey && Math.min(e.x + e.w, b.x + b.w) - Math.max(e.x, b.x) > 0.1 && Math.min(e.y + e.d, b.y + b.d) - Math.max(e.y, b.y) > 0.1), `${d.id} ${e.label}`).toBe(false);
+  });
+});
+
+describe('building on chosen ground', () => {
+  it('keeps the house inside it, sizes it to it, and parks outside it', () => {
+    const plot = { widthM: 18, depthM: 36 }; const area = (w: number, d: number) => ({ x: (18 - w) / 2, y: 9, w, d });
+    const run = (site?: { x: number; y: number; w: number; d: number }) => remixGallery(plot, { type: 'bungalow', storeys: 1, bedrooms: 3, ...(site ? { site } : {}) }, {}, { seed: 1, count: 6 }).options.map((o) => o.design);
+    const small = run(area(13, 14)), large = run(area(15, 21)); expect(small.length).toBeGreaterThanOrEqual(4); expect(large.length).toBeGreaterThanOrEqual(4);
+    for (const [ds, z] of [[small, area(13, 14)], [large, area(15, 21)]] as const) for (const d of ds) {
+      expect(d.checks.filter((c) => c.status === 'fail')).toEqual([]); expect(d.checks.some((c) => c.code === 'chosen-area' && c.status === 'pass')).toBe(true);
+      for (const b of d.blocks) { expect(b.x).toBeGreaterThanOrEqual(z.x - 0.03); expect(b.y).toBeGreaterThanOrEqual(z.y - 0.03); expect(b.x + b.w).toBeLessThanOrEqual(z.x + z.w + 0.03); expect(b.y + b.d).toBeLessThanOrEqual(z.y + z.d + 0.03); }
+      for (const p of d.parking) for (const b of d.blocks) expect(p.x < b.x + b.w && p.x + p.w > b.x && p.y < b.y + b.d && p.y + p.d > b.y).toBe(false);
+    }
+    const mean = (ds: Design[]) => ds.reduce((s, d) => s + d.metrics.footprintM2, 0) / ds.length; expect(mean(large)).toBeGreaterThan(mean(small) * 1.2);
   });
 });

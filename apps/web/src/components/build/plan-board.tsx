@@ -1,7 +1,7 @@
 'use client';
 import type { ReactNode } from 'react';
 import { WET, furnishFloor, loggiaColumns, type ArchElement, type Design, type Furnishing, type Rect, type Room } from '@bw/domain';
-import { EL_NAME, elPosts, elSides, elementsOnPlan, planFrame } from './DrawingSet';
+import { EL_NAME, StairLines, elPosts, elSides, elementsOnPlan, planFrame } from './DrawingSet';
 import { FurnitureSymbol, Plant, rugsFor, type PlanFrame } from './plan-symbols';
 
 /**
@@ -187,7 +187,7 @@ function boardPlan(d: Design, storey: number, blocks: Design['blocks'], f: PlanF
     if (spot) els.push(<Plant key={`plant${r.id}`} cx={f.X(spot.x)} cy={f.Y(spot.y)} r={0.3 * k} seed={r.x} />);
   }
   // Stairs and lifts.
-  for (const r of rooms.filter((x) => x.kind === 'stair')) els.push(<g key={`st${r.id}`}>{stair(r, f)}</g>);
+  for (const r of rooms.filter((x) => x.kind === 'stair')) els.push(<g key={`st${r.id}`}>{stair(r, f, d.rooms)}</g>);
   for (const r of rooms.filter((x) => x.kind === 'lift')) {
     const i = 0.12;
     els.push(<g key={`lf${r.id}`} stroke="#77736d" strokeWidth={0.2} fill="#fff">
@@ -274,27 +274,11 @@ function boardPlan(d: Design, storey: number, blocks: Design['blocks'], f: PlanF
 }
 
 /** A stair: treads across the flight, a walking line with its arrow, and UP. */
-function stair(r: Room, f: PlanFrame): ReactNode {
-  const along = r.d >= r.w;
-  const len = along ? r.d : r.w;
-  const n = Math.max(8, Math.round(len / 0.28));
-  const lines = Array.from({ length: n - 1 }, (_, i) => {
-    const t = (i + 1) / n;
-    return along
-      ? <line key={i} x1={f.X(r.x)} x2={f.X(r.x + r.w)} y1={f.Y(r.y + t * r.d)} y2={f.Y(r.y + t * r.d)} />
-      : <line key={i} y1={f.Y(r.y)} y2={f.Y(r.y + r.d)} x1={f.X(r.x + t * r.w)} x2={f.X(r.x + t * r.w)} />;
-  });
-  const [x0, y0, x1, y1] = along ? [r.x + r.w / 2, r.y + 0.3, r.x + r.w / 2, r.y + r.d - 0.3] : [r.x + 0.3, r.y + r.d / 2, r.x + r.w - 0.3, r.y + r.d / 2];
-  const ax = f.X(x1); const ay = f.Y(y1); const ah = 0.18 * f.k;
-  const head = along ? `${ax - ah},${ay + ah} ${ax},${ay} ${ax + ah},${ay + ah}` : `${ax - ah},${ay - ah} ${ax},${ay} ${ax - ah},${ay + ah}`;
+function stair(r: Room, f: PlanFrame, rooms: Room[]): ReactNode {
   return (
     <g>
       <rect x={f.X(r.x)} y={f.Y(r.y + r.d)} width={r.w * f.k} height={r.d * f.k} fill="#efede9" />
-      <g stroke="#8d8983" strokeWidth={0.18}>{lines}</g>
-      <line x1={f.X(x0)} y1={f.Y(y0)} x2={ax} y2={ay} stroke="#55524d" strokeWidth={0.18} />
-      <polyline points={head} fill="none" stroke="#55524d" strokeWidth={0.18} />
-      <circle cx={f.X(x0)} cy={f.Y(y0)} r={0.06 * f.k} fill="#55524d" />
-      <text x={f.X(x0) + (along ? 0.25 * f.k : 0)} y={f.Y(y0) - (along ? 0 : 0.2 * f.k)} fontSize={1.6} fill="#55524d" textAnchor={along ? 'start' : 'middle'}>UP</text>
+      <StairLines r={r} f={f} rooms={rooms} stroke="#8d8983" ink="#55524d" size={1.6} />
     </g>
   );
 }
