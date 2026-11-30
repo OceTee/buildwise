@@ -13,6 +13,7 @@ import { conceptMetrics, conceptTitle, distinctDesigns, massingDistance, planDis
 import { DEFAULT_DESIGN_CONFIG, candidateDesigns, generateDesigns, normaliseBrief, type Design, type DesignBrief, type DesignConfig, type Plot } from './design';
 import { isHouse } from './building';
 import { LIBRARY_PATTERNS, allRecipeKeys, recipeFromKey, remixRecipes, type PatternPrefs, type PatternSourceKind, type PlanPattern } from './patterns';
+import { livable } from './design-walk';
 import { ideaOf } from './ideas';
 import { layoutGuide, readPolicy } from './layout-policy';
 import { attemptSeed, findDesign, freeDesign, seededRandom, wellPlanned } from './solver';
@@ -165,9 +166,9 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   const ranked = [...drawn].sort((a, b) => score(b) - score(a));
   const chosen: typeof drawn = [];
   const clash = (d: Design, strict: boolean) => [...avoid, ...chosen.map((c) => c.d)].some((o) => o.id === d.id || (strict ? !distinctDesigns(o, d) : massingDistance(o, d) < 0.06 && planDistance(o, d) < 0.2));
-  for (const x of ranked) { if (chosen.length >= count) break; if (!clash(x.d, true)) chosen.push(x); }
+  for (const x of ranked) { if (chosen.length >= count) break; if (!clash(x.d, true) && livable(x.d)) chosen.push(x); }
   // Fewer than a page of strictly different houses: fill with ones that still differ visibly, never near-twins.
-  if (chosen.length < count) for (const x of ranked) { if (chosen.length >= count) break; if (!chosen.includes(x) && !clash(x.d, false)) chosen.push(x); }
+  if (chosen.length < count) for (const x of ranked) { if (chosen.length >= count) break; if (!chosen.includes(x) && !clash(x.d, false) && livable(x.d)) chosen.push(x); }
 
   const ms = chosen.map((x) => conceptMetrics(x.d));
   const tags = tagsFor(ms);

@@ -375,13 +375,19 @@ function bathroom(room: Room, walls: Wall[], clear: Rect[]): Piece[] {
     const options = kinds.map(places);
     let top: { ps: Piece[]; score: number } | null = null;
     const ok = (a: (typeof options)[0][0], b: (typeof options)[0][0]) => !overlaps(a.p.rect, b.p.rect) && !overlaps(a.p.rect, b.front) && !overlaps(b.p.rect, a.front);
-    const go = (i: number, got: (typeof options)[0]) => {
+    // The best still to come at each step: an arrangement that cannot beat the best so far is dropped early.
+    const bestLeft = options.map((_, i) => options.slice(i).reduce((t, o) => t + (o[0]?.score ?? -Infinity), 0));
+    const go = (i: number, got: (typeof options)[0], sum = 0) => {
       if (i === kinds.length) {
-        const score = got.reduce((t, x) => t + x.score, 0) - new Set(got.map((x) => x.p.back)).size * 1.5;
+        const score = sum - new Set(got.map((x) => x.p.back)).size * 1.5;
         if (!top || score > top.score) top = { ps: got.map((x) => x.p), score };
         return;
       }
-      for (const x of options[i]!) if (got.every((y) => ok(x, y))) go(i + 1, [...got, x]);
+      for (const x of options[i]!) {
+        const walls = Math.max(1, new Set(got.map((y) => y.p.back)).size);
+        if (top && sum + x.score + (bestLeft[i + 1] ?? 0) - walls * 1.5 <= (top as { score: number }).score) break;
+        if (got.every((y) => ok(x, y))) go(i + 1, [...got, x], sum + x.score);
+      }
     };
     go(0, []);
     if (top) return (top as { ps: Piece[] }).ps;
@@ -416,6 +422,16 @@ const WETS: ReadonlySet<RoomKind> = new Set(['bathroom', 'ensuite', 'wc']);
 
 /** Suggests the fit-out for one floor of a concept. Essentials (bed, wardrobe, worktop, fridge, toilet, basin, shower, table) give up clearance before they are left out. */
 export function furnishFloor(design: Pick<Design, 'rooms' | 'openings'>, storey: number): Furnishing[] {
+  // Worked out once per plan: the walk-through, the plan cards, the drawings and the 3D view all ask for it.
+  let floors = memo.get(design.rooms);
+  if (!floors || floors.openings !== design.openings) { floors = { openings: design.openings, items: new Map() }; memo.set(design.rooms, floors); }
+  let items = floors.items.get(storey);
+  if (!items) { items = fitOut(design, storey); floors.items.set(storey, items); }
+  return items;
+}
+const memo = new WeakMap<Room[], { openings: Opening[]; items: Map<number, Furnishing[]> }>();
+
+function fitOut(design: Pick<Design, 'rooms' | 'openings'>, storey: number): Furnishing[] {
   const items: Furnishing[] = [];
   const rooms = design.rooms.filter((r) => r.storey === storey);
   for (const room of rooms) {

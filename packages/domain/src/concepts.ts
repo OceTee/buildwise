@@ -14,6 +14,7 @@
  *
  * Everything is deterministic and uses the same generator and checks as the rest of the engine.
  */
+import { livable } from './design-walk';
 import { planningAnalysis } from './adjacency';
 import { BUILDING_TYPES, FEATURES, isHouse, type FeatureKey } from './building';
 import { DEFAULT_DESIGN_CONFIG, candidateDesigns, conceptFor, generateDesigns, normaliseBrief, type Design, type DesignBrief, type DesignConcept, type DesignConfig, type Plot, type Room, type RoomKind } from './design';
@@ -300,7 +301,9 @@ export function conceptSet(plot: Plot, briefIn: Partial<DesignBrief>, prefs: Pic
   const fresh = opts.seed !== undefined ? freeDesigns(plot, briefIn, { seed: opts.seed, cfg, tries: 200, count: 10, prefs, priors: opts.priors }) : [];
   const avoid = (opts.avoidIds ?? []).map((id) => findDesign(plot, briefIn, id, cfg)).filter((d): d is Design => !!d);
   const novel = (d: Design) => !avoid.some((a) => a.id === d.id || !distinctDesigns(a, d));
-  const passing = [...(opts.extra ?? []), ...fresh, ...engine].filter((d) => d.checks.every((c) => c.status !== 'fail'));
+  const checked = [...(opts.extra ?? []), ...fresh, ...engine].filter((d) => d.checks.every((c) => c.status !== 'fail'));
+  // Only homes the walk-through could live in; when it would leave nothing, the checked designs stand with its notes.
+  const lived = checked.filter(livable); const passing = lived.length ? lived : checked;
   const unseen = passing.filter(novel);
   // When everything left is something already shown, show the freshest anyway rather than nothing.
   const pool = unseen.length ? unseen : passing;

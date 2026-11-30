@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
-  ENGINEERING_KEYS, EDITABLE_KINDS, PRIORITIES, PURPOSES, TASTES, applyEdits, architectReading, conceptSet, engineeringPlans, engineeringSummary, designDigest, designFromLayout, formatMoney, findDesign, generateDesigns, normaliseBrief, normaliseProject, planProject,
+  ENGINEERING_KEYS, EDITABLE_KINDS, PRIORITIES, PURPOSES, TASTES, walkThrough, applyEdits, architectReading, conceptSet, engineeringPlans, engineeringSummary, designDigest, designFromLayout, formatMoney, findDesign, generateDesigns, normaliseBrief, normaliseProject, planProject,
   projectChecks, projectFacts, redact, respond, reviseBrief, uuidv7, validPlot,
   type AiLayout, type BriefRevision, type Design, type DesignBrief, type DesignEdit, type EngineeringKey, type Plot, type ProjectRecord, type RevisedBrief,
 } from '@bw/domain';
@@ -286,7 +286,7 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
       }
       if (name === 'review_design') {
         if (!ctx.design) return { error: 'No design yet.' };
-        return compact({ ...architectReading(ctx.design), notes: ctx.design.review, coordination: engineeringFor(s, ctx)?.coordination ?? [] });
+        return compact({ ...architectReading(ctx.design), notes: ctx.design.review, walkThrough: { findings: walkThrough(ctx.design).findings, did: walkThrough(ctx.design).did }, coordination: engineeringFor(s, ctx)?.coordination ?? [] });
       }
       return { error: `Unknown tool ${name}` };
     };
@@ -303,7 +303,7 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
         message: `<project_context>\n${JSON.stringify(compact(context))}\n</project_context>\n${known.length ? `<knowledge>\n${JSON.stringify(known)}\n</knowledge>\n` : ''}<local_reading>${JSON.stringify(hint)}</local_reading>\n\n${message}`,
         tools: TOOLS,
         runTool,
-        maxSteps: 5,
+        maxSteps: 8,
       });
     } catch (err) {
       req.log.warn({ err: String(err) }, 'Builder AI failed; using the local assistant');

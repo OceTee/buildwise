@@ -157,7 +157,7 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: 
   const wl0 = pick(r, [1.6, 1.8, 2.0]);
   let sdL = 0; let sdR = 0; let wl = wl0; let plans: ReturnType<typeof planFor> | null = null; let Lc = 0;
   for (const pair of o.single ? [false] : [false, true]) { if (plans) break; for (const d of depths.filter((x) => x >= (pair ? 3.3 : start))) {
-    if (pair) wl = 2.0; // each room at the end gets a metre of the lobby's end wall for its door
+    if (pair) wl = 2.2; // each room at the end gets a metre of the lobby's end wall for its door
     sdL = o.single ? 0 : o.stair ? Math.max(run, d) : d;
     sdR = o.single && o.stair ? Math.max(run, d) : d;
     const ps = planFor(sdL, sdR, pair);
@@ -216,6 +216,10 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: 
         rooms.push({ kind: 'store', name: 'Walk-in wardrobe', storey: st, a: Lc, b: colB, la: round(endD - ensD, 3), lb: colW });
       } else if (p.master) {
         rooms.push({ kind: 'store', name: 'Walk-in wardrobe', storey: st, a: Lc, b: colB, la: endD, lb: colW });
+      } else if (p.endItem.kind === 'bedroom') {
+        // Beside a bedroom this corner can only be entered from it: it is that bedroom's own bathroom and wardrobe.
+        rooms.push({ kind: 'ensuite', name: ensuiteName(p.endItem), storey: st, a: round(La - ensD, 3), b: colB, la: ensD, lb: colW });
+        rooms.push({ kind: 'store', name: 'Walk-in wardrobe', storey: st, a: Lc, b: colB, la: round(endD - ensD, 3), lb: colW });
       } else {
         rooms.push({ kind: 'study', name: 'Study', storey: st, a: Lc, b: colB, la: endD, lb: colW });
       }
@@ -266,7 +270,11 @@ function publicZone(cfg: DesignConfig, items: Item[], wc: Item | null, r: Rng, h
       rooms.push({ kind: 'corridor', name: 'Entrance hall', storey: 0, a: hA, b: 0, la: hallW, lb: Dp });
       if (wc) {
         rooms.push({ kind: 'wc', name: wc.name, storey: 0, a: colA, b: 0, la: colW, lb: 1.8 });
-        rooms.push({ kind: 'store', name: 'Cloaks', storey: 0, a: colA, b: 1.8, la: colW, lb: round(Dp - 1.8, 3) });
+        // Between the hall and the living room the column stops behind the WC: the hall widens there and opens into the
+        // living room (a full-depth column would wall the living room off). On the hall's outer side it holds cloaks.
+        const inside = hallAt === 'middle' || (hallAt === 'start' && wingAtStart);
+        rooms.push(inside ? { kind: 'corridor', name: 'Entrance hall', storey: 0, a: colA, b: 1.8, la: colW, lb: round(Dp - 1.8, 3) }
+          : { kind: 'store', name: 'Cloaks', storey: 0, a: colA, b: 1.8, la: colW, lb: round(Dp - 1.8, 3) });
       }
       hall = [hA, round(hA + hallW, 3)];
       a = round(a + hallW + colW, 3);

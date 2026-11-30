@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { candidateDesigns, checkDesign, furnishFloor, generateDesigns, normaliseBrief, readBriefText, remixGallery, suggestedBathrooms, type Design, type Furnishing, type Room } from '../src/index';
+import { candidateDesigns, checkDesign, furnishFloor, generateDesigns, normaliseBrief, readBriefText, livable, remixGallery, suggestedBathrooms, walkThrough, type Design, type Furnishing, type Room } from '../src/index';
 
 const CASES = [
   [{ widthM: 15, depthM: 30 }, { bedrooms: 2 }], [{ widthM: 15, depthM: 30 }, { bedrooms: 3 }], [{ widthM: 18, depthM: 36 }, { bedrooms: 4, kitchen: 'open' as const }], [{ widthM: 20, depthM: 36 }, { bedrooms: 5 }],
@@ -95,5 +95,20 @@ describe('enough toilets and bathrooms', () => {
     expect(b('no guest toilet').guestWc).toBe(false);
     expect(b('master ensuite').allEnsuite).toBeUndefined();
     expect(b('the toilet smells').bathrooms).toBeUndefined();
+  });
+});
+
+describe('the walk-through', () => {
+  it('every house offered can be lived in: every room reached, washed in, slept in, cooked in', () => {
+    const bad = sets.filter((x) => x.d.id.startsWith('free-')).flatMap(({ d }) => walkThrough(d).findings.filter((f) => f.level === 'stop').map((f) => `${d.id} ${f.room}: ${f.text}`));
+    expect(bad).toEqual([]);
+  });
+  it('stops a house with no way in, a sealed bedroom or nowhere to wash', () => {
+    const d = sets.find((x) => x.d.id.startsWith('free-') && x.d.storeys === 1)!.d;
+    const copy = (patch: Partial<Design>): Design => ({ ...d, ...patch });
+    expect(livable(copy({ openings: d.openings.filter((o) => !(o.external && o.kind === 'door')) }))).toBe(false);
+    const bed = d.rooms.find((r) => r.kind === 'bedroom')!;
+    expect(walkThrough(copy({ openings: d.openings.filter((o) => !(o.roomId === bed.id && o.kind === 'door')) })).findings.some((f) => f.level === 'stop')).toBe(true);
+    expect(livable(copy({ rooms: d.rooms.filter((r) => r.kind !== 'bathroom' && r.kind !== 'ensuite') }))).toBe(false);
   });
 });

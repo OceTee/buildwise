@@ -114,7 +114,7 @@ export function createGeminiBuilder(cfg: GeminiSettings): BuilderProvider {
           system_instruction: `${PERSONA}\n\n${input.system}`,
           input: steps,
           tools,
-          generation_config: { thinking_level: 'low', max_output_tokens: 8000 },
+          generation_config: { thinking_level: 'high', max_output_tokens: 24000 },
         }, model);
         if (!res) return null;
         model = res.model;
@@ -150,7 +150,7 @@ export function createGeminiArchitect(cfg: GeminiSettings): ArchitectProvider {
       const res = await interact(cfg, 'architect', {
         system_instruction: `${PERSONA}\n\n${ARCHITECT_SYSTEM}`,
         input: architectMessage(input),
-        generation_config: { thinking_level: 'medium', max_output_tokens: 16000 },
+        generation_config: { thinking_level: 'high', max_output_tokens: 24000 },
         response_format: { type: 'text', mime_type: 'application/json', schema },
       });
       const parsed = ArchitectOutput.safeParse(jsonOf(res ? interactionText(res.body) : null));
@@ -218,7 +218,7 @@ export function createGeminiBrain(cfg: GeminiSettings, system: string): BrainPro
       const res = await interact(cfg, 'brain', {
         system_instruction: `${PERSONA}\n\n${system}`,
         input: `<state>${JSON.stringify(input.state)}</state>\n<local_reading>${JSON.stringify(input.local)}</local_reading>\n<message>${input.message}</message>`,
-        generation_config: { thinking_level: 'low', max_output_tokens: 2000 },
+        generation_config: { thinking_level: 'medium', max_output_tokens: 6000 },
         response_format: { type: 'text', mime_type: 'application/json', schema },
       });
       if (!res) return null;

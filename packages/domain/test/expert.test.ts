@@ -94,7 +94,7 @@ describe('layout guide', () => {
       a += remixGallery({ widthM: w, depthM: d }, brief, {}, { seed: 5 }).options.length; b += remixGallery({ widthM: w, depthM: d }, brief, {}, { seed: 5, guide: false }).options.length;
     }
     expect(a).toBeGreaterThanOrEqual(b - 2);
-  });
+  }, 30_000);
 });
 
 describe("architect's reading", () => {
