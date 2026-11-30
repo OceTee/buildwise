@@ -155,7 +155,7 @@ export function addNote(p: ProjectRecord, label: string, value: string, status: 
 
 const BRIEF_LABELS: Record<keyof DesignBrief, string> = {
   type: 'Building type', units: 'Size', features: 'Extra rooms and services', storeys: 'Storeys', bedrooms: 'Bedrooms', bathrooms: 'Shared bathrooms', ensuite: 'Master ensuite', allEnsuite: 'Every bedroom ensuite', kitchen: 'Kitchen', study: 'Study', guestWc: 'Guest toilet',
-  store: 'Store room', parking: 'Parking spaces', style: 'Style', roof: 'Roof form', roofFinish: 'Roof covering', roofColour: 'Roof colour', roofPitch: 'Roof pitch', bq: "Boys' quarters",
+  store: 'Store room', parking: 'Parking spaces', style: 'Style', roof: 'Roof form', roofFinish: 'Roof covering', roofColour: 'Roof colour', roofPitch: 'Roof pitch', bq: "Boys' quarters", site: 'Where the house stands',
 };
 
 /** Everything known about the project, each with where it came from. */
@@ -174,11 +174,13 @@ export function projectFacts(p: ProjectRecord, plot: Plot | null, brief: DesignB
     if (!house && HOUSE_ONLY.has(k)) continue;
     if (k === 'units' && !info.units) continue;
     if (k === 'bedrooms' && !info.bedrooms) continue;
+    if (k === 'site' && !brief.site) continue;
     const v = brief[k];
     const value = k === 'type' ? info.label
       : k === 'units' ? `${v} ${info.units!.short}`
       : k === 'bedrooms' ? `${v}${info.bedrooms && info.bedrooms.label !== 'Bedrooms' ? ` (${info.bedrooms.label.toLowerCase()})` : ''}`
       : k === 'features' ? (brief.features.length ? brief.features.map((x) => FEATURES[x].label).join(', ') : 'None')
+      : k === 'site' ? `${brief.site!.w} × ${brief.site!.d} m, ${brief.site!.y} m back from the street and ${brief.site!.x} m from the left`
       : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v);
     const src = p.briefSource[k];
     f(`brief-${k}`, BRIEF_LABELS[k], value, src ? 'confirmed' : 'assumed', src ?? 'engine', k.startsWith('roof') || k === 'style' ? 'concept' : 'understand');

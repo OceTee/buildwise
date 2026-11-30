@@ -28,6 +28,7 @@ const BRIEF_KEYS = ['type', 'storeys', 'units', 'bedrooms', 'bathrooms', 'ensuit
 const briefPatch = z.object({
   ...Object.fromEntries(BRIEF_KEYS.map((k) => [k, z.union([z.number(), z.string().max(20), z.boolean()]).optional()])),
   features: z.array(z.string().max(30)).max(20).optional(),
+  site: z.object({ x: z.number(), y: z.number(), w: z.number(), d: z.number() }).optional(),
 }).strict();
 
 export function registerBuild(app: FastifyInstance, s: Services) {

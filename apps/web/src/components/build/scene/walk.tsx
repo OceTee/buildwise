@@ -105,29 +105,33 @@ export function Walk({ design, landscape, look, input, api, onPlace }: WalkProps
   const m4 = useMemo(() => new THREE.Matrix4(), []);
   const last = useRef(0);
   useFrame(() => {
-    const now = performance.now(); const dt = Math.min(0.05, Math.max(0.001, (now - last.current) / 1000)); last.current = now;
+    const now = performance.now(); const whole = Math.min(0.5, Math.max(0.001, (now - last.current) / 1000)); last.current = now;
     const { p, world } = sim; const i = input.current;
-    let fwd = i.forward, side = i.side; let wx = 0, wy = 0;
-    if (fwd || side) sim.route = null;
-    if (i.turn) { sim.yaw -= -i.turn * 1.7 * dt; sim.route = null; }
-    if (sim.route) {
-      // The guided walk: to each point in turn, looking where one is going.
-      const g = sim.route[0]!; const dx = g.x - p.x, dy = g.y - p.y; const L = Math.hypot(dx, dy);
-      if (L < 0.16) { sim.route.shift(); if (!sim.route.length) { sim.route = null; const r = design.rooms.find((x) => x.id === sim.goal); const c = r ? centroid(design, r) : null; sim.face = c && Math.hypot(c.x - p.x, c.y - p.y) > 0.5 ? Math.atan2(c.x - p.x, c.y - p.y) : view(sim.p, world); } } else {
-        wx = (dx / L) * 1.5; wy = (dy / L) * 1.5;
-        const ahead = sim.route[Math.min(2, sim.route.length - 1)]!; const want = Math.atan2(ahead.x - p.x, ahead.y - p.y); let d = want - sim.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); sim.yaw += d * Math.min(1, dt * 3.2); sim.pitch += (-0.02 - sim.pitch) * Math.min(1, dt * 2);
+    // A slow device takes several steps a frame, so a walk lasts as long everywhere.
+    const steps = Math.max(1, Math.ceil(whole / 0.034)); const dt = whole / steps; let moving = false;
+    for (let k = 0; k < steps; k++) {
+      let fwd = i.forward, side = i.side; let wx = 0, wy = 0;
+      if (fwd || side) sim.route = null;
+      if (i.turn) { sim.yaw += i.turn * 1.7 * dt; sim.route = null; }
+      if (sim.route) {
+        // The guided walk: to each point in turn, looking where one is going.
+        const g = sim.route[0]!; const dx = g.x - p.x, dy = g.y - p.y; const L = Math.hypot(dx, dy);
+        if (L < 0.16) { sim.route.shift(); if (!sim.route.length) { sim.route = null; const r = design.rooms.find((x) => x.id === sim.goal); const c = r ? centroid(design, r) : null; sim.face = c && Math.hypot(c.x - p.x, c.y - p.y) > 0.5 ? Math.atan2(c.x - p.x, c.y - p.y) : view(p, world); } } else {
+          wx = (dx / L) * 1.5; wy = (dy / L) * 1.5;
+          const ahead = sim.route[Math.min(2, sim.route.length - 1)]!; const want = Math.atan2(ahead.x - p.x, ahead.y - p.y); let d = want - sim.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); sim.yaw += d * Math.min(1, dt * 3.2); sim.pitch += (-0.02 - sim.pitch) * Math.min(1, dt * 2);
+        }
+      } else {
+        const L = Math.hypot(fwd, side); if (L > 1) { fwd /= L; side /= L; }
+        const v = i.run ? 2.6 : 1.45; wx = (Math.sin(sim.yaw) * fwd + Math.cos(sim.yaw) * side) * v; wy = (Math.cos(sim.yaw) * fwd - Math.sin(sim.yaw) * side) * v;
       }
-    } else {
-      const L = Math.hypot(fwd, side); if (L > 1) { fwd /= L; side /= L; }
-      const v = i.run ? 2.6 : 1.45; wx = (Math.sin(sim.yaw) * fwd + Math.cos(sim.yaw) * side) * v; wy = (Math.cos(sim.yaw) * fwd - Math.sin(sim.yaw) * side) * v;
+      if (sim.face !== null) { let d = sim.face - sim.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); sim.yaw += d * Math.min(1, dt * 2.6); sim.pitch += (0.06 - sim.pitch) * Math.min(1, dt * 2); if (Math.abs(d) < 0.02 || fwd || side || i.turn) sim.face = null; keepBusy(gl, 60); }
+      moving = wx !== 0 || wy !== 0 || Math.hypot(p.vx, p.vy) > 0.02 || !p.onGround;
+      world.walk(p, wx, wy, dt);
+      if (world.balls.some((b) => !b.resting)) world.stepBalls(dt, p);
+      sim.eyeZ += (p.z + EYE - sim.eyeZ) * Math.min(1, dt * 14);
     }
-    if (sim.face !== null) { let d = sim.face - sim.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); sim.yaw += d * Math.min(1, dt * 2.6); sim.pitch += (0.06 - sim.pitch) * Math.min(1, dt * 2); if (Math.abs(d) < 0.02 || fwd || side || i.turn) sim.face = null; keepBusy(gl, 60); }
-    const moving = wx !== 0 || wy !== 0 || Math.hypot(p.vx, p.vy) > 0.02 || !p.onGround;
     const swinging = world.doors.some((d) => Math.abs(d.spin) > 0.03); const flying = world.balls.some((b) => !b.resting);
-    world.walk(p, wx, wy, dt); if (!moving) world.swingDoors(p, 0);
-    if (flying) world.stepBalls(dt, p);
-    const sp = Math.hypot(p.vx, p.vy); sim.bob += sp * dt * 4.4;
-    sim.eyeZ += (p.z + EYE - sim.eyeZ) * Math.min(1, dt * 14);
+    const sp = Math.hypot(p.vx, p.vy); sim.bob += sp * whole * 4.4;
     camera.position.set(p.x - W2, sim.eyeZ + Math.sin(sim.bob) * 0.012 * Math.min(1, sp), D2 - p.y);
     const cp = Math.cos(sim.pitch); camera.lookAt(camera.position.x + Math.sin(sim.yaw) * cp, camera.position.y - Math.sin(sim.pitch), camera.position.z - Math.cos(sim.yaw) * cp);
     world.doors.forEach((d, k) => { const g = doors.current[k]; if (g) g.rotation.y = Math.atan2(d.dirY, d.dirX) + d.angle; });
@@ -135,7 +139,7 @@ export function Walk({ design, landscape, look, input, api, onPlace }: WalkProps
     if (moving || swinging || flying || sim.route || i.turn) keepBusy(gl, 80);
     const st = THREE.MathUtils.clamp(Math.floor((p.z + 0.9) / design.storeyHeightM), 0, design.storeys - 1);
     const room = design.rooms.find((r) => r.storey === st && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.d);
-    sim.indoor += ((room ? 1 : 0) - sim.indoor) * Math.min(1, dt * 5); if (Math.abs(sim.indoor - (room ? 1 : 0)) < 0.02) sim.indoor = room ? 1 : 0; else keepBusy(gl, 60); setIndoor(scene, sim.indoor);
+    sim.indoor += ((room ? 1 : 0) - sim.indoor) * Math.min(1, whole * 5); if (Math.abs(sim.indoor - (room ? 1 : 0)) < 0.02) sim.indoor = room ? 1 : 0; else keepBusy(gl, 60); setIndoor(scene, sim.indoor);
     const key = room?.id ?? 'out'; if (key !== sim.place) { sim.place = key; cb.current?.({ roomId: room?.id ?? null, name: room?.name ?? 'Outside', storey: st }); }
   });
 

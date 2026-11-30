@@ -54,6 +54,8 @@ export interface DesignConfig {
   maxCoveragePct: number;
   /** Longest hall or lobby (1.6 m wide or more) allowed in a home, m: houses are planned round halls, not corridors. */
   maxHouseHallM: number;
+  /** Set while a design is sized to a chosen area: how much longer its rooms run than usual. */
+  sizeScale?: number;
   /** How much longer a hall may be when a stair opens off it (the stair's foot or head takes part of it). */
   stairHallExtraM: number;
   /** Longest narrow passage (under 1.6 m wide) allowed in a home, m. */
@@ -225,6 +227,8 @@ export interface DesignBrief {
   roofPitch: number;
   /** A detached boys' quarters (staff or guest room with its own shower) at the back of the plot. */
   bq: boolean;
+  /** Where on the land the person put the building, and how big (plan metres; parking and garden take the rest). */
+  site?: Rect;
 }
 
 export const DEFAULT_BRIEF: DesignBrief = {
@@ -337,8 +341,11 @@ export function normaliseBrief(b: Partial<DesignBrief>): DesignBrief {
     roofColour: x.roofColour === 'auto' || Object.hasOwn(ROOF_COLOURS, x.roofColour) ? x.roofColour : 'auto',
     roofPitch: clampInt(x.roofPitch, 10, 45),
     bq: house && !!x.bq,
+    ...(validSite(x.site) ? { site: { x: round(x.site.x, 2), y: round(x.site.y, 2), w: round(x.site.w, 2), d: round(x.site.d, 2) } } : {}),
   };
 }
+
+const validSite = (s: unknown): s is Rect => !!s && typeof s === 'object' && ['x', 'y', 'w', 'd'].every((k) => Number.isFinite((s as Record<string, number>)[k])) && (s as Rect).w >= 4 && (s as Rect).d >= 4 && (s as Rect).x >= 0 && (s as Rect).y >= 0 && (s as Rect).x + (s as Rect).w <= 200 && (s as Rect).y + (s as Rect).d <= 200;
 
 /** The type's details, for a brief. */
 export const typeOf = (b: Pick<DesignBrief, 'type'>): BuildingTypeInfo => BUILDING_TYPES[b.type] ?? BUILDING_TYPES.bungalow;
@@ -1046,8 +1053,8 @@ export function candidateDesigns(plot: Plot, briefIn: Partial<DesignBrief>, cfg:
   return validPlot(plot) ? tryAll(plot, normaliseBrief(briefIn), cfg, Infinity, true) : [];
 }
 
-function tryAll(plot: Plot, brief: DesignBrief, cfg: DesignConfig, max = MAX_DESIGNS, includeComparisonVariants = false): Design[] {
-  const candidates = isHouse(brief.type)
+function tryAll(plot: Plot, brief: DesignBrief, base: DesignConfig, max = MAX_DESIGNS, includeComparisonVariants = false): Design[] {
+  const at = (cfg: DesignConfig) => (isHouse(brief.type)
     ? [
       ...HUB_VARIANTS.map((v) => hubPlan(plot, brief, cfg, v)),
       ...(includeComparisonVariants ? [hubPlan(plot, brief, cfg, ENTRY_COURT_VARIANT)] : []),
@@ -1057,7 +1064,9 @@ function tryAll(plot: Plot, brief: DesignBrief, cfg: DesignConfig, max = MAX_DES
       ...VARIANTS.map((v) => layout(plot, brief, cfg, v)),
       ...(brief.storeys === 1 ? L_VARIANTS.map((v) => lPlan(plot, brief, cfg, v)) : PAV_VARIANTS.map((v) => pavilion(plot, brief, cfg, v))),
     ]
-    : typeVariants(brief.type).map((v) => layout(plot, brief, cfg, v));
+    : typeVariants(brief.type).map((v) => layout(plot, brief, cfg, v)));
+  // On chosen ground: rooms sized to fill it, then a little smaller while that does not fit.
+  const candidates = brief.site && isHouse(brief.type) ? [1, 0.85, 0.72, 0.6].flatMap((f) => at(sizedConfig(plot, brief, base, f))) : at(base);
   const out: Design[] = [];
   const seen = new Set<string>();
   for (const d of candidates) {
@@ -1102,10 +1111,42 @@ function cmInside(r: Rect): Rect {
   return { x, y, w: round(Math.floor((r.x + r.w) * 100 + 1e-6) / 100 - x, 2), d: round(Math.floor((r.y + r.d) * 100 + 1e-6) / 100 - y, 2) };
 }
 
+/** The land that may be built on, inside the setbacks. */
+export function buildingLines(plot: Plot, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): Rect {
+  const sb = cfg.setbacksM; return { x: sb.side, y: sb.front, w: plot.widthM - 2 * sb.side, d: plot.depthM - sb.front - sb.rear };
+}
+/**
+ * The rules with room sizes scaled to the ground the person chose: a larger area makes larger rooms (and halls in
+ * proportion), a smaller one smaller rooms, never under the minimums. Without a chosen area nothing changes.
+ */
+export function sizedConfig(plot: Plot, brief: DesignBrief, cfg: DesignConfig, fill = 1): DesignConfig {
+  if (!brief.site || cfg.sizeScale !== undefined || !isHouse(brief.type)) return cfg;
+  const zone = siteFrame(plot, brief, cfg).envelope; if (zone.w < 4 || zone.d < 4) return cfg;
+  // What the programme takes on its largest floor, with walls, halls and the stair.
+  const natural = Math.max(...programme(cfg, brief).map((f) => [...f.front, ...f.rear].reduce((s, i) => s + (i.fixedW ? i.fixedW * cfg.stair.minRunM : i.target), 0))) * 1.24;
+  const k = Math.min(2.6, Math.max(0.6, ((zone.w * zone.d * 0.8) / natural) * fill)); if (Math.abs(k - 1) < 0.04) return { ...cfg, sizeScale: 1 };
+  const s = k > 1 ? Math.sqrt(k) : 1;
+  const rooms = Object.fromEntries(Object.entries(cfg.rooms).map(([kind, r]) => { const f = HABITABLE.has(kind as RoomKind) || kind === 'kitchen' ? k : Math.min(k, 1.25); return [kind, { ...r, targetM2: Math.max(r.minM2, round(r.targetM2 * f, 2)) }]; })) as DesignConfig['rooms'];
+  return { ...cfg, rooms, sizeScale: round(s, 3), maxHouseHallM: round(cfg.maxHouseHallM * Math.min(s, 1.35), 2), maxHousePassageM: round(cfg.maxHousePassageM * Math.min(s, 1.25), 2) };
+}
+
+/** A first suggestion for where the building stands and how big: what the brief would take, set back behind the parking. */
+export function suggestedSite(plot: Plot, briefIn: Partial<DesignBrief>, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): Rect {
+  const { site: _, ...rest } = briefIn as DesignBrief; const lines = buildingLines(plot, cfg); const d = generateDesigns(plot, rest, cfg).designs[0];
+  const w = Math.min(lines.w, Math.max(6, Math.ceil(((d?.footprint.w ?? lines.w * 0.8) + 0.4) * 2) / 2)), dd = Math.min(lines.d, Math.max(6, Math.ceil(((d?.footprint.d ?? lines.d * 0.5) + 0.4) * 2) / 2));
+  const x = d ? Math.min(lines.x + lines.w - w, Math.max(lines.x, d.footprint.x - 0.2)) : lines.x + (lines.w - w) / 2; const y = Math.min(lines.y + lines.d - dd, Math.max(lines.y, d?.footprint.y ?? lines.y));
+  return { x: round(x, 2), y: round(y, 2), w: round(w, 2), d: round(dd, 2) };
+}
 function siteFrame(plot: Plot, brief: DesignBrief, cfg: DesignConfig) {
   const sb = cfg.setbacksM;
   const parkDepth = brief.parking ? cfg.parking.depthM + 0.5 : 0;
-  const envelope: Rect = { x: sb.side, y: sb.front, w: plot.widthM - 2 * sb.side, d: plot.depthM - sb.front - sb.rear };
+  const envelope = buildingLines(plot, cfg);
+  if (brief.site) {
+    // The person chose the ground: the building stays inside it (and the building lines); cars park on what is left.
+    const z = brief.site; const x = round(Math.max(envelope.x, z.x), 2), y = round(Math.max(envelope.y, z.y), 2);
+    const zone = { x, y, w: round(Math.min(envelope.x + envelope.w, z.x + z.w) - x, 2), d: round(Math.min(envelope.y + envelope.d, z.y + z.d) - y, 2) };
+    return { envelope: zone, fy0: zone.y };
+  }
   return { envelope, fy0: round(Math.max(envelope.y, parkDepth), 2) };
 }
 
@@ -1923,8 +1964,16 @@ function clearance(a: Rect, b: Rect): number {
 }
 
 /** Everything after the rooms are placed: outbuilding, parking, walls, openings, metrics, checks and the review. */
-function finish(plot: Plot, brief: DesignBrief, cfg: DesignConfig, envelope: Rect,
-  meta: { key: string; name: string; blurb: string; typology: Design['typology'] }, houseBlocks: Block[], placed: Placed[]): Design {
+function finish(plot: Plot, brief: DesignBrief, cfg: DesignConfig, envelopeIn: Rect,
+  meta: { key: string; name: string; blurb: string; typology: Design['typology'] }, houseBlocksIn: Block[], placedIn: Placed[]): Design {
+  let envelope = envelopeIn, houseBlocks = houseBlocksIn, placed = placedIn;
+  if (brief.site) {
+    // Centred on the ground the person chose.
+    const box = bbox(houseBlocks); const z = siteFrame(plot, brief, cfg).envelope;
+    const dx = round(Math.max(z.x - box.x, Math.min(z.x + z.w - box.x - box.w, z.x + z.w / 2 - box.x - box.w / 2)), 2), dy = round(Math.max(z.y - box.y, Math.min(z.y + z.d - box.y - box.d, z.y + z.d / 2 - box.y - box.d / 2)), 2);
+    if (dx || dy) { const move = <T extends Rect>(r: T): T => ({ ...r, x: round(r.x + dx, 3), y: round(r.y + dy, 3) }); houseBlocks = houseBlocks.map(move); placed = placed.map(move); }
+    envelope = buildingLines(plot, cfg);
+  }
   const blocks = [...houseBlocks];
   const all = [...placed];
   if (brief.bq) {
@@ -1936,6 +1985,21 @@ function finish(plot: Plot, brief: DesignBrief, cfg: DesignConfig, envelope: Rec
   const bq = blocks.some((b) => b.kind === 'outbuilding');
   const id = isHouse(brief.type) ? `${meta.key}-${storeys}s-${brief.bedrooms}b${bq ? '-bq' : ''}` : `${brief.type}-${meta.key}-${storeys}s-${brief.units}u`;
   return assemble(plot, brief, cfg, envelope, blocks, rooms, { id, name: meta.name, blurb: meta.blurb, typology: meta.typology, edits: 0 });
+}
+
+/** A car space on the open ground nearest the street, clear of every building and of the other cars. */
+function parkingSpot(plot: Plot, cfg: DesignConfig, blocks: Block[], taken: Rect[]): Rect | null {
+  const { widthM: w, depthM: d } = cfg.parking; const main = bbox(blocks.filter((b) => b.kind === 'house'));
+  let best: { r: Rect; s: number } | null = null;
+  for (let y = 0.3; y + d <= plot.depthM - 0.3; y += 0.25) for (let x = 0.3; x + w <= plot.widthM - 0.3; x += 0.25) {
+    const r = { x: round(x, 2), y: round(y, 2), w, d };
+    if (blocks.some((b) => clearance(r, b) < 0.3) || taken.some((t) => clearance(r, t) < 0.29)) continue;
+    // Near the street, to one side of the house rather than across its front door; a car must be able to drive straight in.
+    if (blocks.some((b) => x < b.x + b.w + 0.2 && x + w > b.x - 0.2 && b.y < y)) continue;
+    const s = -y * 2 - Math.abs(x - main.x) * 0.2 - (taken.length ? Math.abs(x - taken[0]!.x) * 0.3 : 0);
+    if (!best || s > best.s + 1e-9) best = { r, s };
+  }
+  return best?.r ?? null;
 }
 
 /** Rebuilds everything that follows from the rooms: parking, walls, openings, metrics, roof, checks and the review. */
@@ -1955,6 +2019,10 @@ function assemble(plot: Plot, brief: DesignBrief, cfg: DesignConfig, envelope: R
   // Houses park in front of the house; larger buildings use one row across the whole frontage.
   const startX = house ? footprint.x : 0.3;
   for (let i = 0; i < brief.parking; i++) {
+    if (brief.site && house) {
+      const spot = parkingSpot(plot, cfg, blocks, parking); if (spot) parking.push(spot);
+      continue;
+    }
     const px = startX + i * (cfg.parking.widthM + 0.3);
     if (px + cfg.parking.widthM <= plot.widthM - 0.3) parking.push({ x: round(px, 2), y: round(Math.max(0.3, footprint.y - cfg.parking.depthM - 0.3), 2), w: cfg.parking.widthM, d: cfg.parking.depthM });
   }
@@ -2195,7 +2263,7 @@ export function requiredRooms(brief: Partial<DesignBrief>, cfg: DesignConfig = D
 /** Builds a design from blocks and rooms composed elsewhere (an AI architect): walls, doors, windows, checks, review. */
 export function assembleFromRooms(plot: Plot, briefIn: Partial<DesignBrief>, blocks: Block[], rooms: Room[], meta: { id: string; name: string; blurb: string; elements?: ArchElement[]; finishes?: BlockFinish[] }, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): Design {
   const brief = normaliseBrief(briefIn);
-  const { envelope } = siteFrame(plot, brief, cfg);
+  const envelope = buildingLines(plot, cfg);
   return assemble(plot, brief, cfg, envelope, blocks.map((b) => ({ ...b, ...roundRect(b) })), rooms.map((r) => ({ ...r, ...roundRect(r) })), { ...meta, typology: 'ai', edits: 0, elements: meta.elements ?? [], finishes: meta.finishes });
 }
 
@@ -2543,7 +2611,8 @@ function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], brief: Des
       for (const o of doorOps) free = free.flatMap(([p, q]) => [[p, Math.min(q, o.from - 0.3)], [Math.max(p, o.to + 0.3), q]] as [number, number][]).filter(([p, q]) => q - p >= 0.6);
       free.sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]));
       const span = free[0];
-      if (!span) continue;
+      // A stub of wall too short for a window (and its returns) has none.
+      if (!span || span[1] - span[0] < 0.4) continue;
       const want = needM2 > 0 ? Math.max(0.9, Math.ceil((needM2 / cfg.window.heightM) * 10 * 1.2) / 10) : 0.9;
       // Generous glazing on the main wall of rooms that ask for it: large windows, or floor-to-ceiling glass.
       const first = !out.some((o) => o.roomId === r.id && o.kind === 'window');
@@ -2671,12 +2740,17 @@ function connect(rooms: Room[], out: Opening[], add: (o: Omit<Opening, 'id'>) =>
 
 // ---------------------------------------------------------------- the architect's checklist
 
-export function checkDesign(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): DesignCheck[] {
+export function checkDesign(d: Design, base: DesignConfig = DEFAULT_DESIGN_CONFIG): DesignCheck[] {
+  const cfg = sizedConfig(d.plot, d.brief, base);
   const out: DesignCheck[] = [];
   const push = (code: string, label: string, ok: boolean | DesignCheckStatus, detail: string) => out.push({ code, label, status: typeof ok === 'string' ? ok : ok ? 'pass' : 'fail', detail });
   const env = d.envelope;
   const inside = d.blocks.every((b) => b.x >= env.x - 1e-6 && b.y >= env.y - 1e-6 && b.x + b.w <= env.x + env.w + 1e-6 && b.y + b.d <= env.y + env.d + 1e-6);
   push('setbacks', 'Building lines and setbacks', inside, `At least ${cfg.setbacksM.front} m front, ${cfg.setbacksM.side} m sides, ${cfg.setbacksM.rear} m rear kept clear.`);
+  if (d.brief.site) {
+    const z = d.brief.site; const kept = d.blocks.filter((b) => b.kind === 'house').every((b) => b.x >= z.x - 0.03 && b.y >= z.y - 0.03 && b.x + b.w <= z.x + z.w + 0.03 && b.y + b.d <= z.y + z.d + 0.03);
+    push('chosen-area', 'On the ground you chose', kept, kept ? `The building stays inside the ${round(z.w, 1)} × ${round(z.d, 1)} m you marked.` : 'The building goes outside the ground you marked.');
+  }
   push('coverage', 'Site coverage', d.metrics.coveragePct <= cfg.maxCoveragePct, `${d.metrics.coveragePct}% of the plot is built on (limit ${cfg.maxCoveragePct}%).`);
   const house = isHouse(d.brief.type);
   push('ceiling', 'Ceiling height', d.storeyHeightM - cfg.slabM >= cfg.minCeilingM, `${round(d.storeyHeightM - cfg.slabM, 2)} m clear (minimum ${cfg.minCeilingM} m).`);

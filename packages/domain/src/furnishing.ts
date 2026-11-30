@@ -432,7 +432,7 @@ function reachable(room: Room, walls: Wall[], ps: Piece[]): number {
   if (!ways.length || nx < 3 || ny < 3) return 1;
   // Furniture is taken a little smaller than it is drawn, as the walk takes it.
   const solid = ps.filter((p) => p.kind !== 'shower').map((p) => { const m = Math.min(0.06, p.rect.w / 6, p.rect.d / 6); return grow(p.rect, BODY - m); });
-  const edge = BODY + 0.06; const bare = new Uint8Array(nx * ny); const g = new Uint8Array(nx * ny); let all = 0;
+  const edge = BODY; const bare = new Uint8Array(nx * ny); const g = new Uint8Array(nx * ny); let all = 0;
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     const x = room.x + (i + 0.5) * step, y = room.y + (j + 0.5) * step;
     if (x - room.x < edge || room.x + room.w - x < edge || y - room.y < edge || room.y + room.d - y < edge) continue;
@@ -495,20 +495,32 @@ export function furnishFloor(design: Pick<Design, 'rooms' | 'openings'>, storey:
 }
 const memo = new WeakMap<Room[], { openings: Opening[]; items: Map<number, Furnishing[]> }>();
 
+/** The room inside its walls' faces, and its walls' doors and windows measured along those faces. */
+function clearRoom(full: Room, walls: Design['walls'] | undefined): { room: Room; shift: (ws: Wall[]) => Wall[] } {
+  const half = (side: Side) => {
+    const horiz = along(side) === 'x'; const line = side === 'n' ? full.y : side === 's' ? full.y + full.d : side === 'w' ? full.x : full.x + full.w; const a = horiz ? full.x : full.y, b = a + (horiz ? full.w : full.d);
+    return (walls ?? []).reduce((m, w) => (w.storey === full.storey && w.dir === (horiz ? 'h' : 'v') && Math.abs(w.at - line) < 0.02 && w.from < b - 0.05 && w.to > a + 0.05 ? Math.max(m, w.thickness / 2) : m), 0);
+  };
+  const n = half('n'), s = half('s'), e = half('e'), w = half('w'); const room = { ...full, x: full.x + w, y: full.y + n, w: full.w - w - e, d: full.d - n - s };
+  return { room, shift: (ws) => ws.map((k) => { const horiz = along(k.side) === 'x'; const off = horiz ? w : n; const len = horiz ? room.w : room.d; const f = (xs: [number, number][]) => xs.map(([a, b]): [number, number] => [Math.max(0, a - off), Math.min(len, b - off)]).filter(([a, b]) => b - a > 0.02); return { ...k, doors: f(k.doors), windows: f(k.windows), open: f(k.open) }; }) };
+}
+
 function fitOut(design: Pick<Design, 'rooms' | 'openings'>, storey: number): Furnishing[] {
   const items: Furnishing[] = [];
   const rooms = design.rooms.filter((r) => r.storey === storey);
-  for (const room of rooms) {
+  for (const full of rooms) {
+    // Rooms meet on the middle of their walls; things stand inside the plaster, so half of each wall comes off.
+    const { room, shift } = clearRoom(full, (design as Partial<Design>).walls);
     const brief = (design as Partial<Design>).brief;
     // Where a room is open to the next there is no wall to stand things against.
-    const openTo = brief ? rooms.filter((o) => o.id !== room.id && ENGINE.openLivingBoundary(room, o, brief, DEFAULT_DESIGN_CONFIG)) : [];
-    const walls = wallsOf(room, design.openings, openTo);
+    const openTo = brief ? rooms.filter((o) => o.id !== full.id && ENGINE.openLivingBoundary(full, o, brief, DEFAULT_DESIGN_CONFIG)) : [];
+    const walls = shift(wallsOf(full, design.openings, openTo));
     // A guest WC is too small for an inward swing: its door opens out, so only the doorway itself stays clear.
     const clear = keepClear(room, walls, !(room.kind === 'dining' || room.kind === 'kitchen' || WETS.has(room.kind)), room.kind === 'wc' ? 0.6 : 1.0);
     // The side the room is entered from: the focal wall is never there.
     const entrance = walls.find((w) => w.doors.length)?.side ?? null;
     const hasWalkIn = rooms.some((o) => o.kind === 'store' && /wardrobe/i.test(o.name)
-      && Math.min(o.x + o.w, room.x + room.w) - Math.max(o.x, room.x) > -EPS && Math.min(o.y + o.d, room.y + room.d) - Math.max(o.y, room.y) > -EPS);
+      && Math.min(o.x + o.w, full.x + full.w) - Math.max(o.x, full.x) > -EPS && Math.min(o.y + o.d, full.y + full.d) - Math.max(o.y, full.y) > -EPS);
     let ps: Piece[] = [];
     if (LIVING.has(room.kind)) {
       ps = room.kind === 'living-kitchen' ? openPlan(room, walls, clear, entrance) : living(room, walls, clear, entrance);
@@ -526,7 +538,7 @@ function fitOut(design: Pick<Design, 'rooms' | 'openings'>, storey: number): Fur
     else if (room.kind === 'gaming') ps = study(room, walls, clear, 'gaming-desk');
     else if (room.kind === 'gym') ps = gym(room, clear);
     ps = keepWalkable(room, walls, ps);
-    ps.forEach((p, i) => items.push({ id: `${room.id}:${p.kind}:${i}`, roomId: room.id, kind: p.kind, ...p.rect, back: p.back, turn: p.back === 'e' || p.back === 'w' }));
+    ps.forEach((p, i) => items.push({ id: `${full.id}:${p.kind}:${i}`, roomId: full.id, kind: p.kind, ...p.rect, back: p.back, turn: p.back === 'e' || p.back === 'w' }));
   }
   return items;
 }

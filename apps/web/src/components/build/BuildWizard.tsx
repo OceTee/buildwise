@@ -23,6 +23,7 @@ import { SystemsStep } from './SystemsStep';
 import { BudgetStep } from './BudgetStep';
 import { RecordStep } from './RecordStep';
 import { WhatStep, WhereStep, YoursStep } from './CreateSteps';
+import { PlaceStep } from './PlaceStep';
 import { ConceptCard, GeneratingPanel, OverviewTab, type GenTask, type PlanCard } from './DesignReveal';
 import { PaperPlan, PaperSheet } from './paper-plan';
 import { fmtCompact } from './planning-ui';
@@ -38,10 +39,10 @@ const Scene = dynamic(() => import('./Scene'), { ssr: false, loading: () => <div
  * with everything worked out: 3D, drawings, systems, costs, materials and where to buy. The chat only answers
  * questions; changes go through the controls.
  */
-type CreateStep = 'what' | 'where' | 'yours';
+type CreateStep = 'what' | 'where' | 'yours' | 'place';
 type Tab = 'overview' | 'adjust' | 'outdoors' | 'systems' | 'budget' | 'materials' | 'buy' | 'record';
 type Step = CreateStep | 'generating' | 'reveal' | Tab;
-const CREATE: { key: CreateStep; label: string }[] = [{ key: 'what', label: 'What' }, { key: 'where', label: 'Where' }, { key: 'yours', label: 'Make it yours' }];
+const CREATE: { key: CreateStep; label: string }[] = [{ key: 'what', label: 'What' }, { key: 'where', label: 'Where' }, { key: 'yours', label: 'Make it yours' }, { key: 'place', label: 'Place it' }];
 const TABS: { key: Tab; label: string }[] = [
   { key: 'overview', label: 'Overview' }, { key: 'adjust', label: 'Adjust rooms' }, { key: 'outdoors', label: 'Outdoors' },
   { key: 'systems', label: 'Cooling, water, power' }, { key: 'budget', label: 'Cost' }, { key: 'materials', label: 'Materials' },
@@ -407,6 +408,9 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const run = useRef(0);
   const skip = useRef<(() => void) | null>(null);
   const canCritique = designerOn && critiqueOn && !(engineGeometry && isHouse(brief.type));
+  /** The place and size chosen on the land reach the brief first; the run starts once they have. */
+  const [starting, setStarting] = useState(false);
+  useEffect(() => { if (!starting) return; setStarting(false); void designForMe(); }, [starting, brief]); // eslint-disable-line react-hooks/exhaustive-deps
   const designForMe = async () => {
     const me = ++run.current;
     // Every run is a new gallery: a new seed, and the options shown before are not offered again.
@@ -693,7 +697,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
           <nav aria-label="Create your design" className="build-stages create-steps">
             <ol>
               {CREATE.map((c, i) => {
-                const reachable = i <= createIndex || (i === 1 && picked) || (i === 2 && picked && !!plot);
+                const reachable = i <= createIndex || (i === 1 && picked) || (i === 2 && picked && !!plot) || (i === 3 && picked && !!plot && !!taste);
                 return (
                   <li key={c.key} aria-current={c.key === step ? 'step' : undefined} className={i < createIndex ? 'done' : ''}>
                     <button type="button" onClick={() => reachable && go(c.key)} disabled={!reachable}>
@@ -708,9 +712,13 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
         {critiquePreview && plot && <div className="concept-review-buffer" aria-hidden="true">
           <Scene plot={plot} setbacks={cfg.setbacksM} design={critiquePreview} view="outside" buildKey="critique" dark={dark} mode="photo" captureRef={critiqueCapture} />
         </div>}
-        <div className="build-grid">
+        {step === 'place' && plot ? (
+          <PlaceStep stepRef={stepRef} plot={plot} brief={brief} cfg={cfg} example={project.preferences.plotUnknown} money={(m) => fmtCompact(m, currency)}
+            costPerM2={planningCfg.cost.perM2Minor[project.budget.finish] * (BUILDING_TYPES[brief.type].costFactor ?? 1)}
+            onBack={(site) => { touchBrief({ site }); go('yours'); }} onGenerate={(site) => { touchBrief({ site }); setStarting(true); }} onSkip={() => { touchBrief({ site: undefined }); setStarting(true); }} />
+        ) : <div className="build-grid">
           <section className="build-panel card" aria-labelledby={step === 'generating' ? 'gen-h' : 'step-h'}>
-            {step === 'what' && <WhatStep stepRef={stepRef} kicker="Step 1 of 3" type={picked ? brief.type : null} purpose={project.preferences.purpose} onPick={(t) => {
+            {step === 'what' && <WhatStep stepRef={stepRef} kicker="Step 1 of 4" type={picked ? brief.type : null} purpose={project.preferences.purpose} onPick={(t) => {
               if (!picked || brief.type !== t) {
                 pickType(t, 'what');
                 setProject((p) => ({ ...p, preferences: { ...p.preferences, purpose: null } }));
@@ -719,11 +727,11 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
               setProject((p) => ({ ...p, preferences: { ...p.preferences, purpose } }));
               go('where');
             }} onDescribe={(t) => void describe(t)} />}
-            {step === 'where' && <WhereStep stepRef={stepRef} kicker={`Step 2 of 3 · ${BUILDING_TYPES[brief.type].label}`} plot={project.preferences.plotUnknown ? null : plot} unit={unit} setUnit={setUnit}
-              setPlot={(p) => { setPlot(p); if (p) setProject((x) => recordDecision({ ...x, preferences: { ...x.preferences, plotUnknown: false } }, 'plot', `${p.widthM} × ${p.depthM} m`, 'you')); }}
+            {step === 'where' && <WhereStep stepRef={stepRef} kicker={`Step 2 of 4 · ${BUILDING_TYPES[brief.type].label}`} plot={project.preferences.plotUnknown ? null : plot} unit={unit} setUnit={setUnit}
+              setPlot={(p) => { setPlot(p); if (brief.site) touchBrief({ site: undefined }); if (p) setProject((x) => recordDecision({ ...x, preferences: { ...x.preferences, plotUnknown: false } }, 'plot', `${p.widthM} × ${p.depthM} m`, 'you')); }}
               project={project} setProject={setProject} onBack={() => go('what')} onNext={() => { if (project.preferences.plotUnknown) setPlot(COMMON_PLOTS[0]!.plot); go('yours'); }} />}
-            {step === 'yours' && <YoursStep stepRef={stepRef} kicker="Step 3 of 3" brief={brief} setBrief={touchBrief} project={project} setProject={setProject} currency={currency}
-              fit={{ count: generated.designs.length }} onBack={() => go('where')} onGenerate={() => void designForMe()} />}
+            {step === 'yours' && <YoursStep stepRef={stepRef} kicker="Step 3 of 4" brief={brief} setBrief={touchBrief} project={project} setProject={setProject} currency={currency}
+              fit={{ count: generated.designs.length }} onBack={() => go('where')} onGenerate={() => go('place')} />}
             {step === 'yours' && refsOn && isHouse(brief.type) && brief.storeys <= 2 && <InspirationUpload patterns={inspiration} onAdd={(p) => setInspiration((xs) => [...xs.filter((x) => x.id !== p.id), p].slice(-3))} onRemove={(id) => setInspiration((xs) => xs.filter((x) => x.id !== id))} />}
             {step === 'generating' && <GeneratingPanel tasks={tasks} onSkip={tasks[1]?.state === 'working' && refsSearch ? () => skip.current?.() : undefined} />}
           </section>
@@ -749,7 +757,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
               </details>
             )}
           </section>
-        </div>
+        </div>}
       </div>
     );
   }
