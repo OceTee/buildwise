@@ -94,7 +94,7 @@ function privateZone(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: bo
 }
 function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: boolean; single: boolean; names: string[]; endLounge?: boolean }): Zone | null {
   const run = cfg.stair.minRunM;
-  const stairItem = (): Item => ({ kind: 'stair', name: 'Stair', target: cfg.stair.widthM * run, min: 0, minDim: cfg.stair.widthM, fixedW: cfg.stair.widthM });
+  const stairItem = (): Item => ({ kind: 'stair', name: 'Stair', target: cfg.stair.foldedM * run, min: 0, minDim: cfg.stair.foldedM, fixedW: cfg.stair.foldedM });
   const flip = r() < 0.5;
   const planFor = (sdL: number, sdR: number, pair = false) => floors.map((items, f) => {
     const all = items.filter((i) => i.kind !== 'stair' && i.kind !== 'lift');
@@ -166,7 +166,7 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: 
     sdR = o.single && o.stair ? Math.max(run, d) : d;
     const ps = planFor(sdL, sdR, pair);
     const len = round(Math.max(2.4, ...ps.map((p) => Math.max(sdL ? bandLength(proportioned(p.L, sdL), sdL) : 0, bandLength(proportioned(p.R, sdR), sdR)))), 2);
-    if (len <= (wl >= 1.6 - 1e-6 ? cfg.maxHouseHallM : cfg.maxHousePassageM)) { plans = ps; Lc = len; break; }
+    if (len <= (wl >= 1.6 - 1e-6 ? cfg.maxHouseHallM + (o.stair ? cfg.stairHallExtraM : 0) : cfg.maxHousePassageM)) { plans = ps; Lc = len; break; }
   } }
   if (!plans) return null;
   const Lb = round(sdL + wl + sdR, 2);

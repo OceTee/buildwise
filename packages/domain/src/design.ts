@@ -18,6 +18,7 @@ import {
   BUILDING_TYPES, FEATURES, isBuildingType, isHouse, needsLift, needsTwoStairs,
   type BuildingType, type BuildingTypeInfo, type FeatureKey,
 } from './building';
+import { edgeOnStrip, hallEdges, stairOpenings, stairRun } from './stairs';
 import { affinity, planningAnalysis } from './adjacency';
 
 // ---------------------------------------------------------------- configuration
@@ -52,6 +53,8 @@ export interface DesignConfig {
   maxCoveragePct: number;
   /** Longest hall or lobby (1.6 m wide or more) allowed in a home, m: houses are planned round halls, not corridors. */
   maxHouseHallM: number;
+  /** How much longer a hall may be when a stair opens off it (the stair's foot or head takes part of it). */
+  stairHallExtraM: number;
   /** Longest narrow passage (under 1.6 m wide) allowed in a home, m. */
   maxHousePassageM: number;
   storeyHeightM: number;
@@ -68,7 +71,8 @@ export interface DesignConfig {
   doorHeightM: number;
   window: { heightM: number; sillM: number; wetWidthM: number; wetHeightM: number; wetSillM: number };
   minWindowPctOfFloor: number;
-  stair: { widthM: number; minRunM: number; minWidthM: number };
+  /** `foldedM` is the width of a stair folded back on itself, for plans where the hall meets it at one end only. */
+  stair: { widthM: number; minRunM: number; minWidthM: number; foldedM: number };
   parking: { widthM: number; depthM: number };
   roof: { pitchDeg: number; overhangM: number; parapetM: number; /** Parapet that hides a concealed pitched roof. */ hiddenParapetM: number };
   /** Boys' quarters: a detached room and shower at the back of the plot, kept clear of the house. */
@@ -106,6 +110,7 @@ export const DEFAULT_DESIGN_CONFIG: DesignConfig = {
   setbacksM: { front: 3, side: 1.5, rear: 1.5 },
   maxCoveragePct: 60,
   maxHouseHallM: 7,
+  stairHallExtraM: 0.8,
   maxHousePassageM: 4.5,
   storeyHeightM: 3.0,
   minCeilingM: 2.7,
@@ -157,7 +162,7 @@ export const DEFAULT_DESIGN_CONFIG: DesignConfig = {
   doorHeightM: 2.1,
   window: { heightM: 1.2, sillM: 0.9, wetWidthM: 0.6, wetHeightM: 0.6, wetSillM: 1.5 },
   minWindowPctOfFloor: 10,
-  stair: { widthM: 1.2, minRunM: 4.2, minWidthM: 0.9 },
+  stair: { widthM: 1.2, minRunM: 4.2, minWidthM: 0.9, foldedM: 2.0 },
   parking: { widthM: 3.0, depthM: 5.5 },
   roof: { pitchDeg: 25, overhangM: 0.6, parapetM: 0.9, hiddenParapetM: 1.2 },
   outbuilding: { gapM: 3, roomW: 3.3, roomD: 3.6, showerW: 1.5 },
@@ -478,7 +483,7 @@ function programme(cfg: DesignConfig, b: DesignBrief): { front: Item[]; rear: It
   const baths = Array.from({ length: b.bathrooms }, (_, i) => ({ ...item(cfg, 'bathroom', b.bathrooms > 1 ? `Bathroom ${i + 1}` : 'Bathroom'), lobby: true }));
   const extras = [...(b.study ? [item(cfg, 'study', 'Study')] : []), ...(b.store ? [item(cfg, 'store', 'Store')] : [])];
   const wc = b.guestWc ? [{ ...item(cfg, 'wc', 'Guest WC'), lobby: true }] : [];
-  const stair = (): Item => ({ kind: 'stair', name: 'Stair', target: cfg.stair.widthM * cfg.stair.minRunM, min: 0, minDim: cfg.stair.widthM, fixedW: cfg.stair.widthM });
+  const stair = (): Item => ({ kind: 'stair', name: 'Stair', target: cfg.stair.foldedM * cfg.stair.minRunM, min: 0, minDim: cfg.stair.foldedM, fixedW: cfg.stair.foldedM });
   const has = (f: FeatureKey) => b.features.includes(f);
   const feat = (f: FeatureKey, kind: RuledKind, name: string): Item[] => (has(f) ? [item(cfg, kind, name)] : []);
   const lift = needsLift(b.type, b.storeys, b.features) ? [liftItem()] : [];
@@ -561,7 +566,7 @@ function programmeFor(cfg: DesignConfig, b: DesignBrief): Programme {
   const S = b.storeys; const n = b.units;
   const has = (f: FeatureKey) => b.features.includes(f);
   const it = (kind: RuledKind, name: string, target?: number): Item => ({ ...item(cfg, kind, name), ...(target ? { target: Math.max(target, cfg.rooms[kind].minM2) } : {}) });
-  const stairW = b.type === 'terrace' ? 1.0 : 1.5;
+  const stairW = b.type === 'terrace' ? 1.0 : cfg.stair.foldedM + 0.1;
   const stair = (name = 'Stair'): Item => ({ kind: 'stair', name, target: stairW * cfg.stair.minRunM, min: 0, minDim: stairW, fixedW: stairW });
   const lift = needsLift(b.type, S, b.features);
   const two = needsTwoStairs(b.type, S);
@@ -2504,6 +2509,16 @@ function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], brief: Des
       const e = longest(outside.filter((x) => x.side !== 'front')) ?? longest(outside);
       if (e && e.to - e.from >= 2.2) door(r, e, 1.8, true, 'Fire exit', 'end');
     }
+    if (r.kind === 'stair') {
+      // The stair opens onto the hall at its foot and, above, at its head.
+      for (const e of stairOpenings(rooms, r, cfg.storeyHeightM)) {
+        const span = e.to - e.from; const w = Math.min(span - 0.1, 2.2); const [a, b] = centred(e.from, e.to, w); const at = round(e.at, 3);
+        const wall = walls.some((k) => k.storey === e.storey && k.dir === e.dir && Math.abs(k.at - at) < 1e-6 && k.from <= a + 1e-6 && k.to >= b - 1e-6);
+        if (wall && w >= 0.6 && !out.some((o) => o.storey === e.storey && o.dir === e.dir && Math.abs(o.at - at) < 1e-6 && Math.min(b, o.to) - Math.max(a, o.from) > 1e-6)) {
+          add({ storey: e.storey, kind: 'door', dir: e.dir, at, from: a, to: b, sillM: 0, headM: cfg.doorHeightM, external: false, roomId: r.id, label: 'Stair opening', passage: 'open' });
+        }
+      }
+    }
     if (r.kind === 'lift' || r.kind === 'cinema') continue;
     // Windows on outside walls: wet rooms get a small high window; habitable rooms enough glass for daylight.
     const sorted = [...outside].sort((p, q) => (q.to - q.from) - (p.to - p.from));
@@ -2689,7 +2704,9 @@ export function checkDesign(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG
     // passages short). The longest straight run of any hall.
     // A narrow passage may only be short; a lobby (wider, with doors round it) a little longer.
     const len = (c: Room) => Math.max(c.w, c.d); const wide = (c: Room) => Math.min(c.w, c.d) >= 1.6 - 1e-6;
-    const tooLong = corridors.filter((c) => len(c) > (wide(c) ? cfg.maxHouseHallM : cfg.maxHousePassageM) + 1e-6).sort((p, q) => len(q) - len(p));
+    const stairs = d.rooms.filter((r) => r.kind === 'stair');
+    const withStair = (c: Room) => stairs.some((s) => s.storey === c.storey && !!shared(c, s));
+    const tooLong = corridors.filter((c) => len(c) > (wide(c) ? cfg.maxHouseHallM + (withStair(c) ? cfg.stairHallExtraM : 0) : cfg.maxHousePassageM) + 1e-6).sort((p, q) => len(q) - len(p));
     const longestHall = Math.max(0, ...corridors.map(len));
     push('circulation', 'No long corridors', !tooLong.length, !tooLong.length
       ? `Rooms open off halls, lobbies and living spaces; the longest is ${round(longestHall, 1)} m.`
@@ -2750,8 +2767,10 @@ export function checkDesign(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG
     const stairSpots = spots('stair');
     const okStair = stairs.length > 0 && stairs.every((s) => Math.min(s.w, s.d) >= cfg.stair.minWidthM - 0.02 && Math.max(s.w, s.d) >= cfg.stair.minRunM - 0.02)
       && [...stairSpots.values()].every((n) => n === d.storeys);
+    // A person can get on at the bottom and off at the top: a hall meets the stair's foot and its head.
+    const reached = d.brief.type === 'terrace' || stairs.every((s) => { const o = stairOpenings(d.rooms, s, cfg.storeyHeightM); return o.length > 0 && (s.storey > 0 || d.storeys < 2 || hallEdges(d.rooms, s, 0).some((e) => !!edgeOnStrip(e, stairRun(d.rooms, s, cfg.storeyHeightM).foot))) && (s.storey === 0 || (() => { const b = stairs.find((x) => x.storey === s.storey - 1 && Math.abs(x.x - s.x) < 0.3 && Math.abs(x.y - s.y) < 0.3); return !b || hallEdges(d.rooms, s, s.storey).some((e) => !!edgeOnStrip(e, stairRun(d.rooms, b, cfg.storeyHeightM).head)); })()); });
     const many = stairSpots.size > 1;
-    push('stair', 'Stair width and run', okStair, `${many ? `${stairSpots.size} stairs, each at least` : ''} ${Math.min(...stairs.map((s) => Math.min(s.w, s.d))).toFixed(1)} m wide with a ${cfg.stair.minRunM} m run, aligned on ${d.storeys === 2 ? 'both floors' : 'every floor'}.`.trim());
+    push('stair', 'Stair width and run', okStair && reached, !reached ? 'A stair cannot be stepped onto at its foot or off at its head: no hall meets it there.' : `${many ? `${stairSpots.size} stairs, each at least` : ''} ${Math.min(...stairs.map((s) => Math.min(s.w, s.d))).toFixed(1)} m wide with a ${cfg.stair.minRunM} m run, aligned on ${d.storeys === 2 ? 'both floors' : 'every floor'}.`.trim());
     if (!house && d.brief.type !== 'terrace') {
       const liftSpots = spots('lift');
       if (needsLift(d.brief.type, d.storeys, d.brief.features)) {

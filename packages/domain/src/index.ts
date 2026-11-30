@@ -10,6 +10,7 @@ export * from './estimates';
 export * from './building';
 export * from './design';
 export * from './roof-form';
+export * from './stairs';
 export * from './design-edit';
 export * from './furnishing';
 export * from './ai-layout';
