@@ -17,17 +17,18 @@ const HALL = 1.2, ENTRY = 1.4, PAST = 1.35;
 /** The rooms of a flat with the least width each needs along the wall. */
 function piecesOf(b: FlatBrief) {
   const open = b.kitchen === 'open'; const beds = Math.max(1, b.bedrooms);
-  const living: Piece = open ? { kind: 'living-kitchen', name: 'Living, dining and kitchen', w: 4.4 } : { kind: 'living', name: 'Living and dining', w: beds > 2 ? 4.6 : 4.2 };
+  const living: Piece = open ? { kind: 'living-kitchen', name: 'Living, dining and kitchen', w: 4.2 } : { kind: 'living', name: 'Living and dining', w: beds > 2 ? 4.3 : 3.9 };
   const lit: Piece[] = [
-    ...Array.from({ length: roomCount(b, 'study') }, (_, i): Piece => ({ kind: 'study', name: i ? `Study ${i + 1}` : 'Study', w: 2.3 })),
-    ...Array.from({ length: beds - 1 }, (_, i): Piece => ({ kind: 'bedroom', name: `Bedroom ${i + 2}`, w: 2.9 })),
+    ...Array.from({ length: roomCount(b, 'study') }, (_, i): Piece => ({ kind: 'study', name: i ? `Study ${i + 1}` : 'Study', w: 2.15 })),
+    ...Array.from({ length: beds - 1 }, (_, i): Piece => ({ kind: 'bedroom', name: `Bedroom ${i + 2}`, w: 2.75 })),
   ];
-  const master: Piece = { kind: 'master', name: 'Master bedroom', w: 3.4 };
+  const master: Piece = { kind: 'master', name: 'Master bedroom', w: 3.2 };
   const sharing = beds - (b.ensuite ? 1 : 0); const baths = sharing > 0 ? Math.max(1, Math.ceil(sharing / 3)) : 0;
   const wet: Piece[] = [
     ...(b.guestWc || !baths ? [{ kind: 'wc' as const, name: 'Guest WC', w: 1.1 }] : []),
     ...Array.from({ length: baths }, (_, i): Piece => ({ kind: 'bathroom', name: baths > 1 ? `Bathroom ${i + 1}` : 'Bathroom', w: 1.7 })),
-    ...(b.store ? [{ kind: 'store' as const, name: 'Store', w: 1.2 }] : []),
+    // Beside a separate kitchen the store is its pantry, behind the living room.
+    ...(b.store && open ? [{ kind: 'store' as const, name: 'Store', w: 1.2 }] : []),
   ];
   return { living, lit, master, wet, open };
 }
@@ -54,7 +55,7 @@ export function flatPlan(briefIn: DesignBrief, L: number, D: number, cfg: Design
   if (p.open) put('living-kitchen', p.living.name, 0, 0, wl, D);
   else {
     put('living', p.living.name, 0, 0, wl, Do + HALL);
-    const kw = r2(Math.min(wl, Math.max(2.4, Math.min(3.6, 11 / Di)))); const rest = r2(wl - kw);
+    const kw = r2(Math.min(wl, Math.max(2.4, Math.min(3.6, 9.5 / Di)), briefIn.store ? wl - 1.2 : wl)); const rest = r2(wl - kw);
     put('kitchen', 'Kitchen', 0, Do + HALL, rest >= 1.1 ? kw : wl, Di); if (rest >= 1.1) put('store', 'Pantry', kw, Do + HALL, rest, Di);
   }
   const litW = L - wl - wm; let x = wl; const k = p.lit.length ? litW / widthOf(p.lit) : 1;

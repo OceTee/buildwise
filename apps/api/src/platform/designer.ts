@@ -5,7 +5,7 @@ import { askModel } from './ask.js';
  * the `model_output` step's text, `store: false`); it can also look at a snapshot of its design (the critique). Injectable fetch for tests; the key is never logged.
  */
 
-export interface DesignerInput { system: string; prompt: string; schema: Record<string, unknown>; maxOutputTokens?: number }
+export interface DesignerInput { system: string; prompt: string; schema: Record<string, unknown>; maxOutputTokens?: number; /** One of several quick attempts: light models first, short waits. */ quick?: boolean }
 /** An image of the design for the designer to look at (a 3D snapshot), with the same JSON schema for its answer. */
 export interface CritiqueInput extends DesignerInput { image: { mediaType: 'image/png' | 'image/jpeg'; data: string } }
 export interface DesignerProvider {
@@ -63,10 +63,12 @@ export function createGeminiDesigner(cfg: GeminiDesignerSettings): DesignerProvi
   const base = (cfg.baseUrl ?? 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '');
   const warn = cfg.warn ?? ((m: string) => console.warn(m));
   const models = cfg.model.split(',').map((m) => m.trim()).filter(Boolean);
-  const once = async (model: string, { system, prompt, schema, maxOutputTokens }: DesignerInput, image?: CritiqueInput['image']): Promise<{ value: unknown } | 'next' | null> => {
+  // Many quick attempts with corrections in between beat one slow one: the light models first, and no long waits.
+  const quick = [...models.filter((m) => /lite/.test(m)), ...models.filter((m) => !/lite/.test(m))].slice(0, 3);
+  const once = async (model: string, { system, prompt, schema, maxOutputTokens, quick: fast }: DesignerInput, image?: CritiqueInput['image']): Promise<{ value: unknown } | 'next' | null> => {
     const content = cfg.transport === 'generateContent';
     const { body, retry } = await askModel({
-      name: `gemini designer: ${model}`, url: content ? `${base}/models/${encodeURIComponent(model)}:generateContent` : `${base}/interactions`, headers: { 'x-goog-api-key': cfg.apiKey, 'content-type': 'application/json' }, timeoutMs: cfg.timeoutMs ?? 180_000, fetch: fetchImpl, warn,
+      name: `gemini designer: ${model}`, url: content ? `${base}/models/${encodeURIComponent(model)}:generateContent` : `${base}/interactions`, headers: { 'x-goog-api-key': cfg.apiKey, 'content-type': 'application/json' }, timeoutMs: fast ? 40_000 : cfg.timeoutMs ?? 180_000, fetch: fetchImpl, warn,
       body: JSON.stringify(content ? {
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: 'user', parts: [{ text: prompt }, ...(image ? [{ inlineData: { mimeType: image.mediaType, data: image.data } }] : [])] }],
@@ -91,7 +93,7 @@ export function createGeminiDesigner(cfg: GeminiDesignerSettings): DesignerProvi
     try { return { value: JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, '')) }; } catch { warn(`gemini designer: ${model} answer is not JSON`); return 'next'; }
   };
   const run = async (input: DesignerInput, image?: CritiqueInput['image']) => {
-    for (const m of models) {
+    for (const m of input.quick ? quick : models) {
       const r = await once(m, input, image);
       if (r === null) return null;
       if (r !== 'next') return r.value;
