@@ -1,6 +1,9 @@
 packages:
   - "apps/*"
   - "packages/*"
+# New versions wait three days before we take them, as Dependabot's do: a lockfile holding anything younger makes every
+# Dependabot update fail (rollup 4.68.9 did, 28 to 30 November 2026), and most bad releases are pulled within days.
+minimumReleaseAge: 4320
 onlyBuiltDependencies:
   - sharp
   - esbuild
