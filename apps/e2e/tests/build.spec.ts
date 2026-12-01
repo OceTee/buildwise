@@ -413,3 +413,15 @@ test('when the rooms do not fit the land, the page says what would and one press
   await expect(page.getByRole('group', { name: 'Storeys' }).locator('output')).toHaveText('2 (G+1)');
   await expect(page.getByText(/Review several concept options/)).toBeVisible({ timeout: 60_000 });
 });
+
+test('a block of flats: five bedrooms and a study in each, with a plan of the inside of the flat', async ({ page }) => {
+  await page.goto(`/build?q=${encodeURIComponent('A 3 storey block of flats on a 100 by 150 ft plot')}`);
+  await expect(page.getByRole('heading', { level: 1, name: 'Make it yours' })).toBeVisible({ timeout: 90_000 });
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'More: bedrooms per flat' }).click();
+  await expect(page.getByRole('group', { name: 'Bedrooms per flat' }).locator('output')).toHaveText('5');
+  await page.getByRole('button', { name: 'More: study or home office' }).click();
+  await openSavedDesign(page);
+  await expect(page.getByRole('heading', { name: /^Inside (a flat|the flats)$/ })).toBeVisible();
+  await expect(page.getByText(/Master bedroom \d+ m².*Bedroom 5 \d+ m².*/).first()).toBeVisible();
+  await expectAccessible(page, 'build: flats');
+});

@@ -68,7 +68,10 @@ export function flatPlan(briefIn: DesignBrief, L: number, D: number, cfg: Design
   let ix = r2(wl + ENTRY); const room = end - ix; if (room < widthOf(p.wet) - 0.02) return null;
   const f = p.wet.length ? Math.min(1.45, room / widthOf(p.wet)) : 1; const left = room - widthOf(p.wet) * f;
   p.wet.forEach((q, i) => { const w = r2(q.w * f); put(q.kind, q.name, ix, Do + HALL, i === p.wet.length - 1 && left < 1.8 ? end - ix : w, Di); ix = r2(ix + w); });
-  if (left >= 1.8) { const stored = p.wet.some((q) => q.kind === 'store'); put(stored ? 'laundry' : 'store', stored ? 'Laundry' : 'Store', ix, Do + HALL, end - ix, Di); }
+  if (left >= 1.8) {
+    const lw = left > 4.4 ? 2.4 : end - ix; put('laundry', 'Laundry', ix, Do + HALL, lw, Di);
+    if (left > 4.4) put('store', 'Box room', r2(ix + lw), Do + HALL, end - ix - lw, Di);
+  }
   const M = 3; const block: Block = { id: 'flat', name: 'Flat', kind: 'house', storeys: 1, x: M, y: M, w: L, d: D, ridge: 'x' };
   const placed: Room[] = rooms.map((q, i) => ({ ...q, id: `f${i + 1}`, block: 'flat', storey: 0, x: r2(q.x + M), y: r2(q.y + M) }));
   const brief = normaliseBrief({ ...briefIn, type: 'bungalow', storeys: 1, parking: 0, bq: false, site: undefined });
