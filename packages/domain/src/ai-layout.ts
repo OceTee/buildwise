@@ -13,6 +13,7 @@ import {
 } from './design';
 import { r2 } from './num';
 import { HOME_ROOMS, askedRooms } from './home-rooms';
+import { reliefFor } from './institutional';
 
 export interface AiLayoutBlock { id: string; name: string; x: number; y: number; w: number; d: number; storeys: number; outbuilding?: boolean }
 export interface AiLayoutRoom { block: string; storey: number; kind: RoomKind; name: string; x: number; y: number; w: number; d: number; glazing?: Glazing }
@@ -190,6 +191,8 @@ export function designFromLayout(plot: Plot, briefIn: Partial<DesignBrief>, raw:
   if (offPlot.length) problems.push(`These elements are off the plot: ${offPlot.map((e) => e.label ?? e.kind).join(', ')}.`);
   const elements: ArchElement[] = (layout.elements ?? []).map((e, i) => ({ id: `e${i + 1}`, ...e }));
   const design = assembleFromRooms(plot, brief, blocks, rooms, { id, name: layout.name, blurb: layout.idea, elements, finishes: layout.finishes?.length ? layout.finishes : undefined }, cfg);
+  // Long plain walls get bays of cladding and louvres, as the engine's own do.
+  design.elements = [...design.elements, ...reliefFor(design, design.finishes[0]?.accent ?? 'timber').map((e, i) => ({ id: `bay${i + 1}`, ...e }))];
   // Failing checks, and the planning mistakes an architect would never sign off (a toilet beside the kitchen).
   for (const c of design.checks.filter((x) => x.status === 'fail' || (x.code === 'hygiene' && x.status !== 'pass'))) problems.push(`${c.label}: ${c.detail}`);
   // Rooms that work against each other (a kitchen or a cinema against a bedroom), beyond the hygiene rule above.

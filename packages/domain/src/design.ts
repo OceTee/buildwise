@@ -23,6 +23,8 @@ import { courtsOf, courtsOfDesign } from './courts';
 import { bends, bentArea, blockArea, groundBox, groundRects, roomArea, shapeOf, stretchAt, trueArea, trueLength, truePerimeter, trueWidth, type Shape } from './shape';
 import { flatFrontM } from './flats';
 import { linkProblems } from './links';
+import { courtPlan } from './wings';
+import { CELLS, INSTITUTIONAL, prisonHall, reliefFor } from './institutional';
 import { edgeOnStrip, hallEdges, stairOpenings, stairRun } from './stairs';
 import { affinity, planningAnalysis } from './adjacency';
 import { HOME_ROOMS, askedRooms, cleanCounts, gardenRooms, outdoorSteps, roomCount, type HomeRoomKey, type RoomCounts } from './home-rooms';
@@ -451,7 +453,7 @@ export interface Design {
   plot: Plot;
   brief: DesignBrief;
   /** Layout family: rooms off a central hallway, an L-plan with a bedroom wing, and so on. */
-  typology: 'l-plan' | 'hub' | 'core' | 'row' | 'ai';
+  typology: 'l-plan' | 'hub' | 'core' | 'wings' | 'row' | 'ai';
   /** One sentence on the layout idea (the summary adds the numbers). */
   blurb: string;
   /** How many of the person's own edits are applied (0 for a generated design). */
@@ -575,6 +577,8 @@ interface Programme {
   corridorNames: [string, string];
   filler: Filler;
   noCorridor?: boolean;
+  /** What the lounge that breaks a long corridor or row is called. */
+  pause?: string;
 }
 interface Filler { big: { kind: RuledKind; name: string } | null; small: { kind: RuledKind; name: string } | null }
 const HOME_FILLER: Filler = { big: { kind: 'lounge', name: 'Family lounge' }, small: { kind: 'store', name: 'Linen store' } };
@@ -592,6 +596,8 @@ const FILLERS: Partial<Record<BuildingType, Filler>> = {
   clinic: { big: { kind: 'lobby', name: 'Waiting area' }, small: { kind: 'store', name: 'Store' } },
   worship: { big: { kind: 'office', name: 'Meeting room' }, small: { kind: 'store', name: 'Store' } },
 };
+
+const PAUSE: Partial<Record<BuildingType, string>> = { apartments: 'Sitting corner', office: 'Breakout lounge', 'mixed-use': 'Sitting corner', hotel: 'Lounge', school: 'Learning commons', clinic: 'Waiting lounge', worship: 'Fellowship lounge', 'event-hall': 'Foyer lounge', shops: 'Seating court', warehouse: 'Break room' };
 
 /** Floor-area of a flat or home with this many bedrooms, m² (a [proposed] concept allowance). */
 export const flatAreaM2 = (beds: number) => 28 + 22 * beds;
@@ -743,7 +749,7 @@ function programmeFor(cfg: DesignConfig, b: DesignBrief): Programme {
   }
   return {
     floors, corridorM: info.corridorM, corridorNames: info.corridorNames,
-    filler: FILLERS[b.type] ?? HOME_FILLER, noCorridor: info.noCorridor,
+    filler: FILLERS[b.type] ?? HOME_FILLER, noCorridor: info.noCorridor, pause: PAUSE[b.type],
   };
 }
 
@@ -1092,7 +1098,7 @@ function tryAll(plot: Plot, brief: DesignBrief, base: DesignConfig, max = MAX_DE
       narrowPlan(plot, brief, cfg, false), narrowPlan(plot, brief, cfg, true),
       lPlan(plot, brief, cfg),
     ]
-    : typeVariants(brief.type).map((v) => layout(plot, brief, cfg, v)));
+    : [...typeVariants(brief.type).map((v) => layout(plot, brief, cfg, v)), ...(['l', 'u'] as const).flatMap((f) => [courtPlan(plot, brief, cfg, f)])]);
   const full = tooMuch(plot, brief, base);
   // On chosen ground: rooms sized to fill it, then a little smaller while that does not fit.
   const candidates = full ? [] : brief.site && isHouse(brief.type) ? [1, 0.85, 0.72, 0.6].flatMap((f) => at(sizedConfig(plot, brief, base, f))) : at(base);
@@ -1186,6 +1192,16 @@ export function siteFrame(plot: Plot, brief: DesignBrief, cfg: DesignConfig) {
 type Placed = Omit<Room, 'id'>;
 
 /** Hallway plans: one rectangle, rooms in bands either side of a hallway (or one band beside it). */
+/** A lounge that breaks a corridor (it reaches from the outside wall across the corridor) or a row of equal rooms. */
+const pauseItem = (cfg: DesignConfig, name: string, across: boolean): Item => ({ ...item(cfg, 'lounge', across ? name : `${name} corner`), fixedW: 3.2, minDim: 3 });
+
+/** No more than a few equal rooms in a row: a lounge after every few (`across`: it opens the corridor too). */
+const breakRow = (cfg: DesignConfig, xs: Item[], pause: string, across = false): Item[] => {
+  const out: Item[] = []; let same = 0; let kind = '';
+  for (const x of xs) { same = x.kind === kind ? same + 1 : 1; kind = x.kind; if (same > INSTITUTIONAL.row && CELLS.has(x.kind)) { out.push(pauseItem(cfg, pause, across)); same = 1; } out.push(x); }
+  return out;
+};
+
 function layout(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Variant): Design | null {
   const { envelope, fy0 } = siteFrame(plot, brief, cfg);
   if (envelope.w < 4 || envelope.d < 6) return null;
@@ -1215,8 +1231,31 @@ function layout(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Variant): 
     : P.floors.map((f) => balance(f, Df, Dr));
   // Plan each band so neighbours work together (not for a terrace, whose houses and stairs alternate on purpose).
   if (!P.noCorridor) fl.forEach((f) => { f.front = arrange(f.front); f.rear = arrange(f.rear); });
+  // Never a prison: no more than a few equal rooms in a row, and a long corridor opens into a lounge lit from the front.
+  const pause = P.pause;
+  if (pause) fl.forEach((f) => {
+    f.rear = breakRow(cfg, f.rear, pause, v.single);
+    if (!v.single) f.front = breakRow(cfg, f.front, pause, true);
+  });
+  const length = () => round(Math.max(...fl.flatMap((f) => [bandLength(f.front, Df), bandLength(f.rear, Dr)])), 2);
+  if (pause && corr) for (let guard = 0; guard < 4 * fl.length; guard++) {
+    const L = length(); if (L <= INSTITUTIONAL.hallM) break;
+    const cut = fl.some((f) => {
+      // The lounge goes where the longest stretch of corridor, as laid out, is nearest its middle.
+      const main = v.single || f.front.length < 2 ? f.rear : f.front;
+      const laid = layBand(main, { a: 0, b: 0, la: L, lb: main === f.rear ? Dr : Df }, 'start', cfg, P.filler);
+      const stops = laid.filter((x) => x.item.name === pause).map((x) => [x.r.a, x.r.a + x.r.la] as const);
+      const runs = [0, ...stops.map((x) => x[1])].map((from, k) => [from, k < stops.length ? stops[k]![0] : L] as const).sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]));
+      const [from, to] = runs[0]!; const other = main === f.rear ? f.front : f.rear;
+      if (!prisonHall(to - from, [...laid.filter((x) => x.r.a >= from - 0.1 && x.r.a < to), ...(other.length ? layBand(other, { a: 0, b: 0, la: L, lb: other === f.rear ? Dr : Df }, 'start', cfg, P.filler) : []).filter((x) => x.r.a + x.r.la > from && x.r.a < to)].map((x) => x.item.kind))) return false;
+      const at = laid.map((x) => ({ k: main.indexOf(x.item), off: Math.abs(x.r.a - (from + to) / 2) })).filter((x) => x.k > 0 && main[x.k]!.name !== pause && main[x.k - 1]!.name !== pause).sort((p, q) => p.off - q.off)[0];
+      if (!at) return false;
+      main.splice(at.k, 0, pauseItem(cfg, pause, true)); return true;
+    });
+    if (!cut) break;
+  }
   // The building is as long as its longest band needs: sized to the programme, not stretched to the plot.
-  const L = round(Math.max(...fl.flatMap((f) => [bandLength(f.front, Df), bandLength(f.rear, Dr)])), 2);
+  const L = length();
   const Dt = round((v.single ? 0 : Df) + corr + Dr, 2);
   if (L > AL + 1e-6 || Dt > BL + 1e-6) return null;
   const a0 = round(A0, 2), b0 = round(B0, 2);
@@ -1227,16 +1266,23 @@ function layout(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Variant): 
   const rooms: Placed[] = [];
   const place = (kind: RoomKind, name: string, storey: number, r: Local) => rooms.push({ kind, name, storey, block: block.id, ...roundRect(toPlan(r)) });
   fl.forEach((f, s) => {
-    let b = b0;
+    let b = b0; const open: [number, number][] = [];
     if (!v.single) {
-      for (const x of layBand(f.front, { a: a0, b, la: L, lb: Df }, 'end', cfg, P.filler)) place(x.item.kind, x.item.name, s, x.r);
+      for (const x of layBand(f.front, { a: a0, b, la: L, lb: Df }, 'end', cfg, P.filler)) {
+        if (corr && x.item.name === pause) { open.push([x.r.a, x.r.la]); place('lobby', x.item.name, s, { ...x.r, b: x.r.b, lb: round(Df + corr, 3) }); } else place(x.item.kind, x.item.name, s, x.r);
+      }
       b = round(b + Df, 3);
     }
+    const rear = layBand(f.rear, { a: a0, b: round(b + corr, 3), la: L, lb: Dr }, 'start', cfg, P.filler);
+    if (corr) for (const x of rear) if (x.item.name === pause) open.push([x.r.a, x.r.la]);
     if (corr) {
-      place('corridor', s === 0 ? P.corridorNames[0] : P.corridorNames[1], s, { a: a0, b, la: L, lb: corr });
+      let at = a0; const hall = (to: number) => { if (to - at > 0.3) place('corridor', s === 0 ? P.corridorNames[0] : P.corridorNames[1], s, { a: at, b, la: round(to - at, 3), lb: corr }); };
+      for (const [x, w] of open.sort((p, q) => p[0] - q[0])) { hall(x); at = round(x + w, 3); }
+      hall(round(a0 + L, 3));
       b = round(b + corr, 3);
     }
-    for (const x of layBand(f.rear, { a: a0, b, la: L, lb: Dr }, 'start', cfg, P.filler)) {
+    for (const x of rear) {
+      if (corr && x.item.name === pause) { place('lobby', x.item.name, s, { ...x.r, b: round(x.r.b - corr, 3), lb: round(x.r.lb + corr, 3) }); continue; }
       place(x.item.kind, x.item.name, s, x.r);
       if (x.ensuite) place('ensuite', ensuiteName(x.item), s, x.ensuite);
     }
@@ -2218,6 +2264,8 @@ function defaultArchitecture(d: Design, plan: { balconies: Set<string> }): { ele
     const e = outsidePieces(stair, d.rooms).sort((p, q) => (q.to - q.from) - (p.to - p.from))[0]!;
     els.push({ kind: 'screen', storey: 0, ...projectFrom(e, 0.15, Math.min(2.4, e.to - e.from)), heightM: round(d.storeys * d.storeyHeightM, 2), material: accent, label: 'Stair screen' });
   }
+  // No long flat wall: bays of cladding and louvres where nothing else breaks one.
+  if (!bends(d.shape)) els.push(...reliefFor({ ...d, elements: els.map((x, i) => ({ id: `t${i}`, ...x })) }, accent));
   // Keep everything on the plot; an outdoor room clipped too shallow to use is left out.
   const W = d.plot.widthM; const Dp = d.plot.depthM;
   const kept = els.map((e) => {
@@ -2303,6 +2351,9 @@ const within = (r: Rect, x: number, y: number) => x > r.x + 1e-4 && x < r.x + r.
 /** A probe this far either side of a plan line tells which side has a room. */
 const PROBE = 0.05;
 
+/** Halls run into each other without a wall; in a building that is not a home, a lobby opens wide onto its corridor. */
+const openHalls = (a: Room, b: Room, brief: DesignBrief) => (a.kind === 'corridor' && (b.kind === 'corridor' || (b.kind === 'lobby' && !isHouse(brief.type)))) || (a.kind === 'lobby' && b.kind === 'corridor' && !isHouse(brief.type));
+
 /** Adjacent rooms remain named zones, with a continuous floor between the public spaces of the house. */
 function openLivingBoundary(a: Room, b: Room, brief: DesignBrief, cfg: DesignConfig): boolean {
   if (!isHouse(brief.type) || a.storey !== b.storey || a.block === 'bq' || b.block === 'bq' || a.block === 'garden' || b.block === 'garden') return false;
@@ -2355,7 +2406,7 @@ function wallsFor(rooms: Room[], storeys: number, cfg: DesignConfig, brief: Desi
         const room1 = roomAt(x1, y1);
         const room2 = roomAt(x2, y2);
         const external = !(room1 && room2);
-        if (room1 && room2 && ((room1.kind === 'corridor' && room2.kind === 'corridor') || openLivingBoundary(room1, room2, brief, cfg))) continue;
+        if (room1 && room2 && (openHalls(room1, room2, brief) || openLivingBoundary(room1, room2, brief, cfg))) continue;
         const last = pieces[pieces.length - 1];
         if (last && Math.abs(last.b - a) < 1e-6 && last.external === external) last.b = b;
         else pieces.push({ a, b, external });
@@ -2489,6 +2540,12 @@ function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], brief: Des
             else add({ storey: r.storey, kind: 'window', dir: g.dir, at: round(g.at, 3), from: a, to: b, sillM: 0.05, headM: Math.max(cfg.doorHeightM, Math.min(2.7, cfg.storeyHeightM - cfg.slabM - 0.3)), external: true, roomId: r.id, label: `${r.name} glazed wall` });
           }
         }
+      } else if (!house) {
+        // Daylight in the halls of larger buildings: a window every few metres where a hall meets the open air.
+        for (const g of outsideOf.get(r.id)!) {
+          const n = Math.floor((g.to - g.from) / 2.4) || (g.to - g.from >= 1 ? 1 : 0); const bay = (g.to - g.from) / n;
+          for (let k = 0; k < n; k++) { const [a, b] = centred(g.from + bay * k, g.from + bay * (k + 1), Math.min(1.5, bay - 0.4)); add({ storey: r.storey, kind: 'window', dir: g.dir, at: round(g.at, 3), from: a, to: b, sillM: cfg.window.sillM, headM: cfg.window.sillM + cfg.window.heightM, external: true, roomId: r.id, label: `${r.name} window` }); }
+        }
       } else if (house && Math.max(r.w, r.d) > 3 && e && e.to - e.from >= 0.9) {
         const w = Math.min(1.2, e.to - e.from - 0.3);
         const [a, b] = centred(e.from, e.to, w);
@@ -2507,7 +2564,9 @@ function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], brief: Des
     } else if (r.kind !== 'stair' && r.kind !== 'lift') {
       const width = WET.has(r.kind) ? cfg.doorM.wet : cfg.doorM.internal;
       // A hall counts when it shares enough wall for a door.
-      const hall = same.find((c) => c.kind === 'corridor' && shared(r, c) && shared(r, c)!.to - shared(r, c)!.from >= 1);
+      const beside = (c: Room) => { const e = shared(r, c); return !!e && e.to - e.from >= 1; };
+      const hall = r.kind === 'lobby' && !house && same.some((c) => c.kind === 'corridor' && shared(r, c)) ? undefined
+        : same.find((c) => c.kind === 'corridor' && beside(c)) ?? (house ? undefined : same.find((c) => c.kind === 'lobby' && r.kind !== 'lobby' && beside(c)));
       const hub = HUBS.map((k) => same.find((h) => h.kind === k && h.block === r.block && shared(r, h))).find(Boolean);
       const host = WET.has(r.kind) ? same.find((h) => (h.kind === 'bedroom' || h.kind === 'master') && h.block === r.block && shared(r, h)) : undefined;
       const living = r.kind === 'living' || r.kind === 'living-kitchen';
@@ -2677,7 +2736,7 @@ function clearOfDoors(out: Opening[], rooms: Room[], outsideOf: Map<string, Edge
     let best: { e: Edge; from: number; to: number } | null = null;
     for (const e of room ? outsideOf.get(room.id) ?? [] : []) {
       let free: [number, number][] = [[e.from + 0.2, e.to - 0.2]];
-      for (const o of others) if (o.dir === e.dir && Math.abs(o.at - e.at) < 1e-3) free = free.flatMap(([p, q]) => [[p, Math.min(q, o.from - gap)], [Math.max(p, o.to + gap), q]] as [number, number][]);
+      for (const o of others) if (o.dir === e.dir && Math.abs(o.at - e.at) < 1e-3) free = free.flatMap(([p, q]) => ([[p, Math.min(q, o.from - gap)], [Math.max(p, o.to + gap), q]] as [number, number][]).filter(([a, b]) => b - a >= 0.45));
       for (const [p, q] of free) if (q - p >= 0.45 && (!best || q - p > best.to - best.from)) best = { e, from: p, to: q };
     }
     if (!best) { kept.splice(kept.indexOf(w), 1); continue; }
@@ -2722,7 +2781,7 @@ function connect(rooms: Room[], out: Opening[], add: (o: Omit<Opening, 'id'>) =>
   for (const r of rooms) {
     for (const x of rooms) {
       if (x.id === r.id) continue;
-      const halls = x.storey === r.storey && r.kind === 'corridor' && x.kind === 'corridor';
+      const halls = x.storey === r.storey && openHalls(r, x, brief);
       const stairs = r.kind === 'stair' && x.kind === 'stair' && Math.abs(x.x - r.x) < 1e-3 && Math.abs(x.y - r.y) < 1e-3;
       const stairHall = (r.kind === 'stair' && x.kind === 'corridor' || r.kind === 'corridor' && x.kind === 'stair') && x.storey === r.storey;
       if (stairs || ((halls || stairHall) && shared(r, x)) || openLivingBoundary(r, x, brief, cfg)) fixedLinks.get(r.id)!.push(x);
@@ -3023,8 +3082,11 @@ function reviewBuilding(d: Design, cfg: DesignConfig): ArchitectReview {
     hi.push('Upper floors repeat one plan: one structural grid, the same formwork floor after floor, and pipes and cables that run straight down. That is the cheapest way to build tall.');
     score += 3;
   }
+  const longest = Math.max(...d.blocks.filter((b) => b.kind === 'house').map((b) => Math.max(b.w, b.d)));
+  if (d.typology === 'wings') { hi.unshift('Short wings round a garden court instead of one long block: no hall runs the length of the building, and the garden lights the halls.'); score += 10; }
+  else if (t !== 'terrace' && t !== 'shops' && t !== 'warehouse' && longest > 30) { co.unshift(`One block ${round(longest, 0)} m long; where the plot allows it, wings round a court make a livelier building.`); score -= 6; }
   if (t === 'shops' || t === 'mixed-use') { const front = d.openings.filter((o) => o.label.endsWith(' front')).length; if (front) { hi.push(`${front} shop${front > 1 ? 's' : ''} open straight onto the street, where passing trade sees them.`); score += 4; } }
-  if (t === 'hotel') hi.push(`${count('guest-room')} guest rooms off central corridors: an efficient floor where every room gets an outside window.`);
+  if (t === 'hotel') hi.push(`${count('guest-room')} guest rooms, and every one gets an outside window.`);
   if (t === 'school') hi.push('Classrooms open off wide corridors with windows on the outside wall, for daylight and air without glare on the boards.');
   if (t === 'clinic') hi.push('Outpatients stay on the ground floor near the entrance; wards are upstairs, away from the waiting crowd.');
   if (t === 'apartments') hi.push(`Every flat has its own outside wall for windows; ${count('flat')} flats share one entrance and ${stairs > 1 ? 'two stairs' : 'a stair'}.`);
@@ -3814,7 +3876,7 @@ export function readBriefText(text: string): BriefReading {
  * @internal The parts the free-form solver (`solver.ts`) builds with: the room programme, band layout, site frame and
  * the shared finishing pipeline (walls, openings, checks, review). Not a public API.
  */
-export const ENGINE = { item, programme, layBand, arrange, siteFrame, cmInside, finish, bandLength, baseWidth, HOME_FILLER, roundRect, liftItem, shared, openLivingBoundary };
+export const ENGINE = { item, programme, layBand, arrange, siteFrame, cmInside, finish, bandLength, baseWidth, HOME_FILLER, roundRect, liftItem, shared, openLivingBoundary, programmeFor, breakRow, pauseItem };
 /** @internal */ export type EngineItem = Item;
 /** @internal */ export type EngineFiller = Filler;
 /** @internal */ export type EnginePlaced = Placed;

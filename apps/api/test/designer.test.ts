@@ -127,6 +127,23 @@ describe('the AI designer', () => {
     expect(bad.problems.join(' ')).toMatch(/not covered/);
   });
 
+  it('exploring goes on correcting, quickly, until designs pass; it says what was shown and gives up honestly', async () => {
+    const seen: DesignerInput[] = [];
+    use({ live: true, model: 'test-designer', compose: async (i) => { seen.push(i); return { options: [seen.length < 4 ? broken : L] }; } });
+    const ask = (n: number, extra: object = {}) => h.ok(null, 'POST', '/v1/build/design', { plot, brief: { ...brief, style: 'modern' }, explore: true, seed: n, shown: ['Garden Court House', 'Ring House, 240 m²'], ...extra }, visitor(20 + n));
+    const r = await ask(1);
+    expect(r).toMatchObject({ source: 'ai' }); expect(r.layouts).toHaveLength(1);
+    expect(seen.every((i) => i.quick)).toBe(true); expect(seen.length).toBeGreaterThan(3); expect(seen.length).toBeLessThanOrEqual(9);
+    expect(seen[0]!.prompt).toMatch(/already seen designs called: Garden Court House; Ring House, 240 m²/); expect(seen[1]!.prompt).toMatch(/failed Kọ́léNest's checks/);
+    // The same press is answered from the cache; another press is a new set.
+    const n = seen.length; await ask(1); expect(seen).toHaveLength(n); await ask(2); expect(seen.length).toBeGreaterThan(n);
+    let calls = 0; use({ live: true, model: 'test-designer', compose: async () => { calls++; return { options: [broken] }; } });
+    expect(await ask(3)).toMatchObject({ source: 'engine', reason: 'unusable' }); expect(calls).toBeLessThanOrEqual(9);
+    use({ live: true, model: 'test-designer', compose: async () => { throw new Error('overloaded'); } });
+    expect(await ask(4)).toMatchObject({ source: 'engine', reason: 'unavailable' });
+    expect((await h.call(null, 'POST', '/v1/build/design', { plot, brief, explore: true, shown: ['<script>'] }, visitor(40))).status).toBe(400);
+  });
+
   it('the Gemini designer can request structured output through generateContent', async () => {
     const fetch: typeof globalThis.fetch = async (url, init) => {
       expect(String(url)).toContain('/models/gemini-3.6-flash:generateContent');

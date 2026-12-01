@@ -159,7 +159,7 @@ const FINISHES: { key: FinishBand; label: string; blurb: string }[] = [
 export function YoursStep({ stepRef, kicker, plot, cfg, brief, setBrief, project, setProject, currency, fit, onBack, onGenerate }: {
   stepRef: StepRef; kicker: string; plot: Plot | null; cfg: DesignConfig; brief: DesignBrief; setBrief: (patch: Partial<DesignBrief>) => void;
   project: ProjectRecord; setProject: (f: (p: ProjectRecord) => ProjectRecord) => void; currency: string;
-  fit: { count: number; checking?: boolean };
+  fit: { count: number; checking?: boolean; /** AI can draw what the engine has no layout for. */ ai?: boolean };
   onBack: () => void; onGenerate: () => void;
 }) {
   const house = isHouse(brief.type);
@@ -217,11 +217,11 @@ export function YoursStep({ stepRef, kicker, plot, cfg, brief, setBrief, project
       <div className="generate-bar card-inset">
         <p className="small" role="status" style={{ margin: 0 }}>
           {project.preferences.plotUnknown ? 'Preliminary concepts will use an example plot. Fit on your land is unverified.'
-            : fit.checking ? 'Checking that these rooms fit your land…' : !fit.count ? 'This brief needs more space.' : 'Review several concept options before choosing your design.'}
+            : fit.checking ? 'Checking that these rooms fit your land…' : !fit.count ? (fit.ai ? 'Kọ́léNest has no ready layout for this land: AI will draw one and Kọ́léNest will check it.' : 'This brief needs more space.') : 'Review several concept options before choosing your design.'}
         </p>
         <div className="build-nav">
           <button type="button" className="btn btn-ghost" onClick={onBack}>Back</button>
-          <button type="button" className="btn btn-primary btn-big" onClick={onGenerate} disabled={!fit.count || !project.preferences.taste}><LandPlot size={18} aria-hidden="true" /> Place it on your land</button>
+          <button type="button" className="btn btn-primary btn-big" onClick={onGenerate} disabled={(!fit.count && !fit.ai) || !project.preferences.taste}><LandPlot size={18} aria-hidden="true" /> Place it on your land</button>
         </div>
       </div>
     </div>

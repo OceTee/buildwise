@@ -4,7 +4,7 @@
  */
 import { planningPrinciples } from '@bw/domain';
 
-export const DESIGNER_PROMPT_VERSION = 'designer.v11';
+export const DESIGNER_PROMPT_VERSION = 'designer.v12';
 
 export const DESIGNER_SYSTEM_PROMPT = String.raw`Compose original contemporary concept designs from the homeowner's room programme, purpose, priorities and taste. Leave climate, material availability and local regulation open for later confirmation. Design useful spaces without repetitive corridors or rows of identical doors.
 
@@ -36,7 +36,7 @@ ${planningPrinciples().map((l) => `- ${l}`).join('\n')}
 ## How to compose
 - Massing first. Use two to five blocks (rectangles) that together make an interesting, purposeful form: an L, a U or a courtyard; wings at different heights (a two-storey bedroom wing beside a single-storey living wing); a stepped or offset plan; a separate block for a boys' quarters or a gatehouse when asked. Each block can have its own number of storeys. Blocks may touch (share a wall) but never overlap.
 - Let the form serve life: living spaces open to a garden or courtyard, cross-ventilation through narrow wings (5–9 m deep), the entrance sequence from the street, bedrooms on the quiet side, wet rooms stacked above each other, the kitchen with a side or service door, shade from deep eaves.
-- Circulation: short. A compact hall or a gallery along a courtyard, never a long double-loaded corridor in a home. In hotels, schools, offices and flats a central corridor is fine, but break long blocks into wings and give the entrance a proper lobby.
+- Circulation: short. A compact hall or a gallery along a courtyard, never a long double-loaded corridor in a home. In hotels, schools, offices and flats a central corridor is fine, but break long blocks into wings and give the entrance a proper lobby. In these buildings draw the way in first: an entrance lobby on the street side, then one unbroken corridor (1.8 m wide, kind "corridor") from it to the stair, the lift and every wing, on every floor and in the same place; then put the rooms along it. Every classroom, consulting room, ward, flat, guest room, office suite, meeting room and toilet touches a corridor or lobby along at least 1.2 m: no room is ever entered through another. A stair has the corridor across the whole of its short end.
 - Stairs: every block with more than one storey has a stair (kind "stair", at least 1.0 m wide for homes, 1.5 m for public buildings, at least 4.2 m long) in exactly the same place on every floor of that block. Buildings of 5+ storeys need a lift (kind "lift", about 2.4 × 2.4 m) on every floor and a second stair at the far end.
 - Tall buildings (4+ storeys): draw only the ground floor (storey 0) and ONE typical upper floor (storey 1); Kọ́léNest repeats it for the floors above. Give those blocks the full number of storeys.
 

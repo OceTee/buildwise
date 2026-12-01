@@ -1,5 +1,5 @@
 /** How rooms connect: through a door, an arch, an opening, or no wall at all. */
-import type { Design, Opening, Room } from './design';
+import type { Design, Opening, Room, RoomKind } from './design';
 
 export type LinkKind = 'door' | 'arch' | 'opening' | 'open' | 'stair';
 export interface RoomLink { a: string; b: string; kind: LinkKind }
@@ -42,4 +42,29 @@ export function linkProblems(d: Design): string[] {
     if (r.kind === 'kitchen') { const din = d.rooms.find((x) => x.kind === 'dining' && x.storey === r.storey && sharedEdge(r, x) && sharedEdge(r, x)!.to - sharedEdge(r, x)!.from >= 1.2); const k = din ? linkBetween(d, r, din) : 'open'; if (!k) out.push(`${r.name} stands beside the dining room but does not open to it.`); }
   }
   return out;
+}
+
+/** Rooms people may walk through to reach another in a public building. */
+const THROUGH: ReadonlySet<RoomKind> = new Set(['corridor', 'stair', 'lift', 'lobby', 'hall', 'restaurant', 'warehouse', 'living-kitchen', 'living', 'lounge', 'library']);
+/** Upstairs, and for these at any level, a door to the open air is not the way in. */
+const INSIDE_ONLY: ReadonlySet<RoomKind> = new Set(['consult', 'ward', 'lab', 'meeting']);
+/**
+ * In a building that is not a home: every room is reached from the entrance by halls, lobbies, stairs and the like, never
+ * through a room that belongs to someone else (a classroom through a classroom, a guest room through an office).
+ */
+export function accessProblems(d: Design): string[] {
+  if (d.brief.type === 'terrace') return []; // each house in a row has its own door
+  const rooms = d.rooms.filter((r) => r.kind !== 'lift'); const links = new Map(rooms.map((r) => [r.id, [] as Room[]]));
+  for (let i = 0; i < rooms.length; i++) for (let j = i + 1; j < rooms.length; j++) if (rooms[i]!.storey === rooms[j]!.storey && linkBetween(d, rooms[i]!, rooms[j]!)) { links.get(rooms[i]!.id)!.push(rooms[j]!); links.get(rooms[j]!.id)!.push(rooms[i]!); }
+  // A stair joins the floors.
+  const stairs = rooms.filter((r) => r.kind === 'stair');
+  for (const a of stairs) for (const b of stairs) if (b.storey === a.storey + 1 && Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 0.5 && Math.min(a.y + a.d, b.y + b.d) - Math.max(a.y, b.y) > 0.5) { links.get(a.id)!.push(b); links.get(b.id)!.push(a); }
+  const outside = new Set(d.openings.filter((o) => o.external && o.kind === 'door' && o.storey === 0).map((o) => o.roomId));
+  const seen = new Set<string>(); const q: Room[] = [];
+  for (const r of rooms) if (outside.has(r.id) && (THROUGH.has(r.kind) || /reception|entrance|lobby/i.test(r.name))) { seen.add(r.id); q.push(r); }
+  for (let i = 0; i < q.length; i++) if (THROUGH.has(q[i]!.kind) || /reception|entrance|lobby|waiting/i.test(q[i]!.name)) for (const n of links.get(q[i]!.id)!) if (!seen.has(n.id)) { seen.add(n.id); q.push(n); }
+  return rooms.filter((r) => !seen.has(r.id) && !(outside.has(r.id) && r.storey === 0 && !INSIDE_ONLY.has(r.kind)) && r.kind !== 'store' && r.kind !== 'ensuite').map((r) => {
+    const via = links.get(r.id)!.find((n) => !THROUGH.has(n.kind));
+    return via ? `${r.name} (floor ${r.storey}) is reached only through ${via.name}: give it its own door onto a corridor, lobby or hall.` : `Nobody can get to ${r.name} (floor ${r.storey}): put it against a corridor, lobby or hall that leads to the entrance or the stair.`;
+  });
 }

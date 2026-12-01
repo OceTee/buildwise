@@ -10,6 +10,7 @@ export * from './estimates';
 export * from './building';
 export * from './home-rooms';
 export * from './flats';
+export * from './institutional';
 export * from './design';
 export * from './finishes';
 export * from './links';
