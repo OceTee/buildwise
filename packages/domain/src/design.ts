@@ -2988,6 +2988,7 @@ export function reviewDesign(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CONFI
     hi.push(`A ${round(c.w, 1)} × ${round(c.d, 1)} m courtyard in the middle brings light and a breeze to rooms on every side of it.`);
     co.push('The courtyard needs its own drain and gutters round it: roofs on every side shed rain into it.');
   }
+  if (d.shape) co.push({ round: 'Curved walls, windows and roof edges cost more and need skilled setting out; the estimate does not add for that yet.', triangle: 'Slanting walls waste some block and tile, and the tip needs furniture made to fit; the estimate does not add for that yet.', split: `The raised wing stands on a ${round(d.shape.kind === 'split' ? d.shape.lift : 0, 2)} m base with steps inside and out; the estimate does not add for that yet.` }[d.shape.kind]);
   co.push(...warns.map((c) => c.detail));
   const houseIds = new Set(d.blocks.filter((b) => b.kind === 'house').map((b) => b.id));
   const house = d.rooms.filter((r) => houseIds.has(r.block));
