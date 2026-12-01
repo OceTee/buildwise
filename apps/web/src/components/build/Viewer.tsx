@@ -1,11 +1,12 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, CircleDot, CloudRain, Eye, Download, Footprints, Layers, Maximize, Palette, Plug, RotateCcw, RotateCw, Ruler, ScanSearch, Slice, Sun, Wind, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, CircleDot, CloudRain, Eye, Download, Footprints, Layers, Maximize, Palette, Plug, Ruler, ScanSearch, Slice, Sparkles, Sun, Wind, X } from 'lucide-react';
 import {
   CALM, COMPASS_POINTS, MATERIALS, MATTER, entityAt, floats, gripOn, physicalScene, visibilityM, windForce, windToMove, ROOF_COLOURS, ROOF_FINISHES, SERVICE_LABEL, SERVICE_SYSTEMS, bearingOf, engineeringPlans, servicesLayout, sunOnPlot,
   type BlockFinish, type CompassPoint, type Design, type DesignBrief, type Entity, type Environment, type Overrides, type PhysicalScene, type FinishChanges, type FinishPart, type MaterialKey, type PlanningConfig, type ProjectPlans, type ProjectRecord, type RoofColour, type RoofFinish, type ServiceSystem, type ServicesLayout,
 } from '@bw/domain';
 import { softwareGl } from '@/lib/gpu';
+import { Joystick } from './Joystick';
 import type { SceneProps, SimProps, View } from './Scene';
 import type { Picked } from './scene/house';
 import { SYSTEM_COLOUR } from './scene/shared';
@@ -14,7 +15,7 @@ import type { WalkApi, WalkInput } from './scene/walk';
 export type ViewerMode = 'look' | 'walk' | 'floor' | 'section' | 'systems' | 'sun' | 'wind' | 'weather' | 'materials' | 'inspect' | 'measure';
 const MODES: { key: ViewerMode; label: string; icon: ReactNode; hint: string }[] = [
   { key: 'look', label: 'Look', icon: <Eye size={17} />, hint: 'Drag to turn, scroll or pinch to zoom.' },
-  { key: 'walk', label: 'Walk inside', icon: <Footprints size={17} />, hint: 'Choose a room, or use the arrow keys or W A S D. Drag to look round; doors open as you reach them.' },
+  { key: 'walk', label: 'Walk inside', icon: <Footprints size={17} />, hint: 'Choose a room, or walk with the stick (or the arrow keys or W A S D). Slide on the picture to look round (or Q and E); doors open as you reach them.' },
   { key: 'floor', label: 'Floor', icon: <Layers size={17} />, hint: 'The furnished floor from above.' },
   { key: 'section', label: 'Cut open', icon: <Slice size={17} />, hint: 'Slide the cut through the building.' },
   { key: 'systems', label: 'HVAC and MEP', icon: <Plug size={17} />, hint: 'Where cooling, water, drains and power run. Tap equipment to see what it is.' },
@@ -137,10 +138,12 @@ export function Viewer(p: ViewerProps) {
   const sim: SimProps | null = useMemo(() => (mode === 'sun' && map && typeof p.view === 'number' ? { kind: 'sun', day, latitude, front, onRooms: setSunRooms } : mode === 'wind' ? { kind: 'wind', from, front, windowsOpen: open, onRooms: setAirRooms } : mode === 'weather' && rain > 0 ? { kind: 'rain', onRunoff: setRunoff } : null), [mode, map, p.view, day, latitude, front, from, open, rain]);
   const weather = useMemo(() => (mode === 'weather' && !p.hidden ? { env, hurry: 14, onWet: setWet } : null), [mode, env, p.hidden]);
   const floorOn = typeof p.view === 'number';
+  // Better graphics stay on (or off) until the person says otherwise, moving or still.
+  const [better, setBetter] = useState(false);
+  useEffect(() => { try { setBetter(localStorage.getItem('bw-better-graphics') === '1'); } catch { /* storage blocked */ } }, []);
   const frame = useRef<HTMLDivElement>(null);
   const [folded, setFolded] = useState(false);
   useEffect(() => { setFolded(false); }, [mode]);
-  const hold = (k: 'forward' | 'turn', v: number) => ({ onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => { e.currentTarget.setPointerCapture(e.pointerId); input.current[k] = v; window.dispatchEvent(new Event('bw-walk')); }, onPointerUp: () => { input.current[k] = 0; }, onPointerCancel: () => { input.current[k] = 0; }, onClick: (e: React.MouseEvent) => { if (e.detail === 0) { input.current[k] = v; window.dispatchEvent(new Event('bw-walk')); setTimeout(() => { input.current[k] = 0; }, 450); } } });
   const rooms = design.rooms.filter((r) => r.kind !== 'stair' && r.kind !== 'lift');
   const facingPick = (
     <label className="vw-field">The street side faces
@@ -154,8 +157,9 @@ export function Viewer(p: ViewerProps) {
   return (
     <div className="vw" ref={frame}>
       <Scene {...p.scene} design={design} mode="photo" view={mode === 'walk' || mode === 'section' || mode === 'systems' || mode === 'weather' || mode === 'materials' ? 'outside' : p.view} dark={mode === 'look' || mode === 'walk' || mode === 'materials' ? p.scene.dark : false} furnished={floorOn} showRoomLabels={mode !== 'wind' && !(mode === 'sun' && map)}
-        quality={software ? 'live' : 'still'} renderOnDemand={floorOn || software} {...(mode === 'sun' && !map ? { sun: sunAt } : {})} walk={mode === 'walk' && !p.hidden ? walk : null} sim={p.hidden ? null : sim} cut={cut} measure={mode === 'measure' ? setMeasured : null} onPick={mode === 'materials' ? onPick : null} systems={p.hidden ? null : systems} env={weather} frontFaces={front} inspect={inspect} />
+        quality={software ? 'live' : 'still'} renderOnDemand={floorOn || software} {...(mode === 'sun' && !map ? { sun: sunAt } : {})} walk={mode === 'walk' && !p.hidden ? walk : null} sim={p.hidden ? null : sim} cut={cut} measure={mode === 'measure' ? setMeasured : null} onPick={mode === 'materials' ? onPick : null} systems={p.hidden ? null : systems} env={weather} frontFaces={front} inspect={inspect} better={better && !software} />
       {!p.hidden && <>
+        {!software && <button type="button" aria-label="Better graphics" className={`vw-better${better ? ' on' : ''}`} aria-pressed={better} title={better ? 'Better graphics are on. Turn off for a lighter, smoother picture.' : 'Softer light and shade and a sharper picture, until you turn it off. Slower on older devices.'} onClick={() => { const v = !better; setBetter(v); try { localStorage.setItem('bw-better-graphics', v ? '1' : '0'); } catch { /* storage blocked */ } }}><Sparkles size={15} aria-hidden="true" /> <span>Better graphics</span></button>}
         <button type="button" className="vw-full" aria-label="Full screen" title="Full screen" onClick={() => { const el = frame.current?.closest('.scene-frame') as HTMLElement | null; if (document.fullscreenElement) void document.exitFullscreen(); else void el?.requestFullscreen?.().catch(() => undefined); }}><Maximize size={16} aria-hidden="true" /></button>
         {mode !== 'look' && (
           <section className={`vw-panel${folded ? ' folded' : ''}`} aria-label={MODES.find((m) => m.key === mode)!.label}>
@@ -236,14 +240,7 @@ export function Viewer(p: ViewerProps) {
             {mode === 'measure' && <p className="vw-note" role="status">{measured ? <><strong>{measured.m.toFixed(2)} m</strong> apart ({measured.level.toFixed(2)} m along, {measured.rise.toFixed(2)} m up)</> : 'Tap one point, then another.'}</p>}
           </section>
         )}
-        {mode === 'walk' && (
-          <div className="vw-pad" role="group" aria-label="Walk">
-            <button type="button" aria-label="Turn left" {...hold('turn', -1)}><RotateCcw size={18} aria-hidden="true" /></button>
-            <button type="button" aria-label="Walk forward" {...hold('forward', 1)}><ArrowUp size={18} aria-hidden="true" /></button>
-            <button type="button" aria-label="Turn right" {...hold('turn', 1)}><RotateCw size={18} aria-hidden="true" /></button>
-            <button type="button" aria-label="Walk back" {...hold('forward', -1)}><ArrowDown size={18} aria-hidden="true" /></button>
-          </div>
-        )}
+        {mode === 'walk' && <Joystick input={input} />}
         <div className="vw-bar" role="toolbar" aria-label="What to do in 3D">{MODES.map((m) => <button key={m.key} type="button" aria-pressed={mode === m.key} className={mode === m.key ? 'on' : ''} onClick={() => go(m.key)} title={m.hint}><span aria-hidden="true">{m.icon}</span><span>{m.label}</span></button>)}</div>
       </>}
     </div>

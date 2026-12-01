@@ -118,6 +118,10 @@ const VOCABULARY = `Kọ́léNest's planning vocabulary (use only these values):
   - pavilion: living and sleeping in two separate blocks across a court, joined by a short link or gallery;
   - side-wing: a long, low house across the plot with the entrance in the middle, living rooms one side, bedrooms the other;
   - split-wings: the master suite in a wing of its own near the entrance, the other bedrooms in a second wing.
+  - court: rooms on all sides of an open courtyard in the middle of the house.
+  - spine: separate pavilions one behind the other, joined by a long gallery or covered path.
+  - u-court: two wings running back from the living rooms, round a garden open at the back.
+  - forecourt: two wings reaching towards the street, round an entry court, the living rooms across the back.
 - kitchen: wing (kitchen and dining in their own wing or back block, often on a service yard) or row (living, dining and kitchen in one row or open plan).
 - bedrooms: gallery (bedrooms along one side of a bright gallery lit from the other side) or lobby (bedrooms off a short lobby or hall).
 - upper, two-storey houses only: lounge (the stair arrives at a family lounge), over-living (the master suite above the living room, often with a gallery or void over the entrance), terrace (a roof terrace over a single-storey part, bedrooms opening onto it).

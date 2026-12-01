@@ -2,7 +2,7 @@
 import { useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import { setRig } from './director';
+import { SKIES, setRig } from './director';
 
 /**
  * Sun, sky and reflections, all worked out from one thing: where the sun is. The sky is drawn once into a cube map for
@@ -119,19 +119,20 @@ function SkyMap({ dir, mood, low, background = true }: { dir: THREE.Vector3; moo
 }
 
 /** The two shadowed lights (sun and sky) and the even fill, registered so the renderer can move them while it samples. */
-function Lamps({ dir, centre, half, dist, sunColor, sunI, skyColor, skyI, ground, spread, res, env }: {
-  dir: THREE.Vector3; centre: THREE.Vector3; half: number; dist: number; sunColor: THREE.Color; sunI: number; skyColor: THREE.Color; skyI: number; ground: THREE.Color; spread: number; res: number; env: number;
+function Lamps({ dir, centre, half, dist, sunColor, sunI, skyColor, skyI, ground, spread, res, env, better = false }: {
+  dir: THREE.Vector3; centre: THREE.Vector3; half: number; dist: number; sunColor: THREE.Color; sunI: number; skyColor: THREE.Color; skyI: number; ground: THREE.Color; spread: number; res: number; env: number; better?: boolean;
 }) {
   const scene = useThree((s) => s.scene); const invalidate = useThree((s) => s.invalidate);
-  const sun = useRef<THREE.DirectionalLight>(null); const sky = useRef<THREE.DirectionalLight>(null); const hemi = useRef<THREE.HemisphereLight>(null);
+  const sun = useRef<THREE.DirectionalLight>(null); const sky = useRef<THREE.DirectionalLight>(null); const hemi = useRef<THREE.HemisphereLight>(null); const more = useRef<(THREE.DirectionalLight | null)[]>([]);
   const aim = useMemo(() => { const o = new THREE.Object3D(); o.position.copy(centre); o.updateMatrixWorld(); return o; }, [centre]);
   useEffect(() => {
     if (!sun.current || !sky.current || !hemi.current) return;
     sun.current.target = aim; sky.current.target = aim;
-    setRig(scene, { sun: sun.current, sky: sky.current, hemi: hemi.current, dir, centre, dist, spread, skyColor, groundColor: ground, skyI, sunI, lum: Math.min(1.15, skyI), env });
+    const skies = more.current.filter((l): l is THREE.DirectionalLight => !!l); for (const l of skies) l.target = aim;
+    setRig(scene, { sun: sun.current, sky: sky.current, hemi: hemi.current, skies, dir, centre, dist, spread, skyColor, groundColor: ground, skyI, sunI, lum: Math.min(1.15, skyI), env });
     invalidate();
     return () => setRig(scene, null);
-  }, [scene, aim, dir, centre, dist, spread, skyColor, ground, skyI, sunI, env, invalidate]);
+  }, [scene, aim, dir, centre, dist, spread, skyColor, ground, skyI, sunI, env, better, invalidate]);
   const cam: [number, number, number, number, number, number] = [-half, half, half, -half, 1, dist * 2];
   return (
     <>
@@ -142,6 +143,11 @@ function Lamps({ dir, centre, half, dist, sunColor, sunI, skyColor, skyI, ground
       <directionalLight key={`k${res}`} ref={sky} color={skyColor} intensity={0} castShadow shadow-mapSize={[res / 2, res / 2]} shadow-bias={-0.0006} shadow-normalBias={0.05}>
         <orthographicCamera attach="shadow-camera" args={cam} />
       </directionalLight>
+      {better && SKIES.map((_, i) => (
+        <directionalLight key={`m${i}`} ref={(l) => { more.current[i] = l; }} color={skyColor} intensity={0} castShadow shadow-mapSize={[1024, 1024]} shadow-bias={-0.0008} shadow-normalBias={0.07}>
+          <orthographicCamera attach="shadow-camera" args={cam} />
+        </directionalLight>
+      ))}
     </>
   );
 }
@@ -154,7 +160,7 @@ function overcast(m: Blend): Blend {
   const g = (c: string) => new THREE.Color(c); return { ...m, sunI: 0.35, skyI: 1.25, sky: g('#c3ccd4'), zenith: g('#808c97'), horizon: g('#b4bec6'), haze: g('#aeb8c0'), cloudLit: g('#c2cad1'), cloudShade: g('#6c7680'), cover: 0.78, glowI: 0.05, env: 0.55, exposure: m.exposure * 1.22, back: 0.9 };
 }
 
-export function PhotoLighting({ sun, extent, reach, low, rain = false }: { sun: SunPlace; extent: Extent; reach: number; low: boolean; rain?: boolean }) {
+export function PhotoLighting({ sun, extent, reach, low, rain = false, better = false }: { sun: SunPlace; extent: Extent; reach: number; low: boolean; rain?: boolean; better?: boolean }) {
   const mood = useMemo(() => (rain ? overcast(moodAt(Math.max(20, sun.elev))) : moodAt(sun.elev)), [sun.elev, rain]);
   // A sun on or under the horizon still lights from just above it (its light is nearly gone by then).
   const dir = useMemo(() => sunDirection({ elev: Math.max(2, sun.elev), az: sun.az }), [sun.elev, sun.az]);
@@ -164,7 +170,7 @@ export function PhotoLighting({ sun, extent, reach, low, rain = false }: { sun: 
     <>
       <fog attach="fog" args={[mood.haze, reach * 3, reach * 16]} />
       <SkyMap dir={skyDir} mood={mood} low={low} />
-      <Lamps dir={dir} centre={centre} half={half} dist={half * 3} sunColor={mood.sun} sunI={mood.sunI * (sun.elev <= 0 ? Math.max(0, 1 + sun.elev / 4) : 1)} skyColor={mood.sky} skyI={mood.skyI} ground={mood.ground} spread={0.011} env={mood.env} res={low ? 1024 : half > 26 ? 4096 : 2048} />
+      <Lamps dir={dir} centre={centre} half={half} dist={half * 3} sunColor={mood.sun} sunI={mood.sunI * (sun.elev <= 0 ? Math.max(0, 1 + sun.elev / 4) : 1)} skyColor={mood.sky} skyI={mood.skyI} ground={mood.ground} spread={0.011} env={mood.env} better={better} res={low ? 1024 : half > 26 ? 4096 : 2048} />
       <Exposure value={mood.exposure} />
     </>
   );
@@ -177,7 +183,7 @@ function fit(e: Extent) {
 }
 
 /** Light for a floor seen from above, like a model under studio lights. */
-export function FloorLighting({ extent, dark, low }: { extent: Extent; dark: boolean; low: boolean }) {
+export function FloorLighting({ extent, dark, low, better = false }: { extent: Extent; dark: boolean; low: boolean; better?: boolean }) {
   const { centre, half } = useMemo(() => fit(extent), [extent.minX, extent.maxX, extent.minZ, extent.maxZ, extent.height]); // eslint-disable-line react-hooks/exhaustive-deps
   const dir = useMemo(() => new THREE.Vector3(-0.42, 1, 0.4).normalize(), []);
   const c = useMemo(() => ({ sun: new THREE.Color('#fff2dc'), sky: new THREE.Color('#f4f5f7'), ground: new THREE.Color('#8f877c') }), []);
@@ -186,7 +192,7 @@ export function FloorLighting({ extent, dark, low }: { extent: Extent; dark: boo
     <>
       <SkyMap dir={dir} mood={mood} low={low} background={false} />
       <color attach="background" args={[dark ? '#24272a' : '#e9e6df']} />
-      <Lamps dir={dir} centre={centre} half={half} dist={half * 3} sunColor={c.sun} sunI={2.1} skyColor={c.sky} skyI={1.7} ground={c.ground} spread={0.05} env={mood.env * 0.6} res={low ? 1024 : 2048} />
+      <Lamps dir={dir} centre={centre} half={half} dist={half * 3} sunColor={c.sun} sunI={2.1} skyColor={c.sky} skyI={1.7} ground={c.ground} spread={0.05} env={mood.env * 0.6} better={better} res={low ? 1024 : 2048} />
       <Exposure value={0.92} />
     </>
   );

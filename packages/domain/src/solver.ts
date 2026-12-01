@@ -17,7 +17,7 @@
  */
 import { isHouse } from './building';
 import { DESIGN_IDEAS, ideaWeight, type DesignIdea, type IdeaPrefs, type IdeaPriors } from './ideas';
-import { recipeFromKey, recipeIdea } from './patterns';
+import { SPECIAL_ARRANGEMENTS, recipeFromKey, recipeIdea } from './patterns';
 import { planningAnalysis } from './adjacency';
 import {
   DEFAULT_DESIGN_CONFIG, ENGINE, candidateDesigns, conceptFor, ensuiteName, normaliseBrief, validPlot,
@@ -310,25 +310,32 @@ function publicZone(cfg: DesignConfig, items: Item[], wc: Item | null, r: Rng, h
 
 // ---------------------------------------------------------------- composition
 
-type Orient = 'down' | 'right' | 'left';
+type Orient = 'down' | 'right' | 'left' | 'up';
 /** A zone room in world coordinates, the zone's entry corner at (x0, y0). */
 function place(z: ZRoom, x0: number, y0: number, o: Orient): Rect {
   switch (o) {
+    case 'up': return { x: round(x0 + z.b), y: round(y0 - z.a - z.la), w: round(z.lb), d: round(z.la) };
     case 'down': return { x: round(x0 + z.b), y: round(y0 + z.a), w: round(z.lb), d: round(z.la) };
     case 'right': return { x: round(x0 + z.a), y: round(y0 + z.b), w: round(z.la), d: round(z.lb) };
     default: return { x: round(x0 - z.a - z.la), y: round(y0 + z.b), w: round(z.la), d: round(z.lb) };
   }
 }
 function zoneRect(z: Zone, x0: number, y0: number, o: Orient): Rect { return place({ kind: 'corridor', name: '', storey: 0, a: 0, b: 0, la: z.la, lb: z.lb }, x0, y0, o); }
+/** The same zone with its sides swapped: what was left of the lobby is right of it. */
+const flipped = (z: Zone): Zone => ({ ...z, rooms: z.rooms.map((q) => ({ ...q, b: round(z.lb - q.b - q.lb) })), entry: [round(z.lb - z.entry[1]), round(z.lb - z.entry[0])] });
 const overlaps = (p: Rect, q: Rect) => Math.min(p.x + p.w, q.x + q.w) - Math.max(p.x, q.x) > 0.01 && Math.min(p.y + p.d, q.y + q.d) - Math.max(p.y, q.y) > 0.01;
 
-export type FreeParti = 'behind' | 'offset' | 'pavilion' | 'side-wing' | 'split-wings';
+export type FreeParti = 'behind' | 'offset' | 'pavilion' | 'side-wing' | 'split-wings' | 'court' | 'spine' | 'u-court' | 'forecourt';
 const PARTI_NAMES: Record<FreeParti, { name: string; blurb: string }> = {
   behind: { name: 'Sleeping wing behind', blurb: 'Living rooms across the front round the entrance hall; behind them a quiet bedroom wing off its own short lobby.' },
   offset: { name: 'Offset bedroom wing', blurb: 'The bedroom wing steps out past the living rooms into an L, leaving a sheltered garden corner beside it.' },
   pavilion: { name: 'Two pavilions', blurb: 'Living and sleeping in two pavilions across a garden court, joined by a short gallery: light and air on every side.' },
   'side-wing': { name: 'Side bedroom wing', blurb: 'The entrance hall in the middle of the frontage: living rooms one side, the bedroom wing the other, each with its own garden.' },
   'split-wings': { name: 'Split bedroom wings', blurb: 'The master suite in a wing of its own beside the entrance; the other bedrooms in a second wing behind, round a garden court.' },
+  court: { name: 'Courtyard in the middle', blurb: 'Rooms on all four sides of an open courtyard, reached by a glazed gallery: light and air in the heart of the house.' },
+  spine: { name: 'Pavilions on a garden spine', blurb: 'A glazed gallery runs back through the garden with sleeping pavilions off it, a planted court between each.' },
+  'u-court': { name: 'House round a garden', blurb: 'Two sleeping wings run back from the living rooms, holding a garden between them that every room looks into.' },
+  forecourt: { name: 'House round an entry court', blurb: 'Two wings reach towards the street and hold a quiet entry court; the living rooms lie across the back, open to the garden.' },
 };
 
 /**
@@ -364,13 +371,6 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   const narrowPlot = env.w < 13;
   const wcFound = g.find((i) => i.kind === 'wc') ?? null;
   const wc = narrowPlot ? null : wcFound;
-  // Two storeys: the living room (or open-plan room) is a single-storey wing; the dining room, kitchen and the rest of
-  // the ground floor go under the bedrooms, so the two-storey block has a real ground floor, not spare rooms.
-  const pub = g.filter((i) => (two ? ['living', 'living-kitchen', 'gaming', 'cinema'] : ['living', 'living-kitchen', 'dining', 'kitchen', 'laundry', 'gaming', 'cinema', 'lounge']).includes(i.kind));
-  const groundPrivate = g.filter((i) => i !== wc && !pub.includes(i));
-  if (narrowPlot && wcFound) { groundPrivate.splice(groundPrivate.indexOf(wcFound), 1); groundPrivate.unshift(wcFound); }
-  // ...and a bungalow's store joins the kitchen wing (a pantry by the kitchen), keeping the bedroom lobby short.
-  if (narrowPlot && !two) for (const st of groundPrivate.filter((i) => i.kind === 'store')) { groundPrivate.splice(groundPrivate.indexOf(st), 1); pub.push(st); }
   const upper = two ? [...floors[1]!.front, ...floors[1]!.rear].filter((i) => i.kind !== 'stair' && i.kind !== 'lift').map((i) => (i.name === 'Upstairs lounge' ? { ...i, name: 'Family lounge' } : i)) : [];
 
   // Wings beside the entrance need a wide plot; on a narrower one the bedrooms go behind the living rooms.
@@ -379,7 +379,9 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   // each suits the person (and what people have chosen before).
   const fits = (i: DesignIdea) => (!i.storeys || i.storeys === brief.storeys)
     && (i.upper !== 'terrace' || brief.roof === 'flat' || brief.roof === 'hidden')
-    && (i.parti !== 'side-wing' || wide) && (i.parti !== 'split-wings' || (wide && !two && brief.bedrooms >= 3));
+    && (i.parti !== 'side-wing' || wide) && (i.parti !== 'split-wings' || (wide && !two && brief.bedrooms >= 3))
+    && (i.parti !== 'court' || (env.w >= 11.4 && env.d >= 17 && !i.upper)) && (i.parti !== 'spine' || (!two && env.w >= 10.2 && env.d >= 20 && brief.bedrooms >= 3))
+    && ((i.parti !== 'u-court' && i.parti !== 'forecourt') || (!two && env.w >= 14 && brief.bedrooms >= 3));
   const allowed = DESIGN_IDEAS.filter(fits);
   // The draw always happens (one random number), so a design rebuilt from its id follows the very same sequence.
   const drawn = draw(r, allowed, (i) => ideaWeight(i, opts.prefs, opts.priors));
@@ -389,12 +391,19 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   const idea = mixed ? (fits(mixed) ? mixed : null) : opts.idea ? allowed.find((i) => i.key === opts.idea) ?? null : drawn;
   if (!idea) return null;
   const parti: FreeParti = idea.parti;
+  // Two storeys: the living room (or open-plan room) is a single-storey wing; the dining room, kitchen and the rest of
+  // the ground floor go under the bedrooms, so the two-storey block has a real ground floor, not spare rooms.
+  const pub = g.filter((i) => (two && !SPECIAL_ARRANGEMENTS.has(parti) ? ['living', 'living-kitchen', 'gaming', 'cinema'] : ['living', 'living-kitchen', 'dining', 'kitchen', 'laundry', 'gaming', 'cinema', 'lounge']).includes(i.kind));
+  const groundPrivate = g.filter((i) => i !== wc && !pub.includes(i));
+  if (narrowPlot && wcFound) { groundPrivate.splice(groundPrivate.indexOf(wcFound), 1); groundPrivate.unshift(wcFound); }
+  // ...and a bungalow's store joins the kitchen wing (a pantry by the kitchen), keeping the bedroom lobby short.
+  if (narrowPlot && !two) for (const st of groundPrivate.filter((i) => i.kind === 'store')) { groundPrivate.splice(groundPrivate.indexOf(st), 1); pub.push(st); }
   const wingSide = parti === 'side-wing' || parti === 'split-wings';
   const hallDraw = pick(r, ['middle', 'middle', 'end'] as const);
   const stackDraw = r() < 0.45;
-  const stacked = env.w < 14 || (idea.stacked ?? stackDraw);
+  const stacked = parti === 'court' || (parti !== 'u-court' && parti !== 'forecourt' && (env.w < 14 || (idea.stacked ?? stackDraw)));
   // With a kitchen wing, the hall ends the row and the wing stands at the far end, clear of the bedrooms behind the hall.
-  const hallAt = wingSide ? 'start' as const : idea.upper === 'over-living' || stacked ? 'end' as const : hallDraw;
+  const hallAt = wingSide ? 'start' as const : parti === 'court' || parti === 'spine' ? 'end' as const : parti === 'u-court' || parti === 'forecourt' ? 'middle' as const : idea.upper === 'over-living' || stacked ? 'end' as const : hallDraw;
   // The row's depth is the seed's choice; where that makes the frontage wider than the plot allows, a deeper row (shorter
   // rooms along the street) is tried before giving up.
   const widthOf = (z: NonNullable<ReturnType<typeof publicZone>>) => z.zone.la;
@@ -452,7 +461,61 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
     return round(centreAt + (r() * 2 - 1) * slack - lob, 2);
   };
   const hallW = hallX[1] - hallX[0];
-  if (parti === 'split-wings') {
+  const single = (items: Item[], names: string) => privateZone(cfg, [items], r, { stair: false, single: true, names: [names] });
+  /** The bedrooms parted into a children's group and the master's, each with what belongs to it. */
+  const parted = () => {
+    const all = [...groundPrivate]; const mi = all.findIndex((i) => i.kind === 'master'); if (mi < 0) return null;
+    const master = all.splice(mi, 1)[0]!; const own = all.findIndex((i) => i.kind === 'study' || i.kind === 'store');
+    const first = [master, ...(own >= 0 ? all.splice(own, 1) : [])];
+    return all.some((i) => BED.has(i.kind)) ? { first: single(first, 'Master lobby'), rest: single(all, 'Bedroom lobby') } : null;
+  };
+  if (parti === 'court') {
+    // A ring: the living room across the front, the kitchen wing down one side, the bedrooms across the back, a glazed
+    // gallery down the other side from the entrance hall, and an open courtyard in the middle.
+    if (!P.column || P.column.a > 1e-6) return null;
+    const Z = privateZone(cfg, privateFloors, r, { stair: two, single: false, names, endLounge });
+    if (!Z) return null;
+    const cw = P.column.la, courtW = hallX[0] - cw; if (courtW < 3.3) return null;
+    // Deep enough to be a garden, never a light well; the kitchen wing runs on past the kitchen to meet the back.
+    let gap = Math.max(pick(r, [3.6, 4.2, 4.8, 5.4]), courtW * 0.62); const extra0 = Dp + gap - P.column.lb;
+    if (extra0 < 1.5) gap += 1.5 - extra0 > 0.9 && P.column.lb - Dp >= 3.4 ? P.column.lb - Dp - gap : 1.5 - extra0;
+    gap = round(gap, 2); const extra = round(Dp + gap - P.column.lb, 2);
+    if (extra < -0.01 || (extra > 0.01 && extra < 1.45) || extra > 5.4) return null;
+    if (extra > 0.01) {
+      const wing = placedZones.find((q) => q.name === 'Kitchen wing')!; let y = P.column.lb;
+      const parts = extra > 3.6 ? [round(Math.min(2.4, extra - 1.9), 2), 0] : [extra]; if (parts.length > 1) parts[1] = round(extra - parts[0]!, 2);
+      parts.forEach((len, k) => { const z: ZRoom = k === parts.length - 1 && len >= 1.85 ? { kind: 'laundry', name: 'Laundry and utility', storey: 0, a: 0, b: 0, la: cw, lb: len } : { kind: 'store', name: 'Pantry', storey: 0, a: 0, b: 0, la: cw, lb: len }; wing.rooms.push({ z, rect: { x: 0, y: round(y), w: cw, d: len } }); y += len; });
+      wing.rect = { ...wing.rect, d: round(wing.rect.d + extra) };
+    }
+    const y0 = round(Dp + gap, 2);
+    // The bedroom block runs across the back from the gallery, past the kitchen wing's end so that the ring is closed.
+    if (Z.la < courtW + 0.9) return null;
+    links.push({ rect: { x: hallX[0], y: Dp, w: round(hallW), d: round(gap + Z.entry[1]) }, name: 'Court gallery' });
+    zones.push({ z: Z, o: 'left', x0: hallX[0], y0, name: two ? 'House' : 'Bedroom wing' });
+  } else if (parti === 'spine') {
+    const g2 = parted(); if (!g2) return null;
+    const A = g2.rest, B = g2.first; if (!A || !B || !A.singleLoaded || !B.singleLoaded) return null;
+    const c1 = pick(r, [3.0, 3.3, 3.9]), c2 = pick(r, [3.0, 3.3, 3.9]);
+    const deep = Math.max(Dp, P.column ? P.column.lb : 0); const ya = round((P.column && hallX[0] - A.la < P.column.la + 1 ? deep : Dp) + c1, 2);
+    // The far pavilion's lobby turns to face the court between them.
+    const yb = round(ya + A.lb + c2, 2);
+    links.push({ rect: { x: hallX[0], y: Dp, w: round(hallW), d: round(yb + B.entry[1] - Dp) }, name: 'Garden gallery' });
+    zones.push({ z: A, o: 'left', x0: hallX[0], y0: ya, name: 'Bedroom wing' }, { z: B, o: 'left', x0: hallX[0], y0: yb, name: 'Master wing' });
+  } else if (parti === 'u-court' || parti === 'forecourt') {
+    const g2 = parted(); if (!g2) return null;
+    const A = g2.rest, B = g2.first; if (!A || !B || !A.singleLoaded || !B.singleLoaded) return null;
+    const G = pick(r, [1.6, 1.8]); const up = parti === 'forecourt';
+    const left = r() < 0.5 ? A : B, right = left === A ? B : A; const L = flipped(left);
+    // Each wing's lobby runs along the court; its bedrooms look out to the side garden. A gallery along the living rooms joins them.
+    const xl = round(Math.min(0, Pw - left.lb - right.lb - 4.2), 2); const xr = round(Math.max(Pw - right.lb, xl + left.lb + 3.6), 2);
+    const gy = up ? -G : Dp, wy = up ? -G : round(Dp + G, 2);
+    const gx0 = round(xl + L.entry[0]), gx1 = round(xr + right.entry[1]);
+    if (hallX[0] < gx0 - 1e-6 || hallX[1] > gx1 + 1e-6) return null;
+    links.push({ rect: { x: gx0, y: round(gy), w: round(gx1 - gx0), d: G }, name: up ? 'Entrance hall' : 'Garden gallery' });
+    // Arriving through the court, the front door is in the gallery; the hall among the living rooms looks onto the garden.
+    if (up) for (const p of pubRooms) if (p.name === 'Entrance hall') p.name = 'Garden hall';
+    zones.push({ z: L, o: up ? 'up' : 'down', x0: xl, y0: wy, name: left === A ? 'Bedroom wing' : 'Master wing' }, { z: right, o: up ? 'up' : 'down', x0: xr, y0: wy, name: right === A ? 'Bedroom wing' : 'Master wing' });
+  } else if (parti === 'split-wings') {
     const all = [...groundPrivate];
     const mi = all.findIndex((i) => i.kind === 'master');
     if (mi < 0) return null;
@@ -546,7 +609,8 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   const W = x1 - x0; const D = y1 - y0g;
   if (W > env.w + 1e-6 || fy0 + D > env.y + env.d + 1e-6) return null;
   const slackX = env.w - W;
-  const dx = round(env.x - x0 + pick(r, [0, 0.5, 0.5, 1]) * slackX, 2);
+  // Whole centimetres, never over the line by a rounding.
+  const dx = Math.min(round(env.x - x0 + pick(r, [0, 0.5, 0.5, 1]) * slackX, 2), Math.floor((env.x + env.w - x1) * 100 + 1e-6) / 100);
   const dy = round(fy0 - y0g, 2);
   const mirror = r() < 0.5;
   const mx = (q: Rect): Rect => {
@@ -570,7 +634,7 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   links.forEach((l, i) => {
     const b = mx(l.rect); const id = `l${i + 1}`;
     blocks.push({ id, name: l.name, kind: 'house', storeys: 1, ...b, ridge: b.w >= b.d ? 'x' : 'y' });
-    placed.push({ kind: 'corridor', name: l.name, storey: 0, block: id, ...b });
+    placed.push({ kind: 'corridor', name: l.name, storey: 0, block: id, ...b, ...(SPECIAL_ARRANGEMENTS.has(parti) ? { glazing: 'full-height' as const } : {}) });
   });
   const d = finish(plot, brief, cfg, site, { key: `free-${seed}-${idea.key}`, name: idea.title, blurb: idea.story, typology: 'hub' }, blocks, placed);
   if (terrace) {

@@ -12,7 +12,7 @@ let guide: Mlp | null = null;
 /** The trained guide, unpacked once. */
 export function layoutGuide(): Mlp { guide ??= unpackMlp(packed as unknown as PackedMlp); return guide; }
 
-export const POLICY_INPUTS = 36;
+export const POLICY_INPUTS = 40;
 
 /** What the network sees: the buildable land, the programme, and the recipe. */
 export function policyInputs(plot: Plot, b: DesignBrief, recipe: RemixRecipe, cfg: DesignConfig): Float32Array {

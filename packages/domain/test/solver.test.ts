@@ -23,8 +23,9 @@ describe('free-form solver', () => {
       expect(ds.length).toBeGreaterThanOrEqual(3);
       for (const d of ds) {
         expect(d.checks.filter((c) => c.status === 'fail'), d.id).toEqual([]);
-        // No hallway strips: every hall within a lobby's length.
-        for (const c of d.rooms.filter((r) => r.kind === 'corridor')) expect(Math.max(c.w, c.d), `${d.id} ${c.name}`).toBeLessThanOrEqual(c.name === 'Stair hall' || c.name === 'Landing' ? 7.801 : 7.001);
+        // No hallway strips: every hall within a lobby's length; a gallery glazed to a court or garden may run further.
+        for (const c of d.rooms.filter((r) => r.kind === 'corridor' && r.glazing === 'full-height')) expect(Math.max(c.w, c.d), `${d.id} ${c.name}`).toBeLessThanOrEqual(14.001);
+        for (const c of d.rooms.filter((r) => r.kind === 'corridor' && r.glazing !== 'full-height')) expect(Math.max(c.w, c.d), `${d.id} ${c.name}`).toBeLessThanOrEqual(c.name === 'Stair hall' || c.name === 'Landing' ? 7.801 : 7.001);
       }
     });
   }

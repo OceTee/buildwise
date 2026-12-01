@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { writeModel } from './training/write-model';
 import { DEFAULT_DESIGN_CONFIG } from '../src/design';
 import { policyInputs } from '../src/layout-policy';
 import { mlpForward, packMlp, type Mlp } from '../src/neural';
@@ -19,4 +19,4 @@ const report = (net: Mlp) => {
   const top = sorted.slice(-Math.floor(p.length * 0.12)); return `auc ${auc.toFixed(3)} logloss ${ll.toFixed(3)} (base ${(-(base * Math.log(base) + (1 - base) * Math.log(1 - base))).toFixed(3)}) precision@12% ${(top.filter((x) => x.y).length / top.length).toFixed(3)} score R2 ${r2.toFixed(3)}`;
 };
 const net = trainMlp(X.slice(0, cut), Y.slice(0, cut), M.slice(0, cut), { hidden: [64, 48], epochs: 10, batch: 256, lr: 0.003, decay: 0.0005, seed: 4, logits: 1 }, (e, loss, n) => console.log('epoch', e + 1, loss.toFixed(4), report(n), Math.round((Date.now() - t0) / 1000) + 's'));
-writeFileSync(new URL('../src/layout-policy.generated.json', import.meta.url), JSON.stringify(packMlp(net))); console.log('saved', report(net));
+writeModel(new URL('../src/layout-policy.generated.json', import.meta.url), packMlp(net), process.argv[3]); console.log('saved', report(net));

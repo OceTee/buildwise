@@ -12,7 +12,7 @@
 import { conceptMetrics, conceptTitle, distinctDesigns, massingDistance, planDistance, type ConceptMetrics } from './concepts';
 import { DEFAULT_DESIGN_CONFIG, candidateDesigns, generateDesigns, normaliseBrief, type Design, type DesignBrief, type DesignConfig, type Plot } from './design';
 import { isHouse } from './building';
-import { LIBRARY_PATTERNS, allRecipeKeys, recipeFromKey, remixRecipes, type PatternPrefs, type PatternSourceKind, type PlanPattern } from './patterns';
+import { LIBRARY_PATTERNS, SPECIAL_ARRANGEMENTS, allRecipeKeys, recipeFromKey, remixRecipes, type PatternPrefs, type PatternSourceKind, type PlanPattern } from './patterns';
 import { livable } from './design-walk';
 import { ideaOf } from './ideas';
 import { layoutGuide, readPolicy } from './layout-policy';
@@ -134,6 +134,18 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
       .map((p) => (p.g ? { r: p.r, i: p.i, weight: p.weight * (1 + (likedRecipe ? 0 : GUIDE.qualityPull) * (p.g.quality - mid)), attempts: p.r.recipe.arrangement === likedRecipe?.arrangement ? GUIDE.maxAttempts : Math.round(Math.min(GUIDE.maxAttempts, Math.max(GUIDE.minAttempts, GUIDE.hits / Math.max(p.g.pass, 0.01)))) } : p))
       .sort((a, b) => b.weight - a.weight);
   }
+  // Houses that are not a block with wings (courts, rings, rows of pavilions) are always among those drawn: the likeliest
+  // recipe of each kind comes forward.
+  if (!likedRecipe) {
+    const lead: typeof plans = [];
+    for (const a of SPECIAL_ARRANGEMENTS) { const p = plans.find((x) => x.r.recipe.arrangement === a); if (p) lead.push({ ...p, attempts: Math.max(p.attempts, 24) }); }
+    if (!lead.length || lead.length < SPECIAL_ARRANGEMENTS.size) for (const a of SPECIAL_ARRANGEMENTS) {
+      if (lead.some((p) => p.r.recipe.arrangement === a)) continue;
+      const key = allRecipeKeys(storeys).filter((k) => recipeFromKey(k)!.arrangement === a).map((k) => ({ k, g: net ? readPolicy(net, plot, brief, k, cfg)!.pass : 1 })).sort((x, y) => y.g - x.g)[0];
+      if (key && key.g >= GUIDE.minPass) lead.push({ r: { recipe: recipeFromKey(key.k)!, key: key.k, weight: 0.9, parents: LIBRARY_PATTERNS.filter((p) => p.arrangement === a) }, i: 900 + lead.length, weight: 0.9, attempts: 24 });
+    }
+    plans = [...lead, ...plans.filter((p) => !lead.some((l) => l.r.key === p.r.key))];
+  }
   let tries = 0;
   const drawn: { d: Design; weight: number; parents: PlanPattern[] }[] = [];
   const drawRecipe = ({ r, i, weight, attempts }: (typeof plans)[number]) => {
@@ -168,10 +180,16 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   // Never close to anything shown before; on the page, a fill-in may be a looser match than a first choice, never a twin.
   const near = (o: Design, d: Design, strict: boolean) => o.id === d.id || (strict ? !distinctDesigns(o, d) : massingDistance(o, d) < 0.06 && planDistance(o, d) < 0.2);
   const clash = (d: Design, strict: boolean) => avoid.some((o) => near(o, d, true)) || chosen.some((c) => near(c.d, d, strict));
-  for (const x of ranked) { if (chosen.length >= count) break; if (!clash(x.d, true) && livable(x.d)) chosen.push(x); }
+  // A third of a page at most, one of each kind first, goes to the special layouts this plot allows.
+  const special = (d: Design) => { const a = recipeFromKey(ideaOf(d.id) ?? '')?.arrangement; return a && SPECIAL_ARRANGEMENTS.has(a) ? a : null; };
+  if (!likedRecipe && count >= 6) for (let round = 0; round < 2; round++) for (const a of SPECIAL_ARRANGEMENTS) { if (chosen.length >= Math.floor(count / 3)) break; const x = ranked.find((k) => special(k.d) === a && !chosen.includes(k) && !clash(k.d, true) && livable(k.d)); if (x) chosen.push(x); }
+  for (const x of ranked) { if (chosen.length >= count) break; if (!chosen.includes(x) && !clash(x.d, true) && livable(x.d)) chosen.push(x); }
   // Fewer than a page of strictly different houses: fill with ones that still differ visibly, never near-twins.
   if (chosen.length < count) for (const x of ranked) { if (chosen.length >= count) break; if (!chosen.includes(x) && !clash(x.d, false) && livable(x.d)) chosen.push(x); }
 
+  // The best lead, with a special layout in every third place so they are seen.
+  const plain = chosen.filter((x) => !special(x.d)).sort((a, b) => score(b) - score(a)), odd = chosen.filter((x) => special(x.d)).sort((a, b) => score(b) - score(a));
+  chosen.length = 0; while (plain.length || odd.length) { if (odd.length && (chosen.length % 3 === 1 || !plain.length)) chosen.push(odd.shift()!); else chosen.push(plain.shift()!); }
   const ms = chosen.map((x) => conceptMetrics(x.d));
   const tags = tagsFor(ms);
   const options = chosen.map((x, i): RemixOption => ({

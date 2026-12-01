@@ -18,7 +18,9 @@ import { DESIGN_IDEAS } from './ideas';
 import type { Priority, Purpose, Taste } from './preferences';
 import type { FreeParti } from './solver';
 
-export const ARRANGEMENTS: readonly FreeParti[] = ['behind', 'offset', 'pavilion', 'side-wing', 'split-wings'];
+export const ARRANGEMENTS: readonly FreeParti[] = ['behind', 'offset', 'pavilion', 'side-wing', 'split-wings', 'court', 'spine', 'u-court', 'forecourt'];
+/** The compositions that are not a block with wings. */
+export const SPECIAL_ARRANGEMENTS: ReadonlySet<FreeParti> = new Set<FreeParti>(['court', 'spine', 'u-court', 'forecourt']);
 export type KitchenPlan = 'wing' | 'row';
 export type BedroomPlan = 'gallery' | 'lobby';
 export type UpperPlan = 'lounge' | 'over-living' | 'terrace';
@@ -60,7 +62,7 @@ function tagsOfIdea(i: DesignIdea): PatternTag[] {
   if (i.suits.tastes.includes('tropical')) t.add('breezy');
   if (i.suits.tastes.includes('grand')) t.add('grand');
   if (i.suits.purposes?.includes('family')) t.add('family');
-  if (i.parti === 'pavilion' || i.parti === 'offset') t.add('courtyard');
+  if (i.parti === 'pavilion' || i.parti === 'offset' || SPECIAL_ARRANGEMENTS.has(i.parti)) t.add('courtyard');
   if (i.upper === 'terrace') t.add('outdoor');
   return [...t];
 }
@@ -148,6 +150,10 @@ const ARR_WORDS: Record<FreeParti, { name: string; story: string; move: string }
   pavilion: { name: 'Pavilion', story: 'Living and sleeping are two pavilions across a garden court, joined by a short gallery, with air and light on every side.', move: 'Two pavilions and a court' },
   'side-wing': { name: 'Long Frontage', story: 'A long, low house across the plot with the entrance in the middle: living rooms one side, bedrooms the other, every room to the garden.', move: 'Entrance at the centre' },
   'split-wings': { name: 'Split Wing', story: 'The master suite has a wing of its own beside the entrance, and the other bedrooms sit in a second wing round a garden court.', move: 'A master wing apart' },
+  court: { name: 'Courtyard', story: 'The house is a ring round an open courtyard: the living room in front, the kitchen down one side, a glazed gallery down the other and the bedrooms across the back, all of them lit and cooled from the middle.', move: 'An open courtyard in the middle' },
+  spine: { name: 'Garden Spine', story: 'A glazed gallery runs back through the garden, and two pavilions stand off it with a planted court between, so the rooms have garden on both sides.', move: 'Pavilions and courts along a gallery' },
+  'u-court': { name: 'Garden Embrace', story: 'Two sleeping wings run back from the living rooms and hold a garden between them; a gallery along the living rooms joins the two and looks straight into it.', move: 'Two wings round a garden' },
+  forecourt: { name: 'Entry Court', story: 'You arrive through a quiet court held between two wings; the gallery beyond it opens to living rooms that lie across the back of the house, all of them facing the garden.', move: 'An arrival court between two wings' },
 };
 const KITCHEN_WORDS: Record<KitchenPlan, { name: string; story: string; move: string }> = {
   wing: { name: 'Kitchen Yard', story: 'The kitchen and dining room stand in their own wing on a service yard, keeping cooking and deliveries away from the front door.', move: 'A kitchen wing on a service yard' },
@@ -170,10 +176,10 @@ const UPPER_WORDS: Record<UpperPlan, { name: string; story: string; move: string
  */
 export function recipeIdea(r: RemixRecipe, storeys: 1 | 2): DesignIdea {
   const upper = storeys === 2 && r.upper !== 'none' ? r.upper : null;
-  const parts = [upper ? UPPER_WORDS[upper].name : '', r.bedrooms === 'gallery' && storeys === 1 ? BED_WORDS.gallery.name : '', r.kitchen === 'wing' ? KITCHEN_WORDS.wing.name : '']
+  const parts = [upper ? UPPER_WORDS[upper].name : '', r.bedrooms === 'gallery' && storeys === 1 ? BED_WORDS.gallery.name : '', r.kitchen === 'wing' && !SPECIAL_ARRANGEMENTS.has(r.arrangement) ? KITCHEN_WORDS.wing.name : '']
     .filter(Boolean).slice(0, 1);
   const title = `${[...parts, ARR_WORDS[r.arrangement].name].join(' ')} House`;
-  const story = [ARR_WORDS[r.arrangement].story, r.kitchen !== 'any' ? KITCHEN_WORDS[r.kitchen].story : '', storeys === 1 ? BED_WORDS[r.bedrooms].story : '', upper ? UPPER_WORDS[upper].story : ''].filter(Boolean).join(' ');
+  const story = [ARR_WORDS[r.arrangement].story, r.kitchen !== 'any' && !SPECIAL_ARRANGEMENTS.has(r.arrangement) ? KITCHEN_WORDS[r.kitchen].story : '', storeys === 1 && !SPECIAL_ARRANGEMENTS.has(r.arrangement) ? BED_WORDS[r.bedrooms].story : '', upper ? UPPER_WORDS[upper].story : ''].filter(Boolean).join(' ');
   const moves = [ARR_WORDS[r.arrangement].move, upper ? UPPER_WORDS[upper].move : r.kitchen !== 'any' ? KITCHEN_WORDS[r.kitchen].move : BED_WORDS[r.bedrooms].move].filter(Boolean);
   return {
     key: recipeKey(r), title, story, moves, parti: r.arrangement,

@@ -6,7 +6,7 @@
  * editor enforces (minimum room sizes, the building line, the stair) is refused with a reason.
  */
 import {
-  DEFAULT_DESIGN_CONFIG, rebuildDesign,
+  DEFAULT_DESIGN_CONFIG, rebuildDesign, sizedConfig, siteFrame,
   type Block, type Design, type DesignBrief, type DesignConfig, type Plot, type Room, type RoomKind,
 } from './design';
 
@@ -21,7 +21,9 @@ export type DesignEdit =
   /** Take the wall out between two rooms that line up: the first room keeps its use and grows. */
   | { op: 'merge'; room: string; with: string }
   | { op: 'rename'; room: string; name: string }
-  | { op: 'use'; room: string; kind: EditableKind };
+  | { op: 'use'; room: string; kind: EditableKind }
+  /** Every room larger (or smaller) together, keeping the plan: `by` is the share of floor area (0.2 is a fifth more). */
+  | { op: 'grow'; by: number };
 
 export const ROOM_KIND_LABELS: Record<EditableKind, string> = {
   living: 'Living room', dining: 'Dining', kitchen: 'Kitchen', 'living-kitchen': 'Living, dining and kitchen', lounge: 'Family lounge',
@@ -51,10 +53,10 @@ export function applyEdits(base: Design, edits: DesignEdit[], cfg: DesignConfig 
     return null;
   });
   const applied = results.filter((r) => r === null).length;
-  return { design: applied ? rebuildDesign(base, state.blocks, state.rooms, applied, cfg) : base, results };
+  return { design: applied ? rebuildDesign(base, state.blocks, state.rooms, applied, cfg, state.grown) : base, results };
 }
 
-interface State { blocks: Block[]; rooms: Room[] }
+interface State { blocks: Block[]; rooms: Room[]; /** How much longer a hall may be, after the whole house grew. */ grown?: number }
 const EPS = 1e-3;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const near = (a: number, b: number) => Math.abs(a - b) < EPS;
@@ -67,6 +69,7 @@ function minDim(kind: RoomKind, cfg: DesignConfig): number {
 }
 
 function applyOne(base: Design, s: State, e: DesignEdit, cfg: DesignConfig): State | string {
+  if (e.op === 'grow') return grow(base, s, e.by, cfg);
   const room = s.rooms.find((r) => r.id === e.room);
   if (!room) return 'That room is not in this design any more.';
   switch (e.op) {
@@ -215,4 +218,45 @@ function extend(base: Design, s: State, block: Block, side: EditSide, to: number
     if (x.kind === 'stair' && Math.max(x.w, x.d) < cfg.stair.minRunM - EPS) return 'The stair would be too short.';
   }
   return { blocks: s.blocks.map((b) => (b.id === block.id ? nb : b)), rooms };
+}
+
+/**
+ * The whole house larger or smaller with its plan kept: the plan's grid lines move apart, so every room grows and every
+ * wall still lines up on every floor. Stairs, lifts and the width of halls keep their size. It stays on the building
+ * lines (or the ground the person chose), clear of the boys' quarters and within the coverage limit; `by` is refused when
+ * the land cannot take it.
+ */
+function grow(base: Design, s: State, by: number, cfgIn: DesignConfig): State | string {
+  if (!Number.isFinite(by) || by < -0.5 || by > 2 || Math.abs(by) < 0.005) return 'Say how much larger or smaller the house should be.';
+  const cfg = sizedConfig(base.plot, base.brief, cfgIn);
+  const house = s.blocks.filter((b) => b.kind === 'house'); const ids = new Set(house.map((b) => b.id));
+  const rooms = s.rooms.filter((r) => ids.has(r.block)); const X0 = Math.min(...house.map((b) => b.x)), X1 = Math.max(...house.map((b) => b.x + b.w)), Y0 = Math.min(...house.map((b) => b.y)), Y1 = Math.max(...house.map((b) => b.y + b.d));
+  const fixedOf = (x: boolean) => rooms.filter((r) => r.kind === 'stair' || r.kind === 'lift' || (r.kind === 'corridor' && (x ? r.w : r.d) <= (x ? r.d : r.w) && (x ? r.w : r.d) < 2.4 && Math.max(r.w, r.d) >= 3)).map((r) => (x ? [r.x, r.x + r.w] : [r.y, r.y + r.d]) as [number, number]);
+  const linesOf = (x: boolean) => { const v = [...house, ...rooms].flatMap((r) => (x ? [r.x, r.x + r.w] : [r.y, r.y + r.d])).sort((a, b) => a - b); return v.filter((n, i) => i === 0 || n - v[i - 1]! > 0.004); };
+  const axis = (x: boolean) => {
+    const lines = linesOf(x), fixed = fixedOf(x); const spans = lines.slice(1).map((b, i) => ({ len: b - lines[i]!, still: fixed.some(([p, q]) => p < (b + lines[i]!) / 2 && q > (b + lines[i]!) / 2) }));
+    const free = spans.reduce((t, q) => t + (q.still ? 0 : q.len), 0), kept = spans.reduce((t, q) => t + (q.still ? q.len : 0), 0);
+    return { lines, spans, free, kept };
+  };
+  const ax = axis(true), ay = axis(false); const env = siteFrame(base.plot, base.brief, cfg).envelope;
+  const maxW = env.w, backs = s.blocks.filter((b) => b.kind !== 'house' && b.y > Y0 && b.x < X1 + 0.5 && b.x + b.w > X0 - 0.5).map((b) => b.y - cfg.outbuilding.gapM);
+  const front = Math.max(Y0, env.y); const maxD = Math.min(env.y + env.d, ...backs) - front;
+  const limX = ax.free > 0 ? (maxW - ax.kept) / ax.free : 1, limY = ay.free > 0 ? (maxD - ay.kept) / ay.free : 1;
+  if (by > 0 && limX < 1.004 && limY < 1.004) return base.brief.site ? 'The house already fills the ground you chose for it. Choose a larger place for the building to make it bigger.' : 'The house already fills the part of your land that may be built on.';
+  // The floor area after stretching by kx and ky, from the blocks themselves (wings share lines, so they grow together).
+  const mapOf = (a: typeof ax, k: number, from: number) => { const out = new Map<number, number>(); let at = from; out.set(a.lines[0]!, at); a.spans.forEach((q, i) => { at += q.len * (q.still ? 1 : k); out.set(a.lines[i + 1]!, r2(at)); }); return (n: number) => { let best = a.lines[0]!; for (const l of a.lines) if (Math.abs(l - n) < Math.abs(best - n)) best = l; return out.get(best)!; }; };
+  const areaAt = (kx: number, ky: number) => { const fx = mapOf(ax, kx, 0), fy = mapOf(ay, ky, 0); return house.reduce((t, b) => t + (fx(b.x + b.w) - fx(b.x)) * (fy(b.y + b.d) - fy(b.y)) * b.storeys, 0); };
+  const groundAt = (kx: number, ky: number) => { const fx = mapOf(ax, kx, 0), fy = mapOf(ay, ky, 0); return house.reduce((t, b) => t + (fx(b.x + b.w) - fx(b.x)) * (fy(b.y + b.d) - fy(b.y)), 0) + s.blocks.filter((b) => b.kind !== 'house').reduce((t, b) => t + b.w * b.d, 0); };
+  const now = areaAt(1, 1), want = now * (1 + by), cap = (cfg.maxCoveragePct / 100) * base.plot.widthM * base.plot.depthM - 0.05;
+  // Both ways equally where the land allows; where one way is full, the other makes up for it (never past 1.4 times as much).
+  const pair = (k: number): [number, number] => { let kx = Math.min(k, limX), ky = Math.min(k, limY); if (k > 1) { const q = k * k; if (kx < k - 1e-6) ky = Math.min(limY, kx * 1.4, q / kx); else if (ky < k - 1e-6) kx = Math.min(limX, ky * 1.4, q / ky); } return [Math.max(0.6, kx), Math.max(0.6, ky)]; };
+  let lo = by > 0 ? 1 : 0.6, hi = by > 0 ? 1.8 : 1;
+  for (let i = 0; i < 40; i++) { const k = (lo + hi) / 2; const [kx, ky] = pair(k); if (areaAt(kx, ky) > want || (by > 0 && groundAt(kx, ky) > cap)) hi = k; else lo = k; }
+  const [kx, ky] = pair(lo); const got = areaAt(kx, ky) / now - 1;
+  if (Math.abs(got) < Math.min(0.01, Math.abs(by) * 0.4)) return by > 0 ? `The house cannot grow more here: ${groundAt(kx * 1.02, ky * 1.02) > cap ? `it would cover more than ${cfg.maxCoveragePct}% of the plot` : 'it would cross the building line'}.` : 'The rooms are as small as they may be.';
+  const W = ax.free * kx + ax.kept; const cx = (X0 + X1) / 2; const x0 = r2(Math.min(env.x + env.w - W, Math.max(env.x, cx - W / 2))); const fx = mapOf(ax, kx, x0), fy = mapOf(ay, ky, front);
+  const move = <T extends { x: number; y: number; w: number; d: number }>(r: T): T => { const x = fx(r.x), y = fy(r.y); return { ...r, x, y, w: r2(fx(r.x + r.w) - x), d: r2(fy(r.y + r.d) - y) }; };
+  const out = s.rooms.map((r) => (ids.has(r.block) ? move(r) : r));
+  if (by < 0) { const tight = out.find((r) => ids.has(r.block) && r.kind !== 'corridor' && r.kind !== 'stair' && r.kind !== 'lift' && (Math.min(r.w, r.d) < minDim(r.kind, cfg) - 0.02 || r.w * r.d < cfg.rooms[r.kind].minM2 - 0.05)); if (tight) return `${tight.name} would be smaller than it may be.`; }
+  return { blocks: s.blocks.map((b) => (ids.has(b.id) ? move(b) : b)), rooms: out, grown: Math.max(s.grown ?? 1, kx, ky) };
 }

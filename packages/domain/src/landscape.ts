@@ -5,6 +5,7 @@
  * Pure and deterministic like the design engine, so the 3D view, the site plan and the materials list agree.
  */
 import { DEFAULT_DESIGN_CONFIG, type Design, type DesignConfig, type MaterialLine, type Rect } from './design';
+import { courtsOf } from './courts';
 
 export type PlaceableKind = 'tree' | 'palm' | 'shrub' | 'bed' | 'light';
 export type PavingMaterial = 'interlock' | 'concrete' | 'gravel';
@@ -198,8 +199,18 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>, cfg:
     }
   }
 
-  const taken = (): Rect[] => [...blocks.map((b) => inflate(b, 1)), ...paved, ...outdoor, ...d.parking, ...beds, ...items.filter((i) => i.kind === 'pool' || i.kind === 'gazebo')];
+  const taken = (): Rect[] => [...blocks.map((b) => inflate(b, 1)), ...paved, ...outdoor, ...d.parking, ...beds, ...courts, ...items.filter((i) => i.kind === 'pool' || i.kind === 'gazebo')];
   const fits = (r: Rect, clear: Rect[]) => r.x >= T + 1 && r.y >= T + 1 && r.x + r.w <= W - T - 1 && r.y + r.d <= D - T - 1 && !clear.some((c) => hits(c, r));
+
+  // Courtyards: a paved walk round an enclosed one, with a tree and planting at its heart; a tree and beds in an open one.
+  const courts = courtsOf(blocks);
+  for (const [i, c] of courts.entries()) {
+    if (c.front && d.parking.some((p) => hits(p, c))) continue;
+    const tree = Math.min(c.w, c.d) >= 3.2; const cx = c.x + c.w / 2, cy = c.y + c.d / 2;
+    if (c.enclosed && !o.apron) { add({ id: `court-${i}`, kind: 'paving', use: 'walkway', material: o.driveway === 'gravel' || o.driveway === 'none' ? 'interlock' : o.driveway, label: 'Courtyard paving', x: c.x, y: c.y, w: c.w, d: c.d }); }
+    if (o.trees !== 'none' && tree) add({ id: `court-tree-${i}`, kind: c.w * c.d > 22 ? 'tree' : 'palm', label: 'Courtyard tree', heightM: 5, x: cx - 1.1, y: cy - 1.1, w: 2.2, d: 2.2 });
+    if (o.flowerBeds && c.w > 3.6 && c.d > 3.6 && !c.front) { const w = Math.min(2.4, c.w - 2.4); const bed = { x: cx - w / 2, y: c.y + c.d - (o.apron ? 0.95 : 0.15) - 0.7, w, d: 0.7 }; if (bed.y > cy + 0.8) { beds.push(bed); add({ id: `court-bed-${i}`, kind: 'bed', label: 'Courtyard planting', ...bed }); } }
+  }
 
   // Pool and gazebo in the back garden.
   const rearY = Math.max(...blocks.filter((b) => b.kind === 'house').map((b) => b.y + b.d));

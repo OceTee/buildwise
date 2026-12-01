@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { AirFlow, remixGallery, roofHeights, roofRunoff, solarPosition, sunHours, sunOnPlot } from '../src/index';
+import { freeDesigns, AirFlow, roofHeights, roofRunoff, solarPosition, sunHours, sunOnPlot } from '../src/index';
 
-const house = remixGallery({ widthM: 18, depthM: 36 }, { type: 'bungalow', storeys: 1, bedrooms: 4, roof: 'hip' }, {}, { seed: 4, count: 1 }).options[0]!.design;
+const house = freeDesigns({ widthM: 18, depthM: 36 }, { type: 'bungalow', storeys: 1, bedrooms: 3, roof: 'hip' }, { seed: 4, tries: 200, count: 1, idea: 'quiet-wing' })[0]!;
 
 describe('the sun', () => {
   it('rises in the east, is overhead near noon in Nigeria and sets in the west', () => {
