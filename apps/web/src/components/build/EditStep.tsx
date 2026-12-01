@@ -48,6 +48,7 @@ export function EditStep({ stepRef, kicker, design, edits, results, setEdits, cf
   return (
     <div className="stack">
       <StepHead stepRef={stepRef} kicker={kicker} title={isHouse(design.brief.type) ? 'Adjust your home' : 'Adjust your building'}>Drag any wall to resize rooms, or pick a room to rename it, change its use, divide it or join it to the next room. Moving an outside wall makes the whole wing bigger or smaller. Doors, windows, the checklist and the materials follow every change.</StepHead>
+      {design.shape && design.shape.kind !== 'split' && <p className="notice small">This house is {design.shape.kind === 'round' ? 'round' : 'triangular'}. Here its plan is laid out straight, so you can move walls; the drawing and the 3D view show it as it stands.</p>}
 
       <div className="editor-bar" role="toolbar" aria-label="Editing">
         {design.storeys > 1 && (

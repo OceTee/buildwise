@@ -123,6 +123,24 @@ export const DESIGN_IDEAS: DesignIdea[] = [
     moves: ['An arrival court', 'Living rooms facing the garden', 'A frontage of two pavilions'],
     suits: { tastes: ['grand', 'modern'], priorities: ['privacy', 'host'] },
   },
+  {
+    key: 'ring', title: 'Ring House', parti: 'round',
+    story: 'The rooms stand in a ring round a circular court open to the sky. You come in at the front and a glazed gallery takes you round the garden in the middle, living rooms one way and bedrooms the other; every room looks outwards through its own curve of wall.',
+    moves: ['A ring of rooms', 'A circular court', 'A glazed gallery round it'],
+    suits: { tastes: ['modern', 'grand'], priorities: ['garden', 'privacy'] },
+  },
+  {
+    key: 'arrow', title: 'Arrow House', parti: 'triangle',
+    story: 'A house that narrows as it goes back. The living rooms take the wide front, a spine runs behind with bedrooms on either side, and the master suite has the point, with garden on three sides of it.',
+    moves: ['A plan that narrows to a point', 'Slanting garden walls', 'The master suite in the tip'],
+    suits: { tastes: ['modern', 'simple'], priorities: ['garden'] },
+  },
+  {
+    key: 'half-level', title: 'Half Level House', parti: 'split', stacked: false,
+    story: 'The living rooms stay low by the garden and the bedrooms stand half a level up behind them. A short flight in a glazed link joins the two, so the house climbs with the land and every level sees the next.',
+    moves: ['Half a level between day and night', 'A flight of steps in a glazed link', 'A house that suits sloping land'],
+    suits: { tastes: ['modern', 'tropical'], priorities: ['privacy'], purposes: ['family'] },
+  },
   // Upper floors of two-storey houses, from principles common to good family houses: the stair arriving in a family
   // lounge, a master suite with its own outlook above the living rooms, and an upper floor stepping back behind a
   // terrace with a covered veranda below.

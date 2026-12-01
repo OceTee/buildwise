@@ -6,6 +6,7 @@
 import { applyEdits, type DesignEdit, type EditSide } from './design-edit';
 import { DEFAULT_DESIGN_CONFIG, type Design, type DesignConfig, type Room, type RoomKind } from './design';
 import { planningAnalysis } from './adjacency';
+import { stretchAt, trueArea } from './shape';
 
 export type Amount = 'a touch' | 'a little' | 'some' | 'much' | 'as large as it can be';
 export interface RoomRequest {
@@ -123,7 +124,7 @@ export function tryHouseRequest(base: Design, edits: DesignEdit[], q: HouseReque
   }
   const m2 = (v: number) => `${v.toFixed(0)} m²`; const word = q.grow === 1 ? 'larger' : 'smaller';
   if (!got) return { ok: false, room: '', name: 'the house', before: A, after: A, target, edits: [], design: now, others: [], houseBefore: A, houseAfter: A, message: `The house (${m2(A)}) cannot be made ${word} here. ${reason || 'The land and the building rules leave no room for it.'}` };
-  const changed = got.design.rooms.flatMap((o) => { const was = now.rooms.find((x) => x.id === o.id); return was && o.kind !== 'stair' && o.kind !== 'lift' && Math.abs(o.w * o.d - was.w * was.d) > 0.05 ? [{ name: o.name, storey: o.storey, kind: o.kind, before: area(was), after: area(o) }] : []; });
+  const changed = got.design.rooms.flatMap((o) => { const was = now.rooms.find((x) => x.id === o.id); return was && o.kind !== 'stair' && o.kind !== 'lift' && Math.abs(o.w * o.d - was.w * was.d) > 0.05 ? [{ name: o.name, storey: o.storey, kind: o.kind, before: r1(trueArea(now.shape, was)), after: r1(trueArea(got!.design.shape, o)) }] : []; });
   const after = got.design.metrics.grossFloorM2; const all = got.design.rooms.filter((r) => r.kind !== 'stair' && r.kind !== 'lift' && r.kind !== 'corridor').every((r) => changed.some((c) => c.name === r.name && c.storey === r.storey));
   const show = ['living', 'living-kitchen', 'kitchen', 'master', 'bedroom'].flatMap((k) => changed.filter((c) => c.kind === k).slice(0, 1)).slice(0, 4).map((c) => `${c.name} ${c.before.toFixed(1)} to ${c.after.toFixed(1)} m²`).join(', ');
   return { ok: true, room: '', name: 'the house', before: A, after, target: Math.round(target), edits: got.edits, design: got.design, others: changed, houseBefore: A, houseAfter: after,
@@ -149,6 +150,7 @@ export interface RoomChange {
   /** Rooms that changed with it (m² before and after), and the floor area of the whole house. */
   others: { name: string; storey: number; before: number; after: number }[]; houseBefore: number; houseAfter: number; message: string;
 }
+const r1 = (n: number) => Math.round(n * 100) / 100;
 const area = (r: { w: number; d: number }) => Math.round(r.w * r.d * 100) / 100;
 /** How much each kind of room is missed when it gives up space. */
 const MISSED: Partial<Record<RoomKind, number>> = { corridor: 0.5, store: 0.7, study: 0.9, lounge: 0.8, living: 0.6, dining: 0.9, kitchen: 1.2, 'living-kitchen': 0.6, master: 0.8, bedroom: 1.1, bathroom: 1.6, ensuite: 1.5, wc: 2 };
@@ -157,7 +159,7 @@ const MISSED: Partial<Record<RoomKind, number>> = { corridor: 0.5, store: 0.7, s
 export function tryRoomRequest(base: Design, edits: DesignEdit[], q: RoomRequest, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): RoomChange {
   const now = edits.length ? applyEdits(base, edits, cfg).design : base; const r = now.rooms.find((x) => x.id === q.rooms[0])!; const A = r.w * r.d;
   const horizontal = q.along === 'wide', vertical = q.along === 'deep';
-  const target = q.toM2 ?? (q.byM2 ? A + q.grow * q.byM2 : q.byM ? A + q.grow * q.byM * (horizontal ? r.d : vertical ? r.w : Math.max(r.w, r.d)) : A * (q.grow === 1 ? 1 + (q.share ?? 0.2) : q.share === 0.5 && /half/.test(q.words) ? 0.5 : 1 - Math.min(0.5, q.share ?? 0.2)));
+  const bent = stretchAt(now.shape, r.y + r.d / 2); const target = q.toM2 ? q.toM2 / bent : (q.byM2 ? A + (q.grow * q.byM2) / bent : q.byM ? A + q.grow * q.byM * (horizontal ? r.d : vertical ? r.w : Math.max(r.w, r.d)) : A * (q.grow === 1 ? 1 + (q.share ?? 0.2) : q.share === 0.5 && /half/.test(q.words) ? 0.5 : 1 - Math.min(0.5, q.share ?? 0.2)));
   const want = target - A; const sides: EditSide[] = horizontal ? ['left', 'right'] : vertical ? ['front', 'rear'] : ['left', 'right', 'front', 'rear'];
   const len = (s: EditSide) => (s === 'left' || s === 'right' ? r.d : r.w); const failed = new Set(now.checks.filter((c) => c.status === 'fail').map((c) => c.code)); const clashes = planningAnalysis(now.rooms).bad.length;
   type Try = { edits: DesignEdit[]; design: Design; score: number; after: number }; let best: Try | null = null; let reason = '';
@@ -178,7 +180,7 @@ export function tryRoomRequest(base: Design, edits: DesignEdit[], q: RoomRequest
     if (sides.length === 4 || f > 0.4) for (let i = 0; i < sides.length; i++) for (let j = i + 1; j < sides.length; j++) { const a = step((want * f * 0.5) / len(sides[i]!)), b = step((want * f * 0.5) / len(sides[j]!)); if (Math.abs(a) >= 0.03 && Math.abs(b) >= 0.03) attempt([{ op: 'move', room: r.id, side: sides[i]!, by: a }, { op: 'move', room: r.id, side: sides[j]!, by: b }]); }
     if (best && Math.abs((best as Try).after - target) / Math.max(1, Math.abs(want)) < 0.12) break;
   }
-  const got = best as Try | null; const m2 = (v: number) => `${v.toFixed(1)} m²`;
+  const got = best as Try | null; const K = stretchAt(now.shape, r.y + r.d / 2); const m2 = (v: number) => `${(v * K).toFixed(1)} m²`;
   if (!got) return { ok: false, room: r.id, name: r.name, before: area(r), after: area(r), target, edits: [], design: now, others: [], houseBefore: now.metrics.grossFloorM2, houseAfter: now.metrics.grossFloorM2, message: `${r.name} (${m2(A)}) cannot be made ${q.grow === 1 ? 'larger' : 'smaller'} here on its own. ${reason || 'Every wall round it is held by the stair, another wing or the building line.'} You could choose another layout, or tell me what may give up space.` };
   const others = got.design.rooms.flatMap((o) => { const was = now.rooms.find((x) => x.id === o.id); return was && o.id !== r.id && Math.abs(was.w * was.d - o.w * o.d) > 0.05 ? [{ name: o.name, storey: o.storey, before: area(was), after: area(o) }] : []; });
   const short = Math.abs(got.after - target) > 0.25 * Math.abs(want); const lost = others.filter((o) => o.after < o.before), gained = others.filter((o) => o.after > o.before);

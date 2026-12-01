@@ -58,7 +58,7 @@ describe('the whole house larger or smaller', () => {
       expect(c.design.checks.filter((x) => x.status === 'fail'), d.id).toEqual([]);
       expect(linkProblems(c.design), d.id).toEqual([]);
       expect(c.after).toBeGreaterThan(c.before * 1.01);
-      for (const r of c.design.rooms) { const was = d.rooms.find((x) => x.id === r.id)!; if (d.blocks.find((b) => b.id === r.block)?.kind !== 'house') continue; if (r.kind === 'stair') { expect([r.w, r.d].map((v) => v.toFixed(1))).toEqual([was.w, was.d].map((v) => v.toFixed(1))); continue; } expect(r.w * r.d, `${d.id} ${r.name}`).toBeGreaterThan(was.w * was.d - 0.06); }
+      for (const r of c.design.rooms) { const was = d.rooms.find((x) => x.id === r.id)!; if (d.blocks.find((b) => b.id === r.block)?.kind !== 'house') continue; if (r.kind === 'stair') { if (!d.shape || d.shape.kind === 'split') expect([r.w, r.d].map((v) => v.toFixed(1))).toEqual([was.w, was.d].map((v) => v.toFixed(1))); continue; } expect(r.w * r.d, `${d.id} ${r.name}`).toBeGreaterThan(was.w * was.d - 0.06); }
       const habitable = c.design.rooms.filter((r) => ['living', 'kitchen', 'dining', 'bedroom', 'master'].includes(r.kind) && d.blocks.find((b) => b.id === r.block)?.kind === 'house');
       for (const r of habitable) { const was = d.rooms.find((x) => x.id === r.id)!; expect(r.w * r.d, `${d.id} ${r.name}`).toBeGreaterThan(was.w * was.d); }
     }

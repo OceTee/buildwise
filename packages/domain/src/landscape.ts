@@ -5,7 +5,8 @@
  * Pure and deterministic like the design engine, so the 3D view, the site plan and the materials list agree.
  */
 import { DEFAULT_DESIGN_CONFIG, type Design, type DesignConfig, type MaterialLine, type Rect } from './design';
-import { courtsOf } from './courts';
+import { courtsOfDesign } from './courts';
+import { bends, gardenSteps, groundRects, toGround } from './shape';
 
 export type PlaceableKind = 'tree' | 'palm' | 'shrub' | 'bed' | 'light';
 export type PavingMaterial = 'interlock' | 'concrete' | 'gravel';
@@ -100,11 +101,12 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>, cfg:
   const items: LandscapeItem[] = [];
   const notes: string[] = [];
   const add = (it: LandscapeItem) => { if (it.w > 0.05 && it.d > 0.05) items.push({ ...it, x: r2(it.x), y: r2(it.y), w: r2(it.w), d: r2(it.d) }); };
-  const blocks = d.blocks;
+  // On the ground: a bent house as the strips it covers.
+  const blocks = groundRects(d);
   const front = d.footprint;
   const paved: Rect[] = [];
   // Porches, verandas, pergolas and planters on the ground: nothing is planted in them.
-  const outdoor: Rect[] = (d.elements ?? []).filter((e) => e.storey === 0 && ['porch', 'veranda', 'pergola', 'planter'].includes(e.kind)).map(({ x, y, w, d: dd }) => ({ x, y, w, d: dd }));
+  const outdoor: Rect[] = (d.elements ?? []).filter((e) => e.storey === 0 && ['porch', 'veranda', 'pergola', 'planter'].includes(e.kind)).flatMap((e) => groundRects({ blocks: [{ ...d.blocks[0]!, kind: 'house', x: e.x, y: e.y, w: e.w, d: e.d }], shape: d.shape }).map(({ x, y, w, d: dd }) => ({ x, y, w, d: dd }))).concat(gardenSteps(d).map(({ x, y, w, d: dd }) => ({ x, y, w, d: dd })));
 
   if (o.lawn) add({ id: 'lawn', kind: 'lawn', label: 'Lawn', x: T, y: T, w: W - 2 * T, d: D - 2 * T });
 
@@ -125,7 +127,7 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>, cfg:
   const doorRoom = door ? d.rooms.find((r) => r.id === door.roomId) : undefined;
   let walk: Rect | null = null;
   if (o.walkway && door && doorRoom) {
-    const mid = (door.from + door.to) / 2;
+    const mid = bends(d.shape) ? toGround(d.shape, (door.from + door.to) / 2, door.at)[0] : (door.from + door.to) / 2;
     if (door.dir === 'h') {
       const start = drive && mid > drive.x && mid < drive.x + drive.w ? drive.y + drive.d : 0;
       if (door.at - start > 0.3) walk = { x: mid - 0.6, y: start, w: 1.2, d: door.at - start };
@@ -140,7 +142,8 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>, cfg:
   }
 
   // Apron: a 0.9 m paved strip round each building, cut where wings meet.
-  if (o.apron) {
+  // Round a bent house the paving follows its outline closely enough to be left to the lawn.
+  if (o.apron && !bends(d.shape)) {
     const m = o.driveway === 'interlock' ? 'interlock' : 'concrete';
     blocks.forEach((b, i) => {
       const others = blocks.filter((k) => k !== b);
@@ -189,7 +192,7 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>, cfg:
 
   // Flower beds along the street side of the house, clear of the paving and parking.
   const beds: Rect[] = [];
-  if (o.flowerBeds) {
+  if (o.flowerBeds && !bends(d.shape)) {
     const off = o.apron ? 0.9 : 0.1;
     const blocked = [...paved.filter((p) => !items.some((it) => it.use === 'apron' && it.x === p.x && it.y === p.y)), ...d.parking].map((r) => inflate(r, 0.3)).concat(outdoor.map((r) => inflate(r, 0.25)));
     for (const b of blocks.filter((k) => k.kind === 'house' && !blocks.some((q) => q !== k && Math.abs(q.y + q.d - k.y) < 1e-6))) {
@@ -203,11 +206,11 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>, cfg:
   const fits = (r: Rect, clear: Rect[]) => r.x >= T + 1 && r.y >= T + 1 && r.x + r.w <= W - T - 1 && r.y + r.d <= D - T - 1 && !clear.some((c) => hits(c, r));
 
   // Courtyards: a paved walk round an enclosed one, with a tree and planting at its heart; a tree and beds in an open one.
-  const courts = courtsOf(blocks);
+  const courts = courtsOfDesign(d);
   for (const [i, c] of courts.entries()) {
     if (c.front && d.parking.some((p) => hits(p, c))) continue;
     const tree = Math.min(c.w, c.d) >= 3.2; const cx = c.x + c.w / 2, cy = c.y + c.d / 2;
-    if (c.enclosed && !o.apron) { add({ id: `court-${i}`, kind: 'paving', use: 'walkway', material: o.driveway === 'gravel' || o.driveway === 'none' ? 'interlock' : o.driveway, label: 'Courtyard paving', x: c.x, y: c.y, w: c.w, d: c.d }); }
+    if (c.enclosed && (!o.apron || bends(d.shape))) { add({ id: `court-${i}`, kind: 'paving', use: 'walkway', material: o.driveway === 'gravel' || o.driveway === 'none' ? 'interlock' : o.driveway, label: 'Courtyard paving', x: c.x, y: c.y, w: c.w, d: c.d }); }
     if (o.trees !== 'none' && tree) add({ id: `court-tree-${i}`, kind: c.w * c.d > 22 ? 'tree' : 'palm', label: 'Courtyard tree', heightM: 5, x: cx - 1.1, y: cy - 1.1, w: 2.2, d: 2.2 });
     if (o.flowerBeds && c.w > 3.6 && c.d > 3.6 && !c.front) { const w = Math.min(2.4, c.w - 2.4); const bed = { x: cx - w / 2, y: c.y + c.d - (o.apron ? 0.95 : 0.15) - 0.7, w, d: 0.7 }; if (bed.y > cy + 0.8) { beds.push(bed); add({ id: `court-bed-${i}`, kind: 'bed', label: 'Courtyard planting', ...bed }); } }
   }
@@ -378,5 +381,5 @@ export function lawnArea(l: Landscape, d: Design): number {
   const lawn = l.items.find((i) => i.kind === 'lawn');
   if (!lawn) return 0;
   const hard = l.items.filter((i) => ['paving', 'bed', 'pool', 'gazebo', 'hedge'].includes(i.kind)).reduce((s, r) => s + area(r), 0);
-  return Math.max(0, Math.round(area(lawn) - hard - d.blocks.reduce((s, b) => s + area(b), 0) - d.parking.reduce((s, p) => s + area(p), 0)));
+  return Math.max(0, Math.round(area(lawn) - hard - (bends(d.shape) ? d.metrics.footprintM2 : d.blocks.reduce((s, b) => s + area(b), 0)) - d.parking.reduce((s, p) => s + area(p), 0)));
 }

@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { bearingOf, roofSurface, type AirFlow, type CompassPoint, type Design, type Environment, type Landscape, type Plot, type ServiceSystem, type ServicesLayout, type SunFloor, type roofRunoff } from '@bw/domain';
+import { bends, groundBox, liftAt, toGround, trueArea, bearingOf, roofSurface, type AirFlow, type CompassPoint, type Design, type Environment, type Landscape, type Plot, type ServiceSystem, type ServicesLayout, type SunFloor, type roofRunoff } from '@bw/domain';
 import { softwareGl } from '@/lib/gpu';
 import { Director, setIndoor } from './scene/director';
 import { ModelGrounds, PhotoGrounds } from './scene/grounds';
@@ -115,11 +115,12 @@ export default function Scene(props: SceneProps) {
     const rooms = design.rooms.filter((room) => room.storey === floor);
     if (!rooms.length) return bounds;
     const x0 = plot.widthM / 2; const z0 = plot.depthM / 2;
+    const box = groundBox(design.shape, rooms);
     const extents = {
-      minX: Math.min(...rooms.map((r) => r.x)) - x0,
-      maxX: Math.max(...rooms.map((r) => r.x + r.w)) - x0,
-      minZ: z0 - Math.max(...rooms.map((r) => r.y + r.d)),
-      maxZ: z0 - Math.min(...rooms.map((r) => r.y)),
+      minX: box.x - x0,
+      maxX: box.x + box.w - x0,
+      minZ: z0 - box.y - box.d,
+      maxZ: z0 - box.y,
       height: (floor + 1) * design.storeyHeightM,
     };
     return { ...bounds, ...extents, key: `${bounds.key}:floor-${floor}:${Object.values(extents).join(',')}` };
@@ -227,8 +228,8 @@ function labelsFor({ plot, design, view, mode, showRoomLabels = true }: ScenePro
   if (design && view !== 'outside' && showRoomLabels) {
     const at = toScene(plot);
     for (const r of design.rooms.filter((x) => x.storey === view && x.kind !== 'corridor')) {
-      const [X, Z] = at(r.x + r.w / 2, r.y + r.d / 2);
-      out.push({ id: r.id, at: [X, view * design.storeyHeightM + 0.4, Z], text: r.name, sub: `${(r.w * r.d).toFixed(1)} m²`, cls: 'scene-room' });
+      const [X, Z] = at(...toGround(design.shape, r.x + r.w / 2, r.y + r.d / 2));
+      out.push({ id: r.id, at: [X, view * design.storeyHeightM + 0.4 + liftAt(design, r.x + r.w / 2, r.y + r.d / 2), Z], text: r.name, sub: `${trueArea(design.shape, r).toFixed(1)} m²`, cls: 'scene-room' });
     }
   }
   return out;
@@ -280,12 +281,12 @@ function boundsOf(plot: Plot, design: Design | null, compare = false, landscape?
   const W = plot.widthM; const D = plot.depthM;
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, height = 0;
   if (design) {
-    for (const r of [...design.blocks, ...(design.elements ?? [])]) {
+    for (const r of bends(design.shape) ? [design.footprint] : [...design.blocks, ...(design.elements ?? [])]) {
       minX = Math.min(minX, r.x - W / 2); maxX = Math.max(maxX, r.x + r.w - W / 2);
       minZ = Math.min(minZ, D / 2 - (r.y + r.d)); maxZ = Math.max(maxZ, D / 2 - r.y);
     }
     const H = design.storeyHeightM;
-    height = design.storeys * H;
+    height = design.storeys * H + (design.shape?.kind === 'split' ? design.shape.lift : 0);
     if (design.roof.kind === 'flat' || design.roof.kind === 'hidden') height += design.slabM + design.roof.parapetM + 0.06;
     for (const p of roofSurface(design)) for (const v of p) height = Math.max(height, v[2]);
   }
@@ -400,10 +401,10 @@ function Fit({ plot, photo, plan, bounds, reach, far, garden = false, reveal = f
 /** At dusk: a few lamps that light the ground and walls round the porches, the garden doors and the gate. */
 function HouseLamps({ plot, design, gates }: { plot: Plot; design: Design; gates: Landscape['items'] }) {
   const spots = useMemo(() => {
-    const at = toScene(plot); const out: [number, number, number, number][] = [];
+    const at = (x: number, y: number) => toScene(plot)(...toGround(design.shape, x, y)); const out: [number, number, number, number][] = [];
     for (const e of (design.elements ?? []).filter((x) => (x.kind === 'porch' || x.kind === 'veranda') && x.storey === 0).slice(0, 3)) { const [X, Z] = at(e.x + e.w / 2, e.y + e.d / 2); out.push([X, design.storeyHeightM - 0.7, Z, 9]); }
     for (const o of design.openings.filter((x) => x.external && x.storey === 0 && x.kind === 'window' && x.sillM < 0.3).sort((a, b) => b.to - b.from - (a.to - a.from)).slice(0, 2)) { const [X, Z] = o.dir === 'h' ? at((o.from + o.to) / 2, o.at) : at(o.at, (o.from + o.to) / 2); out.push([X, 1.9, Z, 7]); }
-    for (const g of gates.filter((i) => i.kind === 'gate').slice(0, 1)) { const [X, Z] = at(g.x + g.w / 2, g.y); out.push([X, 2.4, Z + 0.4, 8]); }
+    for (const g of gates.filter((i) => i.kind === 'gate').slice(0, 1)) { const [X, Z] = toScene(plot)(g.x + g.w / 2, g.y); out.push([X, 2.4, Z + 0.4, 8]); }
     return out;
   }, [plot, design, gates]);
   return <>{spots.map(([x, y, z, i], k) => <pointLight key={k} position={[x, y, z]} color="#ffb870" intensity={i} distance={11} decay={1.8} />)}</>;

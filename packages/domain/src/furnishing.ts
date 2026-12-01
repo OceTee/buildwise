@@ -17,6 +17,7 @@
  * Essential items give up clearance before they are left out; the rest are left out rather than squeezed in.
  */
 import { DEFAULT_DESIGN_CONFIG, ENGINE, type Design, type Opening, type Rect, type Room, type RoomKind } from './design';
+import { bends, stretchAt } from './shape';
 
 export type FurnishingKind =
   | 'bed' | 'sofa' | 'armchair' | 'coffee-table' | 'tv-unit' | 'side-table' | 'wardrobe'
@@ -484,13 +485,25 @@ const LIVING: ReadonlySet<RoomKind> = new Set(['living', 'lounge', 'living-kitch
 const BEDS: ReadonlySet<RoomKind> = new Set(['bedroom', 'master', 'guest-room']);
 const WETS: ReadonlySet<RoomKind> = new Set(['bathroom', 'ensuite', 'wc']);
 
+/** In a bent house each room is furnished at its true width, then its things are put back where they stand in the plan (at their own size). */
+function fitOutBent(d: Design, storey: number): Furnishing[] {
+  return d.rooms.filter((r) => r.storey === storey).flatMap((r) => {
+    const k = stretchAt(d.shape, r.y + r.d / 2), c = r.x + r.w / 2; const X = (x: number) => c + (x - c) * k; const sc = <T extends { x: number; w: number }>(q: T): T => ({ ...q, x: X(q.x), w: q.w * k });
+    // Only this room and those it touches: its own walls, doors and windows are all that matter.
+    const near = d.rooms.filter((o) => o.storey === storey && o.x < r.x + r.w + 0.05 && o.x + o.w > r.x - 0.05 && o.y < r.y + r.d + 0.05 && o.y + o.d > r.y - 0.05);
+    const virtual = { ...d, shape: undefined, rooms: near.map(sc), walls: d.walls.filter((w) => w.storey === storey).map((w) => (w.dir === 'h' ? { ...w, from: X(w.from), to: X(w.to) } : { ...w, at: X(w.at) })), openings: d.openings.filter((o) => o.storey === storey).map((o) => (o.dir === 'h' ? { ...o, from: X(o.from), to: X(o.to) } : { ...o, at: X(o.at) })) };
+    return fitOut(virtual, storey).filter((i) => i.roomId === r.id).map((i) => { const m = c + (i.x + i.w / 2 - c) / k; return { ...i, x: m - i.w / 2 }; });
+  });
+}
+
+
 /** Suggests the fit-out for one floor of a concept. Essentials (bed, wardrobe, worktop, fridge, toilet, basin, shower, table) give up clearance before they are left out. */
 export function furnishFloor(design: Pick<Design, 'rooms' | 'openings'>, storey: number): Furnishing[] {
   // Worked out once per plan: the walk-through, the plan cards, the drawings and the 3D view all ask for it.
   let floors = memo.get(design.rooms);
   if (!floors || floors.openings !== design.openings) { floors = { openings: design.openings, items: new Map() }; memo.set(design.rooms, floors); }
   let items = floors.items.get(storey);
-  if (!items) { items = fitOut(design, storey); floors.items.set(storey, items); }
+  if (!items) { items = bends((design as Partial<Design>).shape) ? fitOutBent(design as Design, storey) : fitOut(design, storey); floors.items.set(storey, items); }
   return items;
 }
 const memo = new WeakMap<Room[], { openings: Opening[]; items: Map<number, Furnishing[]> }>();

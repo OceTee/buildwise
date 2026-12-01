@@ -19,7 +19,8 @@ import {
   type BuildingType, type BuildingTypeInfo, type FeatureKey,
 } from './building';
 import { cladAreas } from './finishes';
-import { courtsOf } from './courts';
+import { courtsOf, courtsOfDesign } from './courts';
+import { bends, groundBox, groundRects, liftAt, liftOfBlock, splitSteps, stretchAt, trueArea, trueWidth, type Shape } from './shape';
 import { linkProblems } from './links';
 import { edgeOnStrip, hallEdges, stairOpenings, stairRun } from './stairs';
 import { affinity, planningAnalysis } from './adjacency';
@@ -446,6 +447,8 @@ export interface Design {
   edits: number;
   /** The whole house was made larger by this factor (halls may be as much longer). */
   grown?: number;
+  /** Not on right angles, or not on one level: how the plan lies on the ground (see `shape.ts`). */
+  shape?: Shape;
   envelope: Rect;
   /** Bounding box of the house (not the outbuildings). For areas use `blocks` and `metrics`. */
   footprint: Rect;
@@ -1992,26 +1995,28 @@ function clearance(a: Rect, b: Rect): number {
 
 /** Everything after the rooms are placed: outbuilding, parking, walls, openings, metrics, checks and the review. */
 function finish(plot: Plot, brief: DesignBrief, cfg: DesignConfig, envelopeIn: Rect,
-  meta: { key: string; name: string; blurb: string; typology: Design['typology'] }, houseBlocksIn: Block[], placedIn: Placed[]): Design {
+  meta: { key: string; name: string; blurb: string; typology: Design['typology']; shape?: Shape }, houseBlocksIn: Block[], placedIn: Placed[]): Design {
   let envelope = envelopeIn, houseBlocks = houseBlocksIn, placed = placedIn;
   if (brief.site) {
     // Centred on the ground the person chose.
     const box = bbox(houseBlocks); const z = siteFrame(plot, brief, cfg).envelope;
-    const dx = round(Math.max(z.x - box.x, Math.min(z.x + z.w - box.x - box.w, z.x + z.w / 2 - box.x - box.w / 2)), 2), dy = round(Math.max(z.y - box.y, Math.min(z.y + z.d - box.y - box.d, z.y + z.d / 2 - box.y - box.d / 2)), 2);
+    const bent = bends(meta.shape); // a bent house was placed on the chosen ground by its own maker
+    const dx = bent ? 0 : round(Math.max(z.x - box.x, Math.min(z.x + z.w - box.x - box.w, z.x + z.w / 2 - box.x - box.w / 2)), 2), dy = bent ? 0 : round(Math.max(z.y - box.y, Math.min(z.y + z.d - box.y - box.d, z.y + z.d / 2 - box.y - box.d / 2)), 2);
     if (dx || dy) { const move = <T extends Rect>(r: T): T => ({ ...r, x: round(r.x + dx, 3), y: round(r.y + dy, 3) }); houseBlocks = houseBlocks.map(move); placed = placed.map(move); }
     envelope = buildingLines(plot, cfg);
+    if (meta.shape?.kind === 'split' && (dx || dy)) meta = { ...meta, shape: { ...meta.shape, steps: { ...meta.shape.steps, x: round(meta.shape.steps.x + dx, 3), y: round(meta.shape.steps.y + dy, 3) } } };
   }
   const blocks = [...houseBlocks];
   const all = [...placed];
   if (brief.bq) {
-    const bq = outbuildingFor(plot, cfg, envelope, houseBlocks);
+    const bq = outbuildingFor(plot, cfg, envelope, bends(meta.shape) ? groundRects({ blocks: houseBlocks, shape: meta.shape }).map((r) => ({ ...houseBlocks[0]!, ...r })) : houseBlocks);
     if (bq) { blocks.push(bq.block); all.push(...bq.rooms); }
   }
   const rooms: Room[] = all.map((r, i) => ({ id: `r${i + 1}`, ...r }));
   const storeys = Math.max(...houseBlocks.map((b) => b.storeys));
   const bq = blocks.some((b) => b.kind === 'outbuilding');
   const id = isHouse(brief.type) ? `${meta.key}-${storeys}s-${brief.bedrooms}b${bq ? '-bq' : ''}` : `${brief.type}-${meta.key}-${storeys}s-${brief.units}u`;
-  return assemble(plot, brief, cfg, envelope, blocks, rooms, { id, name: meta.name, blurb: meta.blurb, typology: meta.typology, edits: 0 });
+  return assemble(plot, brief, cfg, envelope, blocks, rooms, { id, name: meta.name, blurb: meta.blurb, typology: meta.typology, edits: 0, ...(meta.shape ? { shape: meta.shape } : {}) });
 }
 
 /** A car space on the open ground nearest the street, clear of every building and of the other cars. */
@@ -2031,7 +2036,7 @@ function parkingSpot(plot: Plot, cfg: DesignConfig, blocks: Block[], taken: Rect
 
 /** Rebuilds everything that follows from the rooms: parking, walls, openings, metrics, roof, checks and the review. */
 function assemble(plot: Plot, brief: DesignBrief, cfg: DesignConfig, envelope: Rect, blocks: Block[], roomsIn: Room[],
-  meta: { id: string; name: string; blurb: string; typology: Design['typology']; edits: number; grown?: number; elements?: ArchElement[]; finishes?: BlockFinish[] }): Design {
+  meta: { id: string; name: string; blurb: string; typology: Design['typology']; edits: number; grown?: number; shape?: Shape; elements?: ArchElement[]; finishes?: BlockFinish[] }): Design {
   // Designs without their own architecture (BuildWise's engine) get it from the style: glazing first, so the
   // windows follow; porches, balconies and the rest after the openings are known.
   const own = meta.elements !== undefined;
@@ -2039,7 +2044,8 @@ function assemble(plot: Plot, brief: DesignBrief, cfg: DesignConfig, envelope: R
   const rooms = plan ? roomsIn.map((r) => (plan.glazing.has(r.id) && !r.glazing ? { ...r, glazing: plan.glazing.get(r.id)! } : r)) : roomsIn;
   const houseBlocks = blocks.filter((b) => b.kind === 'house');
   const storeys = Math.max(...houseBlocks.map((b) => b.storeys));
-  const footprint = bbox(houseBlocks);
+  const footprint = bends(meta.shape) ? groundBox(meta.shape, houseBlocks) : bbox(houseBlocks);
+  const onGround = groundRects({ blocks, shape: meta.shape });
 
   const house = isHouse(brief.type);
   const parking: Rect[] = [];
@@ -2047,7 +2053,7 @@ function assemble(plot: Plot, brief: DesignBrief, cfg: DesignConfig, envelope: R
   const startX = house ? footprint.x : 0.3;
   for (let i = 0; i < brief.parking; i++) {
     if (brief.site && house) {
-      const spot = parkingSpot(plot, cfg, blocks, parking); if (spot) parking.push(spot);
+      const spot = parkingSpot(plot, cfg, bends(meta.shape) ? onGround.map((r) => ({ ...blocks[0]!, ...r })) : blocks, parking); if (spot) parking.push(spot);
       continue;
     }
     const px = startX + i * (cfg.parking.widthM + 0.3);
@@ -2055,12 +2061,12 @@ function assemble(plot: Plot, brief: DesignBrief, cfg: DesignConfig, envelope: R
   }
 
   const walls = wallsFor(rooms, storeys, cfg, brief);
-  const openings = openingsFor(rooms, cfg, walls, brief);
-  const area = (bs: Block[]) => bs.reduce((s, b) => s + b.w * b.d, 0);
+  const openings = trueOpenings(openingsFor(rooms, cfg, walls, brief), meta.shape, walls);
+  const area = (bs: Block[]) => bs.reduce((s, b) => s + (b.kind === 'house' ? trueArea(meta.shape, b) : b.w * b.d), 0);
   const footprintM2 = round(area(houseBlocks), 1);
   const metrics = {
     footprintM2,
-    grossFloorM2: round(blocks.reduce((s, b) => s + b.w * b.d * b.storeys, 0), 1),
+    grossFloorM2: round(blocks.reduce((s, b) => s + (b.kind === 'house' ? trueArea(meta.shape, b) : b.w * b.d) * b.storeys, 0), 1),
     coveragePct: round((area(blocks) / (plot.widthM * plot.depthM)) * 100, 1),
     plotM2: round(plot.widthM * plot.depthM, 1),
   };
@@ -2078,7 +2084,7 @@ function assemble(plot: Plot, brief: DesignBrief, cfg: DesignConfig, envelope: R
     id: meta.id,
     name: meta.name,
     summary: `${what}, ${metrics.grossFloorM2} m². ${meta.blurb}${extra}${meta.edits ? ` Adjusted by you (${meta.edits} change${meta.edits > 1 ? 's' : ''}).` : ''}`,
-    typology: meta.typology, blurb: meta.blurb, edits: meta.edits, ...(meta.grown ? { grown: meta.grown } : {}),
+    typology: meta.typology, blurb: meta.blurb, edits: meta.edits, ...(meta.grown ? { grown: meta.grown } : {}), ...(meta.shape ? { shape: meta.shape } : {}),
     plot, brief, envelope, footprint, blocks, parking, storeys, storeyHeightM: house ? cfg.storeyHeightM : typeOf(brief).storeyHeightM, slabM: cfg.slabM,
     rooms, walls, openings, roof, metrics, checks: [], review: { score: 0, highlights: [], considerations: [], source: 'engine' },
     elements: [], finishes: [],
@@ -2335,10 +2341,10 @@ export function describeBuilding(brief: DesignBrief, rooms: Pick<Room, 'kind'>[]
  * Recomputes a design after its blocks or rooms changed (the editor): walls, doors, windows, parking, metrics,
  * roof, checks and review all follow from the rooms. `edits` is how many of the person's changes it carries.
  */
-export function rebuildDesign(d: Design, blocks: Block[], rooms: Room[], edits: number, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG, grown = 1): Design {
+export function rebuildDesign(d: Design, blocks: Block[], rooms: Room[], edits: number, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG, grown = 1, shape?: Shape): Design {
   const fixed = blocks.map((b) => ({ ...b, ...roundRect(b), ridge: (b.w >= b.d ? 'x' : 'y') as Block['ridge'] }));
   const keep = d.typology === 'ai' ? { elements: d.elements, finishes: d.finishes } : {};
-  return assemble(d.plot, d.brief, cfg, d.envelope, fixed, rooms.map((r) => ({ ...r, ...roundRect(r) })), { id: d.id, name: d.name, blurb: d.blurb, typology: d.typology, edits, ...(grown > 1 ? { grown } : {}), ...keep });
+  return assemble(d.plot, d.brief, cfg, d.envelope, fixed, rooms.map((r) => ({ ...r, ...roundRect(r) })), { id: d.id, name: d.name, blurb: d.blurb, typology: d.typology, edits, ...(grown > 1 ? { grown } : {}), ...(shape ?? d.shape ? { shape: shape ?? d.shape } : {}), ...keep });
 }
 
 function bbox(rs: Rect[]): Rect {
@@ -2701,6 +2707,20 @@ function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], brief: Des
   return clearOfDoors(out, rooms, outsideOf);
 }
 
+/** Doors and windows along a bent wall at their true width: where the plan is squeezed they are drawn wider in it, and the other way round. */
+function trueOpenings(ops: Opening[], shape: Shape | undefined, walls: Wall[]): Opening[] {
+  if (!bends(shape)) return ops;
+  return ops.map((o) => {
+    if (o.dir !== 'h') return o;
+    const k = stretchAt(shape, o.at); if (k >= 1) return o; // a wall stretched by the bend only has wider glass
+    const w = walls.find((x) => x.storey === o.storey && x.dir === 'h' && Math.abs(x.at - o.at) < 1e-3 && x.from <= o.from + 1e-3 && x.to >= o.to - 1e-3);
+    const others = ops.filter((p) => p !== o && p.storey === o.storey && p.dir === 'h' && Math.abs(p.at - o.at) < 1e-3);
+    const lo = Math.max(w ? w.from + 0.12 : o.from, ...others.filter((p) => p.to <= o.from + 1e-6).map((p) => p.to + 0.15)), hi = Math.min(w ? w.to - 0.12 : o.to, ...others.filter((p) => p.from >= o.to - 1e-6).map((p) => p.from - 0.15));
+    const c = (o.from + o.to) / 2, want = (o.to - o.from) / k; const from = Math.max(lo, Math.min(c - want / 2, hi - want)), to = Math.min(hi, Math.max(c + want / 2, lo + want));
+    return to - from > 0.2 ? { ...o, from: round(from, 3), to: round(to, 3) } : o;
+  });
+}
+
 /**
  * Windows never share a piece of wall with a door (rooms are visited in turn, so a hall can get its window before the
  * front door is put in): one that does moves to the longest clear stretch of its room's outside wall, narrower if it
@@ -2817,10 +2837,11 @@ export function checkDesign(d: Design, base: DesignConfig = DEFAULT_DESIGN_CONFI
   const out: DesignCheck[] = [];
   const push = (code: string, label: string, ok: boolean | DesignCheckStatus, detail: string) => out.push({ code, label, status: typeof ok === 'string' ? ok : ok ? 'pass' : 'fail', detail });
   const env = d.envelope;
-  const inside = d.blocks.every((b) => b.x >= env.x - 1e-6 && b.y >= env.y - 1e-6 && b.x + b.w <= env.x + env.w + 1e-6 && b.y + b.d <= env.y + env.d + 1e-6);
+  const ground = groundRects(d); const slack = bends(d.shape) ? 0.02 : 1e-6;
+  const inside = ground.every((b) => b.x >= env.x - slack && b.y >= env.y - slack && b.x + b.w <= env.x + env.w + slack && b.y + b.d <= env.y + env.d + slack);
   push('setbacks', 'Building lines and setbacks', inside, `At least ${cfg.setbacksM.front} m front, ${cfg.setbacksM.side} m sides, ${cfg.setbacksM.rear} m rear kept clear.`);
   if (d.brief.site) {
-    const z = d.brief.site; const kept = d.blocks.filter((b) => b.kind === 'house').every((b) => b.x >= z.x - 0.03 && b.y >= z.y - 0.03 && b.x + b.w <= z.x + z.w + 0.03 && b.y + b.d <= z.y + z.d + 0.03);
+    const z = d.brief.site; const kept = ground.filter((b) => b.kind === 'house').every((b) => b.x >= z.x - 0.03 && b.y >= z.y - 0.03 && b.x + b.w <= z.x + z.w + 0.03 && b.y + b.d <= z.y + z.d + 0.03);
     push('chosen-area', 'On the ground you chose', kept, kept ? `The building stays inside the ${round(z.w, 1)} × ${round(z.d, 1)} m you marked.` : 'The building goes outside the ground you marked.');
   }
   push('coverage', 'Site coverage', d.metrics.coveragePct <= cfg.maxCoveragePct, `${d.metrics.coveragePct}% of the plot is built on (limit ${cfg.maxCoveragePct}%).`);
@@ -2829,13 +2850,13 @@ export function checkDesign(d: Design, base: DesignConfig = DEFAULT_DESIGN_CONFI
 
   const small = d.rooms.filter((r) => r.kind !== 'corridor' && r.kind !== 'stair' && r.kind !== 'lift').filter((r) => {
     const rule = cfg.rooms[r.kind as RuledKind];
-    return r.w * r.d < rule.minM2 - 0.05 || Math.min(r.w, r.d) < rule.minDimM - 0.02;
+    return trueArea(d.shape, r) < rule.minM2 - 0.05 || Math.min(trueWidth(d.shape, r), r.d) < rule.minDimM - 0.02;
   });
   // Say which limit each room misses, so a person (or the AI designer on its repair round) knows what to change.
   const why = (r: Room) => {
     const rule = cfg.rooms[r.kind as RuledKind];
-    const narrow = Math.min(r.w, r.d) < rule.minDimM - 0.02;
-    return `${r.name} (${round(r.w * r.d, 1)} m², ${round(Math.min(r.w, r.d), 2)} m wide; ${narrow ? `needs at least ${rule.minDimM} m wide` : `needs at least ${rule.minM2} m²`}${narrow && r.kind === 'lobby' ? ', or make a narrow hall a corridor' : ''})`;
+    const narrow = Math.min(trueWidth(d.shape, r), r.d) < rule.minDimM - 0.02;
+    return `${r.name} (${round(trueArea(d.shape, r), 1)} m², ${round(Math.min(trueWidth(d.shape, r), r.d), 2)} m wide; ${narrow ? `needs at least ${rule.minDimM} m wide` : `needs at least ${rule.minM2} m²`}${narrow && r.kind === 'lobby' ? ', or make a narrow hall a corridor' : ''})`;
   };
   push('room-sizes', 'Minimum room sizes', !small.length, small.length ? `Too small: ${small.map(why).join(', ')}.` : 'Every room meets its minimum floor area and width.');
 
@@ -2854,8 +2875,8 @@ export function checkDesign(d: Design, base: DesignConfig = DEFAULT_DESIGN_CONFI
     const stairs = d.rooms.filter((r) => r.kind === 'stair');
     const withStair = (c: Room) => stairs.some((s) => s.storey === c.storey && !!shared(c, s));
     // A gallery is its own wing, glazed to the garden or a court: a garden walk, not a corridor.
-    const gallery = (c: Room) => wide(c) && d.rooms.every((r) => r.block !== c.block || r.kind === 'corridor');
-    const tooLong = corridors.filter((c) => len(c) > (gallery(c) ? cfg.maxGalleryM : wide(c) ? cfg.maxHouseHallM + (withStair(c) ? cfg.stairHallExtraM : 0) : cfg.maxHousePassageM) + 1e-6).sort((p, q) => len(q) - len(p));
+    const gallery = (c: Room) => wide(c) && (bends(d.shape) && c.glazing === 'full-height' || d.rooms.every((r) => r.block !== c.block || r.kind === 'corridor'));
+    const tooLong = corridors.filter((c) => len(c) > (gallery(c) ? (d.shape?.kind === 'round' ? 60 : cfg.maxGalleryM) : wide(c) ? cfg.maxHouseHallM + (withStair(c) ? cfg.stairHallExtraM : 0) : cfg.maxHousePassageM) + 1e-6).sort((p, q) => len(q) - len(p));
     const longestHall = Math.max(0, ...corridors.map(len));
     push('circulation', 'No long corridors', !tooLong.length, !tooLong.length
       ? `Rooms open off halls, lobbies and living spaces; the longest is ${round(longestHall, 1)} m.`
@@ -2863,7 +2884,7 @@ export function checkDesign(d: Design, base: DesignConfig = DEFAULT_DESIGN_CONFI
   }
   if (house) { const bad = linkProblems(d); push('connections', 'How the rooms connect', !bad.length, bad.length ? bad.slice(0, 3).join(' ') : 'Every room has its own door, arch or open side; bathrooms open to the rooms they serve.'); }
   push('corridors', 'Corridor width', corridors.every((c) => Math.min(c.w, c.d) >= cfg.minCorridorM - 1e-6), `Hallways are ${cfg.corridorM} m wide (minimum ${cfg.minCorridorM} m).`);
-  const narrow = d.openings.filter((o) => o.kind === 'door' && o.to - o.from < cfg.minDoorM - 1e-6);
+  const narrow = d.openings.filter((o) => o.kind === 'door' && (o.to - o.from) * (o.dir === 'h' ? stretchAt(d.shape, o.at) : 1) < cfg.minDoorM - 0.011);
   push('doors', 'Door widths', !narrow.length, narrow.length ? `${narrow.length} door(s) narrower than ${cfg.minDoorM} m.` : `Every door is at least ${cfg.minDoorM} m wide; the front door is ${cfg.doorM.entrance} m.`);
 
   const bedrooms = d.rooms.filter((r) => r.kind === 'bedroom' || r.kind === 'master');
@@ -2963,7 +2984,7 @@ export function reviewDesign(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CONFI
   let score = 70;
   const warns = d.checks.filter((c) => c.status === 'warn');
   score -= warns.length * 8;
-  for (const c of courtsOf(d.blocks).filter((x) => x.enclosed).slice(0, 1)) {
+  for (const c of courtsOfDesign(d).filter((x) => x.enclosed).slice(0, 1)) {
     hi.push(`A ${round(c.w, 1)} × ${round(c.d, 1)} m courtyard in the middle brings light and a breeze to rooms on every side of it.`);
     co.push('The courtyard needs its own drain and gutters round it: roofs on every side shed rain into it.');
   }
@@ -3110,7 +3131,7 @@ export function hasMasterEnsuite(d: Pick<Design, 'rooms' | 'openings'>): boolean
 }
 
 /** Bumped whenever the generator changes what it produces, so cached AI reviews of old designs are not reused. */
-export const DESIGN_ENGINE_VERSION = 'design-2026.12z';
+export const DESIGN_ENGINE_VERSION = 'design-2026.12za';
 
 /** What an AI architect returns: an order (best first) and its notes per design. Geometry is never its to change. */
 export interface AiArchitectReview {
