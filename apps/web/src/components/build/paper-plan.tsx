@@ -1,6 +1,6 @@
 'use client';
 import { memo, type ReactNode } from 'react';
-import { WET, furnishFloor, loggiaColumns, type Design, type Furnishing, type Rect, type Room } from '@bw/domain';
+import { courtsOf, WET, furnishFloor, loggiaColumns, type Design, type Furnishing, type Rect, type Room } from '@bw/domain';
 import { Dim, StairLines, chain, elPosts, elSides, elementsOnPlan, planFrame } from './DrawingSet';
 import { elementLabel, entranceDoor, floorName, outdoorSet, roomLabel } from './plan-board';
 import { FurnitureSymbol, type PlanFrame } from './plan-symbols';
@@ -92,6 +92,12 @@ function inkPlan(d: Design, storey: number, f: PlanFrame, kp: string, fine: 'car
       }
     } else if (e.kind === 'feature-wall') cut.push(<rect key={`w${e.id}`} {...R(e)} fill={FINE} />);
     else if (e.kind === 'planter' && own) ground.push(<rect key={`q${e.id}`} {...R(e)} fill="none" stroke={FINE} strokeWidth={PEN.fine} />);
+  }
+
+  // Courtyards: open ground the house stands round, named, with a tree drawn at its heart.
+  if (storey === 0) for (const [i, c] of courtsOf(d.blocks).entries()) {
+    const q = R(c); ground.push(<g key={`ct${i}`}>{c.enclosed && <rect {...q} fill={`url(#${kp}-pave)`} opacity={0.55} />}<circle cx={q.x + q.width / 2} cy={q.y + q.height / 2} r={Math.min(q.width, q.height) * 0.22} fill="none" stroke={FINE} strokeWidth={PEN.fine} strokeDasharray="0.8 0.6" /></g>);
+    if (Math.min(q.width, q.height) > 9) words.push(<text key={`cl${i}`} x={q.x + q.width / 2} y={q.y + q.height / 2 + 1} textAnchor="middle" fontSize={Math.min(fine === 'sheet' ? 2.6 : 2.4, q.width / 11)} letterSpacing={0.2} fill={INK} stroke={PAPER} strokeWidth={0.6} paintOrder="stroke">{c.enclosed ? 'COURTYARD' : c.front ? 'ENTRY COURT' : 'GARDEN COURT'}</text>);
   }
 
   for (const r of rooms.filter((x) => WET.has(x.kind))) ground.push(<rect key={`t${r.id}`} {...R(r)} fill={`url(#${kp}-tile)`} />);

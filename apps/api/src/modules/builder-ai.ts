@@ -31,6 +31,7 @@ const editSchema: z.ZodType<DesignEdit> = z.union([
   z.object({ op: z.literal('merge'), room: z.string().max(20), with: z.string().max(20) }),
   z.object({ op: z.literal('rename'), room: z.string().max(20), name: z.string().max(40) }),
   z.object({ op: z.literal('use'), room: z.string().max(20), kind: z.enum(EDITABLE_KINDS as [string, ...string[]]) }),
+  z.object({ op: z.literal('grow'), by: z.number().min(-0.5).max(2) }),
 ]) as z.ZodType<DesignEdit>;
 
 const chatBody = z.object({

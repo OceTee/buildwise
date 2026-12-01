@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   awardBlockers, can, checkValidAt, compareQuotes, DEMO_MARKET, estimateCanFeedRfq, invitationMachine, matchProviders, orderMachine, quoteMachine,
   quoteProblems, quoteTotals, RANKING_INPUTS, rfqChanges, rfqLinesFromEstimate, rfqMachine, rfqScopeLabel, rfqTypeFor,
@@ -164,6 +164,9 @@ describe('normalised comparison (§10.4 step 4)', () => {
 });
 
 describe('provider matching (§13.1, §13.5)', () => {
+  // The dates below are fixed, so is today.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-20T09:00:00Z') }); });
+  afterEach(() => { vi.useRealTimers(); });
   const req: MatchRequest = { categorySlug: 'cement', categoryName: 'Cement', areaCode: 'hilltop', areaLabel: 'Hilltop', rfqType: 'material', deadline: '2026-12-10T17:00:00Z' };
   const passed = (type: 'business_registration' | 'stock_evidence', expiresAt: string | null = null) => ({ type, state: 'passed' as const, checkedAt: '2026-01-01T00:00:00Z', expiresAt });
   const cand = (id: string, over: Partial<ProviderCandidate> = {}): ProviderCandidate => ({

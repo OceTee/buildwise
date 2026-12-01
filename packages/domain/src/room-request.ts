@@ -16,7 +16,9 @@ export interface RoomRequest {
   /** Which way: 'wide' is along the street, 'deep' into the plot. */
   along: 'wide' | 'deep' | null; amount: Amount;
 }
-export type RoomReading = { kind: 'none' } | { kind: 'which'; request: RoomRequest; options: { id: string; name: string }[] } | { kind: 'change'; requests: RoomRequest[] };
+/** The whole house larger or smaller: every room with it. */
+export interface HouseRequest { grow: 1 | -1; share: number | null; toM2: number | null; byM2: number | null; words: string; amount: Amount }
+export type RoomReading = { kind: 'none' } | { kind: 'house'; request: HouseRequest } | { kind: 'which'; request: RoomRequest; options: { id: string; name: string }[] } | { kind: 'change'; requests: RoomRequest[] };
 
 const WORD_NUM: Record<string, string> = { one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', first: '1', second: '2', third: '3', fourth: '4', fifth: '5' };
 const norm = (s: string) => s.toLowerCase().replace(/[’']/g, "'").replace(/\b(one|two|three|four|five|six|first|second|third|fourth|fifth)\b(?!\s*(?:metre|meter|m\b|square|sqm))/g, (w) => WORD_NUM[w]!).replace(/\b([1-6])(?:st|nd|rd|th)\b/g, '$1').replace(/\s+/g, ' ').trim();
@@ -65,9 +67,26 @@ export function roomsMeant(text: string, d: Design): Room[] {
 }
 function touches(a: Room, b: Room) { return a.x < b.x + b.w + 0.02 && b.x < a.x + a.w + 0.02 && a.y < b.y + b.d + 0.02 && b.y < a.y + a.d + 0.02; }
 
-/** Reads a message for room size changes. */
+const WHOLE = /\b(?:the |my |our |this )?(?:whole |entire )?(?:house|home|bungalow|duplex|building|place|plan|layout|design)\b|\b(?:everything|every room|all (?:of )?(?:the |my |our )?rooms|each room|whole thing)\b/;
+/** "Make the house bigger", "all the rooms a little smaller", "the house should be 300 square metres". */
+export function readHouseRequest(text: string): HouseRequest | null {
+  const t = norm(text); if (!WHOLE.test(t)) return null;
+  if (/^(?:why|how (?:big|large|much|wide)|is|are|what|which|does|do|when)\b/.test(t) && !/\b(can|could|make|want|please)\b/.test(t)) return null;
+  // Adding something, or changing the land, the roof or the budget, is not the size of the house.
+  if (/\b(add|another|extra|plot|land|garden|compound|fence|roof|budget|cost|price|window|door)\b/.test(t)) return null;
+  const size = /(\d+(?:\.\d+)?)\s*(?:m2|m²|sqm|sq\.? ?m|square met(?:re|er)s?)/.exec(t); const pct = /(\d+(?:\.\d+)?)\s*(?:%|per ?cent)/.exec(t);
+  const up = BIGGER.test(t) || /\b(big|large|spacious)\b/.test(t) && /\b(make|want|more|should)\b/.test(t) && !/\btoo (?:big|large)/.test(t), down = SMALLER.test(t); const dbl = /\b(double|twice)\b/.test(t); const max = /\b(as (?:big|large) as (?:possible|you can|it can)|biggest possible|maximum)\b/.test(t);
+  if (!up && !down && !dbl && !max && !(size && /\b(be|to|make|should|want)\b/.test(t))) return null;
+  const deg = DEGREE.find(([re]) => re.test(t.replace(/too (?:small|big|large|tiny)/g, '')));
+  const grow: 1 | -1 = dbl || max ? 1 : /too (?:small|tiny|tight|cramped)|not (?:big|large|spacious) enough/.test(t) ? 1 : down && !BIGGER.test(t) ? -1 : 1;
+  const by = size && /\bby (?:about |another )?$/.test(t.slice(0, size.index).slice(-12));
+  return { grow, share: max ? 1 : dbl ? 1 : pct ? Number(pct[1]) / 100 : size ? null : deg ? deg[1] : 0.2, toM2: size && !by ? Number(size[1]) : null, byM2: size && by ? Number(size[1]) : null, words: t, amount: max ? 'as large as it can be' : deg ? deg[2] : 'some' };
+}
+
+/** Reads a message for size changes: the whole house, or particular rooms. */
 export function readRoomRequests(text: string, d: Design, lastRoom?: string): RoomReading {
-  const t = norm(text); const bits = t.split(/\s*(?:;|\.(?!\d)|, and |\band also\b|\band then\b|, (?=(?:make|and|the|i )))\s*/).filter((x) => x.length > 2);
+  const t = norm(text); if (/\b(?:everything|every room|all (?:of )?(?:the |my |our )?rooms|each room)\b/.test(t)) { const whole = readHouseRequest(text); if (whole) return { kind: 'house', request: whole }; }
+  const bits = t.split(/\s*(?:;|\.(?!\d)|, and |\band also\b|\band then\b|, (?=(?:make|and|the|i )))\s*/).filter((x) => x.length > 2);
   const all: RoomRequest[] = []; let last: Room[] = d.rooms.filter((r) => r.id === lastRoom);
   for (const bit of bits.flatMap((b) => (/\band\b/.test(b) && (b.match(new RegExp(`${BIGGER.source}|${SMALLER.source}`, 'g')) ?? []).length > 1 ? b.split(/\band\b/) : [b]))) {
     const sizeWords = /(\d+(?:\.\d+)?)\s*(?:m2|m²|sqm|sq\.? ?m|square met(?:re|er)s?)/.exec(bit); const pct = /(\d+(?:\.\d+)?)\s*(?:%|per ?cent)/.exec(bit); const metres = /(?:by|of)?\s*(\d+(?:\.\d+)?|half a?|a)\s*(?:m\b|met(?:re|er)s?)(?!\s*(?:2|²|sq))/.exec(bit); const ft = /(\d+(?:\.\d+)?)\s*(?:ft|feet|foot)\b/.exec(bit);
@@ -83,11 +102,34 @@ export function readRoomRequests(text: string, d: Design, lastRoom?: string): Ro
     const toM2 = sizeWords && !/\bby\b/.test(bit.slice(0, sizeWords.index).slice(-6)) ? Number(sizeWords[1]) : null; const byM2 = sizeWords && toM2 === null ? Number(sizeWords[1]) : null;
     all.push({ rooms: rooms.map((r) => r.id), words: bit, grow: toM2 !== null && rooms[0] ? (toM2 >= rooms[0].w * rooms[0].d ? 1 : -1) : grow, share: max ? 0.8 : dbl ? 1 : half ? 0.5 : pct ? Number(pct[1]) / 100 : toM2 || byM2 || byM ? null : deg ? deg[1] : 0.2, toM2, byM2, byM, along, amount: max ? 'as large as it can be' : deg ? deg[2] : 'some' });
   }
-  if (!all.length) return { kind: 'none' };
+  if (!all.length) { const whole = readHouseRequest(text); return whole ? { kind: 'house', request: whole } : { kind: 'none' }; }
   const unclear = all.find((r) => r.rooms.length > 1 && !/\b(all|both|every|each|the bedrooms|the bathrooms|bedrooms|bathrooms|rooms)\b/.test(r.words));
   if (unclear) return { kind: 'which', request: unclear, options: unclear.rooms.map((id) => ({ id, name: d.rooms.find((r) => r.id === id)!.name })) };
   return { kind: 'change', requests: all.flatMap((r) => r.rooms.map((id) => ({ ...r, rooms: [id] }))) };
 }
+
+/** The whole house larger (or smaller): every room grows together and the plan stays the same. */
+export function tryHouseRequest(base: Design, edits: DesignEdit[], q: HouseRequest, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): RoomChange {
+  const now = edits.length ? applyEdits(base, edits, cfg).design : base; const A = now.metrics.grossFloorM2;
+  const target = q.toM2 ?? (q.byM2 ? A + q.grow * q.byM2 : A * (q.grow === 1 ? 1 + (q.share ?? 0.2) : 1 - Math.min(0.45, q.share ?? 0.2)));
+  const by = target / A - 1; const failed = new Set(now.checks.filter((c) => c.status === 'fail').map((c) => c.code)); const clashes = planningAnalysis(now.rooms).bad.length;
+  let reason = ''; let got: { edits: DesignEdit[]; design: Design } | null = null;
+  for (const f of [1, 0.9, 0.8, 0.65, 0.5, 0.35, 0.2, 0.1]) {
+    const e: DesignEdit = { op: 'grow', by: Math.round(by * f * 1000) / 1000 };
+    const out = applyEdits(base, [...edits, e], cfg); const refused = out.results[edits.length]; if (refused) { reason ||= refused; continue; }
+    const worse = out.design.checks.filter((c) => c.status === 'fail' && !failed.has(c.code)); if (worse.length) { reason ||= worse[0]!.detail; continue; }
+    if (planningAnalysis(out.design.rooms).bad.length > clashes) continue;
+    got = { edits: [e], design: out.design }; break;
+  }
+  const m2 = (v: number) => `${v.toFixed(0)} m²`; const word = q.grow === 1 ? 'larger' : 'smaller';
+  if (!got) return { ok: false, room: '', name: 'the house', before: A, after: A, target, edits: [], design: now, others: [], houseBefore: A, houseAfter: A, message: `The house (${m2(A)}) cannot be made ${word} here. ${reason || 'The land and the building rules leave no room for it.'}` };
+  const changed = got.design.rooms.flatMap((o) => { const was = now.rooms.find((x) => x.id === o.id); return was && o.kind !== 'stair' && o.kind !== 'lift' && Math.abs(o.w * o.d - was.w * was.d) > 0.05 ? [{ name: o.name, storey: o.storey, kind: o.kind, before: area(was), after: area(o) }] : []; });
+  const after = got.design.metrics.grossFloorM2; const all = got.design.rooms.filter((r) => r.kind !== 'stair' && r.kind !== 'lift' && r.kind !== 'corridor').every((r) => changed.some((c) => c.name === r.name && c.storey === r.storey));
+  const show = ['living', 'living-kitchen', 'kitchen', 'master', 'bedroom'].flatMap((k) => changed.filter((c) => c.kind === k).slice(0, 1)).slice(0, 4).map((c) => `${c.name} ${c.before.toFixed(1)} to ${c.after.toFixed(1)} m²`).join(', ');
+  return { ok: true, room: '', name: 'the house', before: A, after, target: Math.round(target), edits: got.edits, design: got.design, others: changed, houseBefore: A, houseAfter: after,
+    message: `${all ? `Every room is ${word}` : `The rooms are ${word}`}: the house is now ${m2(after)} (it was ${m2(A)}). ${show}${changed.length > 4 ? `, and ${changed.length - Math.min(4, show.split(', ').length)} more` : ''}.${Math.abs(after - target) > 0.25 * Math.abs(target - A) ? ` That is as near to ${m2(target)} as the land and the rules allow.` : ''}` };
+}
+export function nudgeHouse(q: HouseRequest, more: boolean): HouseRequest { return { ...q, grow: more ? q.grow : q.grow === 1 ? -1 : 1, share: 0.07, toM2: null, byM2: null, amount: 'a little' }; }
 
 /** The same request again, a little further or a little back. */
 export function nudge(q: RoomRequest, more: boolean): RoomRequest {

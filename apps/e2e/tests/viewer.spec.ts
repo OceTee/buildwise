@@ -18,6 +18,9 @@ test('3D viewer: walk, floors, section, services, sun, wind, weather, materials,
 
   const walk = await mode('Walk inside');
   await expect(walk.getByRole('status')).toContainText('Outside', { timeout: 60_000 });
+  // A thumb stick walks and steps sideways; sliding on the picture looks round.
+  const stick = page.getByRole('group', { name: /^Walk: push up to walk forward/ }); await expect(stick).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Turn left' })).toHaveCount(0);
   await walk.getByLabel('Walk to').selectOption({ label: 'Living room' });
   await expect(walk.getByRole('status')).not.toContainText('Outside', { timeout: 150_000 });
 

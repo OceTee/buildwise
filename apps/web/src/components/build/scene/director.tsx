@@ -8,26 +8,28 @@ import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 
 /**
- * Who draws each frame, and how well. The picture adapts to the device:
+ * Who draws each frame, and how well. The picture looks the same moving or still:
  *
- *  - while anything moves (dragging, walking, the build-up) frames are drawn straight to the screen at whatever
- *    resolution the device can keep smooth, with the sun's shadows held from the last change;
- *  - once it is still, the same view is drawn again and again with the sun, the sky light and the pixel grid moved a
- *    little each time, and the results are averaged. Sunlight gets soft edges, every corner, eave and room gets its
- *    share of real sky light, and edges are smooth. It is a sampled picture, so a slow device only takes longer;
- *  - then nothing is drawn until something changes.
+ *  - by default it is smooth: plain frames at the resolution the device can keep smooth;
+ *  - with better graphics on (the person's choice, until they turn it off) every frame has the full resolution, corner
+ *    shading and soft light from the whole sky: five sky lights, whose shadows are drawn once and kept until something
+ *    in the scene changes;
+ *  - nothing is drawn while nothing changes.
  *
- * Software GL (no GPU) only ever draws plain frames.
+ * Saved pictures are always sampled: the same view drawn many times with the sun, the sky light and the pixel grid moved
+ * a little each time, and averaged. Software GL (no GPU) only ever draws plain frames.
  */
 
 export interface Rig {
-  sun: THREE.DirectionalLight; sky: THREE.DirectionalLight; hemi: THREE.HemisphereLight;
+  sun: THREE.DirectionalLight; sky: THREE.DirectionalLight; hemi: THREE.HemisphereLight; /** More of the sky, with better graphics on. */ skies: THREE.DirectionalLight[];
   dir: THREE.Vector3; centre: THREE.Vector3; dist: number;
   /** Angular size of the sun's disc (radians, exaggerated a little), and the sky's light on level ground. */
   spread: number; skyColor: THREE.Color; groundColor: THREE.Color; skyI: number; sunI: number;
   /** The sky's brightness against a clear day, and how strongly it shows in reflections. */
   lum: number; env: number;
 }
+/** Where the extra sky lights stand: spread round the sky, at different heights. */
+export const SKIES: readonly [number, number, number][] = [[0.82, 0.42, 0.3], [-0.6, 0.5, 0.62], [-0.45, 0.48, -0.75], [0.5, 0.72, -0.48]];
 const RIGS = new WeakMap<THREE.Scene, Rig>();
 export function setRig(scene: THREE.Scene, rig: Rig | null) { if (rig) RIGS.set(scene, rig); else RIGS.delete(scene); }
 
@@ -48,7 +50,7 @@ const BUSY = new WeakMap<THREE.WebGLRenderer, number>();
 export function keepBusy(gl: THREE.WebGLRenderer, ms = 120) { BUSY.set(gl, Math.max(BUSY.get(gl) ?? 0, performance.now() + ms)); }
 
 /** What the device has shown it can do, remembered for the visit. */
-const device = { ratio: 1, frame: 16, sample: 30 };
+const device = { ratio: 1, frame: 16 };
 
 /** Scenes whose shaders are still being compiled: nothing is drawn (and no animation runs) until they are. */
 const WARMING = new WeakSet<THREE.WebGLRenderer>();
@@ -152,6 +154,13 @@ function steady(rig: Rig | undefined, scene: THREE.Scene) {
   if (!rig) return;
   rig.sun.position.copy(rig.centre).addScaledVector(rig.dir, rig.dist);
   rig.sky.position.copy(rig.centre).add(v.set(0.28, 1, 0.22).normalize().multiplyScalar(rig.dist));
+  if (rig.skies.length) {
+    // The whole sky: straight above and four more ways, a share of its light from each.
+    const share = (rig.skyI * 1.5) / (rig.skies.length + 1); rig.sky.intensity = share;
+    rig.skies.forEach((l, i) => { const [x, y, z] = SKIES[i]!; l.position.copy(rig.centre).add(v.set(x, y, z).normalize().multiplyScalar(rig.dist)); l.intensity = share; });
+    ambience(scene, rig, 0.3, 1);
+    return;
+  }
   rig.sky.intensity = rig.skyI * 0.35;
   ambience(scene, rig, 0.72, 1);
 }
@@ -169,7 +178,7 @@ function sampleLights(rig: Rig | undefined, i: number, scene: THREE.Scene) {
   // Uniform over the sky above the horizon.
   const y = 0.04 + 0.96 * ((0.5 + (i + 1) * 0.6180339887) % 1); const s = Math.sqrt(1 - y * y); const b = ((0.25 + (i + 1) * R2B) % 1) * Math.PI * 2;
   rig.sky.position.copy(rig.centre).addScaledVector(v.set(Math.cos(b) * s, y, Math.sin(b) * s), rig.dist);
-  rig.sky.intensity = rig.skyI * 2 * 0.82;
+  rig.sky.intensity = rig.skyI * 2 * 0.82; for (const l of rig.skies) l.intensity = 0;
   ambience(scene, rig, 0.18, 1);
 }
 
@@ -181,9 +190,9 @@ const STEADY = 4;
 class Corners {
   private c: EffectComposer; private ao: GTAOPass;
   constructor(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
-    this.c = new EffectComposer(gl, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType })); this.c.renderToScreen = false;
-    this.c.addPass(new RenderPass(scene, camera)); this.ao = new GTAOPass(scene, camera, 8, 8); this.ao.blendIntensity = 1;
-    this.ao.updateGtaoMaterial({ radius: 0.75, distanceExponent: 1.4, thickness: 1.2, scale: 1.1, samples: 12 }); this.c.addPass(this.ao);
+    this.c = new EffectComposer(gl, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 })); this.c.renderToScreen = false;
+    this.c.addPass(new RenderPass(scene, camera)); this.ao = new GTAOPass(scene, camera, 8, 8); this.ao.blendIntensity = 1.15;
+    this.ao.updateGtaoMaterial({ radius: 0.9, distanceExponent: 1.3, thickness: 1.4, scale: 1.25, samples: 14 }); this.c.addPass(this.ao);
   }
   get materials(): THREE.Material[] { return [this.ao.gtaoMaterial, this.ao.pdMaterial, this.ao.normalMaterial, this.ao.blendMaterial, this.ao.copyMaterial].filter(Boolean) as THREE.Material[]; }
   draw(w: number, h: number, ratio: number) { this.c.setPixelRatio(ratio); this.c.setSize(w, h); this.c.render(); return this.c.readBuffer.texture; }
@@ -195,17 +204,19 @@ export interface DirectorProps {
   version: string;
   /** Anything that can bring new materials or lights into the scene: their shaders are compiled before it is drawn again. */
   content: string;
-  /** Sample the light when still (photo looks on a real GPU). */
+  /** Photo looks on a real GPU: drawn in high range, with sampled pictures to save. */
   accumulate: boolean;
+  /** Better graphics, moving or still. */
+  better?: boolean;
   software: boolean;
   captureRef?: { current: (() => string | null) | null };
 }
 
-export function Director({ version, content, accumulate, software, captureRef }: DirectorProps) {
+export function Director({ version, content, accumulate, better = false, software, captureRef }: DirectorProps) {
   const gl = useThree((s) => s.gl); const scene = useThree((s) => s.scene); const size = useThree((s) => s.size);
   const invalidate = useThree((s) => s.invalidate); const get = useThree((s) => s.get);
   const st = useMemo(() => ({
-    samples: 0, moved: 0, last: 0, wasMoving: false, dirty: true, done: false, phase: '', timer: 0 as number,
+    samples: 0, last: 0, wasMoving: false, dirty: true, phase: '', timer: 0 as number,
     cam: new THREE.Matrix4(), proj: new THREE.Matrix4(),
   }), []);
   const acc = useMemo(() => (accumulate ? new Accumulator(!!gl.extensions.has('EXT_color_buffer_float')) : null), [accumulate, gl]);
@@ -217,9 +228,9 @@ export function Director({ version, content, accumulate, software, captureRef }:
   useEffect(() => {
     WARMING.add(gl); if (!ready.current) gl.domElement.dataset.picture = 'preparing';
     // A moment for the scene's own effects (the sky, textures) to be in place.
-    let stop = () => {}; const t = window.setTimeout(() => { stop = warm(gl, scene, get().camera, motion, acc && motion ? [{ onto: null, materials: [acc.shower] }, { onto: motion, materials: [acc.mixer, ...(ao?.materials ?? [])] }] : [], () => { WARMING.delete(gl); ready.current = content; invalidate(); }); }, 0);
+    let stop = () => {}; const t = window.setTimeout(() => { stop = warm(gl, scene, get().camera, motion, acc && motion ? [{ onto: null, materials: [acc.shower] }, { onto: motion, materials: [acc.mixer, ...(ao?.materials ?? [])] }] : [], () => { WARMING.delete(gl); ready.current = content; st.dirty = true; invalidate(); }); }, 0);
     return () => { window.clearTimeout(t); stop(); WARMING.delete(gl); };
-  }, [content, gl, scene, get, motion, acc, ao, invalidate]);
+  }, [content, better, gl, scene, get, motion, acc, ao, invalidate]);
   useEffect(() => { gl.shadowMap.autoUpdate = false; if (process.env.NODE_ENV !== 'production') (gl.domElement as unknown as { __bw: unknown }).__bw = get; return () => { window.clearTimeout(st.timer); }; }, [gl, st, get]);
   // A change of content: shadows and picture start again.
   useEffect(() => { st.dirty = true; st.samples = 0; acc?.reset(); gl.shadowMap.needsUpdate = true; invalidate(); }, [version, acc, gl, st, invalidate, size.width, size.height]);
@@ -227,15 +238,17 @@ export function Director({ version, content, accumulate, software, captureRef }:
   const native = typeof window === 'undefined' ? 1 : Math.min(2, window.devicePixelRatio || 1);
   const setRatio = (r: number) => { if (Math.abs(gl.getPixelRatio() - r) > 1e-3) gl.setPixelRatio(r); };
   const phase = (p: string) => { if (st.phase !== p) { st.phase = p; gl.domElement.dataset.picture = p; } };
-  const target = () => (device.sample > 90 ? 40 : device.sample > 45 ? 56 : 80);
-  const plain = (camera: THREE.Camera, ratio: number) => {
+  const draw = (camera: THREE.Camera, ratio: number, changed: boolean) => {
     setRatio(ratio);
-    steady(RIGS.get(scene), scene);
-    if (st.dirty || st.samples > 0) gl.shadowMap.needsUpdate = true;
-    st.dirty = false; st.samples = 0; st.done = false;
-    acc?.reset();
+    const rig = RIGS.get(scene);
+    steady(rig, scene);
+    // Shadows are drawn again only when something in the scene moved; the sky's (soft, and many) only when it changed for good.
+    if (changed) gl.shadowMap.needsUpdate = true;
+    for (const l of rig?.skies ?? []) { l.shadow.autoUpdate = false; if (st.dirty || l.shadow.map === null) l.shadow.needsUpdate = true; }
+    st.samples = 0; acc?.reset();
+    const w = Math.max(1, Math.floor(size.width * ratio)), h = Math.max(1, Math.floor(size.height * ratio));
+    if (acc && better && ao) { acc.show(gl, ao.draw(size.width, size.height, ratio)); return; }
     if (acc && motion) {
-      const w = Math.max(1, Math.floor(size.width * ratio)), h = Math.max(1, Math.floor(size.height * ratio));
       if (motion.width !== w || motion.height !== h) motion.setSize(w, h);
       gl.setRenderTarget(motion); gl.render(scene, camera); acc.show(gl, motion.texture);
       return;
@@ -265,46 +278,21 @@ export function Director({ version, content, accumulate, software, captureRef }:
     const moved = differs(st.cam, camera.matrixWorld) || differs(st.proj, camera.projectionMatrix);
     const busy = (BUSY.get(gl) ?? 0) > now;
     if (moved) { st.cam.copy(camera.matrixWorld); st.proj.copy(camera.projectionMatrix); }
-    if (busy) { st.dirty = true; invalidate(); }
-    const ratioNow = software ? 1 : Math.min(native, device.ratio);
-    if (moved || busy) {
-      st.moved = now;
-      phase('moving');
-      plain(camera, ratioNow);
-      // Keep movement smooth: a little less resolution when frames run late, a little more when there is room.
-      const dt = now - st.last;
-      if (!software && st.wasMoving && dt < 200) {
-        device.frame = device.frame * 0.85 + dt * 0.15;
-        if (device.frame > 27 && device.ratio > 0.7) { device.ratio = Math.max(0.7, device.ratio * 0.9); device.frame = 20; }
-        else if (device.frame < 17.5 && device.ratio < native) { device.ratio = Math.min(native, device.ratio * 1.02); }
-      }
-      st.wasMoving = true; st.last = now;
-      window.clearTimeout(st.timer);
-      st.timer = window.setTimeout(() => invalidate(), 170);
-      return;
-    }
-    st.wasMoving = false;
-    if (!acc) { plain(camera, software ? 1 : native); phase('settled'); return; }
-    if (now - st.moved < 150 && !st.dirty) {
-      plain(camera, ratioNow);
-      window.clearTimeout(st.timer);
-      st.timer = window.setTimeout(() => invalidate(), 170);
-      return;
-    }
-    const still = Math.max(1, native);
-    setRatio(still);
-    const w = Math.floor(size.width * still); const h = Math.floor(size.height * still);
-    acc.size(w, h);
+    if (busy) invalidate();
+    const going = moved || busy;
+    phase(going ? 'moving' : 'settled');
+    draw(camera, software ? 1 : better ? Math.min(2, native * 1.6) : Math.min(native, device.ratio), st.dirty || busy);
     st.dirty = false;
-    const want = target();
-    if (st.samples < want) {
-      if (st.samples > 2) device.sample = device.sample * 0.9 + Math.min(400, now - st.last) * 0.1;
-      st.last = now;
-      addSample(camera, acc, w, h);
-      phase('settling');
-      invalidate();
-    } else phase('settled');
-    acc.show(gl);
+    // Keep movement smooth: a little less resolution when frames run late, a little more when there is room. What it
+    // settles on is also how the still picture is drawn.
+    const dt = now - st.last;
+    if (going && !software && !better && st.wasMoving && dt < 200) {
+      device.frame = device.frame * 0.85 + dt * 0.15;
+      if (device.frame > 27 && device.ratio > 0.7) { device.ratio = Math.max(0.7, device.ratio * 0.9); device.frame = 20; }
+      else if (device.frame < 17.5 && device.ratio < native) { device.ratio = Math.min(native, device.ratio * 1.02); }
+    }
+    st.wasMoving = going; st.last = now;
+    if (going) { window.clearTimeout(st.timer); st.timer = window.setTimeout(() => invalidate(), 130); }
   }, 1);
 
   // A picture of the current view: finish it, at least twice the size on the page (2560 px at most), and read it back.

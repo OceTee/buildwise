@@ -98,6 +98,31 @@ export const DESIGN_IDEAS: DesignIdea[] = [
     moves: ['Two bedroom wings', 'A garden held between', 'Everything meets at the hall'],
     suits: { tastes: ['tropical', 'simple'], priorities: ['garden', 'privacy'], purposes: ['family'] },
   },
+  // Houses that are not a block with wings: rings, courts and rows of pavilions.
+  {
+    key: 'heart-court', title: 'Heart Courtyard House', parti: 'court', stacked: true,
+    story: 'The house is a ring round a courtyard open to the sky. You arrive beside it, walk along it under a glazed gallery, and every side of the house, living, kitchen and bedrooms, takes its light and its breeze from the middle.',
+    moves: ['An open courtyard in the middle', 'A glazed gallery round it', 'Light and air on two sides of every room'],
+    suits: { tastes: ['tropical', 'modern', 'grand'], priorities: ['garden', 'privacy'], purposes: ['family'] },
+  },
+  {
+    key: 'garden-spine', title: 'Garden Spine House', parti: 'spine', storeys: 1, 
+    story: "A glazed gallery runs back through the garden like a covered path. Two pavilions stand off it one after the other, a planted court before each, so the bedrooms have garden on both sides.",
+    moves: ['A gallery through the garden', 'Two pavilions off it', 'Two planted courts'],
+    suits: { tastes: ['tropical', 'modern'], priorities: ['garden', 'privacy'], purposes: ['family'] },
+  },
+  {
+    key: 'garden-embrace', title: 'Garden Embrace House', parti: 'u-court', storeys: 1, stacked: false,
+    story: 'Two wings run back from the living rooms and hold a garden between them, with a gallery along its near side: two sides of family life, the garden always in view.',
+    moves: ['Two wings round a garden', 'A gallery facing it', 'A wing on either side'],
+    suits: { tastes: ['grand', 'tropical'], priorities: ['garden', 'host'], purposes: ['family'] },
+  },
+  {
+    key: 'entry-court', title: 'Entry Court House', parti: 'forecourt', storeys: 1, stacked: false,
+    story: 'You step off the street into a quiet court between two wings. Beyond it a gallery opens to living rooms that lie across the back, away from the road and open to the garden.',
+    moves: ['An arrival court', 'Living rooms facing the garden', 'A frontage of two pavilions'],
+    suits: { tastes: ['grand', 'modern'], priorities: ['privacy', 'host'] },
+  },
   // Upper floors of two-storey houses, from principles common to good family houses: the stair arriving in a family
   // lounge, a master suite with its own outlook above the living rooms, and an upper floor stepping back behind a
   // terrace with a covered veranda below.

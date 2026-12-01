@@ -921,7 +921,7 @@ input.num { width: 5.5rem; }
 .vw-bar button { flex: 1 0 auto; min-width: 4.1rem; min-height: 48px; display: grid; justify-items: center; align-content: center; gap: .12rem; padding: .25rem .5rem; border: 0; border-radius: 10px; background: transparent; color: var(--text-2); font: 600 .74rem/1.1 var(--font); cursor: pointer; }
 .vw-bar button:hover { background: var(--surface-2); color: var(--text); }
 .vw-bar button.on { background: var(--text); color: var(--surface); }
-.vw-bar button:focus-visible, .vw-panel button:focus-visible, .vw-panel select:focus-visible, .vw-pad button:focus-visible, .vw-full:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.vw-bar button:focus-visible, .vw-panel button:focus-visible, .vw-panel select:focus-visible, .vw-full:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .vw-full { position: absolute; right: .6rem; top: .6rem; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; border: 1px solid var(--hairline); background: color-mix(in srgb, var(--surface) 90%, transparent); color: var(--text); cursor: pointer; }
 .vw-panel { position: absolute; left: .6rem; top: .6rem; width: min(18.5rem, calc(100% - 4.6rem)); max-height: calc(100% - 6rem); overflow: auto; display: grid; gap: .55rem; padding: .7rem .8rem .8rem; border-radius: 14px; background: color-mix(in srgb, var(--surface) 94%, transparent); border: 1px solid var(--hairline); box-shadow: var(--shadow-sm); font-size: .88rem; }
 .vw-panel.folded > :not(header) { display: none; }
@@ -953,9 +953,13 @@ input.num { width: 5.5rem; }
 .vw-swatches { display: flex; flex-wrap: wrap; gap: .35rem; }
 .vw-swatches button { width: 40px; height: 40px; border-radius: 10px; border: 2px solid var(--hairline); cursor: pointer; }
 .vw-swatches button.on { border-color: var(--text); box-shadow: 0 0 0 2px var(--surface) inset; }
-.vw-pad { position: absolute; right: .7rem; bottom: 5.2rem; display: grid; grid-template-columns: repeat(3, 48px); gap: .3rem; }
-.vw-pad button { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 12px; border: 1px solid var(--hairline); background: color-mix(in srgb, var(--surface) 88%, transparent); color: var(--text); cursor: pointer; touch-action: none; }
-.vw-pad button:last-child { grid-column: 2; }
+.vw-stick { position: absolute; left: 1rem; bottom: 5.4rem; width: 116px; height: 116px; border-radius: 999px; display: grid; place-items: center; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; border: 1px solid var(--hairline); background: color-mix(in srgb, var(--surface) 62%, transparent); backdrop-filter: blur(6px); }
+.vw-stick:active { cursor: grabbing; }
+.vw-stick:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.vw-knob { width: 50px; height: 50px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 4px 12px rgb(0 0 0 / .22); pointer-events: none; }
+.vw-better { position: absolute; right: 3.6rem; top: .6rem; height: 40px; display: inline-flex; align-items: center; gap: .4rem; padding: 0 .8rem; border-radius: 10px; border: 1px solid var(--hairline); background: color-mix(in srgb, var(--surface) 88%, transparent); color: var(--text); font: inherit; font-size: .82rem; font-weight: 650; cursor: pointer; }
+.vw-better.on { background: var(--text); color: var(--bg); }
+.vw-better:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .scene-frame:fullscreen { height: 100vh; border-radius: 0; }
 @media (max-width: 600px) { .vw-panel { max-height: 46%; font-size: .84rem; } .vw-bar button { min-width: 3.7rem; } }
 
@@ -1018,3 +1022,4 @@ input.num { width: 5.5rem; }
 .concept-grid > li { content-visibility: auto; contain-intrinsic-size: auto 420px; }
 .scene-canvas:has(canvas[data-picture="preparing"])::after { content: "Preparing the 3D view…"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: .95rem; pointer-events: none; }
 .plan-soon { aspect-ratio: 4 / 3; border-radius: var(--radius-sm); background: var(--surface-2); }
+@media (max-width: 640px) { .vw-better { padding: 0 .75rem; } .vw-better span { display: none; } .vw-stick { left: .7rem; } }

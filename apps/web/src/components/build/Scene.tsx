@@ -50,8 +50,7 @@ export interface SceneProps {
   /** Set to a function that renders one frame and returns the canvas as a PNG data URL (null if it fails). */
   captureRef?: { current: (() => string | null) | null };
   /**
-   * 'live' (default) plays the build-up. 'still' shows the finished building at once. Either way the view sharpens
-   * by itself whenever it is at rest; `captureRef` finishes the picture first if it is asked sooner.
+   * 'live' (default) plays the build-up. 'still' shows the finished building at once.
    */
   quality?: 'live' | 'still';
   /** Photo mode: look from the street (default) or from the back garden. */
@@ -80,6 +79,8 @@ export interface SceneProps {
   env?: { env: Environment; hurry?: number; onWet?: (w: number) => void } | null;
   /** Tap anything to ask what it is (plan metres, z up), and the thing to mark. */
   inspect?: { onTap: (p: { x: number; y: number; z: number }) => void; mark: { at: { x: number; y: number; z: number }; size: { x: number; y: number; z: number } } | null } | null;
+  /** Better graphics: softer light, corner shading and the full resolution, moving or still. */
+  better?: boolean;
   /** Tap a part of the building to change its material. */
   onPick?: ((t: Picked) => void) | null;
   /** Building services to show through a see-through building. */
@@ -156,6 +157,7 @@ export default function Scene(props: SceneProps) {
   const version = `${props.buildKey}|${design ? designSerial(design) : ''}|${props.dark}|${props.view}|${props.mode}|${floor}|${landscapeSerial(props.landscape)}|${plot.widthM}x${plot.depthM}|${sun.elev},${sun.az}|${props.fullWalls}|${props.facing}|${walking}|${props.systems ? [...props.systems.show].join() : ''}|${props.systems?.picked ?? ''}|${props.env ? `w${props.env.env.windMs},${props.env.env.rainMmH}` : ''}|${props.inspect?.mark ? `${props.inspect.mark.at.x},${props.inspect.mark.at.y},${props.inspect.mark.at.z}` : ''}|${props.sim ? props.sim.kind + ('from' in props.sim ? props.sim.from : '') + ('day' in props.sim ? props.sim.day : '') : ''}|${props.cut ? props.cut.axis + props.cut.at : ''}`;
 
   const content = `${props.buildKey}|${design ? designSerial(design) : ''}|${lampsOn}|${props.mode}|${floor}|${landscapeSerial(props.landscape)}|${props.fullWalls}|${walking}|${ghost}|${props.sim?.kind}|${!!props.env}|${!!props.inspect?.mark}|${!!plane}|${still}`;
+  const better = !!props.better && photo && !software && !props.compare;
 
   return (
     <div className="scene-canvas">
@@ -170,13 +172,13 @@ export default function Scene(props: SceneProps) {
       role="img"
     >
       {floor !== null || ghost
-        ? <FloorLighting extent={ghost ? extent : cameraBounds} dark={props.dark} low={low} />
+        ? <FloorLighting extent={ghost ? extent : cameraBounds} dark={props.dark} low={low} better={better} />
         : photo
-          ? <PhotoLighting sun={sun} extent={extent} reach={reach} low={low} rain={props.sim?.kind === 'rain' || (props.env?.env.rainMmH ?? 0) > 0} />
+          ? <PhotoLighting sun={sun} extent={extent} reach={reach} low={low} better={better} rain={props.sim?.kind === 'rain' || (props.env?.env.rainMmH ?? 0) > 0} />
           : <ModelLighting reach={reach} dark={props.dark} />}
       <Clipping plane={plane} />
       {plane && <IndoorFill />}
-      <Director version={version} content={content} accumulate={photo && !software} software={software} captureRef={props.captureRef} />
+      <Director version={version} content={content} better={better} accumulate={photo && !software} software={software} captureRef={props.captureRef} />
       {!walking && <Fit plot={plot} photo={photo} plan={props.view !== 'outside'} bounds={cameraBounds} furnished={floor !== null} reach={reach} far={Math.max(1500, reach * 30)} garden={garden} reveal={props.reveal && !reduce} over={overFence} high={ghost} cut={props.cut?.axis ?? null} />}
       {ghost && <GhostPlot plot={plot} />}
       {floor === null && !ghost && (photo ? <PhotoSite plot={plot} reach={reach} sight={sight} elev={sun.elev} walled={!!props.landscape?.items.some((i) => i.kind === 'fence') && !plane} /> : <Site plot={plot} setbacks={props.setbacks} dark={props.dark} empty={!design} />)}

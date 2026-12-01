@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateDesigns, linkBetween, linkProblems, nudge, readFollowUp, planProject, DEFAULT_PROJECT, readRoomRequests, remixGallery, roomLinks, tryRoomRequest, type Design, type DesignEdit, type RoomRequest } from '../src/index';
+import { generateDesigns, linkBetween, linkProblems, nudge, readFollowUp, tryHouseRequest, planProject, DEFAULT_PROJECT, readRoomRequests, remixGallery, roomLinks, tryRoomRequest, type Design, type DesignEdit, type RoomRequest } from '../src/index';
 
 const duplex = generateDesigns({ widthM: 18, depthM: 36 }, { type: 'duplex', storeys: 2, bedrooms: 5 }).designs[0]!;
 const named = (d: Design, name: string) => d.rooms.find((r) => r.name === name)!;
@@ -31,6 +31,40 @@ describe('how rooms connect', () => {
 });
 
 const one = (text: string, d = duplex): RoomRequest => { const r = readRoomRequests(text, d); if (r.kind !== 'change') throw new Error(`${text}: ${r.kind}`); return r.requests[0]!; };
+
+describe('the whole house larger or smaller', () => {
+  it('reads it, and leaves rooms, land and questions alone', () => {
+    const house = (t: string) => { const r = readRoomRequests(t, duplex); return r.kind === 'house' ? r.request : r.kind; };
+    expect(house('make the house bigger')).toMatchObject({ grow: 1, share: 0.2 });
+    expect(house('I want the whole house a little bigger')).toMatchObject({ grow: 1, share: 0.1 });
+    expect(house('make the house much bigger please')).toMatchObject({ grow: 1, share: 0.4 });
+    expect(house('increase the size of all the rooms')).toMatchObject({ grow: 1 });
+    expect(house('the house is too small')).toMatchObject({ grow: 1 });
+    expect(house('the house is too big')).toMatchObject({ grow: -1 });
+    expect(house('make the house 15% bigger')).toMatchObject({ share: 0.15 });
+    expect(house('the house should be 400 square metres')).toMatchObject({ toM2: 400 });
+    expect(house('make the kitchen bigger')).toBe('change');
+    expect(house('add another bedroom to the house')).toBe('none');
+    expect(house('how big is the house?')).toBe('none');
+    expect(house('is the plot bigger than the house?')).toBe('none');
+  });
+  it('grows every room, keeps the plan, the stairs, every check and every link, on many houses', () => {
+    let n = 0, grew = 0;
+    for (const [w, depth, storeys, bedrooms] of [[18, 36, 2, 4], [20, 40, 1, 4], [24, 40, 2, 5], [18, 36, 1, 3]] as const) for (const d of [...generateDesigns({ widthM: w, depthM: depth }, { type: storeys === 1 ? 'bungalow' : 'duplex', storeys, bedrooms }).designs, ...remixGallery({ widthM: w, depthM: depth }, { type: storeys === 1 ? 'bungalow' : 'duplex', storeys, bedrooms } as never, {} as never, { seed: 9, count: 4 }).options.map((o) => o.design)]) {
+      n++;
+      const c = tryHouseRequest(d, [], { grow: 1, share: 0.1, toM2: null, byM2: null, words: '', amount: 'a little' });
+      if (!c.ok) { expect(c.message).toMatch(/cannot be made larger here/); continue; }
+      grew++;
+      expect(c.design.checks.filter((x) => x.status === 'fail'), d.id).toEqual([]);
+      expect(linkProblems(c.design), d.id).toEqual([]);
+      expect(c.after).toBeGreaterThan(c.before * 1.01);
+      for (const r of c.design.rooms) { const was = d.rooms.find((x) => x.id === r.id)!; if (d.blocks.find((b) => b.id === r.block)?.kind !== 'house') continue; if (r.kind === 'stair') { expect([r.w, r.d].map((v) => v.toFixed(1))).toEqual([was.w, was.d].map((v) => v.toFixed(1))); continue; } expect(r.w * r.d, `${d.id} ${r.name}`).toBeGreaterThan(was.w * was.d - 0.06); }
+      const habitable = c.design.rooms.filter((r) => ['living', 'kitchen', 'dining', 'bedroom', 'master'].includes(r.kind) && d.blocks.find((b) => b.id === r.block)?.kind === 'house');
+      for (const r of habitable) { const was = d.rooms.find((x) => x.id === r.id)!; expect(r.w * r.d, `${d.id} ${r.name}`).toBeGreaterThan(was.w * was.d); }
+    }
+    expect(grew / n).toBeGreaterThan(0.6);
+  }, 60_000);
+});
 
 describe('room changes in a person\'s own words', () => {
   it('reads how much: a touch, a little, plainly, much, and exact sizes', () => {

@@ -54,7 +54,7 @@ export function Walk({ design, landscape, look, input, api, onPlace }: WalkProps
     const down = new Set<string>();
     const read = () => {
       const i = input.current; const on = (...k: string[]) => k.some((x) => down.has(x));
-      i.forward = (on('w', 'arrowup') ? 1 : 0) - (on('s', 'arrowdown') ? 1 : 0); i.side = (on('d') ? 1 : 0) - (on('a') ? 1 : 0); i.turn = (on('arrowright', 'e') ? 1 : 0) - (on('arrowleft', 'q') ? 1 : 0); i.run = on('shift'); invalidate();
+      i.forward = (on('w', 'arrowup') ? 1 : 0) - (on('s', 'arrowdown') ? 1 : 0); i.side = (on('d', 'arrowright') ? 1 : 0) - (on('a', 'arrowleft') ? 1 : 0); i.turn = (on('e') ? 1 : 0) - (on('q') ? 1 : 0); i.run = on('shift'); invalidate();
     };
     const typing = (e: KeyboardEvent) => { const t = e.target as HTMLElement | null; return !!t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable); };
     const KEYS = new Set(['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift']);
@@ -65,11 +65,11 @@ export function Walk({ design, landscape, look, input, api, onPlace }: WalkProps
     window.addEventListener('keydown', kd); window.addEventListener('keyup', ku); window.addEventListener('blur', off);
     return () => { window.removeEventListener('bw-walk', poke); window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', off); };
   }, [input, invalidate]);
-  // Dragging looks round.
+  // Sliding on the picture looks round, the way the finger goes: right turns right, up looks up.
   useEffect(() => {
     const el = gl.domElement; let id: number | null = null; let lx = 0, ly = 0;
     const pd = (e: PointerEvent) => { id = e.pointerId; lx = e.clientX; ly = e.clientY; el.setPointerCapture(id); };
-    const pm = (e: PointerEvent) => { if (e.pointerId !== id) return; const k = 2.6 / Math.max(400, el.clientWidth); sim.yaw -= (e.clientX - lx) * k; sim.pitch = THREE.MathUtils.clamp(sim.pitch + (e.clientY - ly) * k, -1.2, 1.2); lx = e.clientX; ly = e.clientY; sim.route = null; sim.face = null; invalidate(); };
+    const pm = (e: PointerEvent) => { if (e.pointerId !== id) return; const k = 2.6 / Math.max(400, el.clientWidth); sim.yaw += (e.clientX - lx) * k; sim.pitch = THREE.MathUtils.clamp(sim.pitch + (e.clientY - ly) * k, -1.2, 1.2); lx = e.clientX; ly = e.clientY; sim.route = null; sim.face = null; invalidate(); };
     const pu = (e: PointerEvent) => { if (e.pointerId === id) id = null; };
     el.addEventListener('pointerdown', pd); el.addEventListener('pointermove', pm); el.addEventListener('pointerup', pu); el.addEventListener('pointercancel', pu);
     return () => { el.removeEventListener('pointerdown', pd); el.removeEventListener('pointermove', pm); el.removeEventListener('pointerup', pu); el.removeEventListener('pointercancel', pu); };

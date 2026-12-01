@@ -36,6 +36,12 @@ test('message box: change rooms in your own words, see the estimate, undo', asyn
   await say('undo');
   await expect(bar.getByRole('log')).toContainText('Guest WC is back as it was.', { timeout: 30_000 });
 
+  // The whole house: every room grows together.
+  await say('make the house bigger');
+  await expect(bar.getByRole('log')).toContainText(/(Every room is|The rooms are) larger: the house is now \d+ m²/, { timeout: 30_000 });
+  await bar.getByRole('button', { name: 'Undo the house' }).click();
+  await expect(bar.getByRole('log')).toContainText('The house is back as it was.');
+
   // Still there on the other tabs, and it answers questions too.
   await page.getByRole('navigation', { name: 'Your design' }).getByRole('button', { name: 'Cost' }).click();
   await expect(box).toBeVisible();
