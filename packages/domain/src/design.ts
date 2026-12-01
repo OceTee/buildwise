@@ -1688,11 +1688,13 @@ function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: HubVarian
   let placed = rooms;
   let blocks = houseBlocks;
   if (v.mirror) {
-    const flip = <T extends Rect>(r: T): T => ({ ...r, x: round(envelope.x + envelope.w - (r.x - envelope.x) - r.w, 3) });
-    blocks = blocks.map(flip); placed = placed.map(flip);
+    const flip = flipIn(envelope); blocks = blocks.map(flip); placed = placed.map(flip);
   }
   return finish(plot, brief, cfg, site, { key: v.key, name: v.name, blurb: v.blurb, typology: 'hub' }, blocks, placed);
 }
+
+/** Turned round across the ground it may stand on. */
+const flipIn = (e: Rect) => <T extends Rect>(r: T): T => ({ ...r, x: round(e.x + e.w - (r.x - e.x) - r.w, 3) });
 
 /**
  * Narrow houses (two or three storeys on plots too narrow for a hub plan): the house is planned front to back in three
@@ -1819,8 +1821,7 @@ function narrowPlanAt(plot: Plot, brief: DesignBrief, cfg: DesignConfig, mirror:
   }
   let blocks = [block]; let placed = rooms;
   if (mirror) {
-    const flip = <T extends Rect>(r: T): T => ({ ...r, x: round(envelope.x + envelope.w - (r.x - envelope.x) - r.w, 3) });
-    blocks = blocks.map(flip); placed = placed.map(flip);
+    const flip = flipIn(envelope); blocks = blocks.map(flip); placed = placed.map(flip);
   }
   const d = finish(plot, brief, cfg, site, {
     key: mirror ? 'narrow-house-r' : 'narrow-house', name: 'Narrow house', typology: 'hub',

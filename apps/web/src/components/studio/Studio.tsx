@@ -14,6 +14,7 @@ import {
 } from '@bw/domain';
 import { ApiFailure, call } from '@/lib/client';
 import { softwareGl } from '@/lib/gpu';
+import { useDark } from '@/lib/use-dark';
 
 const Scene = dynamic(() => import('../build/Scene'), { ssr: false, loading: () => <div className="scene-loading">Preparing the 3D view…</div> });
 
@@ -67,7 +68,7 @@ export function Studio() {
   const [exterior, setExterior] = useState(false);
   const [fullWalls, setFullWalls] = useState(false);
   const [showRoomLabels, setShowRoomLabels] = useState(false);
-  const [dark, setDark] = useState(false);
+  const dark = useDark();
   const [me, setMe] = useState<{ certified: boolean; orgs: { id: string; name: string; certified: boolean }[] } | null>(null);
   const [publishing, setPublishing] = useState(false);
   const capture = useRef<(() => string | null) | null>(null);
@@ -79,12 +80,6 @@ export function Studio() {
     setBase(l); setLayoutRaw(l.layout);
     call<{ design: DesignConfig }>('/v1/build/config').then((c) => setCfg(c.design)).catch(() => undefined);
     call<{ certified: boolean; orgs: { id: string; name: string; certified: boolean }[] }>('/v1/studio/me').then(setMe).catch(() => setMe(null));
-    const html = document.documentElement;
-    const sync = () => setDark(html.dataset.theme === 'dark' || (!html.dataset.theme && window.matchMedia('(prefers-color-scheme: dark)').matches));
-    sync();
-    const mo = new MutationObserver(sync);
-    mo.observe(html, { attributes: true, attributeFilter: ['data-theme'] });
-    return () => mo.disconnect();
   }, []);
 
   /** Every change goes through here, so it can be undone. */

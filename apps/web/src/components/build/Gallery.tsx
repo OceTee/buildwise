@@ -1,12 +1,13 @@
 'use client';
 import dynamic from 'next/dynamic';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   BUILDING_TYPES, BUILDING_TYPE_KEYS, DEFAULT_DESIGN_CONFIG, FT, candidateDesigns, planningAnalysis,
   type BuildingType, type Design, type DesignBrief,
 } from '@bw/domain';
 import { PaperPlan } from './paper-plan';
 import type { View } from './Scene';
+import { useDark } from '@/lib/use-dark';
 
 const Scene = dynamic(() => import('./Scene'), { ssr: false, loading: () => <div className="scene-loading">Preparing the 3D view…</div> });
 
@@ -31,14 +32,7 @@ export function Gallery() {
   const [chosen, setChosen] = useState<string | null>(null);
   const [view, setView] = useState<View>('outside');
   const [facing, setFacing] = useState<'street' | 'garden'>('street');
-  const [dark, setDark] = useState(false);
-  useEffect(() => {
-    const html = document.documentElement;
-    const sync = () => setDark(html.dataset.theme === 'dark' || (!html.dataset.theme && window.matchMedia('(prefers-color-scheme: dark)').matches));
-    sync();
-    const mo = new MutationObserver(sync); mo.observe(html, { attributes: true, attributeFilter: ['data-theme'] });
-    return () => mo.disconnect();
-  }, []);
+  const dark = useDark();
 
   const info = BUILDING_TYPES[type];
   const p = PLOTS[plotIdx]!;

@@ -17,6 +17,7 @@ import { ASSISTANT_INTENTS, BUILDING_TYPE_KEYS, PRIORITY_KEYS, PURPOSES, TASTE_K
 import { PERSONA } from '../ai/persona.js';
 import { geminiSchema, interactionText } from './designer.js';
 import { ARCHITECT_SYSTEM, ArchitectOutput, architectMessage, toArchitectReview, type ArchitectProvider, type BuilderProvider } from './providers.js';
+import { askModel } from './ask.js';
 
 export interface GeminiSettings {
   apiKey: string;
@@ -28,8 +29,6 @@ export interface GeminiSettings {
   warn?: (m: string) => void;
 }
 
-
-const RETRY_NEXT = new Set([429, 500, 502, 503, 504]);
 
 type Step = { type?: string; [k: string]: unknown };
 export interface Interaction { model: string; status: string; steps: Step[]; body: unknown }
@@ -44,27 +43,8 @@ export async function interact(cfg: GeminiSettings, label: string, request: Reco
   const warn = cfg.warn ?? ((m: string) => console.warn(m));
   const models = only ? [only] : cfg.model.split(',').map((m) => m.trim()).filter(Boolean);
   for (const model of models) {
-    let res: Response;
-    try {
-      res = await fetchImpl(`${base}/interactions`, {
-        method: 'POST',
-        headers: { 'x-goog-api-key': cfg.apiKey, 'content-type': 'application/json' },
-        body: JSON.stringify({ model, store: false, ...request }),
-        signal: AbortSignal.timeout(cfg.timeoutMs ?? 90_000),
-      });
-    } catch (err) {
-      warn(`gemini ${label}: ${model} request failed (${(err as Error)?.name ?? 'error'})`);
-      continue;
-    }
-    const raw = await res.text().catch(() => '');
-    let body: any = null;
-    try { body = raw ? JSON.parse(raw) : null; } catch { /* not JSON */ }
-    if (!res.ok) {
-      const code = typeof body?.error?.code === 'string' ? body.error.code.slice(0, 40) : typeof body?.error?.status === 'string' ? body.error.status.slice(0, 40) : 'unknown';
-      warn(`gemini ${label}: ${model} HTTP ${res.status} (${code})`);
-      if (RETRY_NEXT.has(res.status)) continue;
-      return null;
-    }
+    const { body, retry } = await askModel({ name: `gemini ${label}: ${model}`, url: `${base}/interactions`, headers: { 'x-goog-api-key': cfg.apiKey, 'content-type': 'application/json' }, body: JSON.stringify({ model, store: false, ...request }), timeoutMs: cfg.timeoutMs ?? 90_000, fetch: fetchImpl, warn });
+    if (!body) { if (retry) continue; return null; }
     const status = typeof body?.status === 'string' ? body.status : 'completed';
     if (status !== 'completed' && status !== 'requires_action') { warn(`gemini ${label}: ${model} status ${status.slice(0, 30)}`); continue; }
     return { model: typeof body?.model === 'string' ? body.model : model, status, steps: Array.isArray(body?.steps) ? body.steps : [], body };

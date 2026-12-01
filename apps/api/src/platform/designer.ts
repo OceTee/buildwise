@@ -1,3 +1,4 @@
+import { askModel } from './ask.js';
 /**
  * The AI designer: a model that composes the massing and room layout of a building as structured JSON.
  * Gemini through Google's Interactions API (POST /v1beta/interactions, `response_format` JSON schema, the answer in
@@ -53,9 +54,6 @@ export function geminiSchema(schema: unknown): unknown {
     .map(([k, v]) => [k, k === 'properties' ? Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([p, d]) => [p, geminiSchema(d)])) : geminiSchema(v)]));
 }
 
-/** Busy or failing models: try the next one in the chain. */
-const RETRY_NEXT = new Set([429, 500, 502, 503, 504]);
-
 /**
  * `model` may be a comma-separated chain (best first): free-tier capacity varies by model and hour, so a model that
  * is busy (429/5xx), times out or stops short hands over to the next one.
@@ -67,39 +65,23 @@ export function createGeminiDesigner(cfg: GeminiDesignerSettings): DesignerProvi
   const models = cfg.model.split(',').map((m) => m.trim()).filter(Boolean);
   const once = async (model: string, { system, prompt, schema, maxOutputTokens }: DesignerInput, image?: CritiqueInput['image']): Promise<{ value: unknown } | 'next' | null> => {
     const content = cfg.transport === 'generateContent';
-    let res: Response;
-    try {
-      res = await fetchImpl(content ? `${base}/models/${encodeURIComponent(model)}:generateContent` : `${base}/interactions`, {
-        method: 'POST',
-        headers: { 'x-goog-api-key': cfg.apiKey, 'content-type': 'application/json' },
-        body: JSON.stringify(content ? {
-          systemInstruction: { parts: [{ text: system }] },
-          contents: [{ role: 'user', parts: [{ text: prompt }, ...(image ? [{ inlineData: { mimeType: image.mediaType, data: image.data } }] : [])] }],
-          generationConfig: { maxOutputTokens: maxOutputTokens ?? 12_000, responseMimeType: 'application/json', responseJsonSchema: geminiSchema(schema) },
-        } : {
-          model,
-          system_instruction: system,
-          // With a picture (the critique): the prompt and the image as content parts; Gemini can see.
-          input: image ? [{ type: 'text', text: prompt }, { type: 'image', data: image.data, mime_type: image.mediaType }] : prompt,
-          store: false,
-          generation_config: { thinking_level: 'medium', max_output_tokens: maxOutputTokens ?? 60_000 },
-          response_format: { type: 'text', mime_type: 'application/json', schema: geminiSchema(schema) },
-        }),
-        signal: AbortSignal.timeout(cfg.timeoutMs ?? 180_000),
-      });
-    } catch (err) {
-      warn(`gemini designer: ${model} request failed (${(err as Error)?.name ?? 'error'})`);
-      return 'next';
-    }
-    const raw = await res.text().catch(() => '');
-    let body: any = null;
-    try { body = raw ? JSON.parse(raw) : null; } catch { /* not JSON */ }
-    if (!res.ok) {
-      const status = body?.error?.status ?? body?.error?.code;
-      const code = typeof status === 'string' ? status.slice(0, 40) : 'unknown';
-      warn(`gemini designer: ${model} HTTP ${res.status} (${code})`);
-      return RETRY_NEXT.has(res.status) ? 'next' : null;
-    }
+    const { body, retry } = await askModel({
+      name: `gemini designer: ${model}`, url: content ? `${base}/models/${encodeURIComponent(model)}:generateContent` : `${base}/interactions`, headers: { 'x-goog-api-key': cfg.apiKey, 'content-type': 'application/json' }, timeoutMs: cfg.timeoutMs ?? 180_000, fetch: fetchImpl, warn,
+      body: JSON.stringify(content ? {
+      systemInstruction: { parts: [{ text: system }] },
+      contents: [{ role: 'user', parts: [{ text: prompt }, ...(image ? [{ inlineData: { mimeType: image.mediaType, data: image.data } }] : [])] }],
+      generationConfig: { maxOutputTokens: maxOutputTokens ?? 12_000, responseMimeType: 'application/json', responseJsonSchema: geminiSchema(schema) },
+    } : {
+      model,
+      system_instruction: system,
+      // With a picture (the critique): the prompt and the image as content parts; Gemini can see.
+      input: image ? [{ type: 'text', text: prompt }, { type: 'image', data: image.data, mime_type: image.mediaType }] : prompt,
+      store: false,
+      generation_config: { thinking_level: 'medium', max_output_tokens: maxOutputTokens ?? 60_000 },
+      response_format: { type: 'text', mime_type: 'application/json', schema: geminiSchema(schema) },
+    }),
+    });
+    if (!body) return retry ? 'next' : null;
     if (body?.status && body.status !== 'completed') { warn(`gemini designer: ${model} status ${String(body.status).slice(0, 30)}`); return 'next'; }
     const candidate = body?.candidates?.[0];
     const text = content

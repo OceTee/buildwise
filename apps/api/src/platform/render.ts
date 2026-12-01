@@ -1,4 +1,5 @@
 import type { Fetch } from './providers.js';
+import { askModel } from './ask.js';
 
 /**
  * Photoreal render provider: turns a PNG snapshot of the browser's 3D model into a photorealistic exterior
@@ -51,26 +52,8 @@ export function createOpenAiRender(cfg: OpenAiRenderSettings): RenderProvider {
       form.append('quality', 'medium');
       form.append('output_format', 'png');
       if (fidelity) form.append('input_fidelity', 'high');
-      let res: Response;
-      try {
-        res = await fetchImpl(`${base}/images/edits`, {
-          method: 'POST',
-          headers: { authorization: `Bearer ${cfg.apiKey}` },
-          body: form,
-          signal: AbortSignal.timeout(cfg.timeoutMs ?? 150_000),
-        });
-      } catch (err) {
-        warn(`openai render: request failed (${(err as Error)?.name ?? 'error'})`);
-        return null;
-      }
-      const text = await res.text().catch(() => '');
-      let body: any = null;
-      try { body = text ? JSON.parse(text) : null; } catch { /* non-JSON error page */ }
-      if (!res.ok) {
-        const code = typeof body?.error?.code === 'string' ? body.error.code.slice(0, 40) : 'unknown';
-        warn(`openai render: HTTP ${res.status} (${code})`);
-        return null;
-      }
+      const { body } = await askModel({ name: 'openai render:', url: `${base}/images/edits`, headers: { authorization: `Bearer ${cfg.apiKey}` }, body: form, timeoutMs: cfg.timeoutMs ?? 150_000, fetch: fetchImpl, warn });
+      if (!body) return null;
       const b64 = body?.data?.[0]?.b64_json;
       if (typeof b64 !== 'string' || !b64) { warn('openai render: no image in the response'); return null; }
       const out = Buffer.from(b64, 'base64');

@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import type { Fetch } from './providers.js';
 import { RENDER_SIZE, createOpenAiRender, isPng } from './render.js';
-import { clip } from './providers.js';
+import { askModel } from './ask.js';
+import { clip, type Fetch } from './providers.js';
 
 /**
  * "Dream renders": AI-painted photoreal impressions of a design, and Claude as the art director who checks each
@@ -76,9 +76,6 @@ export function interactionImage(body: unknown): DreamImage | null {
   return mimeType ? { data: buf, mimeType } : null;
 }
 
-/** Busy or failing models: try the next one in the chain. */
-const RETRY_NEXT = new Set([429, 500, 502, 503, 504]);
-
 export function createGeminiDream(cfg: GeminiDreamSettings): DreamProvider {
   const fetchImpl = cfg.fetch ?? globalThis.fetch;
   const base = (cfg.baseUrl ?? 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '');
@@ -89,26 +86,8 @@ export function createGeminiDream(cfg: GeminiDreamSettings): DreamProvider {
       ...(image ? [{ type: 'image', mime_type: image.mimeType, data: image.data.toString('base64') }] : []),
       { type: 'text', text: prompt },
     ];
-    let res: Response;
-    try {
-      res = await fetchImpl(`${base}/interactions`, {
-        method: 'POST',
-        headers: { 'x-goog-api-key': cfg.apiKey, 'content-type': 'application/json' },
-        body: JSON.stringify({ model, input, response_format: { type: 'image', mime_type: 'image/jpeg', aspect_ratio: DREAM_ASPECT } }),
-        signal: AbortSignal.timeout(cfg.timeoutMs ?? 150_000),
-      });
-    } catch (err) {
-      warn(`gemini dream: ${model} request failed (${(err as Error)?.name ?? 'error'})`);
-      return 'next';
-    }
-    const raw = await res.text().catch(() => '');
-    let body: any = null;
-    try { body = raw ? JSON.parse(raw) : null; } catch { /* not JSON */ }
-    if (!res.ok) {
-      const code = typeof body?.error?.code === 'string' ? body.error.code.slice(0, 40) : 'unknown';
-      warn(`gemini dream: ${model} HTTP ${res.status} (${code})`);
-      return RETRY_NEXT.has(res.status) ? 'next' : null;
-    }
+    const { body, retry } = await askModel({ name: `gemini dream: ${model}`, url: `${base}/interactions`, headers: { 'x-goog-api-key': cfg.apiKey, 'content-type': 'application/json' }, body: JSON.stringify({ model, input, response_format: { type: 'image', mime_type: 'image/jpeg', aspect_ratio: DREAM_ASPECT } }), timeoutMs: cfg.timeoutMs ?? 150_000, fetch: fetchImpl, warn });
+    if (!body) return retry ? 'next' : null;
     if (body?.status && body.status !== 'completed') { warn(`gemini dream: ${model} status ${String(body.status).slice(0, 30)}`); return 'next'; }
     const out = interactionImage(body);
     if (!out) { warn(`gemini dream: ${model} gave no PNG or JPEG image`); return 'next'; }
@@ -151,26 +130,8 @@ export function createOpenAiDream(cfg: OpenAiDreamSettings): DreamProvider {
         const out = await edits.render({ png: image.data, prompt });
         return out ? { data: out.png, mimeType: 'image/png' } : null;
       }
-      let res: Response;
-      try {
-        res = await fetchImpl(`${base}/images/generations`, {
-          method: 'POST',
-          headers: { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json' },
-          body: JSON.stringify({ model, prompt, n: 1, size: RENDER_SIZE, quality: 'medium', output_format: 'png' }),
-          signal: AbortSignal.timeout(cfg.timeoutMs ?? 150_000),
-        });
-      } catch (err) {
-        warn(`openai dream: request failed (${(err as Error)?.name ?? 'error'})`);
-        return null;
-      }
-      const text = await res.text().catch(() => '');
-      let body: any = null;
-      try { body = text ? JSON.parse(text) : null; } catch { /* non-JSON error page */ }
-      if (!res.ok) {
-        const code = typeof body?.error?.code === 'string' ? body.error.code.slice(0, 40) : 'unknown';
-        warn(`openai dream: HTTP ${res.status} (${code})`);
-        return null;
-      }
+      const { body } = await askModel({ name: 'openai dream:', url: `${base}/images/generations`, headers: { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json' }, body: JSON.stringify({ model, prompt, n: 1, size: RENDER_SIZE, quality: 'medium', output_format: 'png' }), timeoutMs: cfg.timeoutMs ?? 150_000, fetch: fetchImpl, warn });
+      if (!body) return null;
       const b64 = body?.data?.[0]?.b64_json;
       if (typeof b64 !== 'string' || !b64) { warn('openai dream: no image in the response'); return null; }
       const data = Buffer.from(b64, 'base64');

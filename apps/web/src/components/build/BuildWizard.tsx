@@ -24,6 +24,7 @@ import { ConceptCard, GeneratingPanel, OverviewTab, type GenTask, type PlanCard 
 import { PaperPlan, PaperSheet } from './paper-plan';
 import { fmtCompact } from './planning-ui';
 import { LocalRequirements, type SourceReview } from './LocalRequirements';
+import { useDark } from '@/lib/use-dark';
 
 // Each page of the flow arrives when it is needed (and is fetched ahead of need once the page is quiet).
 const LATER = {
@@ -147,7 +148,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const pending = useRef<Pending[]>([]);
   const [view, setView] = useState<View>('outside');
   const [facing, setFacing] = useState<'street' | 'garden'>('street');
-  const [dark, setDark] = useState(false);
+  const dark = useDark();
   const stepRef = useRef<HTMLHeadingElement>(null);
   const [dusk, setDusk] = useState(false);
   const [animateReveal, setAnimateReveal] = useState(false);
@@ -182,12 +183,6 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       setCfg(c.design); if (c.planning) setPlanningCfg(c.planning); if (c.currency) setCurrency(c.currency);
       setArchitectOn(!!c.architect?.connected); setBuilderOn(!!c.builderAi?.connected); setRenderOn(!!c.render?.connected); setDreamOn(!!c.dream?.connected); setRefsOn(!!c.references?.connected); setRefsSearch(!!c.references?.search);
     }).catch(() => undefined);
-    const html = document.documentElement;
-    const sync = () => setDark(html.dataset.theme === 'dark' || (!html.dataset.theme && window.matchMedia('(prefers-color-scheme: dark)').matches));
-    sync();
-    const mo = new MutationObserver(sync);
-    mo.observe(html, { attributes: true, attributeFilter: ['data-theme'] });
-    return () => mo.disconnect();
   }, [initialMessage, initialType]);
   useEffect(() => { if (ready) save({ step, plot, unit, brief, picked, designId, chat, edits, finishes, matter, landscape: landscapeOpts, project, aiLayouts, ideas, inspiration, refs, gallery }); }, [ready, step, plot, unit, brief, picked, designId, chat, edits, landscapeOpts, project, aiLayouts, ideas, inspiration, refs, gallery]);
 
