@@ -204,6 +204,7 @@ export async function runRetention(s: Services): Promise<Record<string, number>>
     // A session ends when revoked or when its 30-day token lapses; its record is kept for the sign-in window.
     out.sessionsDeleted = (await sql.query(`delete from sessions where coalesce(revoked_at, created_at + interval '30 days') < now() - make_interval(days => $1) returning 1`, [r.sessionDays])).rows.length;
     out.revealsDeleted = (await sql.query(`delete from contact_reveals where created_at < now() - make_interval(days => $1) returning 1`, [r.contactRevealDays])).rows.length;
+    out.choicesDeleted = (await sql.query(`delete from concept_choices where created_at < now() - interval '120 days' returning 1`)).rows.length;
     out.revealsPseudonymised = (await sql.query(`update contact_reveals set device_id = null where device_id is not null and created_at < now() - make_interval(days => $1) returning 1`, [r.contactRevealPseudonymiseDays])).rows.length;
 
     // Website chats where one side deleted their account, quiet for the retention window and not held by an open report.

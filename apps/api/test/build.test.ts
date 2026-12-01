@@ -160,21 +160,25 @@ describe('learning from the platform', () => {
   });
 });
 
-describe('learning which design ideas people choose', () => {
-  it('records a choice, refuses one that was not shown, caps each session, and the config learns from them', async () => {
-    const pick = (n: number, chosen: string) => h.ok(null, 'POST', '/v1/build/choice', { chosen, shown: ['breezeway', 'quiet-wing', 'garden-court'], taste: 'tropical', priorities: ['garden'] }, visitor(n));
-    expect(await pick(150, 'breezeway')).toEqual({ recorded: true });
-    await h.call(null, 'POST', '/v1/build/choice', { chosen: 'grand-frontage', shown: ['breezeway', 'quiet-wing'] }, visitor(150)).then((r) => expect(r.status).toBe(400));
-    for (let i = 0; i < 6; i++) await pick(151, 'breezeway');
-    const capped = await h.services.db.tx({ kind: 'system' }, (sql) => sql.query(`select count(*)::int as n from concept_choices`));
-    expect((capped.rows[0] as { n: number }).n).toBe(6); // one from visitor 150, five (the daily cap) from 151
-    for (let n = 152; n < 160; n++) await pick(n, 'breezeway');
-    // The config's priors are cached per instance; a fresh harness would see them at once, so read the learner directly.
-    const rows = await h.services.db.tx({ kind: 'system' }, (sql) => sql.query(`select chosen, shown, taste from concept_choices`));
-    const { learnIdeaPriors } = await import('@bw/domain');
-    const learned = learnIdeaPriors(rows.rows as never);
-    expect(learned.tropical!.breezeway!).toBeGreaterThan(0);
-    expect((await h.ok(null, 'GET', '/v1/build/config')).ideaPriors).toBeTypeOf('object');
+describe('learning which designs people choose in the gallery', () => {
+  it('records a choice, refuses one that was not shown or is not a gallery design, caps each session, and the config learns from them', async () => {
+    const shown = ['mix.court.a.l.none', 'mix.offset.w.l.none', 'engine', 'mix.behind.r.g.none'];
+    const pick = (n: number, chosen: string, list = shown) => h.call(null, 'POST', '/v1/build/choice', { chosen, shown: list, taste: 'tropical', priorities: ['garden'], purpose: 'family' }, visitor(n));
+    expect((await pick(150, shown[0]!)).status).toBe(200);
+    for (const [chosen, list] of [['mix.court.a.l.none', shown.slice(1)], ['breezeway', [...shown, 'breezeway']], [shown[0]!, [shown[0]!]], ['mix.castle.a.l.none', [...shown, 'mix.castle.a.l.none']]] as const) expect((await pick(150, chosen, [...list])).status, chosen).toBe(400);
+    for (let i = 0; i < 6; i++) await pick(151, shown[0]!);
+    const count = async () => ((await h.services.db.tx({ kind: 'system' }, (sql) => sql.query(`select count(*)::int as n from concept_choices`))).rows[0] as { n: number }).n;
+    expect(await count()).toBe(6); // one from visitor 150, five (the daily cap) from 151
+    for (let n = 152; n < 164; n++) await pick(n, shown[0]!, [...shown.slice(n % 4), ...shown.slice(0, n % 4)]);
+    // The config's leanings are cached per instance, so read the learner directly.
+    const rows = await h.services.db.tx({ kind: 'system' }, (sql) => sql.query(`select session, chosen, shown, taste from concept_choices`));
+    const { learnLeanings } = await import('@bw/domain');
+    expect(learnLeanings(rows.rows as never).tropical!['a:court']!).toBeGreaterThan(0);
+    expect((await h.ok(null, 'GET', '/v1/build/config')).leanings).toBeTypeOf('object');
+    // Choices are kept for 120 days.
+    await h.services.db.tx({ kind: 'system' }, (sql) => sql.query(`update concept_choices set created_at = now() - interval '121 days'`));
+    const { runRetention } = await import('../src/worker.js');
+    await runRetention(h.services); expect(await count()).toBe(0);
   });
 });
 

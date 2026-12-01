@@ -1,7 +1,7 @@
 import Link from 'next/link';
 
 /** The date the public-beta legal drafts were last changed. Change it with any edit to their text. */
-export const LEGAL_UPDATED = '2026-11-27';
+export const LEGAL_UPDATED = '2026-12-01';
 const updatedLabel = new Date(`${LEGAL_UPDATED}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 /** Every legal page opens with this: the text is a draft and has not been reviewed by a lawyer yet. */

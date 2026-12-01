@@ -5,10 +5,10 @@ import { memo, startTransition, useCallback, useDeferredValue, useEffect, useMem
 import { Box, Check, FileText, Moon, Ruler, ShoppingCart, Sparkles, Sun, Trees } from 'lucide-react';
 import {
   BUILDING_TYPES, COMMON_PLOTS, PRIORITIES, PURPOSES, TASTES, DEFAULT_BRIEF, DEFAULT_DESIGN_CONFIG, DEFAULT_LANDSCAPE, DEFAULT_PLANNING_CONFIG, DEFAULT_PROJECT, ROOF_FINISHES, ROOF_OPTIONS,
-  applyAiReview, applyEdits, applyFinishes, billOfMaterials, chooseTaste, findDesign, ideaOf, conceptTitle, designConcept, shapedBy, tasteBrief, designFromLayout, designKey, generateDesigns, isBuildingType, isHouse, landscapeMaterials, normaliseBrief,
+  applyAiReview, applyEdits, applyFinishes, billOfMaterials, chooseTaste, findDesign, choiceKey, ideaOf, leaningFor, conceptTitle, designConcept, shapedBy, tasteBrief, designFromLayout, designKey, generateDesigns, isBuildingType, isHouse, landscapeMaterials, normaliseBrief,
   normaliseLandscape, normaliseProject, planLandscape, planProject, recordDecision, remixGallery, suggestedParking, validPlot, conceptMetrics, normalisePattern, nudge, nudgeHouse, readFollowUp, readRoomRequests,
   type AiArchitectReview, type AiLayout, type BuildingType, type Design, type DesignBrief, type DesignConfig, type DesignEdit, type FinishChanges, type Overrides, type LandscapeOptions, type MaterialLine,
-  type PlanningConfig, type PlanPattern, type Plot, type ProjectRecord, type PreferenceReading, type RemixOption, type HouseRequest, type RoomRequest,
+  type Leaning, type LearnedLeanings, type PlanningConfig, type PlanPattern, type Plot, type ProjectRecord, type PreferenceReading, type RemixOption, type HouseRequest, type RoomRequest,
 } from '@bw/domain';
 import { call, errorText } from '@/lib/client';
 import { money } from '@/lib/format';
@@ -98,7 +98,7 @@ interface Saved {
   /** Patterns read from plans on the web for this brief (see refsKey). */
   refs?: { key: string; patterns: PlanPattern[] } | null;
   /** The pages of the options gallery shown so far: each a seed, and the option it leans towards. */
-  gallery?: { seed: number; likeId?: string; web?: boolean }[];
+  gallery?: { seed: number; likeId?: string; web?: boolean; /** What had been learned when the page was drawn, so it stays as it was. */ lean?: Leaning }[];
 }
 /** A fresh seed: every Design it for me, and every request for new ideas, starts from a different one. */
 const newSeed = () => Math.floor(Math.random() * 1_000_000_000);
@@ -136,6 +136,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const [architectOn, setArchitectOn] = useState(false);
   const [renderOn, setRenderOn] = useState(false);
   const [dreamOn, setDreamOn] = useState(false);
+  const learned = useRef<LearnedLeanings>({});
   /** What the designer changed after looking at the 3D model of its design (shown with the concept). */
   const [aiLayouts, setAiLayouts] = useState<Saved['aiLayouts']>(null);
   const [ideas, setIdeas] = useState<NonNullable<Saved['ideas']>>(() => ({ seed: newSeed(), seen: [] }));
@@ -179,8 +180,8 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     const st = s.step ? (OLD_STEPS[s.step] ?? s.step) as Step : null;
     if (st && !initialMessage && !initialType && !initialPlan) setStep(st === 'generating' ? (s.designId ? 'overview' : 'yours') : st);
     setReady(true);
-    call<{ design: DesignConfig; planning?: PlanningConfig; currency?: string; architect?: { connected: boolean }; builderAi?: { connected: boolean }; render?: { connected: boolean }; dream?: { connected: boolean }; references?: { connected: boolean; search?: boolean } }>('/v1/build/config').then((c) => {
-      setCfg(c.design); if (c.planning) setPlanningCfg(c.planning); if (c.currency) setCurrency(c.currency);
+    call<{ design: DesignConfig; planning?: PlanningConfig; currency?: string; architect?: { connected: boolean }; builderAi?: { connected: boolean }; render?: { connected: boolean }; dream?: { connected: boolean }; references?: { connected: boolean; search?: boolean }; leanings?: LearnedLeanings }>('/v1/build/config').then((c) => {
+      setCfg(c.design); if (c.leanings) learned.current = c.leanings; if (c.planning) setPlanningCfg(c.planning); if (c.currency) setCurrency(c.currency);
       setArchitectOn(!!c.architect?.connected); setBuilderOn(!!c.builderAi?.connected); setRenderOn(!!c.render?.connected); setDreamOn(!!c.dream?.connected); setRefsOn(!!c.references?.connected); setRefsSearch(!!c.references?.search);
     }).catch(() => undefined);
   }, [initialMessage, initialType]);
@@ -291,7 +292,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       const key = JSON.stringify([plot, brief, project.preferences.taste, project.preferences.priorities, project.preferences.purpose, pg, use.map((x) => x.id), ideas.seen, shown.length, cfg === DEFAULT_DESIGN_CONFIG]);
       const page = pageCache.current.get(key);
       // Drawn in the worker; the pages before it stay on show meanwhile.
-      if (!page) { pending = { key, args: { plot, brief, prefs: project.preferences, opts: { cfg, seed: pg.seed, patterns: use, avoidIds: [...ideas.seen, ...shown], ...(pg.likeId ? { likeId: pg.likeId } : {}), count: 12 } } }; more = true; break; }
+      if (!page) { pending = { key, args: { plot, brief, prefs: project.preferences, opts: { cfg, seed: pg.seed, patterns: use, avoidIds: [...ideas.seen, ...shown], ...(pg.likeId ? { likeId: pg.likeId } : {}), ...(pg.lean ? { lean: pg.lean } : {}), count: 12 } } }; more = true; break; }
       // Copies: the names below are adjusted per gallery, never on the cached page.
       out.push(...page.options.map((o) => ({ ...o }))); shown.push(...page.options.map((o) => o.design.id)); more = page.more && page.options.length > 0;
     }
@@ -399,13 +400,11 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     setDesignId(id);
     const d = result.designs.find((x) => x.id === id);
     if (d) setProject((p) => recordDecision(p, 'layout', conceptTitle(d), 'you'));
-    // Which idea they chose from those shown, so BuildWise learns which ideas people like (anonymous; best effort).
-    const chosenIdea = ideaOf(id);
-    // Remixes (mix.…) are made of several patterns: only library ideas are learnt from, as before.
-    const shown = (options?.options ?? []).map((o) => ideaOf(o.design.id)).filter((k): k is string => !!k && !k.startsWith('mix.'));
-    if (chosenIdea && !chosenIdea.startsWith('mix.') && shown.length > 1) {
-      const { taste, priorities, purpose } = project.preferences;
-      void call('/v1/build/choice', { body: { chosen: chosenIdea, shown, taste, priorities, purpose } }).catch(() => undefined);
+    // Which design they chose from those shown, so the gallery learns what people like (anonymous; best effort).
+    const shown = (options?.options ?? []).filter((o) => !o.design.id.startsWith('ai-')).slice(0, 40);
+    if (shown.length > 1 && isHouse(brief.type) && shown.some((o) => o.design.id === id)) {
+      const { taste, priorities, purpose } = project.preferences; const key = (x: string) => choiceKey(ideaOf(x));
+      void call('/v1/build/choice', { body: { chosen: key(id), shown: shown.map((o) => key(o.design.id)), taste, priorities, purpose } }).catch(() => undefined);
     }
   };
   const confirmSystems = () => setProject((p) => {
@@ -496,7 +495,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     await pause(300);
     await Promise.race([sources, wait(1500)]);
     if (me !== run.current) return;
-    setGallery([{ seed: runSeed, web: found.length > 0 }]);
+    setGallery([{ seed: runSeed, web: found.length > 0, lean: leaningFor(learned.current, project.preferences.taste) }]);
     setAiLayouts(null);
     setAnimateReveal(!reduce);
     // The gallery opens as soon as its first page is drawn (in the worker).
@@ -779,7 +778,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
         {animateReveal && <button type="button" className="btn btn-ghost" onClick={() => setAnimateReveal(false)}>Skip animation</button>}
         <button className="btn btn-ghost" type="button" onClick={() => go('yours')}>Change the brief</button>
         {compared.length > 1 && <button className="btn" type="button" aria-pressed={compare} onClick={() => setCompare(!compare)}>{compare ? 'Hide comparison' : 'Compare designs'}</button>}
-        {(options.more || webLate) && <button className="btn" type="button" disabled={!!options.pending} onClick={() => setGallery((g) => [...(g.length ? g : [{ seed: ideas.seed }]), { seed: newSeed(), web: webNow > 0 }])}><Sparkles size={16} aria-hidden="true" /> {options.pending ? 'Drawing more…' : webLate ? 'Show houses from plans found online' : 'Show me more'}</button>}
+        {(options.more || webLate) && <button className="btn" type="button" disabled={!!options.pending} onClick={() => setGallery((g) => [...(g.length ? g : [{ seed: ideas.seed }]), { seed: newSeed(), web: webNow > 0, lean: leaningFor(learned.current, project.preferences.taste) }])}><Sparkles size={16} aria-hidden="true" /> {options.pending ? 'Drawing more…' : webLate ? 'Show houses from plans found online' : 'Show me more'}</button>}
       </div>
       <LocalRequirements key={sourceLocation} type={brief.type} taste={taste} discovered={discovered} />
     </div>;

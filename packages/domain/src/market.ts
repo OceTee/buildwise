@@ -213,6 +213,7 @@ export const DEMO_MARKET: MarketPack = {
     { record: 'Safety and dispute case evidence', period: 'Resolution + 7 years' },
     { record: 'Audit log', period: '7 years' },
     { record: 'Build assistant messages (contact details removed)', period: '2 years' },
+    { record: 'Designs chosen in the gallery (no name, number or account)', period: '120 days' },
     { record: 'Feedback and bug reports', period: '2 years after it is closed' },
     { record: 'Unsubmitted drafts and abandoned uploads', period: '90 days of inactivity, after notice' },
     { record: 'Backups', period: 'Up to 35 days on their own rotation', note: 'Deleted accounts are recorded so they are not restored.' },

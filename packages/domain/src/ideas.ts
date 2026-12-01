@@ -164,18 +164,15 @@ export const DESIGN_IDEAS: DesignIdea[] = [
   },
 ];
 
-/** Learned nudges per idea (from what people chose when shown it), added to the preference weight. */
-export type IdeaPriors = Partial<Record<string, number>>;
-
 export interface IdeaPrefs { taste?: Taste | null; priorities?: Priority[]; purpose?: Purpose | null }
 
 /** How strongly an idea suits the person: 1, plus 2 for their taste, 1.5 per priority and 1 for their household. */
-export function ideaWeight(idea: DesignIdea, prefs: IdeaPrefs = {}, priors: IdeaPriors = {}): number {
+export function ideaWeight(idea: DesignIdea, prefs: IdeaPrefs = {}): number {
   let w = 1;
   if (prefs.taste && idea.suits.tastes.includes(prefs.taste)) w += 2;
   for (const p of prefs.priorities ?? []) if (idea.suits.priorities.includes(p)) w += 1.5;
   if (prefs.purpose && idea.suits.purposes?.includes(prefs.purpose)) w += 1;
-  return Math.max(0.2, w + (priors[idea.key] ?? 0));
+  return w;
 }
 
 export const ideaByKey = (key: string) => DESIGN_IDEAS.find((i) => i.key === key);
@@ -184,38 +181,4 @@ export const ideaByKey = (key: string) => DESIGN_IDEAS.find((i) => i.key === key
 export function ideaOf(designId: string): string | null {
   const m = /^free-\d+-(.+?)-\d+s-\d+b/.exec(designId);
   return m && (ideaByKey(m[1]!) || m[1]!.startsWith('mix.')) ? m[1]! : null;
-}
-
-export interface ConceptChoice { chosen: string; shown: string[]; taste: string | null }
-/** Learned nudges per taste (and `any`), each idea's from how often it was chosen when shown. */
-export type LearnedPriors = Record<string, IdeaPriors>;
-
-/**
- * Nudges from what people chose: for each idea, how often it was chosen when shown against the chance of choosing it
- * blind (one in however many were shown), as a log ratio with a little smoothing, capped at ±1.5 and only once an idea
- * has been shown at least `minShown` times. Per taste, and over everyone (`any`).
- */
-export function learnIdeaPriors(rows: ConceptChoice[], minShown = 8): LearnedPriors {
-  const tally = new Map<string, Map<string, { shown: number; chosen: number; expected: number }>>();
-  const add = (group: string, key: string, chosen: boolean, odds: number) => {
-    const g = tally.get(group) ?? new Map(); tally.set(group, g);
-    const t = g.get(key) ?? { shown: 0, chosen: 0, expected: 0 }; g.set(key, t);
-    t.shown++; t.expected += odds; if (chosen) t.chosen++;
-  };
-  for (const r of rows) {
-    const shown = [...new Set(r.shown.filter((k) => ideaByKey(k)))];
-    if (!shown.length) continue;
-    const odds = 1 / Math.max(1, r.shown.length);
-    for (const k of shown) {
-      add('any', k, k === r.chosen, odds);
-      if (r.taste) add(r.taste, k, k === r.chosen, odds);
-    }
-  }
-  const out: LearnedPriors = {};
-  for (const [group, g] of tally) {
-    const p: IdeaPriors = {};
-    for (const [k, t] of g) if (t.shown >= minShown) p[k] = Math.max(-1.5, Math.min(1.5, Math.round(Math.log((t.chosen + 1) / (t.expected + 1)) * 100) / 100));
-    if (Object.keys(p).length) out[group] = p;
-  }
-  return out;
 }
