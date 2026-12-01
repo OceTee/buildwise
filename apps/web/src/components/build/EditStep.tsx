@@ -2,7 +2,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Check, CircleAlert, Layers, Redo2, RotateCcw, Scissors, TriangleAlert, Undo2 } from 'lucide-react';
 import {
-  EDITABLE_KINDS, HOUSE_KINDS, ROOF_COLOURS, isHouse, ROOF_FINISHES, ROOF_OPTIONS, ROOM_KIND_LABELS, applyEdits, normaliseBrief, roofPitchDeg,
+  EDITABLE_KINDS, HOUSE_KINDS, ROOF_COLOURS, isHouse, ROOF_FINISHES, ROOF_OPTIONS, ROOM_KIND_LABELS, applyEdits, bends, normaliseBrief, roofPitchDeg, roomArea,
   type Design, type DesignBrief, type DesignConfig, type DesignEdit, type EditSide, type EditableKind, type Room, type RoofColour, type RoofFinish, type RoofKind,
 } from '@bw/domain';
 import type { View } from './Scene';
@@ -218,13 +218,13 @@ function PlanEditor({ design, storey, blockIds, selected, onSelect, onEdit, prev
           const labelled = r.kind !== 'corridor' && Math.min(r.w, r.d) > 1;
           return (
             // The visible label is the accessible name; rooms too small to label get a spoken one.
-            <g key={r.id} role="button" tabIndex={0} aria-pressed={on} aria-label={labelled ? undefined : `${r.name}, ${(r.w * r.d).toFixed(1)} m²`}
+            <g key={r.id} role="button" tabIndex={0} aria-pressed={on} aria-label={labelled ? undefined : `${r.name}, ${roomArea(design, r).toFixed(1)} m²`}
               className={`pe-room${on ? ' on' : ''} pe-${r.kind}`} onClick={() => onSelect(r.id)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(r.id); } }}>
               <rect x={X(r.x)} y={Y(r.y + r.d)} width={L(r.w)} height={L(r.d)} />
               {labelled && (
                 <text x={X(r.x + r.w / 2)} y={Y(r.y + r.d / 2)} fontSize={L(fs)} textAnchor="middle">
                   <tspan x={X(r.x + r.w / 2)} dy={L(-fs * 0.2)}>{r.name}</tspan>
-                  <tspan x={X(r.x + r.w / 2)} dy={L(fs * 1.2)} className="pe-sub">{(r.w * r.d).toFixed(1)} m² · {r.w.toFixed(1)}×{r.d.toFixed(1)}</tspan>
+                  <tspan x={X(r.x + r.w / 2)} dy={L(fs * 1.2)} className="pe-sub">{roomArea(design, r).toFixed(1)} m²{bends(design.shape) ? '' : ` · ${r.w.toFixed(1)}×${r.d.toFixed(1)}`}</tspan>
                 </text>
               )}
             </g>
@@ -276,7 +276,7 @@ function RoomPanel({ design, room, onEdit, onClose }: { design: Design; room: Ro
     <section className="room-panel card-inset stack-sm" aria-labelledby="room-h">
       <div className="room-panel-head">
         <h2 id="room-h" className="h-sub">{room.name}</h2>
-        <span className="small muted">{(room.w * room.d).toFixed(1)} m² · {room.w.toFixed(2)} × {room.d.toFixed(2)} m</span>
+        <span className="small muted">{roomArea(design, room).toFixed(1)} m²{bends(design.shape) ? '' : ` · ${room.w.toFixed(2)} × ${room.d.toFixed(2)} m`}</span>
         <button type="button" className="btn btn-small btn-ghost" onClick={onClose}>Done</button>
       </div>
       <form className="row" onSubmit={(e) => { e.preventDefault(); if (name.trim() && name.trim() !== room.name) onEdit({ op: 'rename', room: room.id, name }); }}>

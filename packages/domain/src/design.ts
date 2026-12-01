@@ -20,7 +20,7 @@ import {
 } from './building';
 import { cladAreas } from './finishes';
 import { courtsOf, courtsOfDesign } from './courts';
-import { bends, groundBox, groundRects, liftAt, liftOfBlock, splitSteps, stretchAt, trueArea, trueWidth, type Shape } from './shape';
+import { bends, bentArea, blockArea, groundBox, groundRects, liftAt, liftOfBlock, roomArea, shapeOf, splitSteps, stretchAt, trueArea, trueLength, truePerimeter, trueWidth, type Shape } from './shape';
 import { linkProblems } from './links';
 import { edgeOnStrip, hallEdges, stairOpenings, stairRun } from './stairs';
 import { affinity, planningAnalysis } from './adjacency';
@@ -3541,14 +3541,18 @@ export function billOfMaterials(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CO
   const m = cfg.materials;
   const H = d.storeyHeightM;
   // Every block counts: the house wings and any outbuilding.
-  const fpArea = d.blocks.reduce((s, b) => s + b.w * b.d, 0);
-  const allFloors = d.blocks.reduce((s, b) => s + b.w * b.d * b.storeys, 0);
+  // A round or triangular house is measured as it stands, not as its straight plan.
+  const fpArea = d.blocks.reduce((s, b) => s + blockArea(d, b), 0);
+  const allFloors = d.blocks.reduce((s, b) => s + blockArea(d, b) * b.storeys, 0);
   const lines: MaterialLine[] = [];
   const add = (l: MaterialLine) => { if (l.quantity > 0) lines.push(l); };
 
   // Wall lengths and net areas per type (openings deducted).
-  const len = (pred: (w: Wall) => boolean) => d.walls.filter(pred).reduce((s, w) => s + (w.to - w.from), 0);
-  const openArea = (external: boolean) => d.openings.filter((o) => o.external === external).reduce((s, o) => s + openingHeadBands(o).reduce((area, band) => area + (band.to - band.from) * (band.head - o.sillM), 0), 0);
+  const outs = bends(d.shape) ? d.blocks.filter((b) => b.kind === 'outbuilding') : [];
+  const wallLen = (w: Wall) => trueLength(outs.some((b) => onRect(b, w)) && !d.blocks.some((b) => b.kind === 'house' && onRect(b, w)) ? undefined : d.shape, w);
+  const len = (pred: (w: Wall) => boolean) => d.walls.filter(pred).reduce((s, w) => s + wallLen(w), 0);
+  const stretch = new Map(d.openings.map((o) => [o, bends(d.shape) ? trueLength(shapeOf(d, d.rooms.find((r) => r.id === o.roomId)?.block ?? ''), o) / Math.max(1e-6, o.to - o.from) : 1]));
+  const openArea = (external: boolean) => d.openings.filter((o) => o.external === external).reduce((s, o) => s + openingHeadBands(o).reduce((area, band) => area + (band.to - band.from) * (band.head - o.sillM), 0) * stretch.get(o)!, 0);
   const extLen = len((w) => w.external); const intLen = len((w) => !w.external);
   const groundLen = len((w) => w.storey === 0);
   const extArea = extLen * H - openArea(true);
@@ -3557,9 +3561,9 @@ export function billOfMaterials(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CO
   const parapetArea = d.roof.kind === 'flat' || d.roof.kind === 'hidden' ? topExtLen * d.roof.parapetM : 0;
   // The roof as built: sloped planes take the covering; upright faces (gable ends, infill under shed and butterfly
   // roofs) are built in blockwork like the walls.
-  const roofPlanesAll = roofPlanes(d);
-  const roofArea = roofPlanesAll.filter((p) => !isVerticalPlane(p)).reduce((sum, p) => sum + planeArea(p), 0);
-  const gableArea = roofPlanesAll.filter(isVerticalPlane).reduce((sum, p) => sum + planeArea(p), 0);
+  const roofPlanesAll = roofParts(d).flatMap((q) => q.planes.map((plane) => ({ plane, m2: bends(shapeOf(d, q.blockId)) ? bentArea(d.shape, plane) : planeArea(plane) })));
+  const roofArea = roofPlanesAll.filter((p) => !isVerticalPlane(p.plane)).reduce((sum, p) => sum + p.m2, 0);
+  const gableArea = roofPlanesAll.filter((p) => isVerticalPlane(p.plane)).reduce((sum, p) => sum + p.m2, 0);
   const perM2 = 1 / (m.block.faceLengthM * m.block.faceHeightM);
   const waste = 1 + m.block.wastePct / 100;
   const foundationArea = groundLen * m.foundation.coursesBelowDpc * m.block.faceHeightM;
@@ -3576,7 +3580,7 @@ export function billOfMaterials(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CO
   const perimeter = len((w) => w.external && w.storey === 0);
   const columns = Math.ceil(perimeter / m.columnSpacingM) + (d.storeys > 1 ? Math.ceil(intLen / d.storeys / (m.columnSpacingM * 2)) : 0);
   const vColumns = columns * m.ringBeamM * m.ringBeamM * H * d.storeys;
-  const lintelLen = d.openings.reduce((s, o) => s + (o.to - o.from) + 0.3, 0);
+  const lintelLen = d.openings.reduce((s, o) => s + (o.to - o.from) * stretch.get(o)! + 0.3, 0);
   const vLintels = lintelLen * m.ringBeamM * m.ringBeamM;
   const stairs = d.storeys - 1;
   const vStair = stairs * cfg.stair.widthM * Math.hypot(cfg.stair.minRunM, H) * 0.2;
@@ -3645,11 +3649,11 @@ export function billOfMaterials(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CO
     const battens = Math.ceil((roofArea / fin.battenM / m.timber.pieceLengthM) * 1.1);
     add({ key: 'timber-2x4', section: 'roof', name: 'Timber 2" × 4" (rafters, wall plate)', unit: 'piece', quantity: rafters + Math.ceil(perimeter / m.timber.pieceLengthM), basis: `Rafters at ${m.timber.rafterSpacingM} m over ${round(roofArea, 0)} m² of roof, plus the wall plate; ${m.timber.pieceLengthM} m lengths`, shop: { q: '2x4 timber' } });
     add({ key: 'timber-2x3', section: 'roof', name: fin.battenM < 0.5 ? 'Timber battens 2" × 2" (for tiles)' : 'Timber 2" × 3" (purlins)', unit: 'piece', quantity: battens, basis: `${fin.battenM < 0.5 ? 'Battens' : 'Purlins'} at ${fin.battenM} m to suit ${fin.label.toLowerCase()}; ${m.timber.pieceLengthM} m lengths`, shop: { q: fin.battenM < 0.5 ? '2x2 timber' : '2x3 timber' } });
-    const along = d.blocks.reduce((sum, b) => sum + (b.ridge === 'x' ? b.w : b.d), 0);
+    const along = d.blocks.reduce((sum, b) => sum + (b.ridge === 'x' ? trueWidth(shapeOf(d, b.id), b) : b.d), 0);
     if (kind === 'hidden') {
       add({ key: 'box-gutter', section: 'roof', name: 'Box gutter and downpipes (behind the parapets)', unit: 'm', quantity: Math.ceil(topExtLen), basis: 'Along the inside of every parapet; outlets sized by the plumber', shop: { q: 'gutter' }, provisional: true });
     } else {
-      add({ key: 'fascia', section: 'roof', name: 'Fascia board', unit: 'm', quantity: Math.ceil(d.blocks.reduce((sum, b) => sum + 2 * (b.w + b.d + 4 * o), 0)), basis: 'Roof edge', shop: { q: 'fascia board' } });
+      add({ key: 'fascia', section: 'roof', name: 'Fascia board', unit: 'm', quantity: Math.ceil(d.blocks.reduce((sum, b) => sum + truePerimeter(shapeOf(d, b.id), b) + 8 * o, 0)), basis: 'Roof edge', shop: { q: 'fascia board' } });
     }
     if (kind === 'butterfly') add({ key: 'valley-gutter', section: 'roof', name: 'Valley gutter and outlets (butterfly roof)', unit: 'm', quantity: Math.ceil(along + 2 * o * d.blocks.length), basis: 'Along the central valley of each block', shop: { q: 'gutter' }, provisional: true });
     if (kind !== 'shed' && kind !== 'butterfly') {
@@ -3666,13 +3670,13 @@ export function billOfMaterials(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CO
   add({ key: 'door-security', section: 'openings', name: 'Steel security doors (external)', unit: 'piece', quantity: extDoors.length, basis: extDoors.map((x) => x.label).join(', '), shop: { q: 'security door' } });
   add({ key: 'door-flush', section: 'openings', name: 'Flush doors with frames (internal)', unit: 'piece', quantity: intDoors.length, basis: `${intDoors.length} internal doors`, shop: { q: 'flush door' } });
   add({ key: 'door-double', section: 'openings', name: 'Double interior door sets', unit: 'set', quantity: doubleDoors.length, basis: `${doubleDoors.length} paired-leaf openings`, shop: { q: 'double interior door' } });
-  add({ key: 'windows', section: 'openings', name: 'Aluminium casement windows', unit: 'm²', quantity: round(windows.reduce((sum, x) => sum + (x.to - x.from) * (x.headM - x.sillM), 0), 1), basis: `${windows.length} windows`, shop: { q: 'aluminium window' } });
+  add({ key: 'windows', section: 'openings', name: 'Aluminium casement windows', unit: 'm²', quantity: round(windows.reduce((sum, x) => sum + (x.to - x.from) * stretch.get(x)! * (x.headM - x.sillM), 0), 1), basis: `${windows.length} windows`, shop: { q: 'aluminium window' } });
 
   // Finishes.
   const rooms = d.rooms.filter((r) => r.kind !== 'stair');
-  const floorArea = rooms.reduce((sum, r) => sum + r.w * r.d, 0);
+  const floorArea = rooms.reduce((sum, r) => sum + roomArea(d, r), 0);
   const wet = d.rooms.filter((r) => WET.has(r.kind) || r.kind === 'kitchen');
-  const wallTile = wet.reduce((sum, r) => sum + 2 * (r.w + r.d) * m.tile.wetWallHeightM, 0) * (1 - 0.1);
+  const wallTile = wet.reduce((sum, r) => sum + truePerimeter(shapeOf(d, r.block), r) * m.tile.wetWallHeightM, 0) * (1 - 0.1);
   add({ key: 'floor-tiles', section: 'finishes', name: 'Floor tiles', unit: 'm²', quantity: Math.ceil(floorArea * (1 + m.tile.wastePct / 100)), basis: `${round(floorArea, 1)} m² of floors + ${m.tile.wastePct}%`, shop: { q: 'floor tiles' } });
   add({ key: 'wall-tiles', section: 'finishes', name: 'Wall tiles (bathrooms and kitchen)', unit: 'm²', quantity: Math.ceil(wallTile * (1 + m.tile.wastePct / 100)), basis: `${m.tile.wetWallHeightM} m high in wet rooms and the kitchen`, shop: { q: 'wall tiles' } });
   add({ key: 'tile-adhesive', section: 'finishes', name: 'Tile adhesive (20 kg bags)', unit: 'bag', quantity: Math.ceil((floorArea + wallTile) / m.tile.adhesiveM2PerBag), basis: `About ${m.tile.adhesiveM2PerBag} m² per bag`, shop: { q: 'tile adhesive' } });
@@ -3689,7 +3693,7 @@ export function billOfMaterials(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CO
   // Services: provisional counts per room, to be confirmed by the electrician and plumber.
   const habitable = d.rooms.filter((r) => HABITABLE.has(r.kind));
   const wetRooms = d.rooms.filter((r) => WET.has(r.kind));
-  add({ key: 'light-points', section: 'services', name: 'Light points (fittings, switches)', unit: 'point', quantity: d.rooms.filter((r) => r.kind !== 'store').reduce((sum, r) => sum + (r.w * r.d > 16 ? 2 : 1), 0), basis: 'One per room, two in rooms over 16 m²', shop: { q: 'light fitting' }, provisional: true });
+  add({ key: 'light-points', section: 'services', name: 'Light points (fittings, switches)', unit: 'point', quantity: d.rooms.filter((r) => r.kind !== 'store').reduce((sum, r) => sum + (roomArea(d, r) > 16 ? 2 : 1), 0), basis: 'One per room, two in rooms over 16 m²', shop: { q: 'light fitting' }, provisional: true });
   add({ key: 'sockets', section: 'services', name: 'Socket outlets', unit: 'point', quantity: habitable.length * 3 + (d.rooms.some((r) => r.kind === 'kitchen' || r.kind === 'living-kitchen') ? 3 : 0), basis: 'Three per habitable room, three more in the kitchen', shop: { q: 'socket' }, provisional: true });
   add({ key: 'cable', section: 'services', name: 'Electrical cable, 2.5 mm² (100 m coils)', unit: 'coil', quantity: Math.max(2, Math.ceil((d.metrics.grossFloorM2 * 3) / 100)), basis: 'About 3 m per m² of floor', shop: { q: '2.5mm cable' }, provisional: true });
   // Public toilet rooms hold about one WC per 4 m²; flats and hotel rooms have their own bathrooms (and flats a kitchen).
@@ -3707,23 +3711,24 @@ export function billOfMaterials(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CO
 
   // Porches, balconies, canopies, pergolas, screens and cladding (provisional: sized by the architect and engineer).
   const els = d.elements ?? [];
-  const sum = (k: ElementKind[]) => els.filter((e) => k.includes(e.kind)).reduce((s2, e) => s2 + e.w * e.d, 0);
+  const sum = (k: ElementKind[]) => els.filter((e) => k.includes(e.kind)).reduce((s2, e) => s2 + trueArea(d.shape, e), 0);
+  const long = (e: Rect) => (bends(d.shape) && e.w >= e.d ? trueWidth(d.shape, e) : Math.max(e.w, e.d));
   const n = (k: ElementKind) => els.filter((e) => e.kind === k).length;
   const balconyM2 = sum(['balcony']);
   if (balconyM2) {
     add({ key: 'balcony-slabs', section: 'frame', name: 'Balcony slabs (reinforced concrete, 200 mm)', unit: 'm³', quantity: round(balconyM2 * 0.2, 2), basis: `${n('balcony')} balcony slab(s), ${round(balconyM2, 1)} m² × 0.2 m`, shop: { category: 'cement', q: 'ready mix concrete' }, provisional: true });
-    const rail = els.filter((e) => e.kind === 'balcony').reduce((s2, e) => s2 + Math.max(e.w, e.d) + 2 * Math.min(e.w, e.d), 0);
+    const rail = els.filter((e) => e.kind === 'balcony').reduce((s2, e) => s2 + long(e) + 2 * Math.min(e.w, e.d), 0);
     add({ key: 'balcony-railing', section: 'finishes', name: 'Balcony railing (glass or steel)', unit: 'm', quantity: Math.ceil(rail), basis: 'Open sides of each balcony', shop: { q: 'balcony railing' }, provisional: true });
   }
   const roofed = sum(['porch', 'veranda']);
   if (roofed) {
     add({ key: 'porch-roof', section: 'roof', name: 'Porch and veranda roofs (slab or light roof)', unit: 'm²', quantity: Math.ceil(roofed), basis: `${n('porch') + n('veranda')} roofed outdoor area(s)`, shop: { category: 'roofing', q: 'roofing sheet' }, provisional: true });
-    const posts = els.filter((e) => e.kind === 'porch' || e.kind === 'veranda').reduce((c, e) => c + 2 + Math.max(0, Math.floor(Math.max(e.w, e.d) / 3)), 0);
+    const posts = els.filter((e) => e.kind === 'porch' || e.kind === 'veranda').reduce((c, e) => c + 2 + Math.max(0, Math.floor(long(e) / 3)), 0);
     add({ key: 'porch-columns', section: 'frame', name: 'Porch and veranda columns', unit: 'piece', quantity: posts, basis: 'Two outer columns plus one every 3 m', shop: { q: 'column' }, provisional: true });
   }
   if (n('canopy')) add({ key: 'canopies', section: 'roof', name: 'Entrance canopies', unit: 'm²', quantity: Math.ceil(sum(['canopy'])), basis: `${n('canopy')} canopy(ies)`, shop: { q: 'canopy' }, provisional: true });
   if (n('pergola')) add({ key: 'pergolas', section: 'external', name: 'Pergolas (timber or steel)', unit: 'm²', quantity: Math.ceil(sum(['pergola'])), basis: `${n('pergola')} pergola(s)`, shop: { category: 'timber', q: 'pergola' }, provisional: true });
-  const faceM2 = (k: ElementKind) => els.filter((e) => e.kind === k).reduce((s2, e) => s2 + Math.max(e.w, e.d) * (e.heightM ?? d.storeyHeightM), 0);
+  const faceM2 = (k: ElementKind) => els.filter((e) => e.kind === k).reduce((s2, e) => s2 + long(e) * (e.heightM ?? d.storeyHeightM), 0);
   if (n('screen')) add({ key: 'screens', section: 'finishes', name: 'Louvre screens', unit: 'm²', quantity: Math.ceil(faceM2('screen')), basis: `${n('screen')} screen(s), face area`, shop: { q: 'louvre' }, provisional: true });
   if (n('feature-wall')) add({ key: 'cladding', section: 'finishes', name: 'Feature wall cladding (stone, timber or brick)', unit: 'm²', quantity: Math.ceil(faceM2('feature-wall')), basis: `${n('feature-wall')} feature wall(s), face area`, shop: { q: 'wall cladding' }, provisional: true });
   return lines;

@@ -45,6 +45,40 @@ export function trueArea(s: Shape | undefined | null, r: Rect): number {
   return r.w * r.d * stretchAt(s, r.y + r.d / 2);
 }
 export function trueWidth(s: Shape | undefined | null, r: Rect): number { return r.w * stretchAt(s, r.y + r.d / 2); }
+/** The true length of a straight plan line (a wall, a window, an edge): along the front it is stretched, towards the point it slants. */
+export function trueLength(s: Shape | undefined | null, l: { dir: 'h' | 'v'; at: number; from: number; to: number }): number {
+  const n = l.to - l.from; if (!bends(s)) return n;
+  if (l.dir === 'h') return n * stretchAt(s, l.at);
+  return s.kind === 'round' ? n : n * Math.hypot(1, (l.at - s.xc) * ((s.k1 - 1) / (s.y1 - s.y0)));
+}
+/** The true length round a plan rectangle. */
+export function truePerimeter(s: Shape | undefined | null, r: Rect): number {
+  if (!bends(s)) return 2 * (r.w + r.d);
+  return trueLength(s, { dir: 'h', at: r.y, from: r.x, to: r.x + r.w }) + trueLength(s, { dir: 'h', at: r.y + r.d, from: r.x, to: r.x + r.w })
+    + trueLength(s, { dir: 'v', at: r.x, from: r.y, to: r.y + r.d }) + trueLength(s, { dir: 'v', at: r.x + r.w, from: r.y, to: r.y + r.d });
+}
+/** The shape a block is bent by: the house's, or none for the boys' quarters, which stand straight. */
+export function shapeOf(d: Pick<Design, 'blocks' | 'shape'>, block: string): Shape | undefined { return d.blocks.find((b) => b.id === block)?.kind === 'outbuilding' ? undefined : d.shape; }
+/** Floor areas of rooms and blocks as they stand on the ground. */
+export function roomArea(d: Pick<Design, 'blocks' | 'shape'>, r: Rect & { block: string }): number { return trueArea(shapeOf(d, r.block), r); }
+export function blockArea(d: Pick<Design, 'blocks' | 'shape'>, b: Block): number { return trueArea(shapeOf(d, b.id), b); }
+/** The true area of a roof plane (plan x, plan y, height), bent as the house is: cut small and measured piece by piece. */
+export function bentArea(s: Shape | undefined | null, poly: [number, number, number][]): number {
+  type P = [number, number, number]; const minus = (a: P, b: P): P => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const cross = (a: P, b: P): P => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const dot = (a: P, b: P) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const o = poly[0]!; const fan: [P, P, P][] = poly.slice(2).map((c, i) => [o, poly[i + 1]!, c]);
+  const face = fan.reduce<P>((t, [a, b, c]) => { const n = cross(minus(b, a), minus(c, a)); return [t[0] + n[0], t[1] + n[1], t[2] + n[2]]; }, [0, 0, 0]);
+  const N = 8; let sum = 0;
+  for (const [a, b, c] of fan) {
+    const u = minus(b, a), v = minus(c, a); const sign = Math.sign(dot(cross(u, v), face)); if (!sign) continue;
+    for (let i = 0; i < N; i++) for (let j = 0; i + j < N; j++) for (const up of i + j < N - 1 ? [1 / 3, 2 / 3] : [1 / 3]) {
+      const p = (i + up) / N, q = (j + up) / N; const x = a[0] + u[0] * p + v[0] * q, y = a[1] + u[1] * p + v[1] * q;
+      const g = (w: P): P => [...stepOnGround(s, x, y, w[0] / N, w[1] / N), w[2] / N]; const n = cross(g(u), g(v)); sum += (sign * Math.hypot(...n)) / 2;
+    }
+  }
+  return Math.abs(sum);
+}
 
 /** The outline of a plan rectangle on the ground, as points round it. */
 export function groundOutline(s: Shape | undefined | null, r: Rect, step = 0.5): [number, number][] {
