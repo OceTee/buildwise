@@ -3,11 +3,12 @@ import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Printer } from 'lucide-react';
 import {
-  DEFAULT_DESIGN_CONFIG, applyEdits, conceptTitle, designFromLayout, designKey, findDesign, generateDesigns, normaliseBrief, normaliseLandscape, planLandscape, validPlot,
+  DEFAULT_DESIGN_CONFIG, applyEdits, bends, conceptTitle, designFromLayout, designKey, findDesign, generateDesigns, normaliseBrief, normaliseLandscape, planLandscape, validPlot,
   type AiLayout, type DesignBrief, type DesignConfig, type DesignEdit, type LandscapeOptions, type Plot, type ProjectRecord,
 } from '@bw/domain';
 import { call } from '@/lib/client';
 import { DrawingSet } from './DrawingSet';
+import { PaperSheet } from './paper-plan';
 import { PlanBoards } from './plan-board';
 
 /** The drawings for the design chosen in the build flow (read from this browser's saved build). */
@@ -61,8 +62,14 @@ export function DrawingsView() {
         <p><button type="button" className="btn btn-primary" onClick={() => window.print()}><Printer size={16} aria-hidden="true" /> Print or save as PDF</button></p>
       </div>
       <div className="drawing-set">
-        <PlanBoards design={design} name={name} project={project} date={date} />
-        <DrawingSet design={design} name={name} project={project} date={date} landscape={landscape} />
+        {bends(design.shape) ? <>
+          <PaperSheet design={design} title={name} project={project} />
+          <p className="notice small no-print">Round and triangular houses have their floor plans here. Their site plan, elevations and sections are drawn by your architect.</p>
+        </> : <>
+          <PlanBoards design={design} name={name} project={project} date={date} />
+          {design.shape?.kind === 'split' && <p className="notice small no-print">The sleeping wing stands {design.shape.lift.toFixed(2)} m above the living rooms, up {design.shape.steps.n} steps in the link between them; the elevations and section below are drawn on one level.</p>}
+          <DrawingSet design={design} name={name} project={project} date={date} landscape={landscape} />
+        </>}
       </div>
     </div>
   );

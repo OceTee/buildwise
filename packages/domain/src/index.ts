@@ -13,6 +13,7 @@ export * from './finishes';
 export * from './links';
 export * from './room-request';
 export * from './courts';
+export * from './shape';
 export * from './roof-form';
 export * from './stairs';
 export * from './physics';

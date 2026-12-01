@@ -325,7 +325,7 @@ function zoneRect(z: Zone, x0: number, y0: number, o: Orient): Rect { return pla
 const flipped = (z: Zone): Zone => ({ ...z, rooms: z.rooms.map((q) => ({ ...q, b: round(z.lb - q.b - q.lb) })), entry: [round(z.lb - z.entry[1]), round(z.lb - z.entry[0])] });
 const overlaps = (p: Rect, q: Rect) => Math.min(p.x + p.w, q.x + q.w) - Math.max(p.x, q.x) > 0.01 && Math.min(p.y + p.d, q.y + q.d) - Math.max(p.y, q.y) > 0.01;
 
-export type FreeParti = 'behind' | 'offset' | 'pavilion' | 'side-wing' | 'split-wings' | 'court' | 'spine' | 'u-court' | 'forecourt';
+export type FreeParti = 'behind' | 'offset' | 'pavilion' | 'side-wing' | 'split-wings' | 'court' | 'spine' | 'u-court' | 'forecourt' | 'round' | 'triangle' | 'split';
 const PARTI_NAMES: Record<FreeParti, { name: string; blurb: string }> = {
   behind: { name: 'Sleeping wing behind', blurb: 'Living rooms across the front round the entrance hall; behind them a quiet bedroom wing off its own short lobby.' },
   offset: { name: 'Offset bedroom wing', blurb: 'The bedroom wing steps out past the living rooms into an L, leaving a sheltered garden corner beside it.' },
@@ -335,6 +335,9 @@ const PARTI_NAMES: Record<FreeParti, { name: string; blurb: string }> = {
   court: { name: 'Courtyard in the middle', blurb: 'Rooms on all four sides of an open courtyard, reached by a glazed gallery: light and air in the heart of the house.' },
   spine: { name: 'Pavilions on a garden spine', blurb: 'A glazed gallery runs back through the garden with sleeping pavilions off it, a planted court between each.' },
   'u-court': { name: 'House round a garden', blurb: 'Two sleeping wings run back from the living rooms, holding a garden between them that every room looks into.' },
+  round: { name: 'Round house', blurb: 'Rooms in a ring round a circular garden court, each looking out, with a glazed gallery round the court.' },
+  triangle: { name: 'Triangular house', blurb: 'A plan that narrows from a wide front to a point in the garden, bedrooms either side of a spine and the master suite in the tip.' },
+  split: { name: 'Split-level house', blurb: 'The sleeping wing stands half a level above the living rooms, reached by a short flight in a glazed link.' },
   forecourt: { name: 'House round an entry court', blurb: 'Two wings reach towards the street and hold a quiet entry court; the living rooms lie across the back, open to the garden.' },
 };
 
@@ -381,6 +384,8 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
     && (i.upper !== 'terrace' || brief.roof === 'flat' || brief.roof === 'hidden')
     && (i.parti !== 'side-wing' || wide) && (i.parti !== 'split-wings' || (wide && !two && brief.bedrooms >= 3))
     && (i.parti !== 'court' || (env.w >= 11.4 && env.d >= 17 && !i.upper)) && (i.parti !== 'spine' || (!two && env.w >= 10.2 && env.d >= 20 && brief.bedrooms >= 3))
+    && (i.parti !== 'round' || (!i.upper && env.w >= 14)) && (i.parti !== 'triangle' || (!i.upper && !brief.allEnsuite && env.w >= 11.5 && env.d >= 15 && brief.bedrooms <= (two ? 6 : 4)))
+    && (i.parti !== 'split' || i.upper !== 'over-living' && i.upper !== 'terrace')
     && ((i.parti !== 'u-court' && i.parti !== 'forecourt') || (!two && env.w >= 14 && brief.bedrooms >= 3));
   const allowed = DESIGN_IDEAS.filter(fits);
   // The draw always happens (one random number), so a design rebuilt from its id follows the very same sequence.
@@ -391,9 +396,15 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   const idea = mixed ? (fits(mixed) ? mixed : null) : opts.idea ? allowed.find((i) => i.key === opts.idea) ?? null : drawn;
   if (!idea) return null;
   const parti: FreeParti = idea.parti;
+  if (parti === 'round' || parti === 'triangle') {
+    const d = (parti === 'round' ? roundHouse : triangleHouse)({ plot, brief, cfg, site, env, fy0, r, g, upper, seed, idea });
+    if (d) { const told = recipe ? recipeIdea(recipe, two ? 2 : 1) : idea; d.concept = { designId: d.id, title: told.title, story: told.story, moves: told.moves, palette: conceptFor(d).palette, source: 'engine' }; }
+    return d;
+  }
+  const split = parti === 'split';
   // Two storeys: the living room (or open-plan room) is a single-storey wing; the dining room, kitchen and the rest of
   // the ground floor go under the bedrooms, so the two-storey block has a real ground floor, not spare rooms.
-  const pub = g.filter((i) => (two && !SPECIAL_ARRANGEMENTS.has(parti) ? ['living', 'living-kitchen', 'gaming', 'cinema'] : ['living', 'living-kitchen', 'dining', 'kitchen', 'laundry', 'gaming', 'cinema', 'lounge']).includes(i.kind));
+  const pub = g.filter((i) => (two && (!SPECIAL_ARRANGEMENTS.has(parti) || split) ? ['living', 'living-kitchen', 'gaming', 'cinema'] : ['living', 'living-kitchen', 'dining', 'kitchen', 'laundry', 'gaming', 'cinema', 'lounge']).includes(i.kind));
   const groundPrivate = g.filter((i) => i !== wc && !pub.includes(i));
   if (narrowPlot && wcFound) { groundPrivate.splice(groundPrivate.indexOf(wcFound), 1); groundPrivate.unshift(wcFound); }
   // ...and a bungalow's store joins the kitchen wing (a pantry by the kitchen), keeping the bedroom lobby short.
@@ -584,12 +595,13 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
       if (!col || !overlaps(zoneRect(Z, tucked, Dp, 'down'), col)) x0 = tucked;
     }
     let y0 = Dp;
-    if (parti === 'pavilion') {
-      // A garden court between the pavilions; a gallery over the shared span joins the hall to the lobby.
-      const gap = pick(r, [2.4, 3.0, 3.6]);
+    if (parti === 'pavilion' || split) {
+      // A garden court between the pavilions; a gallery over the shared span joins the hall to the lobby. In a split-level
+      // house the gallery is the flight up to the sleeping wing.
+      const gap = pick(r, split ? [3.0, 3.4] : [2.4, 3.0, 3.6]);
       const lo = Math.max(hallX[0], x0 + Z.entry[0]); const hi = Math.min(hallX[1], x0 + Z.entry[1]);
       if (hi - lo < 1.2 - 1e-6) return null;
-      links.push({ rect: { x: round(lo), y: Dp, w: round(hi - lo), d: gap }, name: 'Gallery' });
+      links.push({ rect: { x: round(lo), y: Dp, w: round(hi - lo), d: gap }, name: split ? 'Gallery stair' : 'Gallery' });
       y0 = round(Dp + gap, 2);
     }
     zones.push({ z: Z, o: 'down', x0, y0, name: two ? 'House' : 'Bedroom wing' });
@@ -634,9 +646,17 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   links.forEach((l, i) => {
     const b = mx(l.rect); const id = `l${i + 1}`;
     blocks.push({ id, name: l.name, kind: 'house', storeys: 1, ...b, ridge: b.w >= b.d ? 'x' : 'y' });
-    placed.push({ kind: 'corridor', name: l.name, storey: 0, block: id, ...b, ...(SPECIAL_ARRANGEMENTS.has(parti) ? { glazing: 'full-height' as const } : {}) });
+    placed.push({ kind: 'corridor', name: l.name, storey: 0, block: id, ...b, ...(SPECIAL_ARRANGEMENTS.has(parti) && !split ? { glazing: 'full-height' as const } : {}) });
   });
-  const d = finish(plot, brief, cfg, site, { key: `free-${seed}-${idea.key}`, name: idea.title, blurb: idea.story, typology: 'hub' }, blocks, placed);
+  // Split level: the sleeping wing stands up by a short flight (half a storey on two floors), climbed in the gallery.
+  const flight = split ? blocks.find((b) => b.name === 'Gallery stair') : undefined;
+  if (split && !flight) return null;
+  const lift = two ? 1.5 : pick(r, [0.9, 1.05]); const n = Math.ceil(lift / 0.17); const going = 0.28;
+  if (flight && n * going + 0.7 > flight.d) return null;
+  const raised = blocks.filter((b) => b.name === 'House' || b.name === 'Bedroom wing');
+  if (flight && raised.length !== 1) return null;
+  const shape = flight ? { kind: 'split' as const, lift, raised: raised.map((b) => b.id), steps: { block: flight.id, x: round(flight.x + 0.11), y: round(flight.y + flight.d - 0.1 - n * going), w: round(flight.w - 0.22), d: round(n * going), n } } : undefined;
+  const d = finish(plot, brief, cfg, site, { key: `free-${seed}-${idea.key}`, name: idea.title, blurb: idea.story, typology: 'hub', ...(shape ? { shape } : {}) }, blocks, placed);
   if (terrace) {
     // The terrace itself: a railed deck on the living wing's flat roof, set in from its edges.
     const t = mx({ x: mainRect.x + 0.15, y: 0.15, w: mainRect.w - 0.3, d: mainRect.d - 0.15 });
@@ -684,4 +704,131 @@ export function findDesign(plot: Plot, briefIn: Partial<DesignBrief>, id: string
   const m = /^free-(\d+)-(.+?)-\d+s-\d+b/.exec(id);
   if (m) { const d = freeDesign(plot, briefIn, Number(m[1]), cfg, { idea: m[2] }); return d && d.id === id ? d : null; }
   return candidateDesigns(plot, briefIn, cfg).find((d) => d.id === id) ?? null;
+}
+
+// ---------------------------------------------------------------- houses that are not on right angles
+
+interface Shaped { plot: Plot; brief: DesignBrief; cfg: DesignConfig; site: Rect; env: Rect; fy0: number; r: Rng; g: Item[]; upper: Item[]; seed: number; idea: DesignIdea }
+const PUBLIC_KINDS: ReadonlySet<RoomKind> = new Set(['living', 'living-kitchen', 'dining', 'kitchen', 'laundry', 'gaming', 'cinema', 'lounge']);
+
+/**
+ * A round house: a row of rooms curled into a ring. The entrance hall faces the street with the living rooms to one side of
+ * it and the bedrooms to the other; every room looks outwards, and a glazed gallery runs round a circular court that stays
+ * open to the garden at the back.
+ */
+function roundHouse(q: Shaped): Design | null {
+  // Rooms at their usual size where the ring fits, else a little smaller, never under their minimum.
+  for (const f of [1, 0.9, 0.82, 0.75]) { const s = (xs: Item[]) => xs.map((i) => ({ ...i, target: Math.max(i.min, i.target * f) })); const d = ringOf({ ...q, g: s(q.g), upper: s(q.upper) }, f < 0.9); if (d) return d; }
+  return null;
+}
+function ringOf({ plot, brief, cfg, site, env, fy0, r, g, upper, seed, idea }: Shaped, tight: boolean): Design | null {
+  const two = brief.storeys === 2; const G = 1.6; const Dr = two ? cfg.stair.minRunM : pick(r, [3.9, 4.2]); const D = round(Dr + G);
+  const wc = g.find((i) => i.kind === 'wc') ?? null; const pub = g.filter((i) => PUBLIC_KINDS.has(i.kind)); const rest = g.filter((i) => !pub.includes(i) && i !== wc);
+  const order = (k: RoomKind) => ['store', 'laundry', 'cinema', 'gaming', 'lounge', 'kitchen', 'dining', 'living-kitchen', 'living'].indexOf(k);
+  const wide = (xs: Item[]) => xs.map((i) => (i.kind === 'store' ? { ...i, minDim: Math.max(i.minDim, 1.3) } : i));
+  const left = wide([...pub]).sort((a, b) => order(a.kind) - order(b.kind));
+  const suites = (xs: Item[]) => xs.flatMap((i) => (suite(i) ? suiteOf(cfg, i) : i.kind === 'master' && i.withEnsuite ? [{ ...i, withEnsuite: false, target: cfg.rooms.master.targetM2 }, { ...item(cfg, 'ensuite', 'Ensuite') }] : [i]));
+  // Bedrooms with the bathrooms between them, the master suite at the quiet end.
+  const beds = rest.filter((i) => i.kind === 'bedroom'), wet = rest.filter((i) => i.kind === 'bathroom'), other = rest.filter((i) => i.kind !== 'bedroom' && i.kind !== 'bathroom' && i.kind !== 'master'), master = rest.filter((i) => i.kind === 'master');
+  const line = (b: Item[], w: Item[], o: Item[], m: Item[]) => { const out: Item[] = [...o.filter((i) => i.kind === 'store')]; const bb = [...b], ww = [...w]; while (bb.length || ww.length) { if (bb.length) out.push(bb.shift()!); if (ww.length) out.push(ww.shift()!); } return wide(suites([...out, ...o.filter((i) => i.kind !== 'store'), ...m])); };
+  const stair: Item = { kind: 'stair', name: 'Stair', target: cfg.stair.foldedM * Dr, min: 0, minDim: cfg.stair.foldedM, fixedW: cfg.stair.foldedM };
+  const right = [...(two ? [stair] : []), ...line(beds, wet, other, master)]; if (!two && !beds.length && !master.length) return null;
+  if (two && right.length === 1) right.push(item(cfg, 'lounge', 'Family room'));
+  const up = two ? [stair, ...line(upper.filter((i) => i.kind === 'bedroom'), upper.filter((i) => i.kind === 'bathroom'), upper.filter((i) => !['bedroom', 'bathroom', 'master'].includes(i.kind)).map((i) => (i.kind === 'lounge' ? { ...i, name: 'Family lounge' } : i)), upper.filter((i) => i.kind === 'master'))] : [];
+  const hallW = tight ? 1.8 : pick(r, [2.0, 2.2]), wcW = wc ? (tight ? 1.3 : 1.5) : 0; const lenL = round(bandLength(proportioned(left, Dr), Dr), 2), lenR = round(Math.max(bandLength(proportioned(right, Dr), Dr), up.length ? bandLength(proportioned(up, Dr), Dr) : 0), 2);
+  const L = round(lenL + hallW + wcW + lenR); const open = pick(r, tight ? [2.6, 3.0] : [3.2, 3.8, 4.4]);
+  const rm = round(Math.max((L + open) / (2 * Math.PI), 1.8 + D / 2)); const ro = round(rm + D / 2); const ri = ro - D;
+  if (2 * ro > env.w + 1e-6 || fy0 + 2 * ro > env.y + env.d + 1e-6 || ri < 1.7) return null;
+  const mirror = r() < 0.5; const slack = env.w - 2 * ro; const cx = round(env.x + ro + slack * pick(r, [0, 0.5, 0.5, 1]), 3); const cy = round(fy0 + ro, 3); const xm = cx;
+  // The hall faces the street: its middle is where the ring meets the front.
+  const x0 = round(xm - lenL - hallW / 2); const y0 = fy0;
+  const rooms: EnginePlaced[] = []; const put = (kind: RoomKind, name: string, storey: number, block: string, x: number, y: number, w: number, d: number, glass = false) => rooms.push({ kind, name, storey, block, x: round(x), y: round(y), w: round(w), d: round(d), ...(glass ? { glazing: 'full-height' as const } : {}) });
+  const b1: Block = { id: 'b1', name: two ? 'Living wing' : 'House', kind: 'house', storeys: 1, x: x0, y: y0, w: round(two ? lenL + hallW + wcW : L), d: D, ridge: 'x' };
+  const blocks: Block[] = [b1]; if (two) blocks.push({ id: 'b2', name: 'House', kind: 'house', storeys: 2, x: round(x0 + lenL + hallW + wcW), y: y0, w: lenR, d: D, ridge: 'x' });
+  const rb = two ? 'b2' : 'b1';
+  const band = (items: Item[], a: number, la: number, storey: number, block: string) => { const out: ZRoom[] = []; lay(items, { a, b: 0, la, lb: Dr }, 'end', cfg, storey, STUDY_FILLER, out); for (const z of out) put(z.kind, z.name, storey, block, x0 + z.a, y0 + z.b, z.la, z.lb, z.kind === 'living' || z.kind === 'living-kitchen'); };
+  band(left, 0, lenL, 0, 'b1');
+  put('corridor', 'Entrance hall', 0, 'b1', x0 + lenL, y0, hallW, Dr);
+  if (wc) { put('wc', wc.name, 0, 'b1', x0 + lenL + hallW, y0, wcW, 2.1); put('store', 'Cloaks', 0, 'b1', x0 + lenL + hallW, y0 + 2.1, wcW, Dr - 2.1); }
+  const a1 = round(lenL + hallW + wcW);
+  band(right, a1, lenR, 0, rb);
+  put('corridor', 'Ring gallery', 0, 'b1', x0, y0 + Dr, two ? a1 : L, G, true);
+  if (two) { put('corridor', 'Stair hall', 0, 'b2', x0 + a1, y0 + Dr, lenR, G, true); band(up, a1, lenR, 1, 'b2'); put('corridor', 'Landing', 1, 'b2', x0 + a1, y0 + Dr, lenR, G, true); }
+  let placed = rooms, bs = blocks;
+  if (mirror) { const flip = <T extends Rect>(q: T): T => ({ ...q, x: round(2 * xm - q.x - q.w) }); placed = rooms.map(flip); bs = blocks.map(flip); }
+  // A ring keeps its roof behind a parapet: a pitched one would not close round the curve.
+  return finish(plot, brief.roof === 'flat' ? brief : { ...brief, roof: 'hidden' }, cfg, site, { key: `free-${seed}-${idea.key}`, name: idea.title, blurb: idea.story, typology: 'hub', shape: { kind: 'round', cx, cy, ro, rm, xm, y0 } }, bs, placed);
+}
+
+/**
+ * A triangular house: wide at the front, narrowing to a blunted point in the garden. Living rooms across the front, a
+ * spine behind the entrance hall with rooms either side, and the master suite in the tip with garden on three sides.
+ */
+function triangleHouse({ plot, brief, cfg, site, env, fy0, r, g, upper, seed, idea }: Shaped): Design | null {
+  const two = brief.storeys === 2; const wcItem = g.find((i) => i.kind === 'wc') ?? null;
+  const pub = g.filter((i) => PUBLIC_KINDS.has(i.kind) && i.kind !== 'lounge' && i.kind !== 'laundry'); const rest = g.filter((i) => !pub.includes(i) && i !== wcItem);
+  const dA = pick(r, [4.8, 5.1, 5.4]), dB = pick(r, two ? [3.3, 3.45] : [3.3, 3.5]), dC = two ? cfg.stair.minRunM : pick(r, [3.3, 3.5]), dM = pick(r, [3.3, 3.6]), dE = 1.9;
+  const T = round(dA + dB + dC + dM + dE); if (fy0 + T > env.y + env.d + 1e-6) return null;
+  const k1 = pick(r, env.w < 17 ? [0.36, 0.44, 0.5] : [0.28, 0.34, 0.42]); const k = (y: number) => 1 + (k1 - 1) * (y / T);
+  const hallW = 2.2, wcW = wcItem ? 1.5 : 0;
+  // Wide enough at the front for its rooms, at the true width half way down the row.
+  const lead = pub.filter((i) => i.kind === 'living' || i.kind === 'living-kitchen'), tail = arrange(pub.filter((i) => !lead.includes(i)), 'corridor'); const kA = k(dA / 2);
+  const lenLead = bandLength(proportioned(lead, dA), dA) / kA, lenTail = tail.length ? bandLength(proportioned(tail, dA), dA) / kA : 0;
+  const W = round(Math.min(env.w, Math.max(lenLead + lenTail + hallW + wcW, 12.4) + pick(r, [0, 0.4, 0.8])), 2); if (lenLead + lenTail + hallW + wcW > W + 1e-6 || W < 11.4) return null;
+  const yB = dA, yC = round(dA + dB), yM = round(dA + dB + dC), yE = round(yM + dM);
+  // The spine keeps a walking width where the plan is narrowest along it.
+  const spine = round(Math.max(1.9, 1.25 / k(yM)), 2); const sx = round(lenLead + (W - lenLead - lenTail - hallW - wcW) / 2 + wcW + (hallW - spine) / 2, 2); const side = [sx, round(W - sx - spine, 2)];
+  if (Math.min(...side) * k(yC) < 2.9) return null;
+  const about = pick(r, [0, 0.5, 0.5, 1]); // a straight side left or right, or both sides slanting
+  const rooms: EnginePlaced[] = []; const put = (kind: RoomKind, name: string, storey: number, x: number, y: number, w: number, d: number) => rooms.push({ kind, name, storey, block: 'b1', x: round(x), y: round(y), w: round(w), d: round(d) });
+  /** A row of rooms across [x, x+w], sized by their true width at this depth. */
+  const row = (items: Item[], st: number, x: number, w: number, y: number, d: number, sideOf: 'start' | 'end') => { const q = k(y + d / 2); const out: ZRoom[] = []; lay(items, { a: 0, b: 0, la: round(w * q, 4), lb: d }, sideOf, cfg, st, { big: null, small: null }, out); for (const z of out) put(z.kind, z.name, st, x + z.a / q, y + z.b, z.la / q, z.lb); };
+  const lw = round(lenLead + (W - lenLead - lenTail - hallW - wcW) / 2, 2); // living side of the hall
+  for (let st = 0; st < (two ? 2 : 1); st++) {
+    const items = st === 0 ? rest : upper; const master = items.find((i) => i.kind === 'master') ?? null;
+    const beds = items.filter((i) => i.kind === 'bedroom'), baths = items.filter((i) => i.kind === 'bathroom'), extra = items.filter((i) => !['bedroom', 'bathroom', 'master', 'lounge'].includes(i.kind));
+    if (st === 0) {
+      row(lead, 0, 0, lw, 0, dA, 'end'); put('corridor', 'Entrance hall', 0, lw + wcW, 0, hallW, dA);
+      // The guest WC stands between the living room and the hall; behind it the hall widens into the living room.
+      if (wcItem) { put('wc', wcItem.name, 0, lw, 0, wcW, 2); put('corridor', 'Entrance hall', 0, lw, 2, wcW, dA - 2); }
+      const rx = round(lw + wcW + hallW); if (tail.length) row(tail, 0, rx, round(W - rx), 0, dA, 'start'); else if (W - rx > 0.5) return null;
+    } else {
+      // Upstairs: two bedrooms in the front corners, the family lounge between them.
+      const c = beds.splice(0, 2); if (c.length < 2) return null;
+      row([c[0]!], 1, 0, lw, 0, dA, 'end'); put('lounge', 'Family lounge', 1, lw, 0, round(hallW + wcW), dA); row([c[1]!], 1, round(lw + hallW + wcW), round(W - lw - hallW - wcW), 0, dA, 'start');
+    }
+    // Behind: the spine with two rooms each side.
+    put('corridor', st === 0 ? (two ? 'Stair hall' : 'Bedroom lobby') : 'Landing', st, sx, yB, spine, dB + dC);
+    const cells: { x: number; w: number; y: number; d: number; s: 'end' | 'start' }[] = [{ x: 0, w: side[0]!, y: yB, d: dB, s: 'end' }, { x: round(sx + spine), w: side[1]!, y: yB, d: dB, s: 'start' }, { x: 0, w: side[0]!, y: yC, d: dC, s: 'end' }, { x: round(sx + spine), w: side[1]!, y: yC, d: dC, s: 'start' }];
+    /** Rooms one behind the other down a side of the spine, so each has its own door off it. */
+    const fillCell = (c: (typeof cells)[number], xs: Item[]) => { const q = k(c.y + c.d / 2); const need = xs.map((i) => Math.max(i.minDim, i.min / (c.w * q))); const sum = need.reduce((a, b) => a + b, 0); if (sum > c.d + 1e-6) return false; let y = c.y; xs.forEach((i, n) => { const h = n === xs.length - 1 ? round(c.y + c.d - y) : round(need[n]! + ((c.d - sum) * (i.kind === 'bathroom' ? 0.2 : 0.8)) / xs.length); put(i.kind, i.name, st, c.x, y, c.w, h); y = round(y + h); }); return true; };
+    const left = [...cells]; const take = (i: number) => left.splice(i, 1)[0]!;
+    if (two) { const c = take(2); const sw = round(cfg.stair.foldedM / k(c.y + c.d / 2) + 0.15, 2); if (c.w - sw < 0.2) return null; put('stair', 'Stair', st, c.x + c.w - sw, c.y, sw, c.d); const q = (c.w - sw) * k(yM); if (q >= 1.0) put('store', st === 0 ? 'Store' : 'Linen store', st, c.x, c.y, c.w - sw, c.d); else return null; }
+    const lists: Item[][] = []; const wet = [...baths]; const small = [...extra];
+    for (const b of beds) lists.push([b]);
+    if (wet.length || !lists.length || lists.length < left.length) { const w = wet.splice(0, 1); lists.push([...(w.length ? w : [item(cfg, 'bathroom', st === 0 && !two ? 'Bathroom 1' : 'Bathroom')]), ...(small.length ? small.splice(0, 1) : [item(cfg, 'store', 'Store')])]); }
+    while (lists.length < left.length) lists.push(wet.length ? [wet.shift()!, ...small.splice(0, 1)] : small.length ? [small.shift()!] : [item(cfg, 'study', lists.some((l) => l.some((i) => i.name === 'Study')) ? 'Family room' : 'Study')].map((i) => (i.name === 'Family room' ? item(cfg, 'lounge', 'Family room') : i)));
+    if (st > 0 && lists.length > left.length) return null;
+    if (st === 0 && !two) {
+      // Behind the kitchen a store and the bathroom come first, so no bedroom stands against it.
+      const c = { ...cells[1]!, d: round(dB + dC) }; const bd = beds.splice(0, 1); if (!bd.length) return null;
+      const st0 = small.find((i) => i.kind === 'store') ?? item(cfg, 'store', 'Store'); const rest2 = small.filter((i) => i !== st0);
+      if (!fillCell(c, [{ ...st0, minDim: Math.max(1.4, st0.minDim) }, baths[0] ?? item(cfg, 'bathroom', 'Bathroom 1'), bd[0]!])) return null;
+      const l = [...beds.map((i) => [i]), ...rest2.map((i) => [i])]; if (l.length > 2) return null;
+      while (l.length < 2) l.push([item(cfg, 'study', l.some((x) => x[0]!.kind === 'study') ? 'Family room' : 'Study')].map((i) => (i.name === 'Family room' ? item(cfg, 'lounge', 'Family room') : i)));
+      if (!fillCell(cells[0]!, l[0]!) || !fillCell(cells[2]!, l[1]!)) return null;
+    } else if (st === 0) {
+      const c = { ...cells[1]!, d: round(dB + dC) }; const st0 = small.find((i) => i.kind === 'store') ?? item(cfg, 'store', 'Store'); const rest2 = small.filter((i) => i !== st0);
+      if (!fillCell(c, [{ ...st0, minDim: Math.max(1.4, st0.minDim) }, baths[0] ?? item(cfg, 'bathroom', 'Bathroom 1'), beds.shift() ?? item(cfg, 'study', 'Study')])) return null;
+      if (beds.length > 1) return null; if (!fillCell(cells[0]!, [beds.shift() ?? rest2.shift() ?? item(cfg, 'lounge', 'Family room')])) return null;
+    } else for (const [n, l] of lists.entries()) if (!fillCell(left[n]!, l)) return null;
+    // The tip: the master suite (or, on a floor without one, a family room), its bathroom and wardrobe across the point.
+    const tip = master ? 'master' as const : 'lounge' as const;
+    if (master) { put('master', master.name, st, 0, yM, W, dM); const half = round(W * 0.55, 2); put('ensuite', 'Ensuite', st, 0, yE, half, dE); put('store', 'Walk-in wardrobe', st, half, yE, round(W - half), dE); }
+    else put(tip, 'Garden room', st, 0, yM, W, round(dM + dE));
+  }
+  const ox = round(env.x + (env.w - W) * pick(r, [0, 0.5, 0.5, 1]), 3); const oy = fy0; const flip = r() < 0.5;
+  const placed = rooms.map((q) => ({ ...q, x: round(ox + (flip ? W - q.x - q.w : q.x)), y: round(oy + q.y) }));
+  const block: Block = { id: 'b1', name: 'House', kind: 'house', storeys: two ? 2 : 1, x: ox, y: oy, w: W, d: T, ridge: 'y' };
+  return finish(plot, brief, cfg, site, { key: `free-${seed}-${idea.key}`, name: idea.title, blurb: idea.story, typology: 'hub', shape: { kind: 'triangle', xc: round(ox + W * about), y0: oy, y1: round(oy + T), k1 } }, [block], placed);
 }

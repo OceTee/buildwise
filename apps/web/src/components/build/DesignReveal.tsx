@@ -77,7 +77,7 @@ export function ConceptCard({ design, location, plans, currency, aiPending, capt
         <button type="button" className="btn" onClick={download}><Download size={16} aria-hidden="true" /> Download image</button>
         <Link className="btn" href="/build/drawings"><FileText size={16} aria-hidden="true" /> Concept drawings</Link>
         <button type="button" className="btn" onClick={onChange}><RefreshCw size={16} aria-hidden="true" /> Change the brief</button>
-        <Link className="btn btn-primary" href="/studio"><PencilRuler size={16} aria-hidden="true" /> Open in Design Studio</Link>
+        {!design.shape && <Link className="btn btn-primary" href="/studio"><PencilRuler size={16} aria-hidden="true" /> Open in Design Studio</Link>}
         <button type="button" className="btn" onClick={onAdjust}>Quick adjust</button>
       </div>
       {saved && <p className="small muted" role="status">{saved}</p>}

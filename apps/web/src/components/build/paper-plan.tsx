@@ -1,8 +1,9 @@
 'use client';
-import { memo, type ReactNode } from 'react';
-import { courtsOf, WET, furnishFloor, loggiaColumns, type Design, type Furnishing, type Rect, type Room } from '@bw/domain';
+import { isValidElement, memo, type ReactNode } from 'react';
+import { bends, courtsOfDesign, splitSteps, groundBox, trueArea, WET, furnishFloor, loggiaColumns, type Design, type Furnishing, type Rect, type Room } from '@bw/domain';
 import { Dim, StairLines, chain, elPosts, elSides, elementsOnPlan, planFrame } from './DrawingSet';
 import { elementLabel, entranceDoor, floorName, outdoorSet, roomLabel } from './plan-board';
+import { bentPlan } from './bend';
 import { FurnitureSymbol, type PlanFrame } from './plan-symbols';
 
 /**
@@ -28,6 +29,7 @@ const near = (a: number, b: number) => Math.abs(a - b) < 1e-3;
 const houseBlocks = (d: Design) => d.blocks.filter((b) => b.kind === 'house');
 /** Everything drawn on any floor of the house, so the floors share one frame. */
 function extent(d: Design, pad: number, storeys = d.storeys) {
+  if (bends(d.shape)) { const b = groundBox(d.shape, [...houseBlocks(d), ...Array.from({ length: storeys }, (_, s) => elementsOnPlan(d, s)).flat().filter((e) => e.kind !== 'screen' && e.kind !== 'feature-wall')]); return { minX: b.x - pad - 0.4, maxX: b.x + b.w + pad + 0.4, minY: b.y - pad - 1.2, maxY: b.y + b.d + pad + 0.4 }; }
   const house = houseBlocks(d);
   const els = Array.from({ length: storeys }, (_, s) => elementsOnPlan(d, s)).flat()
     .filter((e) => house.some((b) => e.x <= b.x + b.w + 0.3 && e.x + e.w >= b.x - 0.3 && e.y <= b.y + b.d + 0.3 && e.y + e.d >= b.y - 0.3));
@@ -95,7 +97,7 @@ function inkPlan(d: Design, storey: number, f: PlanFrame, kp: string, fine: 'car
   }
 
   // Courtyards: open ground the house stands round, named, with a tree drawn at its heart.
-  if (storey === 0) for (const [i, c] of courtsOf(d.blocks).entries()) {
+  if (storey === 0) for (const [i, c] of courtsOfDesign(d).entries()) {
     const q = R(c); ground.push(<g key={`ct${i}`}>{c.enclosed && <rect {...q} fill={`url(#${kp}-pave)`} opacity={0.55} />}<circle cx={q.x + q.width / 2} cy={q.y + q.height / 2} r={Math.min(q.width, q.height) * 0.22} fill="none" stroke={FINE} strokeWidth={PEN.fine} strokeDasharray="0.8 0.6" /></g>);
     if (Math.min(q.width, q.height) > 9) words.push(<text key={`cl${i}`} x={q.x + q.width / 2} y={q.y + q.height / 2 + 1} textAnchor="middle" fontSize={Math.min(fine === 'sheet' ? 2.6 : 2.4, q.width / 11)} letterSpacing={0.2} fill={INK} stroke={PAPER} strokeWidth={0.6} paintOrder="stroke">{c.enclosed ? 'COURTYARD' : c.front ? 'ENTRY COURT' : 'GARDEN COURT'}</text>);
   }
@@ -174,14 +176,34 @@ function inkPlan(d: Design, storey: number, f: PlanFrame, kp: string, fine: 'car
     }
   }
 
+  if (storey === 0 && d.shape?.kind === 'split') {
+    // The flight up to the raised wing: its treads, an arrow, and the level it arrives at.
+    const st = d.shape.steps; const mx = f.X(st.x + st.w / 2);
+    for (const [i, t] of splitSteps(d).entries()) loose.push(<line key={`sp${i}`} x1={f.X(t.x)} x2={f.X(t.x + t.w)} y1={f.Y(t.y)} y2={f.Y(t.y)} stroke={INK} strokeWidth={PEN.fine} />);
+    loose.push(<g key="spa" stroke={INK} strokeWidth={PEN.fine} fill="none"><line x1={mx} x2={mx} y1={f.Y(st.y)} y2={f.Y(st.y + st.d)} /><path d={`M ${mx - 0.8} ${f.Y(st.y + st.d) + 1.4} L ${mx} ${f.Y(st.y + st.d)} L ${mx + 0.8} ${f.Y(st.y + st.d) + 1.4}`} /></g>);
+    if (fine === 'sheet') words.push(<text key="spl" x={mx} y={f.Y(st.y + st.d) - 1.2} fontSize={1.7} textAnchor="middle" fill={INK} stroke={PAPER} strokeWidth={0.5} paintOrder="stroke">UP {st.n}R · FFL +{d.shape.lift.toFixed(3)}</text>);
+  }
+
   const fs = fine === 'card' ? Math.max(2.1, Math.min(3, k * 0.4)) : Math.max(1.8, Math.min(3, k * 0.27));
   for (const r of rooms) {
     if (r.kind === 'stair' || (r.kind === 'corridor' && r.w * r.d < (fine === 'card' ? 9 : 5))) continue;
     if (fine === 'card' && (Math.min(r.w, r.d) < 1.7 || r.kind === 'store')) continue;
     const name = (fine === 'card' ? r.name.replace(/^Master bedroom$/, 'Master').replace(/ bedroom$/, '').replace(/^Living, dining and kitchen$/, 'Living').replace(/^Bedroom (\d) ensuite$/, 'En-suite').replace(/^Ensuite$/, 'En-suite') : r.name).toUpperCase();
-    const size = r.kind === 'corridor' || r.kind === 'lift' ? null : fine === 'card' ? null : `${r.w.toFixed(2)} × ${r.d.toFixed(2)}  ${(r.w * r.d).toFixed(1)} m²`;
+    const size = r.kind === 'corridor' || r.kind === 'lift' ? null : fine === 'card' ? null : bends(d.shape) ? `${trueArea(d.shape, r).toFixed(1)} m²` : `${r.w.toFixed(2)} × ${r.d.toFixed(2)}  ${(r.w * r.d).toFixed(1)} m²`;
     const swings = ops.filter((o) => o.kind === 'door' && o.passage !== 'open').map((o) => (o.dir === 'h' ? { x: o.from, y: o.at - (o.to - o.from), w: o.to - o.from, d: 2 * (o.to - o.from) } : { x: o.at - (o.to - o.from), y: o.from, w: 2 * (o.to - o.from), d: o.to - o.from }));
-    words.push(<g key={`l${r.id}`} className="ink-word" stroke={PAPER} strokeWidth={fine === 'card' ? 0.9 : 0.6} paintOrder="stroke" strokeLinejoin="round">{roomLabel(r, name, size, [...items.filter((i) => i.roomId === r.id), ...swings], f, fs)}</g>);
+    words.push(<g key={`l${r.id}`} data-at={`${f.X(r.x + r.w / 2)},${f.Y(r.y + r.d / 2)}`} className="ink-word" stroke={PAPER} strokeWidth={fine === 'card' ? 0.9 : 0.6} paintOrder="stroke" strokeLinejoin="round">{roomLabel(r, name, size, [...items.filter((i) => i.roomId === r.id), ...swings], f, fs)}</g>);
+  }
+  if (bends(d.shape)) {
+    // Courts are on the ground already; everything else is drawn straight and bent.
+    const courts = ground.filter((n) => isValidElement(n) && String(n.key).startsWith('ct')), tags = words.filter((n) => isValidElement(n) && String(n.key).startsWith('cl'));
+    const b = (n: ReactNode[]) => bentPlan(d, f, n);
+    return (
+      <g key={kp}>
+        <g className="ink-c">{courts}{b(ground.filter((n) => !courts.includes(n)))}</g><g className="ink-c">{b(loose)}</g>
+        <g className="ink-a">{b(cut)}</g><g className="ink-b">{b(open)}</g>
+        <g className="ink-d">{tags}{b(words.filter((n) => !tags.includes(n)))}</g>
+      </g>
+    );
   }
   return (
     <g key={kp}>
@@ -289,9 +311,9 @@ export const PaperSheet = memo(function PaperSheet({ design: d, title, project, 
           const foot = M + inset.t + inner.h + 24;
           return (
             <g key={s}>
-              <Grid d={d} f={f} box={{ x: box.x - 3, y: M + 2.5, w: inner.w + inset.r + 1, d: inner.h + inset.t + 2 }} />
+              {!bends(d.shape) && <Grid d={d} f={f} box={{ x: box.x - 3, y: M + 2.5, w: inner.w + inset.r + 1, d: inner.h + inset.t + 2 }} />}
               {inkPlan(d, s, f, kp, 'sheet')}
-              <g className="ink-d">{dimensions(d, s, f, kp)}</g>
+              {!bends(d.shape) && <g className="ink-d">{dimensions(d, s, f, kp)}</g>}
               <g transform={`translate(${x + inset.l} ${foot - 5})`}>
                 <circle cx={4} cy={0} r={4} fill="none" stroke={INK} strokeWidth={PEN.mid} /><line x1={0} x2={8} y1={0} y2={0} stroke={INK} strokeWidth={PEN.fine} />
                 <text x={4} y={-0.9} fontSize={2.6} textAnchor="middle" fontWeight={700}>{i + 1}</text><text x={4} y={2.8} fontSize={2} textAnchor="middle">A-10{s + 1}</text>

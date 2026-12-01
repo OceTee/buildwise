@@ -1,8 +1,8 @@
-import { WET, furnishFloor, type Design, type Furnishing, type Room } from '@bw/domain';
+import { liftAt, toGround, turnAt, WET, furnishFloor, type Design, type Furnishing, type Room } from '@bw/domain';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { hash2 } from './geometry';
+import { BoxBuilder, hash2, warpOf } from './geometry';
 import { glassMaterial, patterned } from './materials';
 
 /**
@@ -106,11 +106,16 @@ const LIVING = new Set(['living', 'lounge', 'living-kitchen']);
 /** Everything in the rooms of one floor: floor finishes, furniture, rugs, lamps, fans and plants. Heights from the floor. */
 export function furnitureOf(d: Design, floor: number, ceiling = true): { stuff: Stuff; geo: THREE.BufferGeometry }[] {
   const k = new FurnitureKit(); const W2 = d.plot.widthM / 2, D2 = d.plot.depthM / 2;
-  const at = (x: number, y: number, rot = 0) => new THREE.Matrix4().makeRotationY(rot).setPosition(x - W2, 0, D2 - y);
+  // Where a plan point stands and which way the plan faces there: things keep their shape and turn with a bent house.
+  const at = (x: number, y: number, rot = 0) => { const [gx, gy] = toGround(d.shape, x, y); return new THREE.Matrix4().makeRotationY(rot + turnAt(d.shape, x)).setPosition(gx - W2, liftAt(d, x, y), D2 - gy); };
+  const warp = warpOf(d, d.plot);
   const items = furnishFloor(d, floor); const clearH = d.storeyHeightM - d.slabM - (floor === 0 ? 0 : 0);
   for (const r of d.rooms.filter((x) => x.storey === floor)) {
     k.frame(at(r.x + r.w / 2, r.y + r.d / 2));
-    if (r.kind !== 'stair' || floor === 0) k.box(FLOOR(r), 0, 0, -0.012, r.w - 0.02, r.d - 0.02, 0.016);
+    // The gallery up to a raised wing has steps instead of a floor.
+    const steps = d.shape?.kind === 'split' && floor === 0 && r.kind === 'corridor' && r.block === d.shape.steps.block;
+    if (warp) { if (r.kind !== 'stair' || floor === 0) { const b = new BoxBuilder(warp); b.add(r.x + r.w / 2 - W2, -0.004, D2 - r.y - r.d / 2, r.w - 0.02, 0.016, r.d - 0.02); const g = b.geometry(); if (g) { k.frame(new THREE.Matrix4()); k.add(FLOOR(r), g); } } }
+    else if (!steps && (r.kind !== 'stair' || floor === 0)) k.box(FLOOR(r), 0, 0, -0.012, r.w - 0.02, r.d - 0.02, 0.016);
     const mine = items.filter((i) => i.roomId === r.id);
     const sofa = mine.find((i) => i.kind === 'sofa'), bed = mine.find((i) => i.kind === 'bed'), table = mine.find((i) => i.kind === 'dining-table'), coffee = mine.find((i) => i.kind === 'coffee-table');
     if (sofa && coffee) {
@@ -140,8 +145,7 @@ export function furnitureOf(d: Design, floor: number, ceiling = true): { stuff: 
     const W = it.turn ? it.d : it.w, D = it.turn ? it.w : it.d;
     // Turn the model so its back is to the item's wall; local u runs across it, v from its back to its front.
     const rot = it.back === 'n' ? 0 : it.back === 's' ? Math.PI : it.back === 'e' ? Math.PI / 2 : -Math.PI / 2;
-    const c = new THREE.Vector3(it.x + it.w / 2 - W2, 0, D2 - it.y - it.d / 2);
-    const m = new THREE.Matrix4().makeRotationY(rot).setPosition(c);
+    const m = at(it.x + it.w / 2, it.y + it.d / 2, rot);
     m.multiply(new THREE.Matrix4().makeTranslation(0, 0, D / 2));
     k.frame(m);
     const line = it.back === 'n' ? it.y : it.back === 's' ? it.y + it.d : it.back === 'w' ? it.x : it.x + it.w; const horiz = it.back === 'n' || it.back === 's';

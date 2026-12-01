@@ -1,7 +1,7 @@
 'use client';
 import { useRef, useState } from 'react';
 import { MousePointer2, Trash2 } from 'lucide-react';
-import { type Design, type Landscape, type LandscapeItem, type LandscapeOptions, type PlaceableKind } from '@bw/domain';
+import { groundRects, type Design, type Landscape, type LandscapeItem, type LandscapeOptions, type PlaceableKind } from '@bw/domain';
 import { Nav, StepHead, type StepRef } from './ui';
 
 type Tool = 'pick' | PlaceableKind;
@@ -139,7 +139,7 @@ function SitePlan({ design, items, tool, picked, onPick, onPlace }: {
           }
           return <rect key={it.id} {...common} x={it.x} y={Y(it.y + it.d)} width={it.w} height={it.d}><title>{it.label}</title></rect>;
         })}
-        {design.blocks.map((b) => <rect key={b.id} x={b.x} y={Y(b.y + b.d)} width={b.w} height={b.d} className="ls-house" />)}
+        {groundRects(design).map((b, i) => <rect key={`${b.id}${i}`} x={b.x} y={Y(b.y + b.d)} width={b.w} height={b.d} className="ls-house" />)}
         {design.parking.map((p, i) => <rect key={i} x={p.x} y={Y(p.y + p.d)} width={p.w} height={p.d} className="ls-park" />)}
       </svg>
     </div>

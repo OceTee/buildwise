@@ -18,9 +18,9 @@ import { DESIGN_IDEAS } from './ideas';
 import type { Priority, Purpose, Taste } from './preferences';
 import type { FreeParti } from './solver';
 
-export const ARRANGEMENTS: readonly FreeParti[] = ['behind', 'offset', 'pavilion', 'side-wing', 'split-wings', 'court', 'spine', 'u-court', 'forecourt'];
+export const ARRANGEMENTS: readonly FreeParti[] = ['behind', 'offset', 'pavilion', 'side-wing', 'split-wings', 'court', 'spine', 'u-court', 'forecourt', 'round', 'triangle', 'split'];
 /** The compositions that are not a block with wings. */
-export const SPECIAL_ARRANGEMENTS: ReadonlySet<FreeParti> = new Set<FreeParti>(['court', 'spine', 'u-court', 'forecourt']);
+export const SPECIAL_ARRANGEMENTS: ReadonlySet<FreeParti> = new Set<FreeParti>(['court', 'round', 'triangle', 'split', 'spine', 'u-court', 'forecourt']);
 export type KitchenPlan = 'wing' | 'row';
 export type BedroomPlan = 'gallery' | 'lobby';
 export type UpperPlan = 'lounge' | 'over-living' | 'terrace';
@@ -153,6 +153,9 @@ const ARR_WORDS: Record<FreeParti, { name: string; story: string; move: string }
   court: { name: 'Courtyard', story: 'The house is a ring round an open courtyard: the living room in front, the kitchen down one side, a glazed gallery down the other and the bedrooms across the back, all of them lit and cooled from the middle.', move: 'An open courtyard in the middle' },
   spine: { name: 'Garden Spine', story: 'A glazed gallery runs back through the garden, and two pavilions stand off it with a planted court between, so the rooms have garden on both sides.', move: 'Pavilions and courts along a gallery' },
   'u-court': { name: 'Garden Embrace', story: 'Two sleeping wings run back from the living rooms and hold a garden between them; a gallery along the living rooms joins the two and looks straight into it.', move: 'Two wings round a garden' },
+  round: { name: 'Ring', story: 'The rooms stand in a ring round a circular court. You come in at the front and follow a glazed gallery round the garden in the middle; every room looks outwards through its own curve of wall.', move: 'A ring of rooms round a garden' },
+  triangle: { name: 'Arrow', story: 'A house that narrows as it goes back: living rooms across a wide front, bedrooms on either side of a spine, and the master suite in the point with garden on three sides.', move: 'A plan that narrows to a point' },
+  split: { name: 'Split Level', story: 'The living rooms stay low by the garden and the bedrooms stand half a level up behind them, joined by a short flight in a glazed link: no full staircase, and every level sees the next.', move: 'Half a level between living and sleeping' },
   forecourt: { name: 'Entry Court', story: 'You arrive through a quiet court held between two wings; the gallery beyond it opens to living rooms that lie across the back of the house, all of them facing the garden.', move: 'An arrival court between two wings' },
 };
 const KITCHEN_WORDS: Record<KitchenPlan, { name: string; story: string; move: string }> = {

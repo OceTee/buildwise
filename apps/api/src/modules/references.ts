@@ -122,6 +122,9 @@ const VOCABULARY = `Kọ́léNest's planning vocabulary (use only these values):
   - spine: separate pavilions one behind the other, joined by a long gallery or covered path.
   - u-court: two wings running back from the living rooms, round a garden open at the back.
   - forecourt: two wings reaching towards the street, round an entry court, the living rooms across the back.
+  - round: rooms in a ring or circle.
+  - triangle: a plan that narrows to a point, or a wedge.
+  - split: split level, the bedrooms half a storey above or below the living rooms.
 - kitchen: wing (kitchen and dining in their own wing or back block, often on a service yard) or row (living, dining and kitchen in one row or open plan).
 - bedrooms: gallery (bedrooms along one side of a bright gallery lit from the other side) or lobby (bedrooms off a short lobby or hall).
 - upper, two-storey houses only: lounge (the stair arrives at a family lounge), over-living (the master suite above the living room, often with a gallery or void over the entrance), terrace (a roof terrace over a single-storey part, bedrooms opening onto it).

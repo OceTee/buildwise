@@ -1,5 +1,5 @@
 /** Courtyards: the open ground a house stands round, found from its blocks (so an edited house keeps its courts). */
-import type { Block, Rect } from './design';
+import type { Block, Design, Rect } from './design';
 
 export interface Court extends Rect { /** Built on all four sides, or open on one. */ enclosed: boolean; /** Open towards the street. */ front: boolean }
 
@@ -21,4 +21,11 @@ export function courtsOf(blocks: Pick<Block, 'kind' | 'x' | 'y' | 'w' | 'd'>[]):
   const out: Court[] = [];
   for (const { area: _a, ...c } of found.sort((a, b) => Number(b.enclosed) - Number(a.enclosed) || b.area - a.area)) if (!out.some((o) => Math.min(o.x + o.w, c.x + c.w) - Math.max(o.x, c.x) > 0.02 && Math.min(o.y + o.d, c.y + c.d) - Math.max(o.y, c.y) > 0.02)) out.push(c);
   return out;
+}
+
+/** A design's courts on the ground: a ring house's is the circle in its middle. */
+export function courtsOfDesign(d: Pick<Design, 'blocks' | 'shape'>): Court[] {
+  const s = d.shape; if (s?.kind === 'triangle') return []; if (s?.kind !== 'round') return courtsOf(d.blocks);
+  const depth = Math.max(...d.blocks.filter((b) => b.kind === 'house').map((b) => b.y + b.d - s.y0)); const a = r2((s.ro - depth) * 1.41);
+  return [{ x: r2(s.cx - a / 2), y: r2(s.cy - a / 2), w: a, d: a, enclosed: true, front: false }];
 }

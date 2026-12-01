@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { Move, Sparkles, Wand2 } from 'lucide-react';
 import { engine } from '@/lib/engine';
-import { BUILDING_TYPES, buildingLines, isHouse, suggestedSite, type Design, type DesignBrief, type DesignConfig, type Plot, type Rect } from '@bw/domain';
+import { BUILDING_TYPES, buildingLines, groundRects, isHouse, suggestedSite, type Design, type DesignBrief, type DesignConfig, type Plot, type Rect } from '@bw/domain';
 import { StepHead, type StepRef } from './ui';
 
 const SNAP = 0.25; const MIN = 5;
@@ -88,7 +88,7 @@ export function PlaceStep({ stepRef, plot, brief, cfg, costPerM2, money, example
           {known && ghost?.parking.map((p, i) => { const q = R(p); return <g key={i} className="place-park"><rect {...q} rx={0.2} fill="#d9d2c4" stroke="#8d8778" strokeWidth={0.08} /><text x={q.x + q.width / 2} y={q.y + q.height / 2} textAnchor="middle" dominantBaseline="middle" fontSize={0.62 * k} fill="#3f3b33" className="place-t">Parking</text></g>; })}
           <g className="place-house" tabIndex={0} role="slider" aria-label="Your building. Arrow keys move it; hold Shift to change its size." aria-valuetext={`${site.w} by ${site.d} metres, ${site.x} metres from the left, ${site.y} metres from the street`} aria-valuenow={Math.round(m2)} aria-valuemin={Math.round(MIN * MIN)} aria-valuemax={Math.round(lines.w * lines.d)} onKeyDown={key}>
             <rect {...box} rx={0.12} fill={ok === false ? '#f3d3c7' : '#fbf7ee'} stroke={ok === false ? '#b23a12' : '#1f1b16'} strokeWidth={0.16} filter="url(#pl-lift)" onPointerDown={down('move')} style={{ cursor: 'move' }} />
-            {known && ghost?.blocks.filter((b) => b.kind === 'house').map((b) => <rect key={b.id} {...R(b)} fill="#c9bfae" fillOpacity=".55" pointerEvents="none" />)}
+            {known && ghost && groundRects(ghost).filter((b) => b.kind === 'house').map((b, i) => <rect key={`${b.id}${i}`} {...R(b)} fill="#c9bfae" fillOpacity=".55" pointerEvents="none" />)}
             <text x={box.x + box.width / 2} y={box.y + box.height / 2 - 0.2 * k} textAnchor="middle" fontSize={1.15 * k} className="place-t place-size">{site.w} × {site.d} m</text>
             <text x={box.x + box.width / 2} y={box.y + box.height / 2 + 1.05 * k} textAnchor="middle" fontSize={0.75 * k} className="place-t" fill="#57503f">Your building</text>
           </g>

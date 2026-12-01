@@ -1,10 +1,10 @@
 'use client';
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
-import { MATERIALS, PORCH_DROP_M, isVerticalPlane, risingStairs, roofForm, roofParts, roofSurface, solidsFor, stairRail, stairRun, stairWell, type ArchElement, type BlockFinish, type Design, type MaterialKey, type Plot } from '@bw/domain';
+import { bends, gardenSteps, liftAt, liftOfBlock, liftOfElement, splitSteps, toPlan, MATERIALS, PORCH_DROP_M, isVerticalPlane, risingStairs, roofForm, roofParts, roofSurface, solidsFor, stairRail, stairRun, stairWell, type ArchElement, type BlockFinish, type Design, type MaterialKey, type Plot } from '@bw/domain';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { FurnishedFloor } from '../FurnishedFloor';
-import { BoxBuilder, hash2 } from './geometry';
+import { BoxBuilder, hash2, bentGeometry, warpOf } from './geometry';
 import { clipTo, glassMaterial, patterned, roofMaterial, type Pattern } from './materials';
 import { Plants, type Plant as Planted } from './plants';
 import { isWarming, keepBusy } from './director';
@@ -237,14 +237,21 @@ export function buildParts(design: Design, plot: Plot, photo: boolean, look: Loo
   const at = toScene(plot);
   const H = design.storeyHeightM;
   const top = design.storeys;
+  const warp = warpOf(design, plot); const W2 = plot.widthM / 2, D2 = plot.depthM / 2;
+  const split = design.shape?.kind === 'split' ? design.shape : null;
+  /** How far a piece stands up with its wing (split-level houses). */
+  const up = (X: number, Z: number) => (split ? liftAt(design, X + W2, D2 - Z) : 0);
   const builders = new Map<string, { s: number; mat: string; cast: boolean; over: boolean; b: BoxBuilder }>();
   const builder = (s: number, mat: string, cast: boolean, over: boolean) => {
     const k = `${s}|${mat}|${cast ? 1 : 0}|${over ? 1 : 0}`;
     let e = builders.get(k);
-    if (!e) { e = { s, mat, cast, over, b: new BoxBuilder() }; builders.set(k, e); }
+    if (!e) { e = { s, mat, cast, over, b: new BoxBuilder(warp) }; builders.set(k, e); }
     return e.b;
   };
+  let still = false; // pieces placed at their own height
+  let hung: number | null = null; // the lift of the element being drawn
   const add = (s: number, mat: string, X: number, Y: number, Z: number, sx: number, sy: number, sz: number, cast = true, over = false) => {
+    if (split && !still) Y += hung ?? up(X, Z);
     probe.box?.({ s, mat, X, Y: Y + s * H, Z, sx, sy, sz });
     builder(s, mat, cast, over).add(X, Y, Z, sx, sy, sz);
   };
@@ -268,7 +275,7 @@ export function buildParts(design: Design, plot: Plot, photo: boolean, look: Loo
   };
   const rod = (s: number, mat: string, p: [number, number, number], q: [number, number, number], t: number) => {
     const [ax, az] = at(p[0], p[1]); const [bx, bz] = at(q[0], q[1]);
-    builder(s, mat, true, true).addSeg(ax, p[2] - s * H, az, bx, q[2] - s * H, bz, t);
+    const l = split ? hung ?? Math.max(up(ax, az), up(bx, bz)) : 0; builder(s, mat, true, true).addSeg(ax, p[2] - s * H + l, az, bx, q[2] - s * H + l, bz, t);
   };
   const plants: Plant[] = [];
   const mainFinish = finishOf(design, design.blocks[0]?.id);
@@ -277,8 +284,24 @@ export function buildParts(design: Design, plot: Plot, photo: boolean, look: Loo
 
   const stairs = design.rooms.filter((r) => r.kind === 'stair');
   const wells = (storey: number) => risingStairs(design.rooms).filter((r) => r.storey === storey - 1);
+  if (split) {
+    // The raised wing stands on a plinth; the gallery up to it has steps from the living level and a landing at the top.
+    const g = design.blocks.find((q) => q.id === split.steps.block)!; const L = split.lift, f0 = design.slabM; still = true;
+    const plinth = photo ? `plinth:${g.id}` : 'wallExt';
+    for (const b of design.blocks.filter((q) => liftOfBlock(split, q.id) > 0)) { const t = 0.13; for (const [x0, x1, y0, y1] of [[b.x - t, b.x + b.w + t, b.y + b.d - t, b.y + b.d + t], [b.x - t, b.x + t, b.y - t, b.y + b.d + t], [b.x + b.w - t, b.x + b.w + t, b.y - t, b.y + b.d + t], ...(b === g ? [] : [[b.x - t, b.x + b.w + t, b.y - t, b.y + t]])] as [number, number, number, number][]) box(0, photo ? `plinth:${b.id}` : 'wallExt', x0, x1, y0, y1, -0.1, L + 0.02); }
+    void plinth;
+    box(0, 'slab', g.x, g.x + g.w, g.y - 0.12, split.steps.y, -0.1, f0);
+    for (const st of splitSteps(design)) { box(0, 'stairBase', st.x, st.x + st.w, st.y, st.y + st.d + 0.001, 0, f0 + st.top - 0.035); box(0, 'stairTread', st.x, st.x + st.w, st.y - 0.015, st.y + st.d, f0 + st.top - 0.035, f0 + st.top); }
+    box(0, 'slab', g.x, g.x + g.w, split.steps.y + split.steps.d, g.y + g.d + 0.12, L - 0.05, L + f0);
+    // Above the hall the gallery is taller: the wall between them closes the difference, as does each raised wing's against lower rooms.
+    box(0, photo ? 'wallInt' : 'wallExt', g.x, g.x + g.w, g.y - 0.11, g.y + 0.11, H - 0.02, H + L);
+    rod(0, 'metal', [g.x + 0.16, split.steps.y, 0], [g.x + 0.16, split.steps.y + 0.01, 0], 0.001);
+    for (const q of gardenSteps(design)) { box(0, photo ? 'stone' : 'slab', q.x, q.x + q.w, q.y, q.y + q.d, -0.1, q.top); }
+    still = false;
+  }
   for (const b of solidsFor(design)) {
     const s = b.storey;
+    if (split && b.kind === 'slab' && s === 0) { const g = design.blocks.find((q) => q.id === split.steps.block)!; if (Math.abs(b.cx - g.x - g.w / 2) < 0.02 && Math.abs(b.cy - g.y - g.d / 2) < 0.02) continue; }
     if (photo && b.kind === 'slab') {
       const holes = s < top ? wells(s) : [];
       const deck = b.external ? 'deck' : 'slab';
@@ -515,6 +538,7 @@ export function buildParts(design: Design, plot: Plot, photo: boolean, look: Loo
   const accent: MaterialKey = isMaterial(mainFinish?.accent) ? mainFinish!.accent! : 'timber';
   for (const [i, e] of (design.elements ?? []).entries()) {
     if (!(e.w > 0.01 && e.d > 0.01)) continue;
+    hung = split ? liftOfElement(design, e) : null;
     const s = Math.min(Math.max(0, Math.round(e.storey)), top - 1);
     const att = attachedSides(design, e);
     const x0 = e.x, x1 = e.x + e.w, y0 = e.y, y1 = e.y + e.d;
@@ -680,12 +704,13 @@ export function buildParts(design: Design, plot: Plot, photo: boolean, look: Loo
     }
   }
 
+  hung = null;
   const out: Part[][] = Array.from({ length: design.storeys + 1 }, () => []);
   for (const e of builders.values()) {
     const geo = e.b.geometry();
     if (geo && out[e.s]) out[e.s]!.push({ mat: e.mat, geo, cast: e.cast, receive: e.cast, over: e.over });
   }
-  return { parts: out, plants };
+  return { parts: out, plants: plants.map((q) => { if (!warp) return q; const [X, Z] = warp.at(q.x - W2, D2 - q.y); return { ...q, x: X + W2, y: D2 - Z }; }) };
 }
 
 export interface HouseProps {
@@ -715,8 +740,8 @@ export function House({ plot, design, view, dark, photo, furnished, fullWalls, i
   const top = view === 'outside' ? design.storeys : view + 1; // storeys shown
   const showRoof = view === 'outside';
   const refs = useBuildUp(instant);
-  const roof = useMemo(() => roofGeometry(design, plot), [design, plot]);
-  const roofWalls = useMemo(() => roofGeometry(design, plot, true), [design, plot]);
+  const roof = useMemo(() => bentGeometry(roofGeometry(design, plot), warpOf(design, plot)), [design, plot]);
+  const roofWalls = useMemo(() => bentGeometry(roofGeometry(design, plot, true), warpOf(design, plot)), [design, plot]);
   const trims = useMemo(() => (photo ? eaves(design, plot) : null), [photo, design, plot]);
   useEffect(() => () => { trims?.board?.dispose(); trims?.soffit?.dispose(); trims?.gutter?.dispose(); }, [trims]);
   useEffect(() => () => { roof?.dispose(); roofWalls?.dispose(); }, [roof, roofWalls]);
@@ -726,7 +751,7 @@ export function House({ plot, design, view, dark, photo, furnished, fullWalls, i
   const covers = useMemo(() => {
     if (!photo) return null;
     // Where wings meet, a roof stops at the other wing: nothing of it shows inside that wing's rooms.
-    const rects = design.blocks.slice(0, 10).map((b) => { const [x0, z1] = at(b.x, b.y); const [x1, z0] = at(b.x + b.w, b.y + b.d); return { x0: x0 + 0.02, x1: x1 - 0.02, z0: z0 + 0.02, z1: z1 - 0.02, top: b.storeys * H - 0.01 }; });
+    const rects = bends(design.shape) ? [] : design.blocks.slice(0, 10).map((b) => { const [x0, z1] = at(b.x, b.y); const [x1, z0] = at(b.x + b.w, b.y + b.d); return { x0: x0 + 0.02, x1: x1 - 0.02, z0: z0 + 0.02, z1: z1 - 0.02, top: b.storeys * H + liftOfBlock(design.shape, b.id) - 0.01 }; });
     const f = finishOf(design, design.blocks[0]?.id); const key = f && isMaterial(f.walls) ? f.walls : null;
     const board = new THREE.Color(look.coping).lerp(new THREE.Color(design.roof.colour), 0.55);
     const made = {
@@ -748,7 +773,7 @@ export function House({ plot, design, view, dark, photo, furnished, fullWalls, i
 
   const tap = onPick ? (e: ThreeEvent<MouseEvent>) => {
     if (e.delta > 6) return;
-    const px = e.point.x + plot.widthM / 2, py = plot.depthM / 2 - e.point.z; const s = Math.max(0, Math.min(design.storeys - 1, Math.floor((e.point.y - 0.02) / H)));
+    const [px, py] = toPlan(design.shape, e.point.x + plot.widthM / 2, plot.depthM / 2 - e.point.z); const s = Math.max(0, Math.min(design.storeys - 1, Math.floor((e.point.y - 0.02) / H)));
     const near = [...design.blocks].sort((a, b) => out2(a, px, py) - out2(b, px, py)); const block = (near.find((b) => s < b.storeys) ?? near[0])?.id; if (!block) return;
     const name = e.object.name; const part = name === 'roof' || name === 'eave' ? 'roof' : name.startsWith('plinth') ? 'base' : name.startsWith('m:') || name.startsWith('frame') || name === 'band' || name === 'porchTop' ? 'accent' : 'walls';
     e.stopPropagation(); onPick({ part, block: name.includes(':') && !name.startsWith('m:') ? name.slice(name.indexOf(':') + 1) : block });
@@ -833,25 +858,27 @@ const out2 = (b: { x: number; y: number; w: number; d: number }, x: number, y: n
 
 function eaves(design: Design, plot: Plot): { board: THREE.BufferGeometry | null; soffit: THREE.BufferGeometry | null; gutter: THREE.BufferGeometry | null } | null {
   if (design.roof.kind === 'hidden' || design.roof.kind === 'flat') return null;
-  const at = toScene(plot); const V = ([x, y, z]: [number, number, number]) => { const [X, Z] = at(x, y); return new THREE.Vector3(X, z, Z); };
-  const board: number[] = []; const soffit: number[] = []; const gutter = new BoxBuilder();
+  const at = toScene(plot); let raise = 0; const V = ([x, y, z]: [number, number, number]) => { const [X, Z] = at(x, y); return new THREE.Vector3(X, z + raise, Z); };
+  const warp = warpOf(design, plot);
+  const board: number[] = []; const soffit: number[] = []; const gutter = new BoxBuilder(warp);
   const quad = (out: number[], a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3) => { for (const p of [a, b, c, a, c, d]) out.push(p.x, p.y, p.z); };
   const form = roofForm(design);
   if (form) {
     const dep = 0.17;
-    const all = new BoxBuilder();
+    const all = new BoxBuilder(warp);
     for (const e of form.eaves) {
       const [X, Z] = at((e.x0 + e.x1) / 2, (e.y0 + e.y1) / 2); const L = Math.hypot(e.x1 - e.x0, e.y1 - e.y0); const along = e.ny !== 0;
       // A fascia board under the edge, mitred by running on, and a gutter in front of it.
       all.add(X + e.nx * 0.01, e.z - dep / 2 + 0.02, Z - e.ny * 0.01, along ? L + 0.02 : 0.022, dep, along ? 0.022 : L + 0.02);
       gutter.add(X + e.nx * 0.08, e.z - 0.05, Z - e.ny * 0.08, along ? L + 0.1 : 0.1, 0.09, along ? 0.1 : L + 0.1);
     }
-    const under = new BoxBuilder();
+    const under = new BoxBuilder(warp);
     for (const r of form.soffits) { const [X, Z] = at(r.x + r.w / 2, r.y + r.d / 2); under.add(X, r.z - 0.135, Z, r.w, 0.012, r.d); }
     return { board: all.geometry(), soffit: under.geometry(), gutter: gutter.geometry() };
   }
   for (const part of roofParts(design)) {
     const block = design.blocks.find((b) => b.id === part.blockId); if (!block) continue;
+    raise = liftOfBlock(design.shape, block.id);
     const c = V([block.x + block.w / 2, block.y + block.d / 2, 0]);
     const slopes = part.planes.filter((p) => !isVerticalPlane(p));
     const count = new Map<string, number>(); const key = (a: number[], b: number[]) => [a, b].map((p) => p.map((v) => v.toFixed(2)).join(',')).sort().join('|');
@@ -865,7 +892,7 @@ function eaves(design: Design, plot: Plot): { board: THREE.BufferGeometry | null
       const o1 = out.clone().multiplyScalar(0.012);
       quad(board, a.clone().addScaledVector(dy, up).add(o1), b.clone().addScaledVector(dy, up).add(o1), b.clone().addScaledVector(dy, -dep).add(o1), a.clone().addScaledVector(dy, -dep).add(o1));
       quad(board, a.clone().addScaledVector(dy, -dep).add(o1), b.clone().addScaledVector(dy, -dep).add(o1), b.clone().addScaledVector(dy, -dep).addScaledVector(out, -0.02), a.clone().addScaledVector(dy, -dep).addScaledVector(out, -0.02));
-      if (Math.abs(a.y - b.y) < 0.01 && Math.abs(a.y - block.storeys * design.storeyHeightM) < 0.05) {
+      if (Math.abs(a.y - b.y) < 0.01 && Math.abs(a.y - raise - block.storeys * design.storeyHeightM) < 0.05) {
         const w = -design.roof.overhangM - 0.12; const lo = -0.14;
         quad(soffit, a.clone().addScaledVector(dy, lo), b.clone().addScaledVector(dy, lo), b.clone().addScaledVector(dy, lo).addScaledVector(out, w), a.clone().addScaledVector(dy, lo).addScaledVector(out, w));
         const g = mid.clone().addScaledVector(out, 0.07); const L = a.distanceTo(b);
@@ -874,5 +901,5 @@ function eaves(design: Design, plot: Plot): { board: THREE.BufferGeometry | null
     });
   }
   const geo = (p: number[]) => { if (!p.length) return null; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals(); return g; };
-  return { board: geo(board), soffit: geo(soffit), gutter: gutter.geometry() };
+  return { board: bentGeometry(geo(board), warp), soffit: bentGeometry(geo(soffit), warp), gutter: gutter.geometry() };
 }

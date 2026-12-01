@@ -13,6 +13,7 @@ import { furnishFloor } from './furnishing';
 import { PORCH_DROP_M, solidsFor, type Design, type Opening } from './design';
 import type { Landscape } from './landscape';
 import { risingStairs, stairRail, stairRun, stairWell } from './stairs';
+import { bends, gardenSteps, liftAt, liftOfElement, splitSteps, stretchAt } from './shape';
 
 export const GRAVITY = 9.81;
 export interface Solid3 { x0: number; x1: number; y0: number; y1: number; z0: number; z1: number; /** What it is, for telling a person what they met. */ tag: string }
@@ -236,26 +237,38 @@ export function worldFor(d: Design, land?: Landscape | null): World {
   const w = new World();
   const H = d.storeyHeightM;
   const wells = risingStairs(d.rooms);
+  const up = (x: number, y: number) => liftAt(d, x, y); const flight = d.shape?.kind === 'split' ? d.shape.steps : null;
   for (const s of solidsFor(d)) {
+    // The gallery that climbs to a raised wing has steps, not a floor.
+    if (flight && s.kind === 'slab' && s.storey === 0) { const g = d.blocks.find((q) => q.id === flight.block)!; if (Math.abs(s.cx - g.x - g.w / 2) < 0.02 && Math.abs(s.cy - g.y - g.d / 2) < 0.02) continue; }
+    const l = up(s.cx, s.cy); s.cz += l;
     const b = { x0: s.cx - s.sx / 2, x1: s.cx + s.sx / 2, y0: s.cy - s.sy / 2, y1: s.cy + s.sy / 2, z0: s.cz - s.sz / 2, z1: s.cz + s.sz / 2 };
     if (s.kind !== 'slab') { w.add({ ...b, tag: 'wall' }); continue; }
     let pieces = [b];
     if (s.storey > 0 && !s.external) for (const h of wells.filter((k) => k.storey === s.storey - 1)) pieces = pieces.flatMap((q) => cut(q, stairWell(d.rooms, h, H)));
     for (const q of pieces) w.add({ ...q, tag: 'floor' });
   }
+  if (flight) {
+    const g = d.blocks.find((q) => q.id === flight.block)!; const L = (d.shape as { lift: number }).lift;
+    w.add({ x0: g.x, x1: g.x + g.w, y0: g.y - 0.15, y1: flight.y + 0.02, z0: -0.1, z1: d.slabM, tag: 'floor' });
+    for (const s of splitSteps(d)) w.add({ x0: s.x, x1: s.x + s.w, y0: s.y, y1: s.y + s.d, z0: 0, z1: d.slabM + s.top, tag: 'stair' });
+    w.add({ x0: g.x, x1: g.x + g.w, y0: flight.y + flight.d - 0.02, y1: g.y + g.d + 0.15, z0: 0, z1: d.slabM + L, tag: 'floor' });
+    for (const x of [g.x, g.x + g.w]) w.add({ x0: x - 0.11, x1: x + 0.11, y0: g.y, y1: g.y + g.d, z0: 0, z1: L, tag: 'wall' });
+  }
+  for (const s of gardenSteps(d)) w.add({ x0: s.x, x1: s.x + s.w, y0: s.y, y1: s.y + s.d, z0: 0, z1: s.top, tag: 'stair' });
   for (const r of wells) {
-    const run = stairRun(d.rooms, r, H); const z0 = r.storey * H + (r.storey === 0 ? d.slabM : 0); const rise = (r.storey + 1) * H - z0;
+    const run = stairRun(d.rooms, r, H); const l = up(r.x + r.w / 2, r.y + r.d / 2); const z0 = r.storey * H + (r.storey === 0 ? d.slabM : 0) + l; const rise = (r.storey + 1) * H + l - z0;
     for (const s of [...run.steps, ...(run.landing ? [run.landing] : [])]) w.add({ x0: s.x, x1: s.x + s.w, y0: s.y, y1: s.y + s.d, z0: Math.max(z0, z0 + s.up * rise - 0.3), z1: z0 + s.up * rise, tag: 'stair' });
-    const rail = stairRail(d.rooms, r, H); if (rail) { const z = (r.storey + 1) * H; w.add({ x0: Math.min(rail.x0, rail.x1) - 0.03, x1: Math.max(rail.x0, rail.x1) + 0.03, y0: Math.min(rail.y0, rail.y1) - 0.03, y1: Math.max(rail.y0, rail.y1) + 0.03, z0: z, z1: z + 1, tag: 'rail' }); }
+    const rail = stairRail(d.rooms, r, H); if (rail) { const z = (r.storey + 1) * H + l; w.add({ x0: Math.min(rail.x0, rail.x1) - 0.03, x1: Math.max(rail.x0, rail.x1) + 0.03, y0: Math.min(rail.y0, rail.y1) - 0.03, y1: Math.max(rail.y0, rail.y1) + 0.03, z0: z, z1: z + 1, tag: 'rail' }); }
   }
   for (const o of d.openings) {
-    const z = o.storey * H;
+    const [ox, oy] = o.dir === 'h' ? [(o.from + o.to) / 2, o.at] : [o.at, (o.from + o.to) / 2]; const z = o.storey * H + up(ox, oy);
     const t = 0.05;
     if (o.kind === 'window') w.add(o.dir === 'h' ? { x0: o.from, x1: o.to, y0: o.at - t, y1: o.at + t, z0: z + o.sillM, z1: z + o.headM, tag: 'glass' } : { x0: o.at - t, x1: o.at + t, y0: o.from, y1: o.to, z0: z + o.sillM, z1: z + o.headM, tag: 'glass' });
     else w.doors.push(...leavesOf(o, z));
   }
   for (const e of d.elements ?? []) {
-    const z = Math.max(0, e.storey) * H; const b = { x0: e.x, x1: e.x + e.w, y0: e.y, y1: e.y + e.d };
+    const z = Math.max(0, e.storey) * H + liftOfElement(d, e); const b = { x0: e.x, x1: e.x + e.w, y0: e.y, y1: e.y + e.d };
     if (e.kind === 'porch' || e.kind === 'veranda') {
       w.add({ ...b, z0: z, z1: z + 0.12, tag: 'floor' }); w.add({ ...b, z0: z + H - PORCH_DROP_M - 0.18, z1: z + H - PORCH_DROP_M, tag: 'roof' });
     } else if (e.kind === 'balcony') {
@@ -270,11 +283,12 @@ export function worldFor(d: Design, land?: Landscape | null): World {
   }
   for (let s = 0; s < d.storeys; s++) for (const f of furnishFloor(d, s)) {
     if (f.kind === 'shower') continue;
-    const z = s * H + (s === 0 ? d.slabM : 0); const t = f.kind === 'wardrobe' || f.kind === 'fridge' ? 2 : f.kind === 'counter' || f.kind === 'basin' ? 0.9 : 0.7;
+    const z = s * H + (s === 0 ? d.slabM : 0) + up(f.x + f.w / 2, f.y + f.d / 2); const q = stretchAt(d.shape, f.y + f.d / 2); const cx = f.x + f.w / 2, hw = f.w / 2 / q; const t = f.kind === 'wardrobe' || f.kind === 'fridge' ? 2 : f.kind === 'counter' || f.kind === 'basin' ? 0.9 : 0.7;
     const m = Math.min(0.06, f.w / 6, f.d / 6);
-    w.add({ x0: f.x + m, x1: f.x + f.w - m, y0: f.y + m, y1: f.y + f.d - m, z0: z, z1: z + t, tag: f.kind });
+    w.add({ x0: cx - hw + m, x1: cx + hw - m, y0: f.y + m, y1: f.y + f.d - m, z0: z, z1: z + t, tag: f.kind });
   }
-  for (const i of land?.items ?? []) {
+  // The garden is laid out on the ground, not in a bent house's plan: there only the house is solid.
+  for (const i of bends(d.shape) ? [] : land?.items ?? []) {
     const b = { x0: i.x, x1: i.x + i.w, y0: i.y, y1: i.y + i.d };
     if (i.kind === 'fence') w.add({ ...b, z0: 0, z1: (i.heightM ?? 2.1) + (i.railM ?? 0), tag: 'fence' });
     else if (i.kind === 'gate') w.add({ ...b, z0: 0, z1: i.heightM ?? 2.1, tag: 'gate' });
@@ -302,9 +316,13 @@ const STEP = 0.1;
  */
 export class Navigator {
   private free: Uint8Array[] = [];
-  private nx: number; private ny: number; private links: { storey: number; path: Waypoint[] }[] = [];
+  private nx: number; private ny: number;
+  /** The grid's corner: the plot's, or further out where a bent house's plan runs past it. */
+  private ox = 0; private oy = 0; private links: { storey: number; path: Waypoint[] }[] = [];
   constructor(private d: Design, private w: World) {
-    this.nx = Math.ceil(d.plot.widthM / STEP); this.ny = Math.ceil(d.plot.depthM / STEP);
+    let x1 = d.plot.widthM, y1 = d.plot.depthM;
+    if (bends(d.shape)) { this.ox = Math.floor(Math.min(0, ...d.blocks.map((b) => b.x - 3))); this.oy = Math.floor(Math.min(0, ...d.blocks.map((b) => b.y - 3))); x1 = Math.max(x1, ...d.blocks.map((b) => b.x + b.w + 3)); y1 = Math.max(y1, ...d.blocks.map((b) => b.y + b.d + 3)); }
+    this.nx = Math.ceil((x1 - this.ox) / STEP); this.ny = Math.ceil((y1 - this.oy) / STEP);
     const H = d.storeyHeightM;
     for (let s = 0; s < d.storeys; s++) {
       const base = s * H + (s === 0 ? d.slabM : 0); const g = new Uint8Array(this.nx * this.ny);
@@ -314,7 +332,7 @@ export class Navigator {
       for (const e of d.elements ?? []) if (e.storey === s && ['porch', 'veranda', 'balcony'].includes(e.kind)) this.fill(inside, e.x, e.x + e.w, e.y, e.y + e.d, 1);
       if (s === 0) inside.fill(1);
       for (let i = 0; i < g.length; i++) g[i] = inside[i]!;
-      for (const b of w.solids) if (b.z1 > base + 0.3 && b.z0 < base + 1.6 && b.tag !== 'stair') this.fill(g, b.x0 - 0.21, b.x1 + 0.21, b.y0 - 0.21, b.y1 + 0.21, 0);
+      for (const b of w.solids) { const l = liftAt(d, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2); if (b.z1 > base + l + 0.3 && b.z0 < base + l + 1.6 && b.tag !== 'stair') this.fill(g, b.x0 - 0.21, b.x1 + 0.21, b.y0 - 0.21, b.y1 + 0.21, 0); }
       for (const r of d.rooms) if (r.kind === 'stair' && r.storey === s) {
         const run = stairRun(d.rooms, r, H); const below = d.rooms.find((x) => x.kind === 'stair' && x.storey === s - 1 && Math.abs(x.x - r.x) < 0.3 && Math.abs(x.y - r.y) < 0.3); const up = d.rooms.some((x) => x.kind === 'stair' && x.storey === s + 1 && Math.abs(x.x - r.x) < 0.3 && Math.abs(x.y - r.y) < 0.3);
         // On the stair itself people follow its line, not the grid: only the foot and the head are floor.
@@ -327,7 +345,7 @@ export class Navigator {
     }
   }
   private each(x0: number, x1: number, y0: number, y1: number, f: (i: number) => void) {
-    for (let j = Math.max(0, Math.ceil(y0 / STEP - 0.5)); j < Math.min(this.ny, y1 / STEP - 0.5 + 1e-9); j++) for (let i = Math.max(0, Math.ceil(x0 / STEP - 0.5)); i < Math.min(this.nx, x1 / STEP - 0.5 + 1e-9); i++) f(j * this.nx + i);
+    for (let j = Math.max(0, Math.ceil((y0 - this.oy) / STEP - 0.5)); j < Math.min(this.ny, (y1 - this.oy) / STEP - 0.5 + 1e-9); j++) for (let i = Math.max(0, Math.ceil((x0 - this.ox) / STEP - 0.5)); i < Math.min(this.nx, (x1 - this.ox) / STEP - 0.5 + 1e-9); i++) f(j * this.nx + i);
   }
   private fill(g: Uint8Array, x0: number, x1: number, y0: number, y1: number, v: 0 | 1) { this.each(x0, x1, y0, y1, (i) => { g[i] = v; }); }
   private stairPath(r: Design['rooms'][number]): Waypoint[] {
@@ -347,12 +365,12 @@ export class Navigator {
     const g = this.free[storey]; if (!g) return null;
     let best = -1, bd = Infinity;
     for (let j = 0; j < this.ny; j++) for (let i = 0; i < this.nx; i++) {
-      if (!g[j * this.nx + i]) continue; const px = (i + 0.5) * STEP, py = (j + 0.5) * STEP;
+      if (!g[j * this.nx + i]) continue; const px = this.ox + (i + 0.5) * STEP, py = this.oy + (j + 0.5) * STEP;
       if (within && (px < within.x || px > within.x + within.w || py < within.y || py > within.y + within.d)) continue;
       const d = (px - x) ** 2 + (py - y) ** 2; if (d < bd) { bd = d; best = j * this.nx + i; }
     }
     if (best < 0) return null;
-    return { x: ((best % this.nx) + 0.5) * STEP, y: (Math.floor(best / this.nx) + 0.5) * STEP, z: storey * this.d.storeyHeightM + (storey === 0 ? this.d.slabM : 0), storey };
+    return { x: this.ox + ((best % this.nx) + 0.5) * STEP, y: this.oy + (Math.floor(best / this.nx) + 0.5) * STEP, z: storey * this.d.storeyHeightM + (storey === 0 ? this.d.slabM : 0), storey };
   }
   /** Distances on one floor from a cell (metres; Infinity where it cannot be reached), with where each cell was reached from. */
   private flood(storey: number, start: number): { dist: Float32Array; from: Int32Array } {
@@ -371,7 +389,7 @@ export class Navigator {
     }
     return { dist, from };
   }
-  private cell(p: Waypoint) { return Math.floor(p.y / STEP) * this.nx + Math.floor(p.x / STEP); }
+  private cell(p: Waypoint) { return Math.floor((p.y - this.oy) / STEP) * this.nx + Math.floor((p.x - this.ox) / STEP); }
   /** The way on foot from one place to another, by the stairs if need be; null when there is none. */
   route(a: Waypoint, b: Waypoint): Waypoint[] | null {
     const goUp = b.storey > a.storey; let cur = a; const out: Waypoint[] = [];
@@ -380,7 +398,7 @@ export class Navigator {
       const f = this.flood(from.storey, this.cell(s)); let i = this.cell(e); if (!Number.isFinite(f.dist[i]!)) return null;
       const cells: number[] = []; while (i >= 0) { cells.push(i); i = f.from[i]!; }
       const z = from.storey * this.d.storeyHeightM + (from.storey === 0 ? this.d.slabM : 0);
-      return this.smooth(cells.reverse().map((c) => ({ x: ((c % this.nx) + 0.5) * STEP, y: (Math.floor(c / this.nx) + 0.5) * STEP, z, storey: from.storey })));
+      return this.smooth(cells.reverse().map((c) => ({ x: this.ox + ((c % this.nx) + 0.5) * STEP, y: this.oy + (Math.floor(c / this.nx) + 0.5) * STEP, z, storey: from.storey })));
     };
     for (let guard = 0; cur.storey !== b.storey && guard < 12; guard++) {
       const s = goUp ? cur.storey : cur.storey - 1; let best: { p: Waypoint[]; way: Waypoint[] } | null = null;
@@ -406,17 +424,17 @@ export class Navigator {
     const f = this.flood(room.storey, this.cell(s)); let best = -1, bd = Infinity;
     this.each(room.x + 0.15, room.x + room.w - 0.15, room.y + 0.15, room.y + room.d - 0.15, (i) => {
       if (!Number.isFinite(f.dist[i]!)) return;
-      const x = (i % this.nx + 0.5) * STEP, y = (Math.floor(i / this.nx) + 0.5) * STEP;
+      const x = this.ox + (i % this.nx + 0.5) * STEP, y = this.oy + (Math.floor(i / this.nx) + 0.5) * STEP;
       // To look round, stand well back from what is being looked at.
       const d = lookAt ? -Math.hypot(x - lookAt.x, y - lookAt.y) : (x - room.x - room.w / 2) ** 2 + (y - room.y - room.d / 2) ** 2; if (d < bd) { bd = d; best = i; }
     });
     if (best < 0) return null;
-    return { x: ((best % this.nx) + 0.5) * STEP, y: (Math.floor(best / this.nx) + 0.5) * STEP, z: room.storey * this.d.storeyHeightM + (room.storey === 0 ? this.d.slabM : 0), storey: room.storey };
+    return { x: this.ox + ((best % this.nx) + 0.5) * STEP, y: this.oy + (Math.floor(best / this.nx) + 0.5) * STEP, z: room.storey * this.d.storeyHeightM + (room.storey === 0 ? this.d.slabM : 0), storey: room.storey };
   }
   /** Straightens a grid path where a person can walk straight. */
   private smooth(p: Waypoint[]): Waypoint[] {
     if (p.length < 3) return p; const g = this.free[p[0]!.storey]!; const out = [p[0]!]; let i = 0;
-    const clear = (a: Waypoint, b: Waypoint) => { const L = Math.hypot(b.x - a.x, b.y - a.y); for (let t = 0; t <= L; t += STEP / 2) { const x = a.x + ((b.x - a.x) * t) / (L || 1), y = a.y + ((b.y - a.y) * t) / (L || 1); if (!g[Math.floor(y / STEP) * this.nx + Math.floor(x / STEP)]) return false; } return true; };
+    const clear = (a: Waypoint, b: Waypoint) => { const L = Math.hypot(b.x - a.x, b.y - a.y); for (let t = 0; t <= L; t += STEP / 2) { const x = a.x + ((b.x - a.x) * t) / (L || 1), y = a.y + ((b.y - a.y) * t) / (L || 1); if (!g[Math.floor((y - this.oy) / STEP) * this.nx + Math.floor((x - this.ox) / STEP)]) return false; } return true; };
     while (i < p.length - 1) { let j = Math.min(p.length - 1, i + 60); while (j > i + 1 && !clear(p[i]!, p[j]!)) j--; out.push(p[j]!); i = j; }
     return out;
   }

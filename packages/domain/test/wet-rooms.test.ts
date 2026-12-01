@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { candidateDesigns, checkDesign, furnishFloor, generateDesigns, normaliseBrief, readBriefText, livable, remixGallery, roofForm, suggestedBathrooms, walkThrough, type Design, type Furnishing, type Room } from '../src/index';
+import { stretchAt, candidateDesigns, checkDesign, furnishFloor, generateDesigns, normaliseBrief, readBriefText, livable, remixGallery, roofForm, suggestedBathrooms, walkThrough, type Design, type Furnishing, type Room } from '../src/index';
 
 const CASES = [
   [{ widthM: 15, depthM: 30 }, { bedrooms: 2 }], [{ widthM: 15, depthM: 30 }, { bedrooms: 3 }], [{ widthM: 18, depthM: 36 }, { bedrooms: 4, kitchen: 'open' as const }], [{ widthM: 20, depthM: 36 }, { bedrooms: 5 }],
@@ -35,7 +35,8 @@ describe('every fitting a home needs is drawn', () => {
     for (const { d } of sets) for (let s = 0; s < d.storeys; s++) {
       const items = furnishFloor(d, s);
       for (const r of d.rooms.filter((x) => x.storey === s && ['wc', 'bathroom', 'ensuite'].includes(x.kind))) {
-        const mine = items.filter((f) => f.roomId === r.id);
+        // A bent house's things keep their own size: in its plan they cover their width over the stretch there.
+        const mine = items.filter((f) => f.roomId === r.id).map((f) => { const k = stretchAt(d.shape, r.y + r.d / 2), c = f.x + f.w / 2; return { ...f, x: c - f.w / 2 / k, w: f.w / k }; });
         for (const [i, f] of mine.entries()) {
           if (f.x < r.x - 0.01 || f.y < r.y - 0.01 || f.x + f.w > r.x + r.w + 0.01 || f.y + f.d > r.y + r.d + 0.01) bad.push(`outside ${name(d, r)}`);
           if (mine.slice(i + 1).some((g) => hit(f, g))) bad.push(`overlap ${name(d, r)}`);

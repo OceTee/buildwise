@@ -6,7 +6,8 @@
  *
  * For pictures: quantities keep the wing-by-wing planes of `roofParts`.
  */
-import { roofPitchDeg, roofPlanes, type Block, type Design, type Rect, type RoofPlane } from './design';
+import { roofParts, roofPitchDeg, roofPlanes, type Block, type Design, type Rect, type RoofPlane } from './design';
+import { liftOfBlock } from './shape';
 
 export interface RoofEave { x0: number; y0: number; x1: number; y1: number; z: number; /** Outward direction in plan. */ nx: number; ny: number }
 export interface RoofForm { planes: RoofPlane[]; eaves: RoofEave[]; soffits: (Rect & { z: number })[]; topM: number }
@@ -35,7 +36,7 @@ function groups(blocks: Block[]): Block[][] {
 }
 
 export function roofForm(d: Design): RoofForm | null {
-  if (d.roof.kind !== 'hip') return null;
+  if (d.roof.kind !== 'hip' || d.shape?.kind === 'split') return null;
   const o = d.roof.overhangM; const t = Math.tan((roofPitchDeg(d.roof) * Math.PI) / 180);
   const planes: RoofPlane[] = []; const eaves: RoofEave[] = []; const soffits: (Rect & { z: number })[] = []; let topM = 0;
   for (const g of groups(d.blocks)) {
@@ -85,4 +86,7 @@ export function roofForm(d: Design): RoofForm | null {
 }
 
 /** The roof as it is drawn: the joined hip, or the wing-by-wing planes of the other forms. */
-export const roofSurface = (d: Design): RoofPlane[] => roofForm(d)?.planes ?? roofPlanes(d);
+export const roofSurface = (d: Design): RoofPlane[] => roofForm(d)?.planes ?? (d.shape?.kind === 'split'
+  // Each wing's roof stands on its own level.
+  ? roofParts(d).flatMap((q) => q.planes.map((poly) => poly.map(([x, y, z]) => [x, y, z + liftOfBlock(d.shape, q.blockId)] as [number, number, number])))
+  : roofPlanes(d));

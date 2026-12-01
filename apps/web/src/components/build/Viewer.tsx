@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, CircleDot, CloudRain, Eye, Download, Footprints, Layers, Maximize, Palette, Plug, Ruler, ScanSearch, Slice, Sparkles, Sun, Wind, X } from 'lucide-react';
-import {
+import { groundRects,
   CALM, COMPASS_POINTS, MATERIALS, MATTER, entityAt, floats, gripOn, physicalScene, visibilityM, windForce, windToMove, ROOF_COLOURS, ROOF_FINISHES, SERVICE_LABEL, SERVICE_SYSTEMS, bearingOf, engineeringPlans, servicesLayout, sunOnPlot,
   type BlockFinish, type CompassPoint, type Design, type DesignBrief, type Entity, type Environment, type Overrides, type PhysicalScene, type FinishChanges, type FinishPart, type MaterialKey, type PlanningConfig, type ProjectPlans, type ProjectRecord, type RoofColour, type RoofFinish, type ServiceSystem, type ServicesLayout,
 } from '@bw/domain';
@@ -119,7 +119,7 @@ export function Viewer(p: ViewerProps) {
   // Rain, section, measuring.
   const [runoff, setRunoff] = useState<{ totalLps: number; edges: { lps: number }[] } | null>(null);
   const [axis, setAxis] = useState<'x' | 'y'>('y'); const [at, setAt] = useState(0.45); const [measured, setMeasured] = useState<{ m: number; level: number; rise: number } | null>(null);
-  const ext = useMemo(() => { const b = design.blocks; return axis === 'x' ? [Math.min(...b.map((k) => k.x)), Math.max(...b.map((k) => k.x + k.w))] : [Math.min(...b.map((k) => k.y)), Math.max(...b.map((k) => k.y + k.d))]; }, [design, axis]) as [number, number];
+  const ext = useMemo(() => { const b = groundRects(design); return axis === 'x' ? [Math.min(...b.map((k) => k.x)), Math.max(...b.map((k) => k.x + k.w))] : [Math.min(...b.map((k) => k.y)), Math.max(...b.map((k) => k.y + k.d))]; }, [design, axis]) as [number, number];
   const cut = useMemo(() => (mode === 'section' ? { axis, at: Math.round((ext[0] + (ext[1] - ext[0]) * at) * 20) / 20 } : null), [mode, axis, at, ext]);
   // Systems.
   const [on, setOn] = useState<ReadonlySet<ServiceSystem>>(new Set(['cooling', 'cold', 'hot', 'waste'])); const [item, setItem] = useState<string | null>(null); const [flow, setFlow] = useState(true);
@@ -135,9 +135,11 @@ export function Viewer(p: ViewerProps) {
   const finishOf = (b: string): BlockFinish | undefined => design.finishes.find((f) => f.block === b) ?? design.finishes[0];
   const base = useMemo(() => (mode === 'materials' ? p.costOf(p.finishes) : 0), [mode, p.finishes, design]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const sim: SimProps | null = useMemo(() => (mode === 'sun' && map && typeof p.view === 'number' ? { kind: 'sun', day, latitude, front, onRooms: setSunRooms } : mode === 'wind' ? { kind: 'wind', from, front, windowsOpen: open, onRooms: setAirRooms } : mode === 'weather' && rain > 0 ? { kind: 'rain', onRunoff: setRunoff } : null), [mode, map, p.view, day, latitude, front, from, open, rain]);
+  const sim: SimProps | null = useMemo(() => (mode === 'sun' && map && !design.shape && typeof p.view === 'number' ? { kind: 'sun', day, latitude, front, onRooms: setSunRooms } : mode === 'wind' ? { kind: 'wind', from, front, windowsOpen: open, onRooms: setAirRooms } : mode === 'weather' && rain > 0 && !design.shape ? { kind: 'rain', onRunoff: setRunoff } : null), [mode, map, p.view, day, latitude, front, from, open, rain]);
   const weather = useMemo(() => (mode === 'weather' && !p.hidden ? { env, hurry: 14, onWet: setWet } : null), [mode, env, p.hidden]);
   const floorOn = typeof p.view === 'number';
+  // What is worked out on the straight plan (services, floor sun, air and the inspected scene) is not shown for houses that are bent or on several levels.
+  const modes = MODES.filter((m) => !design.shape || !['systems', 'wind', 'inspect'].includes(m.key));
   // Better graphics stay on (or off) until the person says otherwise, moving or still.
   const [better, setBetter] = useState(false);
   useEffect(() => { try { setBetter(localStorage.getItem('bw-better-graphics') === '1'); } catch { /* storage blocked */ } }, []);
@@ -188,7 +190,7 @@ export function Viewer(p: ViewerProps) {
               <p className="vw-note">A concept for your engineers: sizes come from the Engineering tab.</p>
             </> : <p className="vw-note">Working it out…</p>)}
             {mode === 'sun' && <>
-              <div className="segs vw-segs" role="group" aria-label="What to show"><button type="button" className={`seg${!map ? ' on' : ''}`} aria-pressed={!map} onClick={() => { setMap(false); p.setView('outside'); }}>Time of day</button><button type="button" className={`seg${map ? ' on' : ''}`} aria-pressed={map} onClick={() => { setMap(true); p.setView(0); }}>Sun on the floors</button></div>
+              {!design.shape && <div className="segs vw-segs" role="group" aria-label="What to show"><button type="button" className={`seg${!map ? ' on' : ''}`} aria-pressed={!map} onClick={() => { setMap(false); p.setView('outside'); }}>Time of day</button><button type="button" className={`seg${map ? ' on' : ''}`} aria-pressed={map} onClick={() => { setMap(true); p.setView(0); }}>Sun on the floors</button></div>}
               <label className="vw-field">Time of year<select value={day} onChange={(e) => setDay(Number(e.target.value))}>{DAYS.map((d) => <option key={d.day} value={d.day}>{d.label}</option>)}</select></label>
               {!map && <label className="vw-field">Time {clock(hour)}<input type="range" min={5.5} max={19} step={0.25} value={hour} aria-valuetext={clock(hour)} onChange={(e) => setHour(Number(e.target.value))} /></label>}
               {!map && <p className="vw-note">{sunAt.elev > 0 ? `The sun is ${Math.round(sunAt.elev)}° up.` : 'The sun is down.'}</p>}
@@ -241,7 +243,7 @@ export function Viewer(p: ViewerProps) {
           </section>
         )}
         {mode === 'walk' && <Joystick input={input} />}
-        <div className="vw-bar" role="toolbar" aria-label="What to do in 3D">{MODES.map((m) => <button key={m.key} type="button" aria-pressed={mode === m.key} className={mode === m.key ? 'on' : ''} onClick={() => go(m.key)} title={m.hint}><span aria-hidden="true">{m.icon}</span><span>{m.label}</span></button>)}</div>
+        <div className="vw-bar" role="toolbar" aria-label="What to do in 3D">{modes.map((m) => <button key={m.key} type="button" aria-pressed={mode === m.key} className={mode === m.key ? 'on' : ''} onClick={() => go(m.key)} title={m.hint}><span aria-hidden="true">{m.icon}</span><span>{m.label}</span></button>)}</div>
       </>}
     </div>
   );

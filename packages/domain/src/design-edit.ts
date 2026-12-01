@@ -9,6 +9,7 @@ import {
   DEFAULT_DESIGN_CONFIG, rebuildDesign, sizedConfig, siteFrame,
   type Block, type Design, type DesignBrief, type DesignConfig, type Plot, type Room, type RoomKind,
 } from './design';
+import { bends, groundBox } from './shape';
 
 export type EditSide = 'front' | 'rear' | 'left' | 'right';
 export type EditableKind = Exclude<RoomKind, 'corridor' | 'stair' | 'lift'>;
@@ -53,10 +54,10 @@ export function applyEdits(base: Design, edits: DesignEdit[], cfg: DesignConfig 
     return null;
   });
   const applied = results.filter((r) => r === null).length;
-  return { design: applied ? rebuildDesign(base, state.blocks, state.rooms, applied, cfg, state.grown) : base, results };
+  return { design: applied ? rebuildDesign(base, state.blocks, state.rooms, applied, cfg, state.grown, state.shape) : base, results };
 }
 
-interface State { blocks: Block[]; rooms: Room[]; /** How much longer a hall may be, after the whole house grew. */ grown?: number }
+interface State { blocks: Block[]; rooms: Room[]; /** How much longer a hall may be, after the whole house grew. */ grown?: number; shape?: Design['shape'] }
 const EPS = 1e-3;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const near = (a: number, b: number) => Math.abs(a - b) < EPS;
@@ -230,6 +231,8 @@ function grow(base: Design, s: State, by: number, cfgIn: DesignConfig): State | 
   if (!Number.isFinite(by) || by < -0.5 || by > 2 || Math.abs(by) < 0.005) return 'Say how much larger or smaller the house should be.';
   const cfg = sizedConfig(base.plot, base.brief, cfgIn);
   const house = s.blocks.filter((b) => b.kind === 'house'); const ids = new Set(house.map((b) => b.id));
+  const shape = s.shape ?? base.shape;
+  if (bends(shape)) return growBent(base, s, shape, by, cfg);
   const rooms = s.rooms.filter((r) => ids.has(r.block)); const X0 = Math.min(...house.map((b) => b.x)), X1 = Math.max(...house.map((b) => b.x + b.w)), Y0 = Math.min(...house.map((b) => b.y)), Y1 = Math.max(...house.map((b) => b.y + b.d));
   const fixedOf = (x: boolean) => rooms.filter((r) => r.kind === 'stair' || r.kind === 'lift' || (r.kind === 'corridor' && (x ? r.w : r.d) <= (x ? r.d : r.w) && (x ? r.w : r.d) < 2.4 && Math.max(r.w, r.d) >= 3)).map((r) => (x ? [r.x, r.x + r.w] : [r.y, r.y + r.d]) as [number, number]);
   const linesOf = (x: boolean) => { const v = [...house, ...rooms].flatMap((r) => (x ? [r.x, r.x + r.w] : [r.y, r.y + r.d])).sort((a, b) => a - b); return v.filter((n, i) => i === 0 || n - v[i - 1]! > 0.004); };
@@ -258,5 +261,23 @@ function grow(base: Design, s: State, by: number, cfgIn: DesignConfig): State | 
   const move = <T extends { x: number; y: number; w: number; d: number }>(r: T): T => { const x = fx(r.x), y = fy(r.y); return { ...r, x, y, w: r2(fx(r.x + r.w) - x), d: r2(fy(r.y + r.d) - y) }; };
   const out = s.rooms.map((r) => (ids.has(r.block) ? move(r) : r));
   if (by < 0) { const tight = out.find((r) => ids.has(r.block) && r.kind !== 'corridor' && r.kind !== 'stair' && r.kind !== 'lift' && (Math.min(r.w, r.d) < minDim(r.kind, cfg) - 0.02 || r.w * r.d < cfg.rooms[r.kind].minM2 - 0.05)); if (tight) return `${tight.name} would be smaller than it may be.`; }
-  return { blocks: s.blocks.map((b) => (ids.has(b.id) ? move(b) : b)), rooms: out, grown: Math.max(s.grown ?? 1, kx, ky) };
+  return { blocks: s.blocks.map((b) => (ids.has(b.id) ? move(b) : b)), rooms: out, grown: Math.max(s.grown ?? 1, kx, ky), ...(shape?.kind === 'split' ? { shape: { ...shape, steps: { ...shape.steps, ...move(shape.steps) } } } : {}) };
+}
+
+/** A round or triangular house larger or smaller: the whole figure, so it keeps its shape. */
+function growBent(base: Design, s: State, shape: Extract<Design['shape'], { kind: 'round' | 'triangle' }>, by: number, cfg: DesignConfig): State | string {
+  const env = siteFrame(base.plot, base.brief, cfg).envelope; const ids = new Set(s.blocks.filter((b) => b.kind === 'house').map((b) => b.id)); const x0 = shape.kind === 'round' ? shape.xm : shape.xc; const y0 = shape.y0;
+  const at = (t: number): State => {
+    const f = <T extends { x: number; y: number; w: number; d: number }>(r: T): T => { const x = r2(x0 + (r.x - x0) * t), y = r2(y0 + (r.y - y0) * t); return { ...r, x, y, w: r2(x0 + (r.x + r.w - x0) * t - x), d: r2(y0 + (r.y + r.d - y0) * t - y) }; };
+    const blocks = s.blocks.map((b) => (ids.has(b.id) ? f(b) : b)), rooms = s.rooms.map((r) => (ids.has(r.block) ? f(r) : r));
+    let next = shape.kind === 'round' ? { ...shape, ro: shape.ro * t, rm: shape.rm * t, cy: y0 + shape.ro * t } : { ...shape, y1: y0 + (shape.y1 - y0) * t };
+    // Kept within the building lines from side to side.
+    const box = groundBox(next, blocks.filter((b) => ids.has(b.id))); const dx = Math.max(env.x - box.x, Math.min(0, env.x + env.w - box.x - box.w));
+    if (Math.abs(dx) > 1e-6) { next = next.kind === 'round' ? { ...next, cx: next.cx + dx, xm: next.xm + dx } : { ...next, xc: next.xc + dx }; return { blocks: blocks.map((b) => (ids.has(b.id) ? { ...b, x: r2(b.x + dx) } : b)), rooms: rooms.map((r) => (ids.has(r.block) ? { ...r, x: r2(r.x + dx) } : r)), shape: next, grown: Math.max(s.grown ?? 1, t) }; }
+    return { blocks, rooms, shape: next, grown: Math.max(s.grown ?? 1, t) };
+  };
+  const fits = (t: number) => { const q = at(t); const box = groundBox(q.shape, q.blocks.filter((b) => ids.has(b.id))); return box.x >= env.x - 0.02 && box.x + box.w <= env.x + env.w + 0.02 && box.y + box.d <= env.y + env.d + 0.02; };
+  const t = Math.sqrt(1 + by); if (by < 0) return at(Math.max(0.75, t));
+  let lo = 1, hi = t; if (fits(t)) return at(t); for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (fits(m)) lo = m; else hi = m; }
+  return lo > 1.01 ? at(lo) : 'The house already reaches the building lines on the land it has.';
 }
