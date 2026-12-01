@@ -581,6 +581,7 @@ export const flatAreaM2 = (beds: number) => 28 + 22 * beds;
 /** The programme for any building type: houses room by room, everything else from its type. */
 function programmeFor(cfg: DesignConfig, b: DesignBrief): Programme {
   const info = typeOf(b);
+  if (isHouse(b.type)) return { floors: programme(cfg, b), corridorM: cfg.corridorM, corridorNames: ['Hallway', 'Landing'], filler: HOME_FILLER };
   const S = b.storeys; const n = b.units;
   const has = (f: FeatureKey) => b.features.includes(f);
   const it = (kind: RuledKind, name: string, target?: number): Item => ({ ...item(cfg, kind, name), ...(target ? { target: Math.max(target, cfg.rooms[kind].minM2) } : {}) });
