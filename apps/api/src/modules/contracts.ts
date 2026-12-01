@@ -1,15 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import {
-  approvalBlockers, can, canonicalJson, contractCloseBlockers, contractFulfilmentCommand, formatMoney, MILESTONE_ACTOR, MILESTONE_NEEDS_REASON,
-  milestoneMachine, milestonePayable, milestoneProblems, nextRevision, OPEN_VARIATION_STATES, orderMachine, parseMajor, RECORD_ONLY_PAYMENT_NOTICE, retentionOf,
-  milestoneScheduleProblems, scheduleSummary, uuidv7, VARIATION_ACTOR, variationLinesTotal, variationMachine, variationProblems,
-  type AwardRevision, type MilestoneCommand, type MilestoneRow, type MilestoneState, type VariationCommand, type VariationLine, type VariationState,
-} from '@bw/domain';
+import { approvalBlockers, can, canonicalJson, contractCloseBlockers, contractFulfilmentCommand, formatMoney, MILESTONE_ACTOR, MILESTONE_NEEDS_REASON, milestoneMachine, milestonePayable, milestoneProblems, nextRevision, OPEN_VARIATION_STATES, orderMachine, parseMajor, RECORD_ONLY_PAYMENT_NOTICE, retentionOf, milestoneScheduleProblems, scheduleSummary, uuidv7, VARIATION_ACTOR, variationLinesTotal, variationMachine, variationProblems, type AwardRevision, type MilestoneCommand, type MilestoneRow, type MilestoneState, type VariationCommand, type VariationLine, type VariationState } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, forbidden, notFound, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { orderSide, orgUsers, type OrderSide } from './parties.js';
+import { day, json, type Row } from './rows.js';
 
 /**
  * Milestones, variations and award revisions (spec §9.5, §9.6, §10.5 steps 6–7, §14.1). Every award (supply order
@@ -17,9 +13,6 @@ import { orderSide, orgUsers, type OrderSide } from './parties.js';
  * project owner, and an approved one writes a new award revision (value and programme). Payments stay record-only.
  */
 
-type Row = Record<string, any>;
-const json = <T>(v: unknown): T => (typeof v === 'string' ? JSON.parse(v) : v) as T;
-const day = (v: unknown) => (v ? String(iso(v)).slice(0, 10) : null);
 const ref = (o: Row) => `${o.kind === 'contract' ? 'CT' : 'PO'}-${String(o.number).padStart(3, '0')}`;
 
 export async function createFirstRevision(sql: Sql, a: { orderId: string; projectId: string; providerOrgId: string; valueMinor: bigint; termsHash: string; completionDate: string | null; userId: string }) {

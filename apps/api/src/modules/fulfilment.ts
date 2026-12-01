@@ -1,14 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import {
-  BILLED_INVOICE_STATES, canonicalJson, caseTypeForDiscrepancy, canScheduleDelivery, closeBlockers, DELIVERY_ACTOR, deliveryMachine, DISCREPANCY_ACTOR, DISCREPANCY_KINDS,
-  DISCREPANCY_LABEL, discrepancyMachine, dispatchProblems, formatDec, formatMoney, fulfilmentCommand, fulfilmentProgress, INVOICE_ACTOR, invoiceMachine,
-  invoiceProblems, inspectionOutcome, matchCommand, orderDeliveryTerms, orderLinesFromTerms, orderMachine, parseDec, parseMajor, paymentPosition, podProblems,
-  RECEIPT_NOTICE, RECORD_ONLY_PAYMENT_NOTICE, RESOLUTION_LABEL, RESOLUTIONS, RETURN_ACTOR, returnMachine, returnProblems, scheduleProblems, slotProblems,
-  threeWayMatch, unitLabel, uuidv7, VARIANCE_LABEL,
-  type DeliveryCommand, type DeliveryRecord, type DiscrepancyKind, type FulfilmentActor, type FulfilmentProgress, type InvoiceInput, type InvoiceState,
-  type OrderState, type PriorInvoice, type ReturnCommand, type ReturnRecord, type ThreeWayMatch,
-} from '@bw/domain';
+import { BILLED_INVOICE_STATES, canonicalJson, caseTypeForDiscrepancy, canScheduleDelivery, closeBlockers, DELIVERY_ACTOR, deliveryMachine, DISCREPANCY_ACTOR, DISCREPANCY_KINDS, DISCREPANCY_LABEL, discrepancyMachine, dispatchProblems, formatDec, formatMoney, fulfilmentCommand, fulfilmentProgress, INVOICE_ACTOR, invoiceMachine, invoiceProblems, inspectionOutcome, matchCommand, orderDeliveryTerms, orderLinesFromTerms, orderMachine, parseDec, parseMajor, paymentPosition, podProblems, RECEIPT_NOTICE, RECORD_ONLY_PAYMENT_NOTICE, RESOLUTION_LABEL, RESOLUTIONS, RETURN_ACTOR, returnMachine, returnProblems, scheduleProblems, slotProblems, threeWayMatch, unitLabel, uuidv7, VARIANCE_LABEL, type DeliveryCommand, type DeliveryRecord, type DiscrepancyKind, type FulfilmentActor, type FulfilmentProgress, type InvoiceInput, type InvoiceState, type OrderState, type PriorInvoice, type ReturnCommand, type ReturnRecord, type ThreeWayMatch } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Actor, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, forbidden, notFound, notify, publish, sha256, unprocessable } from '../platform/platform.js';
@@ -16,6 +8,8 @@ import { openCase } from './cases.js';
 import { orderSide, orgUsers, type OrderSide } from './parties.js';
 import { milestonePaymentCheck } from './contracts.js';
 import { orderFilesOf } from './order-files.js';
+import { dec, json, q3, today, type Row } from './rows.js';
+import { moneyOf } from './procurement.js';
 
 /**
  * Fulfilment, R3 second slice (spec §9.4, §10.4 steps 7–9, §14.1, §22.6): deliveries booked into slots, consignments
@@ -24,20 +18,11 @@ import { orderFilesOf } from './order-files.js';
  * `route()` (one transaction, RLS for the signed-in user); the rules live in `@bw/domain` `fulfilment.ts`.
  */
 
-type Row = Record<string, any>;
-const json = <T>(v: unknown): T => (typeof v === 'string' ? JSON.parse(v) : v) as T;
-const dec = (v: unknown) => parseDec(String(v ?? '0')) ?? 0n;
 const decOrNull = (v: unknown) => (v == null ? null : dec(v));
-const q3 = (v: bigint | null | undefined) => (v == null ? null : formatDec(v, 3));
-const today = () => new Date().toISOString().slice(0, 10);
 const qtyField = z.string().trim().regex(/^\d+(\.\d{1,6})?$/, 'Enter a quantity.');
 const lineQty = z.object({ lineKey: z.uuid(), quantity: qtyField });
 const version = { expectedVersion: z.number().int() };
 const ref = (prefix: string, n: number) => `${prefix}-${String(n).padStart(3, '0')}`;
-
-function moneyOf(s: Services) {
-  return (minor: bigint | string | number, currency = s.pack.currency) => ({ amountMinor: String(minor), currency, display: formatMoney({ amountMinor: String(minor), currency }, s.pack.locale) });
-}
 
 // ---------------------------------------------------------------- loading
 export async function loadFulfilment(sql: Sql, o: Row) {
@@ -89,7 +74,7 @@ function matchJson(m: ThreeWayMatch) {
   };
 }
 
-function matchOf(s: Services, o: Row, f: Loaded, inv: Row) {
+function matchOf(s: Services, f: Loaded, inv: Row) {
   return threeWayMatch({ lines: f.lines, ...f.deliveryTerms }, f.progress, invoiceInput(inv, f.ilRows), priorInvoices(f, inv), s.pack.fulfilment);
 }
 
@@ -103,7 +88,7 @@ export async function syncOrder(sql: Sql, s: Services, orderId: string): Promise
   const clients = [o.awarded_by];
   for (const inv of f.iRows) {
     if (!['submitted', 'matched', 'awaiting_approval'].includes(inv.state)) continue;
-    const m = matchOf(s, o, f, inv);
+    const m = matchOf(s, f, inv);
     const stored = matchJson(m);
     const cmd = matchCommand(inv.state, m);
     if (!cmd && canonicalJson(stored) === canonicalJson(json(inv.match))) continue;

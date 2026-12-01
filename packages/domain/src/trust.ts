@@ -91,10 +91,6 @@ export function remainingAfterPause(activeSince: Date, remainingSeconds: number,
   return Math.max(0, remainingSeconds - Math.floor((pausedAt.getTime() - activeSince.getTime()) / 1000));
 }
 
-export function endsAt(activeSince: Date, remainingSeconds: number): Date {
-  return new Date(activeSince.getTime() + remainingSeconds * 1000);
-}
-
 /** What happens to a running promotion when its listing leaves `live` (§3.13). */
 export function promotionOnListingChange(to: string, reason?: string | null): 'pause' | 'credit' | 'forfeit' | 'none' {
   if (to === 'live') return 'none';
@@ -153,7 +149,6 @@ export const PHASH_MATCH_DISTANCE = 6;
 
 // ---------- Seller restrictions and appeals (§3.9) ----------
 export const RESTRICTION_KINDS = ['posting_limit', 'chat_limit', 'listing_suspension', 'account_suspension'] as const;
-export type RestrictionKind = (typeof RESTRICTION_KINDS)[number];
 
 export const REPORT_REASONS = {
   scam: 'Scam or fraud',

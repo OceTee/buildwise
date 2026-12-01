@@ -1,9 +1,9 @@
 /** Courtyards: the open ground a house stands round, found from its blocks (so an edited house keeps its courts). */
 import type { Block, Design, Rect } from './design';
+import { r2 } from './num';
 
 export interface Court extends Rect { /** Built on all four sides, or open on one. */ enclosed: boolean; /** Open towards the street. */ front: boolean }
 
-const r2 = (n: number) => Math.round(n * 100) / 100;
 
 export function courtsOf(blocks: Pick<Block, 'kind' | 'x' | 'y' | 'w' | 'd'>[]): Court[] {
   const bs = blocks.filter((b) => b.kind === 'house'); if (bs.length < 3) return [];

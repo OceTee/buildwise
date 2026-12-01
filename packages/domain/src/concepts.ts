@@ -21,6 +21,8 @@ import { DEFAULT_DESIGN_CONFIG, candidateDesigns, conceptFor, generateDesigns, n
 import { PRIORITIES, TASTES, type BriefRevision, type Preferences, type Priority } from './preferences';
 import { findDesign, freeDesigns } from './solver';
 import type { IdeaPriors } from './ideas';
+import { bends, blockArea, groundRects, roomArea, trueArea } from './shape';
+import { areaOf, r1 } from './num';
 
 // ---------------------------------------------------------------- measuring a design
 
@@ -52,8 +54,6 @@ export interface ConceptMetrics {
 
 const PUBLIC: ReadonlySet<RoomKind> = new Set(['living', 'living-kitchen', 'dining', 'lounge']);
 const CIRC: ReadonlySet<RoomKind> = new Set(['corridor', 'stair', 'lift']);
-const r1 = (n: number) => Math.round(n * 10) / 10;
-const area = (r: { w: number; d: number }) => r.w * r.d;
 
 export function massingForm(d: Design): MassingForm {
   const house = d.blocks.filter((b) => b.kind === 'house');
@@ -80,14 +80,14 @@ export function massingForm(d: Design): MassingForm {
 
 export function conceptMetrics(d: Design): ConceptMetrics {
   const plotM2 = d.plot.widthM * d.plot.depthM;
-  const built = d.blocks.reduce((s, b) => s + area(b), 0);
+  const built = d.blocks.reduce((s, b) => s + blockArea(d, b), 0);
   const house = d.blocks.filter((b) => b.kind === 'house');
   const rear = Math.max(...house.map((b) => b.y + b.d));
   const frontY = Math.min(...house.map((b) => b.y));
   const depth = Math.max(1, rear - frontY);
-  const out = d.blocks.filter((b) => b.kind === 'outbuilding').reduce((s, b) => s + area(b), 0);
-  const floor = d.rooms.reduce((s, r) => s + area(r), 0);
-  const circ = d.rooms.filter((r) => CIRC.has(r.kind)).reduce((s, r) => s + area(r), 0);
+  const out = d.blocks.filter((b) => b.kind === 'outbuilding').reduce((s, b) => s + areaOf(b), 0);
+  const floor = d.rooms.reduce((s, r) => s + roomArea(d, r), 0);
+  const circ = d.rooms.filter((r) => CIRC.has(r.kind)).reduce((s, r) => s + roomArea(d, r), 0);
   const ground = d.rooms.filter((r) => r.storey === 0 && house.some((b) => b.id === r.block));
   const beds = d.rooms.filter((r) => r.kind === 'bedroom' || r.kind === 'master');
   const outdoor = d.elements.filter((e) => ['veranda', 'pergola', 'porch', 'balcony'].includes(e.kind));
@@ -104,15 +104,15 @@ export function conceptMetrics(d: Design): ConceptMetrics {
   const forward = house.length > 1 && house.some((b) => Math.abs(b.y - frontY) < 1e-6) && house.some((b) => b.y - frontY >= 1);
   const arrival = Math.min(100, Math.round(
     (recess >= 1 ? 30 : 0) + (forward ? 25 : 0) + (d.elements.some((e) => e.kind === 'porch') ? 20 : d.elements.some((e) => e.kind === 'canopy') ? 12 : 0)
-    + (d.elements.some((e) => e.kind === 'feature-wall') ? 10 : 0) + (hall && area(hall) >= 8 ? 15 : hall && area(hall) >= 4 ? 8 : 0)));
+    + (d.elements.some((e) => e.kind === 'feature-wall') ? 10 : 0) + (hall && roomArea(d, hall) >= 8 ? 15 : hall && roomArea(d, hall) >= 4 ? 8 : 0)));
   const rel = planningAnalysis(d.rooms);
   return {
     footprintM2: r1(d.metrics.footprintM2), grossFloorM2: r1(d.metrics.grossFloorM2), coveragePct: d.metrics.coveragePct,
     openM2: r1(plotM2 - built), openPct: Math.round(((plotM2 - built) / plotM2) * 100),
-    gardenM2: r1(Math.max(0, (d.plot.depthM - rear) * d.plot.widthM - out)),
-    outdoorRoomM2: r1(outdoor.reduce((s, e) => s + area(e), 0)),
+    gardenM2: r1(Math.max(0, (d.plot.depthM - (bends(d.shape) ? Math.max(...groundRects(d).filter((r) => r.kind === 'house').map((r) => r.y + r.d)) : rear)) * d.plot.widthM - out)),
+    outdoorRoomM2: r1(outdoor.reduce((s, e) => s + trueArea(d.shape, e), 0)),
     circulationPct: floor ? Math.round((circ / floor) * 100) : 0,
-    livingM2: r1(ground.filter((r) => PUBLIC.has(r.kind)).reduce((s, r) => s + area(r), 0)),
+    livingM2: r1(ground.filter((r) => PUBLIC.has(r.kind)).reduce((s, r) => s + roomArea(d, r), 0)),
     privacy, arrival, beds: beds.length, bedsAway: beds.filter((r) => r.y >= frontY + 3).length,
     relations: { works: rel.good.length, conflicts: rel.bad.length, score: rel.score },
     blocks: house.length,

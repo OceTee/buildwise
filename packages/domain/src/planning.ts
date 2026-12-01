@@ -6,7 +6,9 @@
  */
 import { HABITABLE, MATERIALS, WET, type Design, type MaterialKey, type RoomKind } from './design';
 import { cladAreas } from './finishes';
+import { roomArea, shapeOf, trueLength } from './shape';
 import { BUILDING_TYPES, isHouse } from './building';
+import { r1, r2 } from './num';
 
 // ---------------------------------------------------------------- configuration
 
@@ -280,8 +282,6 @@ export const DEFAULT_PLANNING_CONFIG: PlanningConfig = {
 export interface CalcStep { label: string; value: number; unit: string; how: string }
 export interface Calc<T> { result: T; steps: CalcStep[]; assumptions: string[]; warnings: string[] }
 
-const r1 = (n: number) => Math.round(n * 10) / 10;
-const r2 = (n: number) => Math.round(n * 100) / 100;
 const pick = (sizes: number[], need: number) => sizes.find((s) => s >= need) ?? sizes[sizes.length - 1]!;
 
 // ---------------------------------------------------------------- cooling
@@ -296,9 +296,9 @@ export function coolingPlan(d: Design, opts: CoolingOptions, cfg: PlanningConfig
   const rooms: CoolingRoom[] = [];
   const houseIds = new Set(d.blocks.filter((b) => b.kind === 'house').map((b) => b.id));
   for (const r of d.rooms.filter((x) => houseIds.has(x.block) && HABITABLE.has(x.kind))) {
-    const area = r.w * r.d;
+    const area = roomArea(d, r);
     const people = r.kind === 'master' || r.kind === 'bedroom' ? 2 : r.kind === 'study' ? 1 : r.kind === 'kitchen' ? 2 : 4;
-    const glass = d.openings.filter((o) => o.roomId === r.id && o.kind === 'window').reduce((s, o) => s + (o.to - o.from) * (o.headM - o.sillM), 0);
+    const glass = d.openings.filter((o) => o.roomId === r.id && o.kind === 'window').reduce((s, o) => s + trueLength(shapeOf(d, r.block), o) * (o.headM - o.sillM), 0);
     const loadW = area * (c.wPerM2[r.kind] ?? 130) + people * c.wPerPerson + glass * c.glassWPerM2;
     const btu = loadW * 3.412;
     const wantsAc = opts.airConditioning && (r.kind !== 'kitchen' || opts.kitchenAc) && r.kind !== 'dining';
@@ -404,7 +404,7 @@ export interface SolarOptions { enabled: boolean; cover: 'essential' | 'most' | 
 /** A starting load schedule for the house, from its rooms, cooling and water plans. The person edits it. */
 export function defaultLoads(d: Design, cooling: ReturnType<typeof coolingPlan> | null, water: WaterPlan | null): Load[] {
   const rooms = d.rooms.filter((r) => r.kind !== 'corridor' && r.kind !== 'stair');
-  const lights = rooms.reduce((s, r) => s + (r.w * r.d > 16 ? 2 : 1), 0) + d.rooms.filter((r) => r.kind === 'corridor').length * 2 + 4;
+  const lights = rooms.reduce((s, r) => s + (roomArea(d, r) > 16 ? 2 : 1), 0) + d.rooms.filter((r) => r.kind === 'corridor').length * 2 + 4;
   const loads: Load[] = [
     { id: 'lights', name: 'LED lighting (inside and outside)', category: 'essential', watts: 10, qty: lights, hoursPerDay: 6, surgeFactor: 1 },
     { id: 'fridge', name: 'Fridge-freezer', category: 'essential', watts: 150, qty: 1, hoursPerDay: 10, surgeFactor: 3 },
@@ -522,7 +522,7 @@ export function budgetPlan(d: Design, input: BudgetInput, systems: { cooling?: R
   // Larger and specialist buildings cost more or less per m² than a home (frames, services, finishes).
   const type = BUILDING_TYPES[d.brief.type];
   const factor = type?.costFactor ?? 1;
-  const floorOf = (ks: RoomKind[]) => d.rooms.reduce((s, r) => s + (ks.includes(r.kind) ? r.w * r.d : 0), 0); const fit = c.perM2Minor[input.finish] / c.perM2Minor.standard;
+  const floorOf = (ks: RoomKind[]) => d.rooms.reduce((s, r) => s + (ks.includes(r.kind) ? roomArea(d, r) : 0), 0); const fit = c.perM2Minor[input.finish] / c.perM2Minor.standard;
   // A home's own mix of bathrooms and kitchen against the usual one.
   const mix = isHouse(d.brief.type) && c.wetRooms && c.kitchens ? Math.round(((floorOf(['bathroom', 'ensuite', 'wc']) - c.wetRooms.share * gfa) * c.wetRooms.extraPerM2Minor + (floorOf(['kitchen']) + floorOf(['living-kitchen']) * 0.28 - c.kitchens.share * gfa) * c.kitchens.extraPerM2Minor) * fit) : 0;
   const building = gfa * c.perM2Minor[input.finish] * factor + mix;

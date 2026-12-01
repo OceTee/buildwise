@@ -10,8 +10,8 @@ const gauss = (r: Rng) => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.
 const init = (n: number, scale: number, r: Rng) => { const x = new Float32Array(n); for (let i = 0; i < n; i++) x[i] = gauss(r) * scale; return x; };
 
 class Adam {
-  private m: Float32Array; private v: Float32Array; private last: Int32Array | null = null; private t = 0;
-  constructor(private x: Float32Array, private lr: number, private decay = 0, private rowLen = 0) { this.m = new Float32Array(x.length); this.v = new Float32Array(x.length); if (rowLen) this.last = new Int32Array(x.length / rowLen); }
+  private m: Float32Array; private v: Float32Array; private t = 0;
+  constructor(private x: Float32Array, private lr: number, private decay = 0, private rowLen = 0) { this.m = new Float32Array(x.length); this.v = new Float32Array(x.length); }
   tick() { this.t++; }
   private one(i: number, g: number, c1: number, c2: number) {
     this.m[i] = 0.9 * this.m[i]! + 0.1 * g; this.v[i] = 0.999 * this.v[i]! + 0.001 * g * g;
@@ -35,7 +35,7 @@ export const TEXT_DEFAULTS: TextTrainOptions = { buckets: 8192, dim: 48, hidden:
 const PREFIX = ['', '', '', 'please ', 'abeg ', 'i want to know ', 'can you tell me ', 'explain ', 'pls ', 'good day ', 'how i go take know '];
 /** The way people really type: a letter missing, doubled or swapped, a word left out, a polite opening. */
 export function roughen(text: string, r: Rng, p: number): string {
-  const ws = text.split(' ').filter((_, i, all) => all.length < 4 || r() > p * 0.3).map((w) => {
+  const ws = text.split(' ').filter((_, _i, all) => all.length < 4 || r() > p * 0.3).map((w) => {
     if (w.length < 4 || r() > p * 0.5) return w;
     const i = 1 + Math.floor(r() * (w.length - 2)); const k = r();
     return k < 0.35 ? w.slice(0, i) + w.slice(i + 1) : k < 0.65 ? w.slice(0, i) + w[i] + w.slice(i) : w.slice(0, i) + w[i + 1] + w[i] + w.slice(i + 2);
@@ -49,12 +49,14 @@ export function trainTextNet(docs: string[], pairs: Pair[], labelled: Labelled[]
   const r = seededRandom(o.seed);
   const L = Math.max(1, o.labels.length);
   const net: TextNet = {
-    buckets: o.buckets, dim: o.dim, hidden: o.hidden, labels: o.labels,
+    buckets: o.buckets, dim: o.dim, hidden: o.hidden,
     emb: init(o.buckets * o.dim, 0.1, r), w1: init(o.hidden * o.dim, 1 / Math.sqrt(o.dim), r), b1: new Float32Array(o.hidden),
-    w2: init(o.dim * o.hidden, 0.2 / Math.sqrt(o.hidden), r), head: init(L * o.dim, 0.05, r), hb: new Float32Array(L),
+    w2: init(o.dim * o.hidden, 0.2 / Math.sqrt(o.hidden), r),
   };
-  const G = { emb: new Float32Array(net.emb.length), w1: new Float32Array(net.w1.length), b1: new Float32Array(net.b1.length), w2: new Float32Array(net.w2.length), head: new Float32Array(net.head.length), hb: new Float32Array(net.hb.length) };
-  const opt = { emb: new Adam(net.emb, o.lr, 0, o.dim), w1: new Adam(net.w1, o.lr / 2, o.decay), b1: new Adam(net.b1, o.lr / 2), w2: new Adam(net.w2, o.lr / 2, o.decay), head: new Adam(net.head, o.lr, o.decay), hb: new Adam(net.hb, o.lr) };
+  // A second head that reads the kind of message: it shapes the encoder in training and is not shipped.
+  const head = init(L * o.dim, 0.05, r), hb = new Float32Array(L);
+  const G = { emb: new Float32Array(net.emb.length), w1: new Float32Array(net.w1.length), b1: new Float32Array(net.b1.length), w2: new Float32Array(net.w2.length), head: new Float32Array(head.length), hb: new Float32Array(hb.length) };
+  const opt = { emb: new Adam(net.emb, o.lr, 0, o.dim), w1: new Adam(net.w1, o.lr / 2, o.decay), b1: new Adam(net.b1, o.lr / 2), w2: new Adam(net.w2, o.lr / 2, o.decay), head: new Adam(head, o.lr, o.decay), hb: new Adam(hb, o.lr) };
   const touched = new Set<number>();
 
   const forward = (text: string, drop: number): Pass => {
@@ -116,13 +118,13 @@ export function trainTextNet(docs: string[], pairs: Pair[], labelled: Labelled[]
         for (let k = 0; k < share; k++) {
           const ex0 = lab[lp++ % lab.length]!;
           const p = forward(roughen(ex0.text, r, o.noise), o.drop);
-          const logits = o.labels.map((_, l) => { let x = net.hb[l]!; for (let j = 0; j < o.dim; j++) x += net.head[l * o.dim + j]! * p.z[j]!; return x; });
+          const logits = o.labels.map((_, l) => { let x = hb[l]!; for (let j = 0; j < o.dim; j++) x += head[l * o.dim + j]! * p.z[j]!; return x; });
           const mx = Math.max(...logits); const ex = logits.map((x) => Math.exp(x - mx)); const sum = ex.reduce((a, b) => a + b, 0);
           const gz = new Float32Array(o.dim);
           for (let l = 0; l < o.labels.length; l++) {
             const c = ((ex[l]! / sum - (l === ex0.label ? 1 : 0)) * o.labelWeight) / share;
             G.hb[l]! += c;
-            for (let j = 0; j < o.dim; j++) { G.head[l * o.dim + j]! += c * p.z[j]!; gz[j]! += c * net.head[l * o.dim + j]!; }
+            for (let j = 0; j < o.dim; j++) { G.head[l * o.dim + j]! += c * p.z[j]!; gz[j]! += c * head[l * o.dim + j]!; }
           }
           backZ(p, gz);
         }

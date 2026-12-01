@@ -3,8 +3,9 @@ import { z } from 'zod';
 import { findArea, formatMoney, listingPath, listingStatusAt, messageNotificationTitle, maskPhone, parseMajor, quoteRequestMachine, reviewEligibility, scanText, unitLabel, uuidv7, isKnownUnit } from '@bw/domain';
 import { iso, many, one, str, type Sql } from '../db/database.js';
 import { route, type Actor, type Client, type Services } from '../http/route.js';
-import { audit, badRequest, conflict, forbidden, notFound, notify, notifyCoalesced, publish, readGroup, sha256, tooMany, unprocessable } from '../platform/platform.js';
+import { audit, badRequest, conflict, forbidden, notFound, notifyCoalesced, publish, readGroup, sha256, tooMany, unprocessable } from '../platform/platform.js';
 import { photoUrls } from './listings.js';
+import { orgUsers } from './parties.js';
 
 /** Buyer–seller contact, reviews and saved items (spec §3.10, §3.12). */
 
@@ -12,11 +13,6 @@ async function liveListing(sql: Sql, id: string) {
   const l = await one<Record<string, any>>(sql, `select l.*, o.chat_only, o.name as seller_name from listings l join organizations o on o.id = l.seller_org_id where l.id = $1`, [id]);
   if (!l || listingStatusAt(l.status, l.expires_at) !== 'live') throw notFound('Listing');
   return l;
-}
-
-/** The people a seller organization's chats reach: everyone who can act for it (not billing members). */
-async function sellerPeople(sql: Sql, orgId: string) {
-  return (await many<{ user_id: string }>(sql, `select user_id from org_members where org_id = $1 and role in ('owner', 'admin', 'member')`, [orgId])).map((r) => r.user_id);
 }
 
 export const threadGroup = (threadId: string) => `thread:${threadId}`;
@@ -75,7 +71,7 @@ async function postMessage(sql: Sql, s: Services, threadId: string, senderId: st
     const meta = await one<{ title: string; seller_name: string; buyer_name: string }>(sql,
       `select l.title, o.name as seller_name, u.display_name as buyer_name from listings l join organizations o on o.id = $2 join users u on u.id = $3 where l.id = $1`, [t!.listing_id, t!.seller_org_id, t!.buyer_user_id]);
     const from = fromSeller ? meta!.seller_name : meta!.buyer_name;
-    const recipients = (fromSeller ? [t!.buyer_user_id] : await sellerPeople(sql, t!.seller_org_id)).filter((u) => u !== senderId);
+    const recipients = (fromSeller ? [t!.buyer_user_id] : await orgUsers(sql, t!.seller_org_id)).filter((u) => u !== senderId);
     const counts = await notifyCoalesced(sql, recipients, threadGroup(threadId), {
       kind: 'message', title: (n) => messageNotificationTitle(n, from), body: meta!.title, link: `/messages/${threadId}`,
     });
@@ -278,7 +274,7 @@ export function registerContact(app: FastifyInstance, s: Services) {
         [id, l.id, l.version, user.id, l.seller_org_id, threadId, body.quantity, body.unit, body.deliveryArea, body.neededBy ?? null, body.notes ?? null, s.pack.policy.quoteRequestExpiryDays]);
       const area = findArea(s.pack, body.deliveryArea)!;
       await postMessage(sql, s, threadId, user.id, `Quote request: ${body.quantity} ${unitLabel(body.unit)}, delivery to ${area.label}${body.neededBy ? ` by ${body.neededBy}` : ''}.${body.notes ? ` ${body.notes}` : ''}`, { quiet: true });
-      await notifyCoalesced(sql, await sellerPeople(sql, l.seller_org_id), quoteGroup(threadId), { kind: 'quote_request', title: (n) => (n === 1 ? 'New quote request' : `${n} new quote requests`), body: `${body.quantity} ${unitLabel(body.unit)} for ${l.title}, delivery to ${area.label}`, link: `/messages/${threadId}` });
+      await notifyCoalesced(sql, await orgUsers(sql, l.seller_org_id), quoteGroup(threadId), { kind: 'quote_request', title: (n) => (n === 1 ? 'New quote request' : `${n} new quote requests`), body: `${body.quantity} ${unitLabel(body.unit)} for ${l.title}, delivery to ${area.label}`, link: `/messages/${threadId}` });
       await publish(sql, 'QuoteRequested', { quoteRequestId: id, listingId: l.id, sellerOrgId: l.seller_org_id });
       return { id, threadId };
     },

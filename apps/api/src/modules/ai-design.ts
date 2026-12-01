@@ -1,16 +1,14 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import {
-  DESIGN_ENGINE_VERSION, aiLayoutSchema, designFromLayout, designerBrief, distinctDesigns, isHouse, normaliseBrief, planningAnalysis, requiredRooms, underlitRooms, validPlot, walkThrough,
-  type AiLayout, type Design, type DesignBrief, type RuledKind,
-} from '@bw/domain';
+import { DESIGN_ENGINE_VERSION, aiLayoutSchema, designFromLayout, designerBrief, distinctDesigns, isHouse, normaliseBrief, planningAnalysis, requiredRooms, underlitRooms, validPlot, walkThrough, type AiLayout, type Design, type DesignBrief, type RuledKind } from '@bw/domain';
 import { CRITIQUE_INSTRUCTIONS, DESIGNER_PROMPT_VERSION, DESIGNER_SYSTEM_PROMPT } from '../ai/designer-prompt.js';
 import { one } from '../db/database.js';
-import { clientOf, type Services } from '../http/route.js';
-import { ApiError, badRequest, sha256 } from '../platform/platform.js';
+import { type Services } from '../http/route.js';
+import { badRequest, sha256 } from '../platform/platform.js';
 import { reviewPlanningSources } from './build-sources.js';
 import { DIRECTION_PROMPT, DIRECTION_PROMPT_VERSION, DIRECTION_SCHEMA, prepareDirections, prepareIdeas, realiseDirections } from '../ai/concept-directions.js';
 import { recordAiOutcome } from './ops.js';
+import { aiBody, aiClient, overCeiling } from './ai-route.js';
 
 /**
  * The AI designer (POST /v1/build/design). The model composes the massing and room layout; BuildWise turns each
@@ -70,15 +68,12 @@ function lived<T extends { design: Design | null; problems: string[] }>(r: T): T
 
 export function registerAiDesign(app: FastifyInstance, s: Services) {
   app.post('/v1/build/design', async (req, reply) => {
-    const client = clientOf(req, s);
-    const wait = await s.limiter.hit(`ip:${client.ip}`, s.config.rateLimit.perMinute);
-    if (wait) { reply.header('retry-after', String(wait)); throw new ApiError(429, 'RATE_LIMITED', 'Too many requests. Try again shortly.'); }
-    const parsed = body.safeParse(req.body ?? {});
-    if (!parsed.success) throw badRequest('VALIDATION_FAILED', 'Check the form.', parsed.error.issues.map((i) => ({ path: i.path.map(String).join('.') || 'body', message: i.message })));
-    const plot = parsed.data.plot ?? { widthM: 20, depthM: 34 };
+    const client = await aiClient(req, reply, s);
+    const input = aiBody(req, body);
+    const plot = input.plot ?? { widthM: 20, depthM: 34 };
     if (!validPlot(plot)) throw badRequest('INVALID_PLOT', 'Enter a plot between 6 m and 200 m on each side.');
-    const brief = normaliseBrief(parsed.data.brief as Partial<DesignBrief>);
-    const preferences = parsed.data.plot ? parsed.data.preferences : { ...parsed.data.preferences, plotUnknown: true };
+    const brief = normaliseBrief(input.brief as Partial<DesignBrief>);
+    const preferences = input.plot ? input.preferences : { ...input.preferences, plotUnknown: true };
     const conceptSite = { plot, preliminary: preferences?.plotUnknown === true };
     reply.header('cache-control', 'private, no-store');
     const planningSources = await s.limiter.hit(`build-sources:${client.ip}`, 20)
@@ -89,16 +84,14 @@ export function registerAiDesign(app: FastifyInstance, s: Services) {
 
     const guided = s.designer.engineGeometry && isHouse(brief.type);
     const composition = guided ? 'engine-guided' : 'model-geometry';
-    const seed = parsed.data.seed ?? 0;
+    const seed = input.seed ?? 0;
     const cacheKey = sha256(JSON.stringify({ p: guided ? DIRECTION_PROMPT_VERSION : DESIGNER_PROMPT_VERSION, v: DESIGN_ENGINE_VERSION, model: s.designer.model, market: s.pack.id, plot: { w: Math.round(plot.widthM * 100), d: Math.round(plot.depthM * 100) }, brief, preferences, planningSources, ...(guided ? { seed } : {}) }));
     const hit = await s.db.tx({ kind: 'system' }, (sql) => one<{ layouts: AiLayout[] }>(sql,
       `select layouts from ai_designs where cache_key = $1 and created_at > now() - make_interval(days => $2)`, [cacheKey, CACHE_DAYS]));
     if (hit) return { source: 'ai' as const, composition, model: s.designer.model, cached: true, layouts: hit.layouts, conceptSite, planningSources };
 
     if (await s.limiter.hit(`designer:${client.ip}`, s.config.designerLimits.perMinute)) return engine('busy');
-    const used = await s.db.tx({ kind: 'system' }, (sql) => one<{ n: number }>(sql,
-      `insert into ai_usage (day, kind, n) values (current_date, 'designer', 1) on conflict (day, kind) do update set n = ai_usage.n + 1 returning n`));
-    if ((used?.n ?? 0) > s.config.designerLimits.perDay) return engine('busy');
+    if (await overCeiling(s, 'designer', s.config.designerLimits.perDay)) return engine('busy');
 
     const prompt = promptFor(s, plot, brief, preferences, planningSources);
     if (guided) {
@@ -202,24 +195,19 @@ function critiqueSchema() {
  */
 export function registerCritique(app: FastifyInstance, s: Services) {
   app.post('/v1/build/critique', { bodyLimit: 7 * 1024 * 1024 }, async (req, reply) => {
-    const client = clientOf(req, s);
-    const wait = await s.limiter.hit(`ip:${client.ip}`, s.config.rateLimit.perMinute);
-    if (wait) { reply.header('retry-after', String(wait)); throw new ApiError(429, 'RATE_LIMITED', 'Too many requests. Try again shortly.'); }
-    const parsed = critiqueBody.safeParse(req.body ?? {});
-    if (!parsed.success) throw badRequest('VALIDATION_FAILED', 'Check the form.', parsed.error.issues.map((i) => ({ path: i.path.map(String).join('.') || 'body', message: i.message })));
-    const { plot, image } = parsed.data;
+    const client = await aiClient(req, reply, s);
+    const input = aiBody(req, critiqueBody);
+    const { plot, image } = input;
     if (!validPlot(plot)) throw badRequest('INVALID_PLOT', 'Enter a plot between 6 m and 200 m on each side.');
-    const brief = normaliseBrief(parsed.data.brief as Partial<DesignBrief>);
+    const brief = normaliseBrief(input.brief as Partial<DesignBrief>);
     reply.header('cache-control', 'private, no-store');
     const none = (reason: 'not_connected' | 'busy' | 'unavailable') => ({ source: 'none' as const, reason });
     if (!s.designer.live || !s.designer.critique || (s.designer.engineGeometry && isHouse(brief.type))) return none('not_connected');
     if (await s.limiter.hit(`critique:${client.ip}`, s.config.designerLimits.perMinute)) return none('busy');
-    const used = await s.db.tx({ kind: 'system' }, (sql) => one<{ n: number }>(sql,
-      `insert into ai_usage (day, kind, n) values (current_date, 'critique', 1) on conflict (day, kind) do update set n = ai_usage.n + 1 returning n`));
-    if ((used?.n ?? 0) > s.config.designerLimits.perDay) return none('busy');
+    if (await overCeiling(s, 'critique', s.config.designerLimits.perDay)) return none('busy');
 
     const [, mediaType, data] = image.match(/^data:(image\/(?:png|jpeg));base64,(.+)$/)!;
-    const before = designFromLayout(plot, brief, parsed.data.layout as unknown as AiLayout, 'ai-before', s.pack.design);
+    const before = designFromLayout(plot, brief, input.layout as unknown as AiLayout, 'ai-before', s.pack.design);
     const reading = before.design ? planningAnalysis(before.design.rooms) : null;
     const analysis = reading ? [
       `Planning score ${reading.score}.`,
@@ -227,7 +215,7 @@ export function registerCritique(app: FastifyInstance, s: Services) {
       ...reading.bad.slice(0, 6).map((r) => `Conflict: ${r.a} beside ${r.b} (${r.why}).`),
       ...before.problems.slice(0, 6).map((p) => `Problem: ${p}`),
     ].join('\n') : 'Kọ́léNest could not read this layout.';
-    const prompt = `${promptFor(s, plot, brief, parsed.data.preferences)}\n\n${CRITIQUE_INSTRUCTIONS}\n\nThe layout you composed (JSON):\n${JSON.stringify(parsed.data.layout)}\n\nKọ́léNest's reading of the plan:\n${analysis}`;
+    const prompt = `${promptFor(s, plot, brief, input.preferences)}\n\n${CRITIQUE_INSTRUCTIONS}\n\nThe layout you composed (JSON):\n${JSON.stringify(input.layout)}\n\nKọ́léNest's reading of the plan:\n${analysis}`;
     let answer: unknown = null;
     try {
       answer = await s.designer.critique({ system: DESIGNER_SYSTEM_PROMPT, prompt, schema: critiqueSchema(), image: { mediaType: mediaType as 'image/png' | 'image/jpeg', data: data! } });

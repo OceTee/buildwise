@@ -15,6 +15,7 @@ import { GRAVITY_MS2, MATTER, type Matter, type MatterKey, type Origin } from '.
 import type { ServicesLayout } from './services-layout';
 import { risingStairs, stairRun } from './stairs';
 import type { StructurePlan } from './structure';
+import { r3 } from './num';
 
 export type EntityClass = 'structural' | 'architectural' | 'mechanical' | 'electrical' | 'plumbing' | 'furniture' | 'vegetation' | 'terrain' | 'water' | 'atmosphere' | 'light' | 'loose';
 export type Physique = 'rigid' | 'soft' | 'fluid' | 'gas' | 'articulated' | 'granular' | 'procedural';
@@ -50,7 +51,6 @@ export interface PhysicalScene { version: 'scene.v1'; units: 'm, kg, s'; gravity
 /** A person's own corrections, by entity id. */
 export type Overrides = Record<string, { massKg?: number; material?: MatterKey; note?: string }>;
 
-const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const WALL: Record<MaterialKey, MatterKey> = { 'render-white': 'render', 'render-cream': 'render', 'render-sand': 'render', 'render-grey': 'render', 'render-charcoal': 'render', stone: 'stone', brick: 'brick', timber: 'hardwood', concrete: 'concrete', 'metal-dark': 'aluminium', 'tile-terracotta': 'ceramic' };
 
 interface New { id?: string; name: string; cls: EntityClass; kind: string; parent: string | null; storey?: number | null; at: V3; size: V3; turn?: number; mix: [MatterKey, number, Part['source']?][]; physique?: Physique; body?: BodyState; joint?: Joint | null; collider?: Collider['shape']; flex?: number; dragArea?: number; com?: V3; system?: Entity['tags']['environmental_system']; behaviour?: Entity['tags']['behaviour']; sim?: Entity['tags']['simulation_type']; deps?: Dependency[]; role?: Entity['structure']['role']; loadKn?: number | null; known?: Partial<Entity['known']>; confidence?: number; notes?: string[]; outdoors?: boolean; on?: string[] }

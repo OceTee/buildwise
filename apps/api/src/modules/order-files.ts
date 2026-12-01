@@ -6,6 +6,7 @@ import { route, type Services } from '../http/route.js';
 import { audit, conflict, forbidden, notFound, signFileToken, unprocessable } from '../platform/platform.js';
 import { markUploaded, uploadTarget } from './documents.js';
 import { orderSide, type OrderSide } from './parties.js';
+import { type Row } from './rows.js';
 
 /**
  * Supplier uploads (R3 last slice): a proof-of-delivery photo against a delivery and a PDF of an invoice it sent.
@@ -15,7 +16,6 @@ import { orderSide, type OrderSide } from './parties.js';
  * invoice a PDF, or the file is marked wrong-type and never shown as evidence.
  */
 
-type Row = Record<string, any>;
 const PURPOSE = {
   pod_photo: { label: 'Proof-of-delivery photo', accept: (t: string | null) => !!t && t.startsWith('image/'), wrong: 'This is not a photo. Upload a JPEG, PNG or WebP image.' },
   invoice_pdf: { label: 'Invoice PDF', accept: (t: string | null) => t === 'application/pdf', wrong: 'This is not a PDF. Upload the invoice as a PDF.' },

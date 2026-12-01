@@ -1,14 +1,15 @@
 import Exa from 'exa-js';
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { ARRANGEMENTS, PATTERN_TAGS, normalisePattern, type PlanPattern } from '@bw/domain';
+import { PATTERN_TAGS, normalisePattern, type PlanPattern, ARRANGEMENTS } from '@bw/domain';
 import { PERSONA } from '../ai/persona.js';
-import { one, many } from '../db/database.js';
-import { clientOf, type Services } from '../http/route.js';
+import { many } from '../db/database.js';
+import { type Services } from '../http/route.js';
 import { interactionText } from '../platform/designer.js';
-import { interact, type GeminiSettings } from '../platform/gemini.js';
-import { ApiError, badRequest, loadSharp, sha256 } from '../platform/platform.js';
+import { interact, type GeminiSettings, jsonOf } from '../platform/gemini.js';
+import { badRequest, loadSharp, sha256 } from '../platform/platform.js';
 import { recordAiOutcome } from './ops.js';
+import { aiBody, aiClient, overCeiling } from './ai-route.js';
 
 /**
  * Plan references (POST /v1/build/references and /v1/build/references/upload). Real plans are read into plan
@@ -276,20 +277,6 @@ const uploadBody = z.object({ image: z.string().max(MAX_DATA_URL) });
 
 type Reason = 'not_connected' | 'busy' | 'unavailable';
 
-async function limited(req: FastifyRequest, reply: FastifyReply, s: Services) {
-  const client = clientOf(req, s);
-  const wait = await s.limiter.hit(`ip:${client.ip}`, s.config.rateLimit.perMinute);
-  if (wait) { reply.header('retry-after', String(wait)); throw new ApiError(429, 'RATE_LIMITED', 'Too many requests. Try again shortly.'); }
-  return client;
-}
-
-/** Counts one more call of `kind` today; true when that goes past the ceiling. */
-async function overCeiling(s: Services, kind: string, perDay: number) {
-  const used = await s.db.tx({ kind: 'system' }, (sql) => one<{ n: number }>(sql,
-    `insert into ai_usage (day, kind, n) values (current_date, $1, 1) on conflict (day, kind) do update set n = ai_usage.n + 1 returning n`, [kind]));
-  return (used?.n ?? 0) > perDay;
-}
-
 /** Gemini settings whose warnings go to the request log and note whether a model said it was busy or over quota. */
 function watched(req: FastifyRequest, g: GeminiSettings) {
   const seen = { busy: false };
@@ -299,10 +286,8 @@ function watched(req: FastifyRequest, g: GeminiSettings) {
 
 export function registerReferences(app: FastifyInstance, s: Services) {
   app.post('/v1/build/references', async (req, reply) => {
-    const client = await limited(req, reply, s);
-    const parsed = referencesBody.safeParse(req.body ?? {});
-    if (!parsed.success) throw badRequest('VALIDATION_FAILED', 'Check the brief.', parsed.error.issues.map((i) => ({ path: i.path.map(String).join('.') || 'body', message: i.message })));
-    const b = parsed.data;
+    const client = await aiClient(req, reply, s);
+    const b = aiBody(req, referencesBody, 'Check the brief.');
     reply.header('cache-control', 'private, no-store');
     const none = (reason: Reason) => ({ source: 'none' as const, reason, patterns: [] as PlanPattern[] });
     const deps = depsOf(s);
@@ -354,10 +339,9 @@ export function registerReferences(app: FastifyInstance, s: Services) {
   });
 
   app.post('/v1/build/references/upload', { bodyLimit: MAX_DATA_URL + 64 * 1024 }, async (req, reply) => {
-    const client = await limited(req, reply, s);
-    const parsed = uploadBody.safeParse(req.body ?? {});
-    if (!parsed.success) throw badRequest('VALIDATION_FAILED', 'Send a JPEG, PNG or WebP picture under 4 MB.', parsed.error.issues.map((i) => ({ path: i.path.map(String).join('.') || 'body', message: i.message })));
-    const m = DATA_URL.exec(parsed.data.image);
+    const client = await aiClient(req, reply, s);
+    const input = aiBody(req, uploadBody, 'Send a JPEG, PNG or WebP picture under 4 MB.');
+    const m = DATA_URL.exec(input.image);
     if (!m) throw badRequest('BAD_DATA_URL', 'Send the picture as a JPEG, PNG or WebP data URL.');
     const bytes = Buffer.from(m[2]!, 'base64');
     if (!bytes.length || bytes.length > MAX_UPLOAD_BYTES) throw badRequest('IMAGE_TOO_LARGE', 'The picture must be under 4 MB.');
@@ -391,4 +375,3 @@ export function registerReferences(app: FastifyInstance, s: Services) {
   });
 }
 
-const jsonOf = (t: string | null): unknown => { if (!t) return null; try { return JSON.parse(t.replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch { return null; } };

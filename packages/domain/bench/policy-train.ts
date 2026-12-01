@@ -3,7 +3,6 @@ import { DEFAULT_DESIGN_CONFIG } from '../src/design';
 import { policyInputs } from '../src/layout-policy';
 import { mlpForward, packMlp, type Mlp } from '../src/neural';
 import { trainMlp } from '../src/neural-train';
-import { recipeKey } from '../src/patterns';
 import { seededRandom } from '../src/solver';
 import { attempt, randomCase, randomRecipe } from './policy-data';
 const N = Number(process.argv[2] ?? 600000); const r = seededRandom(20261129); const t0 = Date.now();

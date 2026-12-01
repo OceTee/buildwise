@@ -18,6 +18,7 @@
  */
 import { DEFAULT_DESIGN_CONFIG, ENGINE, type Design, type Opening, type Rect, type Room, type RoomKind } from './design';
 import { bends, stretchAt } from './shape';
+import { inflate, r2 } from './num';
 
 export type FurnishingKind =
   | 'bed' | 'sofa' | 'armchair' | 'coffee-table' | 'tv-unit' | 'side-table' | 'wardrobe'
@@ -38,7 +39,6 @@ export interface Furnishing extends Rect {
 // ---------------------------------------------------------------- geometry
 
 const EPS = 1e-6;
-const r2 = (n: number) => Math.round(n * 100) / 100;
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w - EPS && a.x + a.w > b.x + EPS && a.y < b.y + b.d - EPS && a.y + a.d > b.y + EPS;
 const inside = (a: Rect, r: Rect) => a.x >= r.x - EPS && a.y >= r.y - EPS && a.x + a.w <= r.x + r.w + EPS && a.y + a.d <= r.y + r.d + EPS;
 const along = (s: Side) => (s === 'n' || s === 's' ? 'x' : 'y');
@@ -131,8 +131,6 @@ function positions([a, b]: [number, number], w: number): number[] {
   for (let k = 1; k * 0.1 <= room + EPS; k++) out.push(mid - k * 0.1, mid + k * 0.1);
   return out;
 }
-const grow = (r: Rect, by: number): Rect => ({ x: r.x - by, y: r.y - by, w: r.w + 2 * by, d: r.d + 2 * by });
-const best = <T>(xs: T[], score: (x: T) => number): T | null => xs.reduce<T | null>((b, x) => (b === null || score(x) > score(b) ? x : b), null);
 
 function livingOptions(room: Room, walls: Wall[], clear: Rect[], entrance: Side | null, tight = false): { ps: Piece[]; score: number }[] {
   const options: { ps: Piece[]; score: number }[] = [];
@@ -190,10 +188,10 @@ function openPlan(room: Room, walls: Wall[], clear: Rect[], entrance: Side | nul
   const doorways = keepClear(room, walls, false);
   const groups = [...livingOptions(room, walls, clear, entrance).slice(0, 24), ...livingOptions(room, walls, clear, entrance, true).slice(0, 24), ...livingOptions(room, walls, doorways, entrance, true).slice(0, 24)];
   for (const [k, g] of [...groups, { ps: [] as Piece[], score: 0 }].entries()) {
-    const taken = g.ps.map((p) => grow(p.rect, 0.35));
+    const taken = g.ps.map((p) => inflate(p.rect, 0.35));
     const kit = kitchen(room, walls, [...doorways, ...taken]);
-    let table = dining(room, [...doorways, ...taken, ...kit.map((p) => grow(p.rect, 0.75))], true);
-    if (!table.length) table = dining(room, [...keepClear(room, walls, false, 0.7), ...g.ps.map((p) => grow(p.rect, 0.1)), ...kit.map((p) => grow(p.rect, 0.6))], true);
+    let table = dining(room, [...doorways, ...taken, ...kit.map((p) => inflate(p.rect, 0.75))], true);
+    if (!table.length) table = dining(room, [...keepClear(room, walls, false, 0.7), ...g.ps.map((p) => inflate(p.rect, 0.1)), ...kit.map((p) => inflate(p.rect, 0.6))], true);
     const has = (x: FurnishingKind) => kit.some((p) => p.kind === x);
     const score = (g.ps.length ? 10 : 0) + (has('counter') ? 8 : 0) + (has('fridge') ? 4 : 0) + (table.length ? 7 : 0) + g.ps.length * 0.3 - k * 0.02;
     if (score > most) { most = score; chosen = [...g.ps, ...kit, ...table]; }
@@ -432,27 +430,24 @@ function reachable(room: Room, walls: Wall[], ps: Piece[]): number {
   const ways: { x: number; y: number }[] = walls.flatMap((w) => [...w.doors, ...w.open].map(([a, b]) => { const z = against(room, w.side, (a + b) / 2, 0.2, 0.2, BODY + 0.1); return { x: z.x + z.w / 2, y: z.y + z.d / 2 }; }));
   if (!ways.length || nx < 3 || ny < 3) return 1;
   // Furniture is taken a little smaller than it is drawn, as the walk takes it.
-  const solid = ps.filter((p) => p.kind !== 'shower').map((p) => { const m = Math.min(0.06, p.rect.w / 6, p.rect.d / 6); return grow(p.rect, BODY - m); });
-  const edge = BODY; const bare = new Uint8Array(nx * ny); const g = new Uint8Array(nx * ny); let all = 0;
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-    const x = room.x + (i + 0.5) * step, y = room.y + (j + 0.5) * step;
-    if (x - room.x < edge || room.x + room.w - x < edge || y - room.y < edge || room.y + room.d - y < edge) continue;
-    bare[j * nx + i] = 1; all++;
-    if (!solid.some((r) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.d)) g[j * nx + i] = 1;
-  }
+  const solid = ps.filter((p) => p.kind !== 'shower').map((p) => { const m = Math.min(0.06, p.rect.w / 6, p.rect.d / 6); return inflate(p.rect, BODY - m); });
+  const g = new Uint8Array(nx * ny); let all = 0;
+  const X = (i: number) => room.x + (i + 0.5) * step, Y = (j: number) => room.y + (j + 0.5) * step;
+  /** The cells whose middles may lie in a rectangle. */
+  const each = (x0: number, y0: number, x1: number, y1: number, f: (k: number, x: number, y: number) => void) => {
+    const i1 = Math.min(nx - 1, Math.ceil((x1 - room.x) / step)), j1 = Math.min(ny - 1, Math.ceil((y1 - room.y) / step)), i0 = Math.max(0, Math.floor((x0 - room.x) / step) - 1);
+    for (let j = Math.max(0, Math.floor((y0 - room.y) / step) - 1); j <= j1; j++) for (let i = i0; i <= i1; i++) f(j * nx + i, X(i), Y(j));
+  };
+  each(room.x, room.y, room.x + room.w, room.y + room.d, (k, x, y) => { if (x - room.x >= BODY && room.x + room.w - x >= BODY && y - room.y >= BODY && room.y + room.d - y >= BODY) { g[k] = 1; all++; } });
   if (!all) return 1;
-  const cells = ways.map((w) => {
-    let k = -1, bd = 0.45 ** 2;
-    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { if (!g[j * nx + i]) continue; const d = (room.x + (i + 0.5) * step - w.x) ** 2 + (room.y + (j + 0.5) * step - w.y) ** 2; if (d < bd) { bd = d; k = j * nx + i; } }
-    return k;
-  });
+  for (const r of solid) each(r.x, r.y, r.x + r.w, r.y + r.d, (k, x, y) => { if (x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.d) g[k] = 0; });
+  const cells = ways.map((w) => { let at = -1, bd = 0.45 ** 2; each(w.x - 0.45, w.y - 0.45, w.x + 0.45, w.y + 0.45, (k, x, y) => { const d = (x - w.x) ** 2 + (y - w.y) ** 2; if (g[k] && d < bd) { bd = d; at = k; } }); return at; });
   if (cells.some((c) => c < 0)) return 0;
-  const seen = new Uint8Array(nx * ny); const q = [cells[0]!]; seen[cells[0]!] = 1; let n = 1;
-  for (let h = 0; h < q.length; h++) {
-    const c = q[h]!; const x = c % nx, y = Math.floor(c / nx);
-    for (const [X, Y] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]] as const) { if (X < 0 || Y < 0 || X >= nx || Y >= ny) continue; const k = Y * nx + X; if (g[k] && !seen[k]) { seen[k] = 1; n++; q.push(k); } }
-  }
-  return cells.every((c) => seen[c]) ? n / all : 0;
+  // Reached cells are marked 2.
+  const q: number[] = []; const go = (k: number) => { if (g[k] === 1) { g[k] = 2; q.push(k); } };
+  go(cells[0]!);
+  for (let h = 0; h < q.length; h++) { const c = q[h]!, x = c % nx; if (x > 0) go(c - 1); if (x < nx - 1) go(c + 1); go(c - nx); go(c + nx); }
+  return cells.every((c) => g[c] === 2) ? q.length / all : 0;
 }
 /** What goes first when a room is too full to walk about in, and what is only ever moved. */
 const SPARE: FurnishingKind[] = ['armchair', 'side-table', 'coffee-table', 'training-bench', 'desk', 'gaming-desk', 'tv-unit', 'sofa'];

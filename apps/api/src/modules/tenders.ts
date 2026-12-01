@@ -1,17 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import {
-  canonicalJson, evaluateBids, lateAnswerWarning, openingBlocker, openingRecord, packageProblems, questionBlocker, responseNotes, scoreProblems,
-  TENDER_FIELD_KEYS, TENDER_FIELDS, uuidv7, visibleClarifications,
-  type BidAtOpening, type CheckType, type Clarification, type ComparisonColumn, type OpeningRecord, type QuoteState, type TenderDocument, type TenderField,
-  type TenderPackage, type TenderResponse,
-} from '@bw/domain';
+import { canonicalJson, evaluateBids, lateAnswerWarning, openingBlocker, openingRecord, packageProblems, questionBlocker, responseNotes, scoreProblems, TENDER_FIELD_KEYS, uuidv7, visibleClarifications, type BidAtOpening, type CheckType, type Clarification, type ComparisonColumn, type OpeningRecord, type QuoteState, type TenderDocument, type TenderField, type TenderPackage, type TenderResponse, TENDER_FIELDS } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Actor, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, forbidden, notFound, notify, publish, sha256, signFileToken, unprocessable } from '../platform/platform.js';
 import { projectAccess, type ProjectAccess } from './projects.js';
 import { myOrgIds, orgUsers } from './parties.js';
 import { invite, notifyInvited, rfqRef, rfqRow, sealOf, sideOf } from './procurement.js';
+import { day, json, today, type Row } from './rows.js';
 
 /**
  * Sealed tenders for trade packages (spec §10.5, §19.2): the package, clarifications shared with every bidder, the
@@ -20,10 +16,6 @@ import { invite, notifyInvited, rfqRef, rfqRow, sealOf, sideOf } from './procure
  * security (`app_rfq_prices_open`), so nothing here can read a bid before the opening exists.
  */
 
-type Row = Record<string, any>;
-const json = <T>(v: unknown): T => (typeof v === 'string' ? JSON.parse(v) : v) as T;
-const day = (v: unknown) => (v ? String(iso(v)).slice(0, 10) : null);
-const today = () => new Date().toISOString().slice(0, 10);
 
 export const packageInput = z.object({
   scope: z.string().trim().min(1).max(8000),

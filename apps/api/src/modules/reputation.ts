@@ -1,6 +1,7 @@
 import { EMPTY_PERFORMANCE, overallRating, providerPerformance, reviewSummary, type PerformanceInputs, type ProviderPerformance, type ReviewSummary } from '@bw/domain';
 import { many, type Sql } from '../db/database.js';
 import type { Services } from '../http/route.js';
+import { type Row } from './rows.js';
 
 /**
  * Provider reputation from completed transactions (R3 slice 3): delivery and quote performance through the narrow
@@ -8,7 +9,6 @@ import type { Services } from '../http/route.js';
  * by clients. Used by the provider profile and by RFQ matching.
  */
 
-type Row = Record<string, any>;
 const arr = <T>(v: unknown): T[] => ((typeof v === 'string' ? JSON.parse(v) : v) ?? []) as T[];
 const isoOf = (v: unknown) => (v == null ? null : new Date(String(v)).toISOString());
 

@@ -1,12 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { redact } from '@bw/domain';
-import { one } from '../db/database.js';
-import { clientOf, type Services } from '../http/route.js';
-import { ApiError, badRequest } from '../platform/platform.js';
+import { type Services } from '../http/route.js';
+import { badRequest } from '../platform/platform.js';
 import type { CheckResult, DreamFacts, DreamImage } from '../platform/dream.js';
 import { isPng } from '../platform/render.js';
 import { recordAiOutcome } from './ops.js';
+import { aiBody, aiClient, overCeiling } from './ai-route.js';
 
 /**
  * Dream renders (POST /v1/build/dream): an image model paints a photoreal impression of the design from one of four
@@ -93,12 +93,8 @@ export function dreamPrompt(b: Pick<DreamBody, 'view' | 'facts' | 'concept'>, ha
 
 export function registerDream(app: FastifyInstance, s: Services) {
   app.post('/v1/build/dream', { bodyLimit: DREAM_BODY_LIMIT }, async (req, reply) => {
-    const client = clientOf(req, s);
-    const wait = await s.limiter.hit(`ip:${client.ip}`, s.config.rateLimit.perMinute);
-    if (wait) { reply.header('retry-after', String(wait)); throw new ApiError(429, 'RATE_LIMITED', 'Too many requests. Try again shortly.'); }
-    const parsed = dreamBody.safeParse(req.body ?? {});
-    if (!parsed.success) throw badRequest('VALIDATION_FAILED', 'Check the request.', parsed.error.issues.map((i) => ({ path: i.path.map(String).join('.') || 'body', message: i.message })));
-    const b = parsed.data;
+    const client = await aiClient(req, reply, s);
+    const b = aiBody(req, dreamBody, 'Check the request.');
     let snapshot: DreamImage | undefined;
     if (b.snapshot) {
       const png = Buffer.from(b.snapshot.slice(DATA_URL_PREFIX.length), 'base64');
@@ -110,9 +106,7 @@ export function registerDream(app: FastifyInstance, s: Services) {
     const none = (reason: 'not_connected' | 'busy' | 'unavailable') => ({ source: 'none' as const, reason });
     if (s.dream.kind === 'none') return none('not_connected');
     if (await s.limiter.hit(`dream:${client.ip}`, s.config.dreamLimits.perMinute)) return none('busy');
-    const used = await s.db.tx({ kind: 'system' }, (sql) => one<{ n: number }>(sql,
-      `insert into ai_usage (day, kind, n) values (current_date, 'dream', 1) on conflict (day, kind) do update set n = ai_usage.n + 1 returning n`));
-    if ((used?.n ?? 0) > s.config.dreamLimits.perDay) return none('busy');
+    if (await overCeiling(s, 'dream', s.config.dreamLimits.perDay)) return none('busy');
 
     const paint = async (fix?: string) => {
       try {

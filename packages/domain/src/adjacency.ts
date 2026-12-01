@@ -53,7 +53,6 @@ for (const [as, bs, score, why] of RULES) {
 
 /** How much two kinds of room want to be next to each other (positive) or apart (negative). */
 export function affinity(a: RoomKind, b: RoomKind): number { return TABLE.get(`${a}|${b}`)?.score ?? 0; }
-export function affinityWhy(a: RoomKind, b: RoomKind): string | null { return TABLE.get(`${a}|${b}`)?.why ?? null; }
 
 /** The relationships that matter, as plain lines an AI architect can work from. */
 export function planningPrinciples(): string[] {

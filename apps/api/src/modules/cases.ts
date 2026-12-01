@@ -1,14 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import {
-  appealProblems, CASE_ACTOR, CASE_OUTCOME_KEYS, CASE_OUTCOMES, CASE_STATE_LABEL, CASE_TYPE_KEYS, caseClock, caseMachine, caseQueueOrder, caseTypeLabel,
-  defaultSeverity, DISCREPANCY_LABEL, isSafetyCase, OPEN_CASE_STATES, responseDueAt, SEVERITIES, SEVERITY_LABEL, staffConflict, STAFF_CASE_COMMANDS,
-  standingOutcome, uuidv7,
-  type CaseCommand, type CaseOutcome, type CaseSide, type CaseSource, type CaseState, type CaseType, type DiscrepancyKind, type Severity, STAFF_ACCESS } from '@bw/domain';
+import { appealProblems, CASE_ACTOR, CASE_OUTCOME_KEYS, CASE_OUTCOMES, CASE_STATE_LABEL, CASE_TYPE_KEYS, caseClock, caseMachine, caseQueueOrder, caseTypeLabel, defaultSeverity, DISCREPANCY_LABEL, isSafetyCase, OPEN_CASE_STATES, responseDueAt, SEVERITIES, SEVERITY_LABEL, staffConflict, STAFF_CASE_COMMANDS, standingOutcome, uuidv7, type CaseCommand, type CaseOutcome, type CaseSide, type CaseSource, type CaseState, type CaseType, type DiscrepancyKind, type Severity, STAFF_ACCESS } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Actor, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, forbidden, notFound, notify, publish, unprocessable } from '../platform/platform.js';
 import { orderSide, orgUsers, type OrderSide } from './parties.js';
+import { type Row } from './rows.js';
 
 /**
  * Trust and safety cases, R3 third slice (spec §9.10, §13.3). A contested discrepancy or a disputed order becomes a
@@ -19,7 +16,6 @@ import { orderSide, orgUsers, type OrderSide } from './parties.js';
  * system context.
  */
 
-type Row = Record<string, any>;
 const ref = (n: number) => `CASE-${String(n).padStart(3, '0')}`;
 const poRef = (n: number) => `PO-${String(n).padStart(3, '0')}`;
 const caseType = z.enum(CASE_TYPE_KEYS as [CaseType, ...CaseType[]]);
@@ -35,9 +31,6 @@ const times = (c: Row) => ({
 async function clientUsers(sql: Sql, orderId: string) {
   const o = await one<Row>(sql, `select o.awarded_by, r.created_by from orders o join rfqs r on r.id = o.rfq_id where o.id = $1`, [orderId]);
   return [o?.awarded_by, o?.created_by].filter(Boolean) as string[];
-}
-async function sideUsers(sql: Sql, c: Row, side: 'client' | 'provider' | 'both') {
-  return [...(side !== 'provider' ? await clientUsers(sql, c.order_id) : []), ...(side !== 'client' ? await orgUsers(sql, c.provider_org_id) : [])];
 }
 async function staffUsers(sql: Sql, roles: string[]) {
   return (await many<{ id: string }>(sql, `select id from users where is_staff and staff_role = any($1::text[]) and status = 'active'`, [roles])).map((u) => u.id);

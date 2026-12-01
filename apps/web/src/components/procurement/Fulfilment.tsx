@@ -1,8 +1,9 @@
 'use client';
 import { useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { invoiceTotals, minorDigits, parseDec, parseMajor } from '@bw/domain';
-import { call, errorText, newKey, uploadFile } from '@/lib/client';
+import { call, newKey, uploadFile } from '@/lib/client';
+import { useRun } from '@/lib/use-run';
+import { Pill, when } from './Display';
 
 /**
  * Fulfilment (R3 slice 2) on an order page, for both sides: delivery progress, booking, dispatch (consignments),
@@ -32,25 +33,10 @@ const KINDS = [['damaged', 'Damaged'], ['wrong_item', 'Wrong item'], ['wrong_spe
 const RESOLUTIONS = [['replace', 'Supplier replaces it'], ['credit', 'Supplier credits it (not resupplied)'], ['accept_as_is', 'Accept as is']];
 const METHODS = [['bank_transfer', 'Bank transfer'], ['cash', 'Cash'], ['card', 'Card'], ['mobile_money', 'Mobile money'], ['cheque', 'Cheque'], ['other', 'Other']];
 
-const Pill = ({ map, k }: { map: Record<string, { label: string; cls: string }>; k: string }) => <span className={`pill ${map[k]?.cls ?? ''}`}>{map[k]?.label ?? k}</span>;
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Lagos' }) : '');
 const dateOnly = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 const localNow = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); };
 const localDay = (plus = 0) => { const d = new Date(Date.now() + plus * 86_400_000); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10); };
 const H = ({ children }: { children: React.ReactNode }) => <h2 style={{ fontSize: '1.1rem', margin: 0 }}>{children}</h2>;
-
-function useRun() {
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const run = async (fn: () => Promise<string | void>) => {
-    setBusy(true); setMsg(null);
-    try { const t = await fn(); if (t) setMsg({ ok: true, text: t }); router.refresh(); return true; }
-    catch (e) { setMsg({ ok: false, text: errorText(e) }); return false; } finally { setBusy(false); }
-  };
-  const status = <div role="status" aria-live="polite">{msg && <p className={`small notice ${msg.ok ? 'notice-good' : 'notice-bad'}`} style={{ margin: 0 }}>{msg.text}</p>}</div>;
-  return { busy, run, status };
-}
 
 /** `milestones` (from the contract view) lets a payment be recorded against a signed-off milestone. */
 export function FulfilmentPanel({ f, milestones = [] }: { f: F; milestones?: any[] }) {

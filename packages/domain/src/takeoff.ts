@@ -1,4 +1,4 @@
-import { decFromNumber, formatDec, parseDec, pctOf, SCALE, divRound } from './decimal';
+import { decFromNumber, formatDec, parseDec, pctOf, SCALE } from './decimal';
 
 /**
  * Takeoff geometry (spec §11.2). Points are in PDF page units (points, 1/72 in) on an unrotated page.
@@ -108,4 +108,3 @@ export function netQuantity(gross: bigint, deductions: bigint, wastePct: number)
   return { net: base + waste, waste };
 }
 
-export const roundDec = (v: bigint, dp: number) => { const f = 10n ** BigInt(6 - dp); return divRound(v, f) * f; };

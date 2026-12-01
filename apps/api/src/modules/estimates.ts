@@ -1,22 +1,17 @@
 import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import {
-  calcLine, canonicalJson, minorDigits, comparablePrice, estimateMachine, ESTIMATE_ACTOR, formatDec, formatMoney, indicativeRange, MATURITY, parseDec, parseMajor,
-  parseQuantityCsv, pickRate, RATE_COMPONENTS, runQa, SOURCE_CLASSES, SOURCE_LABELS, totals, uuidv7, versionDelta,
-  type EstimateCommand, type LineInput, type Maturity, type RateObservation, type SourceClass, STAFF_ACCESS } from '@bw/domain';
+import { calcLine, canonicalJson, minorDigits, comparablePrice, estimateMachine, ESTIMATE_ACTOR, formatDec, formatMoney, indicativeRange, MATURITY, parseDec, parseMajor, parseQuantityCsv, pickRate, RATE_COMPONENTS, runQa, SOURCE_CLASSES, SOURCE_LABELS, totals, uuidv7, versionDelta, type EstimateCommand, type LineInput, type Maturity, type RateObservation, type SourceClass, STAFF_ACCESS } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Actor, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, forbidden, notFound, notify, publish, unprocessable } from '../platform/platform.js';
 import { projectAccess, projectRow } from './projects.js';
+import { dec, json, type Row } from './rows.js';
 
 /** Estimates, review workflow, catalog and rates, and record-only payments (spec §9.1, §10.3, §11, §14.1). */
 
 const money = (minor: bigint | string | number, currency: string, locale: string) => ({ amountMinor: String(minor), currency, display: formatMoney({ amountMinor: String(minor), currency }, locale) });
-const dec = (v: unknown) => parseDec(String(v ?? '0')) ?? 0n;
-const json = <T>(v: unknown): T => (typeof v === 'string' ? JSON.parse(v) : v) as T;
 
-type Row = Record<string, any>;
 
 async function loadVersion(sql: Sql, id: string) {
   const v = await one<Row>(sql, `select v.*, e.maturity, e.title, e.current_version_id from estimate_versions v join estimates e on e.id = v.estimate_id where v.id = $1`, [id]);

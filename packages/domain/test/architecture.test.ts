@@ -65,7 +65,6 @@ describe('architecture beyond the rooms', () => {
     const upBeds = d.rooms.filter((x) => x.storey === 1 && (x.kind === 'bedroom' || x.kind === 'master'));
     for (const bed of upBeds) expect(d.rooms.some((x) => x.kind === 'ensuite' && x.storey === 1 && d.openings.some((o) => o.roomId === x.id && o.kind === 'door')), bed.name).toBe(true);
     expect(d.rooms.filter((x) => x.kind === 'ensuite' && x.storey === 1).length).toBeGreaterThanOrEqual(upBeds.length);
-    const door = (label: RegExp) => d.openings.some((o) => o.kind === 'door' && label.test(o.label));
     expect(linkBetween(d, d.rooms.find((x) => x.kind === 'kitchen')!, d.rooms.find((x) => x.kind === 'dining')!)).toBe('open');
     expect(d.checks.filter((c) => c.status !== 'pass')).toEqual([]);
     // A working kitchen and a proper guest WC off the entrance hall, with a window.

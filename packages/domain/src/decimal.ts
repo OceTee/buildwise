@@ -47,4 +47,3 @@ export function pctOf(v: bigint, pct: number): bigint {
 
 /** Number → scaled decimal (for geometry results computed in floating point and then fixed). */
 export const decFromNumber = (n: number) => BigInt(Math.round(n * 1_000_000));
-export const decToNumber = (v: bigint) => Number(v) / 1_000_000;

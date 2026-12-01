@@ -25,11 +25,6 @@ export const listingMachine = defineMachine<ListingState, ListingCommand>('Listi
   { command: 'overturn', from: ['blocked', 'rejected'], to: 'in_review' },
 ]);
 
-export const LISTING_ACTOR: Record<ListingCommand, 'seller' | 'moderator' | 'system'> = {
-  submit: 'seller', resubmit: 'seller', renew: 'seller', close: 'seller', reopen: 'seller', material_edit: 'seller',
-  approve: 'moderator', reject: 'moderator', block: 'moderator', overturn: 'moderator', flag: 'system', expire: 'system',
-};
-
 export const CLOSE_REASONS = ['sold', 'no_longer_available', 'other'] as const;
 
 // ---------- Moderation reason codes (versioned catalog, §3.9) ----------

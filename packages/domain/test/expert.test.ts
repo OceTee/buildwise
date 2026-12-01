@@ -67,8 +67,8 @@ describe('neural networks', () => {
     expect(conceptsOf('soak away')).toEqual(conceptsOf('septic'));
   });
   it('gives unit vectors, the same every time, and survives packing to bytes', () => {
-    const v = encodeText(model.net, 'why is my wall damp'); expect(cosine(v.vec, v.vec)).toBeCloseTo(1, 5);
-    expect(encodeText(model.net, 'why is my wall damp').vec).toEqual(v.vec);
+    const v = encodeText(model.net, 'why is my wall damp'); expect(cosine(v, v)).toBeCloseTo(1, 5);
+    expect(encodeText(model.net, 'why is my wall damp')).toEqual(v);
     const x = Float32Array.from({ length: 12 }, (_, i) => Math.sin(i)); const y = unpack(pack(x, 4));
     x.forEach((a, i) => expect(Math.abs(a - y[i]!)).toBeLessThan(0.01));
   });
@@ -76,7 +76,7 @@ describe('neural networks', () => {
     const d = ['cement sand concrete mix', 'window glass light breeze', 'pipe drain water septic'];
     const q = ['how to mix concrete', 'breeze from window', 'water drain pipe'];
     const net = trainTextNet(d, q.flatMap((t, i) => Array.from({ length: 4 }, () => ({ query: t, doc: i }))), [], { ...TEXT_DEFAULTS, buckets: 512, dim: 16, hidden: 16, epochs: 30, batch: 6 });
-    q.forEach((t, i) => { const v = encodeText(net, t).vec; const s = d.map((x) => cosine(encodeText(net, x).vec, v)); expect(s.indexOf(Math.max(...s))).toBe(i); });
+    q.forEach((t, i) => { const v = encodeText(net, t); const s = d.map((x) => cosine(encodeText(net, x), v)); expect(s.indexOf(Math.max(...s))).toBe(i); });
     const X = [[0, 0], [0, 1], [1, 0], [1, 1]].map((r) => Float32Array.from(r)); const Y = [0, 1, 1, 0].map((t) => Float32Array.of(t));
     const m = trainMlp(X, Y, Y.map(() => Uint8Array.of(1)), { hidden: [16], epochs: 900, batch: 4, lr: 0.02, decay: 0, seed: 2, logits: 1 });
     X.forEach((x, i) => expect(mlpForward(m, x)[0]! > 0 ? 1 : 0).toBe(Y[i]![0]));

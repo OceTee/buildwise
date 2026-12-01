@@ -1,21 +1,9 @@
 'use client';
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { SOURCE_CLASSES, SOURCE_LABELS } from '@bw/domain';
 import { call, errorText } from '@/lib/client';
+import { useRun } from '@/lib/use-run';
 import { dateText } from '@/lib/format';
-
-function useRun() {
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const run = async (fn: () => Promise<string>) => {
-    setBusy(true); setMsg(null);
-    try { setMsg({ ok: true, text: await fn() }); router.refresh(); } catch (e) { setMsg({ ok: false, text: errorText(e) }); } finally { setBusy(false); }
-  };
-  const status = <div role="status" aria-live="polite">{msg && <p className={`small notice ${msg.ok ? 'notice-good' : 'notice-bad'}`} style={{ margin: 0 }}>{msg.text}</p>}</div>;
-  return { busy, run, status };
-}
 
 export function AssignReviewer({ versionId, kind, reviewers, selfId }: { versionId: string | null; kind: 'primary' | 'second'; reviewers: { id: string; name: string; activeAssignments: number }[]; selfId: string | null }) {
   const a = useRun();

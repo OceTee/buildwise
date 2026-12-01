@@ -1,7 +1,8 @@
 'use client';
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { call, errorText, newKey } from '@/lib/client';
+import { call, newKey } from '@/lib/client';
+import { useRun } from '@/lib/use-run';
+import { when } from './Display';
 
 /**
  * R3 slice 3 on an order page, for both sides: supplier cases (a contested discrepancy or a disputed order becomes a
@@ -15,21 +16,7 @@ export const CASE_PILL: Record<string, string> = {
   open: 'pill-warn', triaged: 'pill-warn', awaiting_party: 'pill-bad', under_investigation: 'pill-warn', proposed_resolution: 'pill-warn',
   resolved: 'pill-good', appealed: 'pill-warn', under_appeal_review: 'pill-warn', final: 'pill-good',
 };
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Lagos' }) : '');
 const H = ({ id, children }: { id: string; children: React.ReactNode }) => <h2 id={id} style={{ fontSize: '1.1rem', margin: 0 }}>{children}</h2>;
-
-function useRun() {
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const run = async (fn: () => Promise<string | void>) => {
-    setBusy(true); setMsg(null);
-    try { const t = await fn(); if (t) setMsg({ ok: true, text: t }); router.refresh(); return true; }
-    catch (e) { setMsg({ ok: false, text: errorText(e) }); return false; } finally { setBusy(false); }
-  };
-  const status = <div role="status" aria-live="polite">{msg && <p className={`small notice ${msg.ok ? 'notice-good' : 'notice-bad'}`} style={{ margin: 0 }}>{msg.text}</p>}</div>;
-  return { busy, run, status };
-}
 
 // ---------------------------------------------------------------- cases
 export function CasesPanel({ data, orderId }: { data: Any; orderId: string }) {

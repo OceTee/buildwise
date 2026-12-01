@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { Check, CircleAlert, Download, FileText, Layers, Loader2, PencilRuler, RefreshCw, TriangleAlert } from 'lucide-react';
-import { BUILDING_TYPES, designConcept, isHouse, walkThrough, type Design, type DesignConcept, type ProjectPlans } from '@bw/domain';
+import { BUILDING_TYPES, bends, designConcept, isHouse, roomArea, shapeOf, walkThrough, type Design, type DesignConcept, type ProjectPlans } from '@bw/domain';
 import { money } from '@/lib/format';
 import { fmtCompact } from './planning-ui';
 import { RenderButton } from './RenderButton';
@@ -163,7 +163,7 @@ export function OverviewTab({ design, designs, notes, overview, choose, view, se
         <div className="table-wrap">
           <table className="table small">
             <thead><tr><th scope="col">Room</th><th scope="col">Floor</th><th scope="col">Size</th><th scope="col">Area</th></tr></thead>
-            <tbody>{design.rooms.filter((r) => r.kind !== 'corridor').map((r) => <tr key={r.id}><td>{r.name}</td><td>{r.block === 'bq' ? "Boys' quarters" : STOREY_LABEL(r.storey)}</td><td>{r.w.toFixed(1)} × {r.d.toFixed(1)} m</td><td>{(r.w * r.d).toFixed(1)} m²</td></tr>)}</tbody>
+            <tbody>{design.rooms.filter((r) => r.kind !== 'corridor').map((r) => <tr key={r.id}><td>{r.name}</td><td>{r.block === 'bq' ? "Boys' quarters" : STOREY_LABEL(r.storey)}</td><td>{bends(shapeOf(design, r.block)) ? 'see the plan' : `${r.w.toFixed(1)} × ${r.d.toFixed(1)} m`}</td><td>{roomArea(design, r).toFixed(1)} m²</td></tr>)}</tbody>
           </table>
         </div>
       </details>

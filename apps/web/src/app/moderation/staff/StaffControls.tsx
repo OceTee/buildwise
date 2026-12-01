@@ -1,33 +1,10 @@
 'use client';
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { ApiFailure, call, errorText } from '@/lib/client';
-
-/** Runs a staff change; a stale second factor links to the two-step page to confirm with a fresh code. */
-function useRun() {
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string; stepUp?: boolean } | null>(null);
-  const run = async (fn: () => Promise<string>) => {
-    setBusy(true); setMsg(null);
-    try { setMsg({ ok: true, text: await fn() }); router.refresh(); }
-    catch (e) { setMsg({ ok: false, text: errorText(e), stepUp: e instanceof ApiFailure && e.code === 'STEP_UP_REQUIRED' }); }
-    finally { setBusy(false); }
-  };
-  const status = (
-    <div role="status" aria-live="polite">
-      {msg && (
-        <p className={`small notice ${msg.ok ? 'notice-good' : 'notice-bad'}`} style={{ margin: 0 }}>
-          {msg.text}{msg.stepUp && <> <a href="/account/two-step?next=/moderation/staff">Enter a code</a></>}
-        </p>
-      )}
-    </div>
-  );
-  return { busy, run, status };
-}
+import { call } from '@/lib/client';
+import { useRun } from '@/lib/use-run';
 
 export function GrantStaffRole({ roles }: { roles: { role: string; label: string; needsSecondApprover: boolean }[] }) {
-  const a = useRun();
+  const a = useRun('/moderation/staff');
   return (
     <form className="stack-sm" onSubmit={(e) => {
       e.preventDefault();
@@ -52,7 +29,7 @@ export function GrantStaffRole({ roles }: { roles: { role: string; label: string
 }
 
 export function DecideStaffChange({ id, mine, summary }: { id: string; mine: boolean; summary: string }) {
-  const a = useRun();
+  const a = useRun('/moderation/staff');
   return (
     <div className="stack-sm">
       <div className="inline">
@@ -68,7 +45,7 @@ export function DecideStaffChange({ id, mine, summary }: { id: string; mine: boo
 }
 
 function ReasonAction({ label, done, path, name, danger }: { label: string; done: string; path: string; name: string; danger?: boolean }) {
-  const a = useRun();
+  const a = useRun('/moderation/staff');
   const [open, setOpen] = useState(false);
   const id = `${path.replace(/\W/g, '-')}`;
   if (!open) return <div><button type="button" className={`btn btn-small ${danger ? 'btn-danger' : ''}`} onClick={() => setOpen(true)} aria-label={`${label}: ${name}`}>{label}</button>{a.status}</div>;

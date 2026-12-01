@@ -146,11 +146,6 @@ export function addQuestion(p: ProjectRecord, question: string, stage: StageKey,
   return { ...p, questions: [...p.questions, { id: newId('q'), question: q.slice(0, 300), stage, by, at: nowIso(), resolved: false }] };
 }
 
-export function addNote(p: ProjectRecord, label: string, value: string, status: FactStatus, by: Author, stage: StageKey): ProjectRecord {
-  if (p.notes.some((n) => n.label === label && n.value === value)) return p;
-  return { ...p, notes: [...p.notes, { id: newId('n'), label: label.slice(0, 120), value: value.slice(0, 400), status, by, stage }] };
-}
-
 // ---------------------------------------------------------------- facts, derived
 
 const BRIEF_LABELS: Record<keyof DesignBrief, string> = {

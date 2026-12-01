@@ -10,6 +10,7 @@ import {
   type Block, type Design, type DesignBrief, type DesignConfig, type Plot, type Room, type RoomKind,
 } from './design';
 import { bends, groundBox } from './shape';
+import { r2 } from './num';
 
 export type EditSide = 'front' | 'rear' | 'left' | 'right';
 export type EditableKind = Exclude<RoomKind, 'corridor' | 'stair' | 'lift'>;
@@ -59,7 +60,6 @@ export function applyEdits(base: Design, edits: DesignEdit[], cfg: DesignConfig 
 
 interface State { blocks: Block[]; rooms: Room[]; /** How much longer a hall may be, after the whole house grew. */ grown?: number; shape?: Design['shape'] }
 const EPS = 1e-3;
-const r2 = (n: number) => Math.round(n * 100) / 100;
 const near = (a: number, b: number) => Math.abs(a - b) < EPS;
 
 function minDim(kind: RoomKind, cfg: DesignConfig): number {
@@ -233,7 +233,7 @@ function grow(base: Design, s: State, by: number, cfgIn: DesignConfig): State | 
   const house = s.blocks.filter((b) => b.kind === 'house'); const ids = new Set(house.map((b) => b.id));
   const shape = s.shape ?? base.shape;
   if (bends(shape)) return growBent(base, s, shape, by, cfg);
-  const rooms = s.rooms.filter((r) => ids.has(r.block)); const X0 = Math.min(...house.map((b) => b.x)), X1 = Math.max(...house.map((b) => b.x + b.w)), Y0 = Math.min(...house.map((b) => b.y)), Y1 = Math.max(...house.map((b) => b.y + b.d));
+  const rooms = s.rooms.filter((r) => ids.has(r.block)); const X0 = Math.min(...house.map((b) => b.x)), X1 = Math.max(...house.map((b) => b.x + b.w)), Y0 = Math.min(...house.map((b) => b.y));
   const fixedOf = (x: boolean) => rooms.filter((r) => r.kind === 'stair' || r.kind === 'lift' || (r.kind === 'corridor' && (x ? r.w : r.d) <= (x ? r.d : r.w) && (x ? r.w : r.d) < 2.4 && Math.max(r.w, r.d) >= 3)).map((r) => (x ? [r.x, r.x + r.w] : [r.y, r.y + r.d]) as [number, number]);
   const linesOf = (x: boolean) => { const v = [...house, ...rooms].flatMap((r) => (x ? [r.x, r.x + r.w] : [r.y, r.y + r.d])).sort((a, b) => a - b); return v.filter((n, i) => i === 0 || n - v[i - 1]! > 0.004); };
   const axis = (x: boolean) => {

@@ -133,7 +133,6 @@ export const VARIATION_ACTOR: Record<VariationCommand, 'client' | 'provider' | '
   assess: 'provider', submit: 'either', return: 'client', approve: 'client', reject: 'client', withdraw: 'proposer', instruct: 'client', execute: 'provider', value: 'client',
 };
 export const OPEN_VARIATION_STATES: readonly VariationState[] = ['proposed', 'impact_assessed', 'under_review'];
-export const APPROVED_VARIATION_STATES: readonly VariationState[] = ['approved', 'instructed', 'executed', 'valued'];
 
 export interface VariationLine { description: string; quantity: string; unit: string; rateMinor: bigint }
 export interface VariationInput { title: string; description: string; reason: string; costImpactMinor: bigint | null; timeImpactDays: number | null; lines: VariationLine[] }

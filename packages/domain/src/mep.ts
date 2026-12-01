@@ -8,16 +8,12 @@ import { HABITABLE, WET, loggias, type Design, type Opening, type Room, type Roo
 import { BUILDING_TYPES, isHouse } from './building';
 import { DEFAULT_MEP_CONFIG, DEFAULT_PLANNING_CONFIG, type Calc, type CompassPoint, type FixtureKind, type MepConfig, type PlanningConfig, type RoomServices, type WaterPlan } from './planning';
 import type { StructurePlan } from './structure';
+import { areaOf as area, listed, plural, r1, r2, sumOf as sum } from './num';
 
 const r0 = Math.round;
-const r1 = (n: number) => Math.round(n * 10) / 10;
-const r2 = (n: number) => Math.round(n * 100) / 100;
-const sum = <T>(xs: readonly T[], f: (x: T) => number) => xs.reduce((s, x) => s + f(x), 0);
 const pick = (sizes: readonly number[], need: number) => sizes.find((s) => s >= need - 1e-9) ?? sizes[sizes.length - 1]!;
 /** The first row big enough, or the largest row. */
 const row = <T>(rows: readonly T[], size: (x: T) => number, need: number): T => rows.find((x) => size(x) >= need - 1e-9) ?? rows[rows.length - 1]!;
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const list = (xs: string[], max = 5) => (xs.length > max ? `${xs.slice(0, max).join(', ')} and ${xs.length - max} more` : xs.join(', '));
 const mepOf = (cfg: PlanningConfig): MepConfig => cfg.mep ?? DEFAULT_MEP_CONFIG;
 const ENGINEER = (who: string) => `These are concept sizes: a licensed ${who} must confirm them before anything is bought or built.`;
 
@@ -61,7 +57,6 @@ const SIDE_TURN: Record<PlanSide, number> = { front: 0, rear: 4, left: 2, right:
 /** Which way a side of the plan faces when the front faces `front` (plan x runs left to right seen from the street). */
 export const facingOf = (side: PlanSide, front: CompassPoint): CompassPoint => COMPASS[(COMPASS.indexOf(front) + SIDE_TURN[side]) % 8]!;
 
-const area = (r: { w: number; d: number }) => r.w * r.d;
 const near = (a: number, b: number) => Math.abs(a - b) < 0.03;
 const cx = (r: Room) => r.x + r.w / 2;
 const cy = (r: Room) => r.y + r.d / 2;
@@ -257,9 +252,9 @@ export function hvacPlan(d: Design, opts: Partial<HvacOptions> = {}, cfg: Planni
   const poor = nat.filter((r) => !r.natural!.ok).map((r) => r.name);
   const warnings: string[] = [];
   const hot = cooled.filter((r) => r.wPerM2 > 300 && !['hall', 'restaurant', 'gym', 'meeting', 'cinema', 'stage', 'lobby'].includes(r.kind));
-  if (hot.length) warnings.push(`${list(hot.map((r) => r.name))}: over 300 W/m². Shade the glass, reduce it, or insulate the roof above before buying bigger units.`);
-  if (poor.length) warnings.push(`Windows that open cover less than ${m.naturalVent.minPctOfFloor}% of the floor in ${list(poor)}: these rooms need bigger opening windows or mechanical fresh air.`);
-  if (outdoor.unplaced.length) warnings.push(`${list(outdoor.unplaced)}: no clear outside wall for an outdoor unit; plan a ledge, the roof or a longer pipe run.`);
+  if (hot.length) warnings.push(`${listed(hot.map((r) => r.name), 5)}: over 300 W/m². Shade the glass, reduce it, or insulate the roof above before buying bigger units.`);
+  if (poor.length) warnings.push(`Windows that open cover less than ${m.naturalVent.minPctOfFloor}% of the floor in ${listed(poor, 5)}: these rooms need bigger opening windows or mechanical fresh air.`);
+  if (outdoor.unplaced.length) warnings.push(`${listed(outdoor.unplaced, 5)}: no clear outside wall for an outdoor unit; plan a ledge, the roof or a longer pipe run.`);
   return {
     result: {
       frontFaces: o.frontFaces, rooms, conditionedM2, sumW, blockW, tons: r1(blockW / 3517), wPerM2: conditionedM2 ? r0(sumW / conditionedM2) : 0, freshLps: r0(sum(cooled, (r) => r.freshLps)), system,
@@ -602,8 +597,8 @@ export function drainagePlan(d: Design, opts: Partial<DrainageOptions> = {}, cfg
       `Rain of ${c.rainMmPerHour} mm/h for a short storm; check local records.`, 'Flats, guest rooms and terrace floors are drawn as one room, so their bathrooms are placed when the inside is planned: two a floor share a stack here.', 'Every stack carries up above the roof as its vent; every fixture has a trap.', ENGINEER('public health or plumbing engineer'),
     ],
     warnings: [
-      ...(apart.length ? [`${list(apart)}: no wet room near or below, so a stack of its own has to come down through the rooms under it. Line it up with another wet room if you can.`] : []),
-      ...stacks.filter((s) => s.through.length).slice(0, 4).map((s) => `Stack ${s.id} would pass through the middle of ${list(s.through, 3)}: box it in, offset it along a wall, or move the wet room.`),
+      ...(apart.length ? [`${listed(apart, 5)}: no wet room near or below, so a stack of its own has to come down through the rooms under it. Line it up with another wet room if you can.`] : []),
+      ...stacks.filter((s) => s.through.length).slice(0, 4).map((s) => `Stack ${s.id} would pass through the middle of ${listed(s.through, 3)}: box it in, offset it along a wall, or move the wet room.`),
       ...(treatmentPlant ? [`About ${persons} people is too many for a septic tank and soakaway on most plots: plan a package treatment plant or a sewer connection.`] : soakawayM2 > openGroundM2 * 0.5 ? [`The soakaway needs about ${soakawayM2} m² of the ${openGroundM2} m² open ground: consider a treatment plant or a sewer connection.`] : []),
       ...(opts.borehole && d.plot.depthM < c.boreholeClearanceM + 3 ? [`Keep the borehole ${c.boreholeClearanceM} m or more from any septic tank or soakaway, yours and the neighbours': this plot is only ${d.plot.depthM} m deep, so test and treat the water or share a supply.`] : []),
       ...(!pitched ? ['Flat and concealed roofs need two outlets per area and overflow spouts through the parapet, so a blocked outlet cannot flood the roof.'] : []),
@@ -956,16 +951,16 @@ export function coordinationChecks(d: Design, plans: EngineeringPlans = {}, cfg:
   const below = (r: Room) => d.rooms.filter((x) => x.storey === r.storey - 1 && overlap(x, r) > Math.max(0.3, area(r) * 0.1));
   const offStack = wetUp.filter((r) => !d.rooms.some((x) => x.storey === r.storey - 1 && (roomFixtures(d, x).length > 0 || x.kind === 'store' || x.kind === 'plant') && gapBetween(x, r) < 0.5));
   if (wetUp.length && !offStack.length) add('info', 'Wet rooms', 'Every upstairs wet room sits over or beside a wet room or store below, so pipes can run straight down.');
-  if (offStack.length) add('warn', 'Wet rooms', `${list([...new Set(offStack.map((r) => r.name))])}: no wet room, kitchen or store directly below. Allow a boxed stack and a lowered ceiling for the pipes, or line them up.`);
+  if (offStack.length) add('warn', 'Wet rooms', `${listed([...new Set(offStack.map((r) => r.name))], 5)}: no wet room, kitchen or store directly below. Allow a boxed stack and a lowered ceiling for the pipes, or line them up.`);
   const food: RoomKind[] = ['kitchen', 'dining', 'restaurant', 'living-kitchen']; const dry: RoomKind[] = ['plant']; const rest: RoomKind[] = ['master', 'bedroom'];
   const over = (kinds: RoomKind[]) => wetUp.map((r) => ({ r, under: below(r).find((x) => kinds.includes(x.kind)) })).filter((x) => x.under);
   const f1 = over(food); const f2 = over(dry); const f3 = over(rest);
-  if (f1.length) add('warn', 'Wet over food', `${list(f1.map((x) => `${x.r.name} over ${x.under!.name}`))}: waterproof the floor, keep every joint outside the room below and box the pipes.`);
-  if (f2.length) add('action', 'Wet over electrical', `${list(f2.map((x) => `${x.r.name} over ${x.under!.name}`))}: never run water over switchgear. Move one of them.`);
-  if (f3.length) add('info', 'Wet over bedroom', `${list(f3.map((x) => `${x.r.name} over ${x.under!.name}`))}: insulate the waste pipes against noise.`);
+  if (f1.length) add('warn', 'Wet over food', `${listed(f1.map((x) => `${x.r.name} over ${x.under!.name}`), 5)}: waterproof the floor, keep every joint outside the room below and box the pipes.`);
+  if (f2.length) add('action', 'Wet over electrical', `${listed(f2.map((x) => `${x.r.name} over ${x.under!.name}`), 5)}: never run water over switchgear. Move one of them.`);
+  if (f3.length) add('info', 'Wet over bedroom', `${listed(f3.map((x) => `${x.r.name} over ${x.under!.name}`), 5)}: insulate the waste pipes against noise.`);
   const dbRoom = plans.electrical?.result.boards.find((b) => WET.has((d.rooms.find((r) => b.position.startsWith(r.name))?.kind ?? 'store') as RoomKind));
   if (dbRoom) add('action', 'Boards', `${dbRoom.name} falls in a wet room: move it to a dry hall or store.`);
-  for (const s of plans.drainage?.result.stacks.filter((x) => x.through.length).slice(0, 3) ?? []) add('warn', 'Stacks', `Stack ${s.id} comes down inside ${list(s.through, 2)}: move it to a wall, or box it in.`);
+  for (const s of plans.drainage?.result.stacks.filter((x) => x.through.length).slice(0, 3) ?? []) add('warn', 'Stacks', `Stack ${s.id} comes down inside ${listed(s.through, 2)}: move it to a wall, or box it in.`);
 
   // Shafts and risers.
   const hosts = (s: number) => d.rooms.filter((r) => r.storey === s && ['store', 'plant', 'lobby', 'lift', 'laundry'].includes(r.kind)).map((r) => r.name);
@@ -973,7 +968,7 @@ export function coordinationChecks(d: Design, plans: EngineeringPlans = {}, cfg:
     const plate = Math.max(...Array.from({ length: d.storeys }, (_, s) => sum(d.rooms.filter((r) => r.storey === s), area)));
     const shaft = r1(Math.max(1, (plate * m.plant.shaftPctOfFloor) / 100 + (plans.hvac?.result.system.kind === 'ducted' || plans.hvac?.result.system.kind === 'chilled-water' ? plate * 0.01 : 0)));
     const bare = Array.from({ length: d.storeys - 1 }, (_, i) => i + 1).filter((s) => !hosts(s).length);
-    add(bare.length ? 'action' : 'info', 'Risers', `Leave about ${shaft} m² of shaft on each floor (power, water, data and fire in separate parts)${bare.length ? `; ${bare.length === d.storeys - 1 ? 'no upper floor has' : `floors ${bare.join(', ')} have no`} store, plant room or lift to host it, so take it out of the corridor beside the stair.` : `, beside the lift or store (${list([...new Set(hosts(1))], 2)}).`}`);
+    add(bare.length ? 'action' : 'info', 'Risers', `Leave about ${shaft} m² of shaft on each floor (power, water, data and fire in separate parts)${bare.length ? `; ${bare.length === d.storeys - 1 ? 'no upper floor has' : `floors ${bare.join(', ')} have no`} store, plant room or lift to host it, so take it out of the corridor beside the stair.` : `, beside the lift or store (${listed([...new Set(hosts(1))], 2)}).`}`);
   }
   // Ceiling void.
   const deep = Math.max(0, ...(plans.hvac?.result.ducts ?? []).map((x) => x.rectMm[1]));
@@ -989,11 +984,11 @@ export function coordinationChecks(d: Design, plans: EngineeringPlans = {}, cfg:
     const need: [string, number][] = [['pump room', r0(m.plant.pumpM2 * scale)], ['electrical room', r0(m.plant.electricalM2 * scale)], ['generator yard', r0(m.plant.generatorM2 * scale)]];
     if (plans.electrical?.result.supply.transformerKva) need.push(['transformer space', 16]);
     const total = sum(need, (x) => x[1]);
-    add(sum(have, area) >= total ? 'info' : 'action', 'Plant space', `Allow ${need.map(([n, a]) => `${n} ${a} m²`).join(', ')}${have.length ? ` (the plan has ${list(have.map((r) => r.name), 2)}, ${r0(sum(have, area))} m²)` : ': the plan has no plant room, so set it at the rear of the site or the ground floor'}. The generator goes outside.`);
+    add(sum(have, area) >= total ? 'info' : 'action', 'Plant space', `Allow ${need.map(([n, a]) => `${n} ${a} m²`).join(', ')}${have.length ? ` (the plan has ${listed(have.map((r) => r.name), 2)}, ${r0(sum(have, area))} m²)` : ': the plan has no plant room, so set it at the rear of the site or the ground floor'}. The generator goes outside.`);
   }
   // Outdoor units, tanks, lifts and roof.
   const oud = plans.hvac?.result.outdoor;
-  if (oud?.unplaced.length) add(d.storeys > 3 ? 'action' : 'warn', 'Outdoor AC units', `${list(oud.unplaced)} have no clear outside wall: agree ledges or roof space now, with sleeves and drains in the structure.`);
+  if (oud?.unplaced.length) add(d.storeys > 3 ? 'action' : 'warn', 'Outdoor AC units', `${listed(oud.unplaced, 5)} have no clear outside wall: agree ledges or roof space now, with sleeves and drains in the structure.`);
   else if (oud?.count) add('info', 'Outdoor AC units', `${plural(oud.count, 'outdoor unit')}: ${oud.positions.map((p) => `${p.qty} ${p.side === 'plant area' ? 'in the' : p.side === 'ledge or roof' ? 'on a' : 'on the'} ${p.side}`).join(', ')}. ${oud.note}`);
   const front = oud?.positions.find((p) => p.side === 'front');
   if (front) add('warn', 'Outdoor AC units', `${plural(front.qty, 'unit')} would show on the street front: screen them, or use a longer pipe run to the side.`);

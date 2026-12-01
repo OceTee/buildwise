@@ -1,7 +1,9 @@
 'use client';
 import type { ReactNode } from 'react';
-import { FurnitureSymbol } from './plan-symbols';
-import { MATERIALS, PORCH_DROP_M, WET, furnishFloor, isVerticalPlane, loggiaColumns, loggias, risingStairs, roofParts, roofPlanes, stairRun, type ArchElement, type Design, type Landscape, type LandscapeItem, type Opening, type Room } from '@bw/domain';
+import { balconyRails, elPosts, elSides, elementSpan, elementsOf, slatsOf } from './elements';
+import { Dim, EL_NAME, StairLines, chain, doorLeaves, extentOf, floorOf, lineOn, mm, planFrame, rectAlong, rectOn, slatLines, thicknessAt, wallPieces } from './plan-parts';
+import { FurnitureSymbol, type PlanFrame } from './plan-symbols';
+import { PORCH_DROP_M, WET, isVerticalPlane, loggiaColumns, loggias, roofParts, roofPlanes, type ArchElement, type Design, type Landscape, type LandscapeItem, type Opening, type Room } from '@bw/domain';
 
 /**
  * A concept drawing set for one generated design, drawn as SVG on A3 landscape sheets in millimetres: site plan,
@@ -20,8 +22,6 @@ export const SCALES = [50, 75, 100, 125, 150, 200, 250, 300, 400, 500];
 const INK = '#111';
 const FAINT = '#8a8a8a';
 
-const mm = (m: number) => Math.round(m * 1000);
-const fmt = (m: number) => mm(m).toLocaleString('en').replace(/,/g, ' ');
 const pickScale = (wM: number, hM: number, w = AREA.w, h = AREA.h) => SCALES.find((s) => (wM * 1000) / s <= w && (hM * 1000) / s <= h) ?? 500;
 
 interface SheetInfo { no: string; title: string; scale: string; body: ReactNode }
@@ -89,53 +89,12 @@ function Wrapped({ x, y, width, size, text }: { x: number; y: number; width: num
 
 // ---------------------------------------------------------------- plan frame
 
-/** Maps plan metres to sheet millimetres: x to the right, the street (y = 0) at the bottom. */
-export function planFrame(minX: number, minY: number, maxX: number, maxY: number, scale: number, box = AREA) {
-  const k = 1000 / scale;
-  const ox = box.x + (box.w - (maxX - minX) * k) / 2;
-  const oy = box.y + (box.h - (maxY - minY) * k) / 2;
-  return { k, X: (x: number) => ox + (x - minX) * k, Y: (y: number) => oy + (maxY - y) * k };
-}
-
-export function Dim({ x1, y1, x2, y2, label, off, k }: { x1: number; y1: number; x2: number; y2: number; label: string; off: number; k: number }) {
-  // Horizontal or vertical dimension line, offset from the measured points, with architectural ticks.
-  const h = Math.abs(y1 - y2) < 1e-6;
-  const [ax, ay, bx, by] = h ? [x1, y1 + off, x2, y2 + off] : [x1 + off, y1, x2 + off, y2];
-  const t = 1.2;
-  const fs = Math.max(1.8, Math.min(2.6, k * 0.25));
-  return (
-    <g stroke={INK} strokeWidth={0.18}>
-      <line x1={x1} y1={y1} x2={ax} y2={ay} stroke={FAINT} />
-      <line x1={x2} y1={y2} x2={bx} y2={by} stroke={FAINT} />
-      <line x1={ax} y1={ay} x2={bx} y2={by} />
-      <line x1={ax - t / 2} y1={ay + t / 2} x2={ax + t / 2} y2={ay - t / 2} strokeWidth={0.35} />
-      <line x1={bx - t / 2} y1={by + t / 2} x2={bx + t / 2} y2={by - t / 2} strokeWidth={0.35} />
-      <text x={(ax + bx) / 2} y={(ay + by) / 2 - 0.8} fontSize={fs} stroke="none" textAnchor="middle"
-        transform={h ? undefined : `rotate(-90 ${(ax + bx) / 2} ${(ay + by) / 2})`}>{label}</text>
-    </g>
-  );
-}
-
-/** A dimension chain: one line split at every break point, plus the overall length. */
-export function chain(points: number[], fixed: number, dir: 'h' | 'v', off: number, f: ReturnType<typeof planFrame>, key: string): ReactNode[] {
-  const ps = [...new Set(points.map((p) => Math.round(p * 1000)))].sort((a, b) => a - b).map((p) => p / 1000);
-  const out: ReactNode[] = [];
-  for (let i = 0; i + 1 < ps.length; i++) {
-    const a = ps[i]!; const b = ps[i + 1]!;
-    if (b - a < 0.25) continue;
-    out.push(dir === 'h'
-      ? <Dim key={`${key}${i}`} x1={f.X(a)} y1={f.Y(fixed)} x2={f.X(b)} y2={f.Y(fixed)} off={off} label={fmt(b - a)} k={f.k} />
-      : <Dim key={`${key}${i}`} x1={f.X(fixed)} y1={f.Y(a)} x2={f.X(fixed)} y2={f.Y(b)} off={off} label={fmt(b - a)} k={f.k} />);
-  }
-  return out;
-}
-
 // ---------------------------------------------------------------- A-100 site plan
 
 function sitePlan(d: Design, l: Landscape | null): SheetInfo {
   const road = 4;
   const scale = pickScale(d.plot.widthM + 8, d.plot.depthM + road + 8);
-  const f = planFrame(-4, -road - 3, d.plot.widthM + 4, d.plot.depthM + 3, scale);
+  const f = planFrame(-4, -road - 3, d.plot.widthM + 4, d.plot.depthM + 3, scale, AREA);
   const r = (x: number, y: number, w: number, h: number) => ({ x: f.X(x), y: f.Y(y + h), width: w * f.k, height: h * f.k });
   const env = d.envelope;
   return {
@@ -177,11 +136,11 @@ function sitePlan(d: Design, l: Landscape | null): SheetInfo {
           </g>
         ))}
         {elementsOf(d).map((e) => planElement(d, e, f, -1, `se${e.id}`, false))}
-        <Dim x1={f.X(0)} y1={f.Y(d.plot.depthM)} x2={f.X(d.plot.widthM)} y2={f.Y(d.plot.depthM)} off={-6} label={`${fmt(d.plot.widthM)} plot width`} k={f.k} />
-        <Dim x1={f.X(d.plot.widthM)} y1={f.Y(0)} x2={f.X(d.plot.widthM)} y2={f.Y(d.plot.depthM)} off={6} label={`${fmt(d.plot.depthM)} plot depth`} k={f.k} />
-        <Dim x1={f.X(0)} y1={f.Y(0)} x2={f.X(0)} y2={f.Y(env.y)} off={-5} label={`${fmt(env.y)} front`} k={f.k} />
-        <Dim x1={f.X(0)} y1={f.Y(env.y + env.d)} x2={f.X(0)} y2={f.Y(d.plot.depthM)} off={-5} label={`${fmt(d.plot.depthM - env.y - env.d)}`} k={f.k} />
-        <Dim x1={f.X(0)} y1={f.Y(d.plot.depthM * 0.5)} x2={f.X(env.x)} y2={f.Y(d.plot.depthM * 0.5)} off={0} label={`${fmt(env.x)}`} k={f.k} />
+        <Dim x1={f.X(0)} y1={f.Y(d.plot.depthM)} x2={f.X(d.plot.widthM)} y2={f.Y(d.plot.depthM)} off={-6} label={`${mm(d.plot.widthM)} plot width`} k={f.k} />
+        <Dim x1={f.X(d.plot.widthM)} y1={f.Y(0)} x2={f.X(d.plot.widthM)} y2={f.Y(d.plot.depthM)} off={6} label={`${mm(d.plot.depthM)} plot depth`} k={f.k} />
+        <Dim x1={f.X(0)} y1={f.Y(0)} x2={f.X(0)} y2={f.Y(env.y)} off={-5} label={`${mm(env.y)} front`} k={f.k} />
+        <Dim x1={f.X(0)} y1={f.Y(env.y + env.d)} x2={f.X(0)} y2={f.Y(d.plot.depthM)} off={-5} label={`${mm(d.plot.depthM - env.y - env.d)}`} k={f.k} />
+        <Dim x1={f.X(0)} y1={f.Y(d.plot.depthM * 0.5)} x2={f.X(env.x)} y2={f.Y(d.plot.depthM * 0.5)} off={0} label={`${mm(env.x)}`} k={f.k} />
         <g transform={`translate(${AREA.x + 8} ${AREA.y + 6})`} fontSize={2.2}>
           <text fontWeight={700}>LEGEND</text>
           <line x1={0} y1={3.5} x2={10} y2={3.5} stroke={INK} strokeWidth={0.6} strokeDasharray="4 1 0.8 1" /><text x={12} y={4.2}>Plot boundary</text>
@@ -209,11 +168,7 @@ function floorPlan(d: Design, storey: number): SheetInfo {
   // The house fills the sheet; a detached outbuilding gets its own inset at the same scale, so it never shrinks the plan.
   const house = d.blocks.filter((b) => b.kind === 'house' && b.storeys > storey);
   const outs = d.blocks.filter((b) => b.kind === 'outbuilding' && b.storeys > storey);
-  const near = (bs: typeof house) => elementsOnPlan(d, storey).filter((e) => bs.some((b) => e.x <= b.x + b.w + 0.3 && e.x + e.w >= b.x - 0.3 && e.y <= b.y + b.d + 0.3 && e.y + e.d >= b.y - 0.3));
-  const ext = (bs: typeof house) => {
-    const rs = [...bs, ...near(bs)];
-    return { minX: Math.min(...rs.map((b) => b.x)) - 2.5, maxX: Math.max(...rs.map((b) => b.x + b.w)) + 2.5, minY: Math.min(...rs.map((b) => b.y)) - 2.5, maxY: Math.max(...rs.map((b) => b.y + b.d)) + 2.5 };
-  };
+  const ext = (bs: typeof house) => extentOf(d, bs, [storey], 2.5);
   const he = ext(house);
   const inset = outs.length ? ext(outs) : null;
   const insetW = inset ? Math.min(110, AREA.w * 0.32) : 0;
@@ -237,50 +192,30 @@ function floorPlan(d: Design, storey: number): SheetInfo {
 }
 
 /** Plan of the given blocks on one storey: floors, furniture, walls, openings, labels, dimensions, section line. */
-function drawPlan(d: Design, storey: number, blocks: Design['blocks'], f: ReturnType<typeof planFrame>, kp: string): ReactNode {
-  const ids = new Set(blocks.map((b) => b.id));
-  const rooms = d.rooms.filter((r) => r.storey === storey && ids.has(r.block));
-  const inBlocks = (x: number, y: number) => blocks.some((b) => x >= b.x - 0.3 && x <= b.x + b.w + 0.3 && y >= b.y - 0.3 && y <= b.y + b.d + 0.3);
-  const walls = d.walls.filter((w) => w.storey === storey && (w.dir === 'h' ? inBlocks((w.from + w.to) / 2, w.at) : inBlocks(w.at, (w.from + w.to) / 2)));
-  const ops = d.openings.filter((o) => o.storey === storey && rooms.some((r) => r.id === o.roomId));
+function drawPlan(d: Design, storey: number, blocks: Design['blocks'], f: PlanFrame, kp: string): ReactNode {
+  const { rooms, walls, ops, items, els: planEls } = floorOf(d, storey, blocks);
+  const R = rectOn(f);
   const els: ReactNode[] = [];
 
   // Floors: wet rooms tinted, the rest white.
-  for (const r of rooms) els.push(<rect key={`f${r.id}`} x={f.X(r.x)} y={f.Y(r.y + r.d)} width={r.w * f.k} height={r.d * f.k} fill={WET.has(r.kind) ? '#eef3f7' : r.kind === 'corridor' ? '#fafafa' : '#fff'} />);
-  for (const item of furnishFloor(d, storey).filter((object) => rooms.some((r) => r.id === object.roomId))) els.push(<FurnitureSymbol key={item.id} item={item} f={f} tone="line" />);
+  for (const r of rooms) els.push(<rect key={`f${r.id}`} {...R(r)} fill={WET.has(r.kind) ? '#eef3f7' : r.kind === 'corridor' ? '#fafafa' : '#fff'} />);
+  for (const item of items) els.push(<FurnitureSymbol key={item.id} item={item} f={f} tone="line" />);
   for (const r of rooms.filter((room) => room.kind === 'stair')) els.push(<g key={`u${r.id}`}>{stairSymbol(r, f, d.rooms)}</g>);
 
   // Architecture outside the walls: porches, verandas, pergolas and canopies on the ground floor, balconies on their floor,
   // screens and feature walls on every floor they reach (dashed where overhead or projecting).
-  const touches = (e: ArchElement) => blocks.some((b) => e.x <= b.x + b.w + 0.3 && e.x + e.w >= b.x - 0.3 && e.y <= b.y + b.d + 0.3 && e.y + e.d >= b.y - 0.3);
-  const planEls = elementsOnPlan(d, storey).filter(touches);
   for (const e of planEls) els.push(planElement(d, e, f, storey, `pe${e.id}`));
   // The columns at a loggia's open corners.
   for (const [i, c] of loggiaColumns(d).filter((x) => x.storey === storey).entries()) els.push(<rect key={`lc${i}`} x={f.X(c.x - c.size / 2)} y={f.Y(c.y + c.size / 2)} width={c.size * f.k} height={c.size * f.k} fill={INK} />);
 
   // Walls, cut around their openings.
-  for (const w of walls) {
-    const cuts = ops.filter((o) => o.dir === w.dir && Math.abs(o.at - w.at) < 1e-6 && o.from >= w.from - 1e-6 && o.to <= w.to + 1e-6).sort((a, b) => a.from - b.from);
-    let cur = w.from;
-    const seg = (a: number, b: number, i: number) => {
-      if (b - a < 0.01) return;
-      const t = w.thickness;
-      els.push(w.dir === 'h'
-        ? <rect key={`${w.id}-${i}`} x={f.X(a - (a === w.from ? t / 2 : 0))} y={f.Y(w.at + t / 2)} width={(b - a + (a === w.from ? t / 2 : 0) + (b === w.to ? t / 2 : 0)) * f.k} height={t * f.k} fill={w.external ? INK : '#444'} />
-        : <rect key={`${w.id}-${i}`} x={f.X(w.at - t / 2)} y={f.Y(b + (b === w.to ? t / 2 : 0))} width={t * f.k} height={(b - a + (a === w.from ? t / 2 : 0) + (b === w.to ? t / 2 : 0)) * f.k} fill={w.external ? INK : '#444'} />);
-    };
-    cuts.forEach((o, i) => { seg(cur, o.from, i); cur = o.to; });
-    seg(cur, w.to, cuts.length);
-  }
+  for (const w of wallPieces(walls, ops)) els.push(<rect key={w.key} {...R(w.r)} fill={w.external ? INK : '#444'} />);
 
   // Openings: windows as glazing lines in the wall, doors as a leaf and swing arc into the room they serve.
   for (const o of ops) {
-    const w = walls.find((x) => x.dir === o.dir && Math.abs(x.at - o.at) < 1e-6 && o.from >= x.from - 1e-6 && o.to <= x.to + 1e-6);
-    const t = w?.thickness ?? 0.2;
+    const t = thicknessAt(walls, o);
     if (o.kind === 'window') {
-      els.push(o.dir === 'h'
-        ? <g key={o.id} stroke={INK} strokeWidth={0.2}><rect x={f.X(o.from)} y={f.Y(o.at + t / 2)} width={(o.to - o.from) * f.k} height={t * f.k} fill="#fff" />{[-t / 6, t / 6].map((dy) => <line key={dy} x1={f.X(o.from)} x2={f.X(o.to)} y1={f.Y(o.at + dy)} y2={f.Y(o.at + dy)} />)}</g>
-        : <g key={o.id} stroke={INK} strokeWidth={0.2}><rect x={f.X(o.at - t / 2)} y={f.Y(o.to)} width={t * f.k} height={(o.to - o.from) * f.k} fill="#fff" />{[-t / 6, t / 6].map((dx) => <line key={dx} y1={f.Y(o.from)} y2={f.Y(o.to)} x1={f.X(o.at + dx)} x2={f.X(o.at + dx)} />)}</g>);
+      els.push(<g key={o.id} stroke={INK} strokeWidth={0.2}><rect {...R(rectAlong(o, t))} fill="#fff" />{[-t / 6, t / 6].map((q) => <line key={q} {...lineOn(f, o, q)} />)}</g>);
       continue;
     }
     if (o.passage === 'open') continue;
@@ -292,24 +227,9 @@ function drawPlan(d: Design, storey: number, blocks: Design['blocks'], f: Return
         transform={o.dir === 'v' ? `rotate(-90 ${x} ${y})` : undefined}>ARCH</text>);
       continue;
     }
-    const room = rooms.find((r) => r.id === o.roomId);
-    // Each hinged leaf swings into the room it serves.
-    const sign = !room ? 1 : o.dir === 'h' ? (Math.abs(room.y - o.at) < 1e-6 ? 1 : -1) : (Math.abs(room.x - o.at) < 1e-6 ? 1 : -1);
-    const mid = (o.from + o.to) / 2;
-    const leaves = o.passage === 'double' ? [[o.from, mid], [o.to, mid]] as const : [[o.from, o.to]] as const;
-    els.push(<g key={o.id} stroke={INK} fill="none">{leaves.map(([hinge, closed]) => {
-      const len = Math.abs(closed - hinge);
-      const across = o.at + (sign * t) / 2;
-      const swing = across + sign * len;
-      const [hx, hy, sx, sy, cx, cy] = o.dir === 'h'
-        ? [f.X(hinge), f.Y(across), f.X(hinge), f.Y(swing), f.X(closed), f.Y(across)]
-        : [f.X(across), f.Y(hinge), f.X(swing), f.Y(hinge), f.X(across), f.Y(closed)];
-      const sweep = (o.dir === 'h' ? sign : -sign) * Math.sign(closed - hinge) > 0 ? 1 : 0;
-      return <g key={hinge}>
-        <line x1={hx} y1={hy} x2={sx} y2={sy} strokeWidth={0.35} />
-        <path d={`M ${sx} ${sy} A ${len * f.k} ${len * f.k} 0 0 ${sweep} ${cx} ${cy}`} strokeWidth={0.15} strokeDasharray="0.8 0.6" />
-      </g>;
-    })}</g>);
+    els.push(<g key={o.id} stroke={INK} fill="none">{doorLeaves(o, rooms.find((r) => r.id === o.roomId), t, f).map((l) => (
+      <g key={l.key}><line {...l.line} strokeWidth={0.35} /><path d={l.arc} strokeWidth={0.15} strokeDasharray="0.8 0.6" /></g>
+    ))}</g>);
   }
 
   // Room labels.
@@ -340,14 +260,14 @@ function drawPlan(d: Design, storey: number, blocks: Design['blocks'], f: Return
       : (leftBusy ? e.x + e.w - (b.x + b.w) : b.x - e.x) * (e.y < b.y + b.d && e.y + e.d > b.y ? 1 : 0))) * f.k;
     const ph = proj('h'); const pv = proj('v');
     els.push(...chain(along.flatMap((r) => [r.x, r.x + r.w]), hy, 'h', (5 + ph) * hs, f, `cf${i}`));
-    els.push(<Dim key={`of${i}`} x1={f.X(b.x)} y1={f.Y(hy)} x2={f.X(b.x + b.w)} y2={f.Y(hy)} off={(10 + ph) * hs} label={fmt(b.w)} k={f.k} />);
+    els.push(<Dim key={`of${i}`} x1={f.X(b.x)} y1={f.Y(hy)} x2={f.X(b.x + b.w)} y2={f.Y(hy)} off={(10 + ph) * hs} label={mm(b.w)} k={f.k} />);
     els.push(...chain(side.flatMap((r) => [r.y, r.y + r.d]), vx, 'v', (5 + pv) * vs, f, `cl${i}`));
-    els.push(<Dim key={`ol${i}`} x1={f.X(vx)} y1={f.Y(b.y)} x2={f.X(vx)} y2={f.Y(b.y + b.d)} off={(10 + pv) * vs} label={fmt(b.d)} k={f.k} />);
+    els.push(<Dim key={`ol${i}`} x1={f.X(vx)} y1={f.Y(b.y)} x2={f.X(vx)} y2={f.Y(b.y + b.d)} off={(10 + pv) * vs} label={mm(b.d)} k={f.k} />);
   });
 
   // Section line A–A through the main block.
   const main = mainBlock(d);
-  if (ids.has(main.id) && main.storeys > storey) {
+  if (blocks.includes(main) && main.storeys > storey) {
     const cx = sectionX(d);
     els.push(
       <g key="sec" stroke={INK} strokeWidth={0.4}>
@@ -361,25 +281,7 @@ function drawPlan(d: Design, storey: number, blocks: Design['blocks'], f: Return
   return <g key={kp}>{els.map((e, i) => <g key={`${kp}${i}`}>{e}</g>)}</g>;
 }
 
-/** Simple furniture and fittings, set in the room corner farthest from its doors. */
-/** Treads, landings and the way up, as the stair really runs; shared by the technical and the presentation plans. */
-export function StairLines({ r, f, rooms, stroke, ink, size, pen = 0.18 }: { r: Room; f: ReturnType<typeof planFrame>; rooms: Room[]; stroke: string; ink: string; size: number; pen?: number }) {
-  // Shown from the floor it rises from; on the top floor, the flight coming up from below.
-  const rises = risingStairs(rooms).some((x) => x.id === r.id);
-  const from = rises ? r : rooms.find((x) => x.kind === 'stair' && x.storey === r.storey - 1 && Math.abs(x.x - r.x) < 0.3 && Math.abs(x.y - r.y) < 0.3) ?? r;
-  const run = stairRun(rooms, from); const c = (k: { x: number; y: number; w: number; d: number }) => [f.X(k.x + k.w / 2), f.Y(k.y + k.d / 2)] as const;
-  const path = [c(run.steps[0]!), ...(run.landing ? (() => { const n1 = run.steps.findIndex((k) => k.up > run.landing!.up); const a = run.steps[n1 - 1]!, b = run.steps[n1] ?? a; const l = run.landing!; const at = (k: typeof a) => (run.axis === 'x' ? [f.X(l.x + l.w / 2), f.Y(k.y + k.d / 2)] : [f.X(k.x + k.w / 2), f.Y(l.y + l.d / 2)]) as [number, number]; return [at(a), at(b)]; })() : []), c(run.steps[run.steps.length - 1]!)];
-  const pts = rises ? path : [...path].reverse(); const [ax, ay] = pts[pts.length - 1]!; const [bx, by] = pts[pts.length - 2]!; const L = Math.hypot(ax - bx, ay - by) || 1; const ux = (ax - bx) / L, uy = (ay - by) / L; const ah = 0.16 * f.k;
-  return (
-    <g fill="none">
-      <g stroke={stroke} strokeWidth={pen}>{[...run.steps, ...(run.landing ? [run.landing] : [])].map((k, i) => <rect key={i} x={f.X(k.x)} y={f.Y(k.y + k.d)} width={k.w * f.k} height={k.d * f.k} />)}</g>
-      <polyline points={pts.map((p) => p.join(',')).join(' ')} stroke={ink} strokeWidth={0.18} />
-      <polyline points={`${ax - ux * ah - uy * ah * 0.6},${ay - uy * ah + ux * ah * 0.6} ${ax},${ay} ${ax - ux * ah + uy * ah * 0.6},${ay - uy * ah - ux * ah * 0.6}`} stroke={ink} strokeWidth={0.18} />
-      <text x={pts[0]![0] + 0.12 * f.k} y={pts[0]![1] - 0.12 * f.k} fontSize={size} fill={ink}>{rises ? 'UP' : 'DN'}</text>
-    </g>
-  );
-}
-export function stairSymbol(r: Room, f: ReturnType<typeof planFrame>, rooms: Room[]): ReactNode { return <StairLines r={r} f={f} rooms={rooms} stroke="#666" ink="#444" size={2} />; }
+export function stairSymbol(r: Room, f: PlanFrame, rooms: Room[]): ReactNode { return <StairLines r={r} f={f} rooms={rooms} stroke="#666" ink="#444" size={2} />; }
 
 // ---------------------------------------------------------------- A-201 elevations
 
@@ -618,7 +520,7 @@ function section(d: Design): SheetInfo {
         {levels.map((z) => <Level key={z} x={AREA.x + 6} y={Z(z)} label={`${z === 0.15 ? 'FFL ' : ''}+${z.toFixed(3)}`} />)}
         {d.roof.kind !== 'flat' && <Level x={AREA.x + 6} y={Z(ridge)} label={`RIDGE +${ridge.toFixed(3)}`} />}
         <text x={AREA.x + AREA.w / 2} y={base + 14} fontSize={2.8} textAnchor="middle" fontWeight={700}>SECTION A–A THROUGH THE {main.name.toUpperCase()}</text>
-        <text x={AREA.x + AREA.w / 2} y={base + 18.5} fontSize={2} textAnchor="middle" fill={FAINT}>Street side on the left. Foundations indicative: {fmt(0.675)} × {fmt(0.225)} strip at {fmt(0.9)} below ground, to be designed by the engineer.</text>
+        <text x={AREA.x + AREA.w / 2} y={base + 18.5} fontSize={2} textAnchor="middle" fill={FAINT}>Street side on the left. Foundations indicative: {mm(0.675)} × {mm(0.225)} strip at {mm(0.9)} below ground, to be designed by the engineer.</text>
       </g>
     ),
   };
@@ -633,57 +535,6 @@ const LS_STYLE: Record<LandscapeItem['kind'], { fill: string; stroke: string }> 
 };
 
 // ---------------------------------------------------------------- architectural elements
-
-export const EL_NAME: Record<ArchElement['kind'], string> = {
-  porch: 'PORCH', veranda: 'VERANDA', balcony: 'BALCONY', canopy: 'CANOPY OVER', pergola: 'PERGOLA', screen: 'SCREEN', 'feature-wall': 'FEATURE WALL', planter: 'PLANTER',
-};
-export const elementsOf = (d: Design): ArchElement[] => (d.elements ?? []).filter((e) => e.w > 0.01 && e.d > 0.01);
-/** Height range of an element above ground (screens and feature walls can run up several storeys). */
-function elementSpan(d: Design, e: ArchElement): [number, number] {
-  const H = d.storeyHeightM; const z = Math.max(0, e.storey) * H;
-  switch (e.kind) {
-    case 'porch': case 'veranda': return [z, z + H - PORCH_DROP_M];
-    case 'balcony': return [z - 0.23, z + 1.1];
-    case 'canopy': return [z, z + (e.heightM ?? 2.4) + 0.15];
-    case 'pergola': return [z, z + (e.heightM ?? 2.7) + 0.14];
-    case 'screen': return [z, z + (e.heightM ?? d.storeys * H)];
-    case 'feature-wall': return [z, z + (e.heightM ?? H)];
-    default: return [z, z + (e.heightM ?? 0.6)];
-  }
-}
-/** Elements to show on a storey's plan: balconies on their own floor; screens and feature walls on every floor they reach; the rest on the ground floor. */
-export function elementsOnPlan(d: Design, storey: number): ArchElement[] {
-  const H = d.storeyHeightM;
-  return elementsOf(d).filter((e) => {
-    if (e.kind === 'screen' || e.kind === 'feature-wall') { const [a, b] = elementSpan(d, e); return b > storey * H + 0.3 && a < (storey + 1) * H; }
-    return Math.max(0, e.storey) === storey;
-  });
-}
-
-interface ElSides { front: boolean; rear: boolean; left: boolean; right: boolean }
-export function elSides(d: Design, e: ArchElement): ElSides {
-  const s = Math.max(0, e.storey);
-  const inside = (x: number, y: number) => d.blocks.some((b) => s < b.storeys && x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.d);
-  const mx = e.x + e.w / 2, my = e.y + e.d / 2, p = 0.12;
-  return { front: inside(mx, e.y - p), rear: inside(mx, e.y + e.d + p), left: inside(e.x - p, my), right: inside(e.x + e.w + p, my) };
-}
-/** Columns: open outer corners and every `spacing` m or less along the open sides (as the 3D view places them). */
-export function elPosts(e: ArchElement, a: ElSides, inset: number, spacing: number): [number, number][] {
-  const x0 = e.x + inset, x1 = e.x + e.w - inset, y0 = e.y + inset, y1 = e.y + e.d - inset;
-  const pts = new Map<string, [number, number]>();
-  const put = (x: number, y: number) => pts.set(`${x.toFixed(2)},${y.toFixed(2)}`, [x, y]);
-  if (!a.front && !a.left) put(x0, y0);
-  if (!a.front && !a.right) put(x1, y0);
-  if (!a.rear && !a.right) put(x1, y1);
-  if (!a.rear && !a.left) put(x0, y1);
-  const edges: [boolean, number, number, number, number][] = [[!a.front, x0, y0, x1, y0], [!a.rear, x0, y1, x1, y1], [!a.left, x0, y0, x0, y1], [!a.right, x1, y0, x1, y1]];
-  for (const [open, ax, ay, bx, by] of edges) {
-    if (!open) continue;
-    const n = Math.ceil(Math.hypot(bx - ax, by - ay) / spacing - 1e-6);
-    for (let i = 1; i < n; i++) put(ax + ((bx - ax) * i) / n, ay + ((by - ay) * i) / n);
-  }
-  return [...pts.values()];
-}
 
 type ElPart = 'roof' | 'post' | 'floor' | 'slab' | 'glass' | 'rail' | 'fin' | 'clad' | 'beam' | 'planter';
 interface ElBox { x0: number; x1: number; y0: number; y1: number; z0: number; z1: number; part: ElPart }
@@ -705,11 +556,7 @@ function elementBoxes(d: Design, e: ArchElement): ElBox[] {
       b('slab', x0, x1, y0, y1, z - 0.23, z - 0.03);
       // A loggia's roof stands on columns at its open corners.
       if (e.label === 'Loggia') for (const c of loggiaColumns(d).filter((k) => k.storey === e.storey && k.x >= x0 - 0.01 && k.x <= x1 + 0.01 && k.y >= y0 - 0.01 && k.y <= y1 + 0.01)) b('post', c.x - c.size / 2, c.x + c.size / 2, c.y - c.size / 2, c.y + c.size / 2, z, z + H);
-      const t = 0.05;
-      if (!a.front) b('rail', x0, x1, y0, y0 + t, z - 0.03, z + 1.07);
-      if (!a.rear) b('rail', x0, x1, y1 - t, y1, z - 0.03, z + 1.07);
-      if (!a.left) b('rail', x0, x0 + t, y0, y1, z - 0.03, z + 1.07);
-      if (!a.right) b('rail', x1 - t, x1, y0, y1, z - 0.03, z + 1.07);
+      for (const q of balconyRails(e, a, 0.05)) b('rail', q.x, q.x + q.w, q.y, q.y + q.d, z - 0.03, z + 1.07);
       break;
     }
     case 'canopy': { const h = z + (e.heightM ?? 2.4); b('roof', x0, x1, y0, y1, h, h + 0.15); break; }
@@ -718,10 +565,8 @@ function elementBoxes(d: Design, e: ArchElement): ElBox[] {
       for (const [px, py] of elPosts(e, a, 0.12, 3)) b('post', px - 0.075, px + 0.075, py - 0.075, py + 0.075, z, h - 0.24);
       if (!a.front) b('beam', x0, x1, y0 + 0.06, y0 + 0.18, h - 0.24, h);
       if (!a.rear) b('beam', x0, x1, y1 - 0.18, y1 - 0.06, h - 0.24, h);
-      const alongY = a.front || a.rear || (!a.left && !a.right && e.d <= e.w);
-      const L = alongY ? e.w : e.d; const n = Math.max(2, Math.floor((L - 0.1) / 0.42) + 1);
-      for (let k = 0; k < n; k++) {
-        const u = (alongY ? x0 : y0) + 0.05 + ((L - 0.1) * k) / (n - 1);
+      const { alongY, at } = slatsOf(e, a, 0.42);
+      for (const u of at) {
         if (alongY) b('beam', u - 0.025, u + 0.025, y0 - (a.front ? 0 : 0.25), y1 + (a.rear ? 0 : 0.25), h - 0.02, h + 0.14);
         else b('beam', x0 - (a.left ? 0 : 0.25), x1 + (a.right ? 0 : 0.25), u - 0.025, u + 0.025, h - 0.02, h + 0.14);
       }
@@ -745,10 +590,9 @@ function elementBoxes(d: Design, e: ArchElement): ElBox[] {
 const EL_FILL: Record<ElPart, string> = {
   roof: '#ece7dc', post: '#cdbba3', floor: '#e6e1d7', slab: '#dedad2', glass: '#dbe9f0', rail: '#dbe9f0', fin: '#b79a7a', clad: 'url(#elev-clad)', beam: '#cdbba3', planter: '#c9d9bb',
 };
-const elMaterialName = (e: ArchElement) => (e.material && Object.hasOwn(MATERIALS, e.material) ? MATERIALS[e.material].label.toLowerCase() : '');
 
 /** Plan symbol of an element: dashed outline for overhead or projecting parts, columns and posts solid, fins as ticks. */
-function planElement(d: Design, e: ArchElement, f: ReturnType<typeof planFrame>, storey: number, key: string, labels = true): ReactNode {
+function planElement(d: Design, e: ArchElement, f: PlanFrame, storey: number, key: string, labels = true): ReactNode {
   const r = { x: f.X(e.x), y: f.Y(e.y + e.d), width: e.w * f.k, height: e.d * f.k };
   const a = elSides(d, e);
   const fs = Math.max(1.4, Math.min(2, f.k * 0.17));
@@ -769,48 +613,32 @@ function planElement(d: Design, e: ArchElement, f: ReturnType<typeof planFrame>,
       );
     }
     case 'balcony': {
-      const t = 0.05;
-      const rails = [!a.front && [e.x, e.y, e.w, t], !a.rear && [e.x, e.y + e.d - t, e.w, t], !a.left && [e.x, e.y, t, e.d], !a.right && [e.x + e.w - t, e.y, t, e.d]]
-        .filter(Boolean) as [number, number, number, number][];
+      const own = Math.max(0, e.storey) === storey;
       return (
         <g key={key}>
-          <rect {...r} fill={Math.max(0, e.storey) === storey ? '#f5f2ec' : 'none'} stroke={INK} strokeWidth={0.25} strokeDasharray={dash} />
-          {Math.max(0, e.storey) === storey && rails.map(([x, y, w, h], i) => <rect key={i} x={f.X(x)} y={f.Y(y + h)} width={w * f.k} height={Math.max(0.15, h * f.k)} fill="#555" />)}
+          <rect {...r} fill={own ? '#f5f2ec' : 'none'} stroke={INK} strokeWidth={0.25} strokeDasharray={dash} />
+          {own && balconyRails(e, a, 0.05).map((q, i) => { const s = rectOn(f)(q); return <rect key={i} {...s} height={Math.max(0.15, s.height)} fill="#555" />; })}
           {label}
         </g>
       );
     }
     case 'pergola': {
-      const alongY = a.front || a.rear || (!a.left && !a.right && e.d <= e.w);
-      const L = alongY ? e.w : e.d; const n = Math.max(2, Math.floor((L - 0.1) / 0.42) + 1);
       return (
         <g key={key}>
           <rect {...r} fill="none" stroke={INK} strokeWidth={0.25} strokeDasharray={dash} />
-          {Array.from({ length: n }, (_, i) => {
-            const u = (alongY ? e.x : e.y) + 0.05 + ((L - 0.1) * i) / (n - 1);
-            return alongY
-              ? <line key={i} x1={f.X(u)} x2={f.X(u)} y1={f.Y(e.y)} y2={f.Y(e.y + e.d)} stroke={FAINT} strokeWidth={0.12} strokeDasharray="0.8 0.6" />
-              : <line key={i} y1={f.Y(u)} y2={f.Y(u)} x1={f.X(e.x)} x2={f.X(e.x + e.w)} stroke={FAINT} strokeWidth={0.12} strokeDasharray="0.8 0.6" />;
-          })}
+          {slatLines(e, a, 0.42, f).map((l, i) => <line key={i} {...l} stroke={FAINT} strokeWidth={0.12} strokeDasharray="0.8 0.6" />)}
           {elPosts(e, a, 0.12, 3).map(([px, py], i) => <rect key={`p${i}`} x={f.X(px - 0.075)} y={f.Y(py + 0.075)} width={0.15 * f.k} height={0.15 * f.k} fill={INK} />)}
           {label}
         </g>
       );
     }
-    case 'screen': {
-      const long = e.w >= e.d; const L = long ? e.w : e.d; const n = Math.max(2, Math.floor(L / 0.13) + 1);
+    case 'screen':
       return (
         <g key={key}>
           <rect {...r} fill="none" stroke={INK} strokeWidth={0.2} strokeDasharray={dash} />
-          {Array.from({ length: n }, (_, i) => {
-            const u = (long ? e.x : e.y) + (L * i) / (n - 1);
-            return long
-              ? <line key={i} x1={f.X(u)} x2={f.X(u)} y1={f.Y(e.y)} y2={f.Y(e.y + e.d)} stroke={INK} strokeWidth={0.15} />
-              : <line key={i} y1={f.Y(u)} y2={f.Y(u)} x1={f.X(e.x)} x2={f.X(e.x + e.w)} stroke={INK} strokeWidth={0.15} />;
-          })}
+          {slatLines(e, a, 0.13, f).map((l, n) => <line key={n} {...l} stroke={INK} strokeWidth={0.15} />)}
         </g>
       );
-    }
     case 'feature-wall':
       return <rect key={key} {...r} fill="#bdb5a6" stroke={INK} strokeWidth={0.2} strokeDasharray={dash} />;
     default:

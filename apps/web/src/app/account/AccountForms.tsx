@@ -1,23 +1,10 @@
 'use client';
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { call, errorText } from '@/lib/client';
-
-function useAction() {
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const run = async (fn: () => Promise<string | void>) => {
-    setBusy(true); setMsg(null);
-    try { const t = await fn(); if (t) setMsg({ ok: true, text: t }); router.refresh(); }
-    catch (e) { setMsg({ ok: false, text: errorText(e) }); } finally { setBusy(false); }
-  };
-  const status = <div role="status" aria-live="polite">{msg && <p className={`small notice ${msg.ok ? 'notice-good' : 'notice-bad'}`} style={{ margin: 0 }}>{msg.text}</p>}</div>;
-  return { busy, run, status };
-}
+import { useRun } from '@/lib/use-run';
 
 export function ProfileForm({ displayName, email }: { displayName: string; email: string | null }) {
-  const a = useAction();
+  const a = useRun();
   return (
     <form className="stack-sm" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); void a.run(async () => { await call('/v1/me', { method: 'PATCH', body: { displayName: String(f.get('displayName')), email: String(f.get('email') || '') || null } }); return 'Saved.'; }); }}>
       <div className="row">
@@ -31,7 +18,7 @@ export function ProfileForm({ displayName, email }: { displayName: string; email
 }
 
 export function BusinessForm({ regions }: { regions: { code: string; label: string; areas: { code: string; label: string }[] }[] }) {
-  const a = useAction();
+  const a = useRun();
   const [open, setOpen] = useState(false);
   if (!open) return <div><button type="button" className="btn btn-small" onClick={() => setOpen(true)}>Add a business</button>{a.status}</div>;
   return (
@@ -48,7 +35,7 @@ export function BusinessForm({ regions }: { regions: { code: string; label: stri
 }
 
 export function SessionRevoke({ id, everywhere, label }: { id?: string; everywhere?: boolean; label?: string }) {
-  const a = useAction();
+  const a = useRun();
   return (
     <span>
       <button type="button" className="btn btn-small" disabled={a.busy} onClick={() => a.run(async () => {
@@ -61,12 +48,12 @@ export function SessionRevoke({ id, everywhere, label }: { id?: string; everywhe
 }
 
 export function MarkRead() {
-  const a = useAction();
+  const a = useRun();
   return <button type="button" className="btn btn-small" disabled={a.busy} onClick={() => a.run(async () => { await call('/v1/notifications/read', { body: {} }); })}>Mark all read</button>;
 }
 
 export function ReviewPrompt({ p }: { p: { revealId: string; sellerOrgId: string; sellerName: string; listingTitle: string } }) {
-  const a = useAction();
+  const a = useRun();
   const [step, setStep] = useState<'ask' | 'review' | 'done'>('ask');
   return (
     <div className="stack-sm" style={{ borderTop: '1px solid var(--border)', paddingTop: '.5rem' }}>
@@ -114,7 +101,7 @@ type PrefTopic = { topic: string; label: string; help: string; email: boolean; s
 
 /** Which notifications are also copied to email or SMS; in-app notifications are always kept. */
 export function NotificationPrefs({ topics, hasEmail, hasPhone }: { topics: PrefTopic[]; hasEmail: boolean; hasPhone: boolean }) {
-  const a = useAction();
+  const a = useRun();
   return (
     <form className="stack-sm" onSubmit={(e) => {
       e.preventDefault();
@@ -141,7 +128,7 @@ export function NotificationPrefs({ topics, hasEmail, hasPhone }: { topics: Pref
 
 /** Correction of the phone number: a code goes to the new number; the old one is told. */
 export function PhoneForm({ callingCode }: { callingCode: string }) {
-  const a = useAction();
+  const a = useRun();
   const [open, setOpen] = useState(false);
   const [phone, setPhone] = useState('');
   const [sent, setSent] = useState<{ phoneMasked: string; devCode?: string } | null>(null);
@@ -173,7 +160,7 @@ export function PhoneForm({ callingCode }: { callingCode: string }) {
 }
 
 export function BusinessDetails({ org, regions }: { org: { id: string; name: string; businessEmail: string | null; areaCode: string | null; reservedName: boolean }; regions: { code: string; label: string; areas: { code: string; label: string }[] }[] }) {
-  const a = useAction();
+  const a = useRun();
   const [open, setOpen] = useState(false);
   if (!open) return <div><button type="button" className="btn btn-small" onClick={() => setOpen(true)} aria-label={`Edit details of ${org.name}`}>Edit details</button>{a.status}</div>;
   const p = `bd-${org.id}`;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyEdits, bends, courtsOfDesign, findDesign, freeDesigns, furnishFloor, groundRects, linkProblems, liftAt, Navigator, planLandscape, splitSteps, stepInPlan, stepOnGround, toGround, toPlan, trueArea, tryHouseRequest, worldFor, type Design } from '../src/index';
+import { applyEdits, bends, bentArea, billOfMaterials, blockArea, budgetPlan, conceptMetrics, coolingPlan, courtsOfDesign, findDesign, freeDesigns, furnishFloor, groundRects, linkProblems, liftAt, Navigator, planLandscape, roomArea, roofParts, splitSteps, stepInPlan, stepOnGround, toGround, toPlan, trueArea, trueLength, tryHouseRequest, worldFor, type Design } from '../src/index';
 
 const P = { widthM: 22, depthM: 40 };
 const make = (idea: string, storeys: 1 | 2, bedrooms: number): Design[] => freeDesigns(P, { type: storeys === 1 ? 'bungalow' : 'duplex', storeys, bedrooms }, { seed: 6, tries: 80, count: 2, idea });
@@ -42,6 +42,37 @@ describe('round, triangular and split-level houses', () => {
       const b = d.blocks.find((x) => x.id === s.raised[0])!; expect(liftAt(d, b.x + b.w / 2, b.y + b.d / 2)).toBe(s.lift); expect(liftAt(d, d.blocks[0]!.x + 1, d.blocks[0]!.y + 1)).toBe(0);
     }
   }, 60_000);
+  it('are measured as they stand: the material list, the cooling and the comparison use true floors and walls', () => {
+    for (const [idea, storeys, bedrooms] of CASES) {
+      const d = make(idea, storeys, bedrooms)[0]!; const q = (key: string, x: Design = d) => billOfMaterials(x).find((l) => l.key === key)?.quantity ?? 0;
+      const ground = d.blocks.reduce((s, b) => s + blockArea(d, b), 0), all = d.blocks.reduce((s, b) => s + blockArea(d, b) * b.storeys, 0);
+      expect(all).toBeCloseTo(d.metrics.grossFloorM2, 0);
+      expect(q('dpm')).toBe(Math.ceil(ground * 1.1)); expect(q('ceiling')).toBe(Math.ceil(all * 1.05));
+      const floors = d.rooms.filter((r) => r.kind !== 'stair').reduce((s, r) => s + roomArea(d, r), 0); expect(q('floor-tiles')).toBeLessThanOrEqual(Math.ceil(all * 1.12)); expect(q('floor-tiles')).toBeGreaterThanOrEqual(Math.floor(floors));
+      // Walls: every one against the same line walked on the ground in small steps.
+      for (const w of d.walls) {
+        const at = (t: number) => (w.dir === 'h' ? toGround(d.shape, w.from + (w.to - w.from) * t, w.at) : toGround(d.shape, w.at, w.from + (w.to - w.from) * t)); let walked = 0;
+        for (let i = 0; i < 600; i++) { const a = at(i / 600), b = at((i + 1) / 600); walked += Math.hypot(b[0] - a[0], b[1] - a[1]); }
+        expect(trueLength(d.shape, w)).toBeCloseTo(walked, 2);
+      }
+      for (const r of coolingPlan(d, { airConditioning: true, kitchenAc: false }).result.rooms) expect(r.areaM2).toBeCloseTo(roomArea(d, d.rooms.find((x) => x.id === r.roomId)!), 1);
+      expect(conceptMetrics(d).openM2).toBeCloseTo(conceptMetrics(d).openPct / 100 * d.plot.widthM * d.plot.depthM, -1); expect(conceptMetrics(d).openM2).toBeLessThan(d.plot.widthM * d.plot.depthM - d.metrics.footprintM2 + 1);
+      if (d.shape!.kind !== 'triangle') continue;
+      // The same plan unbent needs much more of everything; the roof has at least the ground under it and less than the straight roof.
+      const straight = { ...d, shape: undefined } as Design; for (const k of ['cement', 'blocks-9in', 'floor-tiles', 'ceiling']) expect(q(k), `${d.id} ${k}`).toBeLessThan(q(k, straight));
+      const slopes = roofParts(d).flatMap((p) => p.planes); for (const p of slopes) expect(bentArea(undefined, p)).toBeGreaterThan(0);
+      const budget = (x: Design) => budgetPlan(x, { finish: 'standard', budgetMinor: null, landIncluded: false, landCostMinor: 0, externalWorks: false, furniture: false } as Parameters<typeof budgetPlan>[1], {}).result.totalMinor; expect(budget(d)).toBeLessThan(budget(straight));
+    }
+  }, 120_000);
+  it('a bent roof plane has the area of its small pieces, and an unbent one its own', () => {
+    const p: [number, number, number][] = [[0, 0, 3], [10, 0, 3], [8, 4, 6], [2, 4, 6]]; const flat = 32 * Math.hypot(1, 0.75); // 4 m along, 3 m up
+    expect(bentArea(undefined, p)).toBeCloseTo(flat, 6);
+    // A level square ring piece: the sector's own area. A level triangle plan: the wedge's own area.
+    const ring = { kind: 'round', cx: 0, cy: 0, ro: 10, rm: 8, xm: 0, y0: 0 } as const; expect(bentArea(ring, [[0, 0, 3], [8, 0, 3], [8, 4, 3], [0, 4, 3]])).toBeCloseTo(32, 4);
+    const tri = { kind: 'triangle', xc: 5, y0: 0, y1: 10, k1: 0 } as const; expect(bentArea(tri, [[0, 0, 3], [10, 0, 3], [10, 10, 3], [0, 10, 3]])).toBeCloseTo(50, 4);
+    // Upright: a gable wall across it, at its true width.
+    expect(bentArea(tri, [[0, 5, 0], [10, 5, 0], [10, 5, 3], [0, 5, 3]])).toBeCloseTo(15, 4);
+  });
   it('a person can walk from the street to the bedrooms', () => {
     for (const [idea, storeys, bedrooms] of CASES) {
       const d = make(idea, storeys, bedrooms)[0]!; const w = worldFor(d, null), nav = new Navigator(d, w); const door = d.openings.find((o) => o.label === 'Front door')!; const from = nav.spot((door.from + door.to) / 2, door.at - 2, 0)!;

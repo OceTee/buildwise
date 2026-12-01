@@ -346,10 +346,6 @@ export function findArea(pack: MarketPack, code: string): (Area & { region: Regi
   return null;
 }
 
-export function allAreas(pack: MarketPack): (Area & { region: string })[] {
-  return pack.regions.flatMap((r) => r.areas.map((a) => ({ ...a, region: r.code })));
-}
-
 /** Great-circle distance in km between two area centroids (§3.5 distance in ranking without device location). */
 export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
   const R = 6371;

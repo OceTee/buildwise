@@ -3,10 +3,10 @@ import { many, one, type Sql } from '../db/database.js';
 import type { Actor } from '../http/route.js';
 import { forbidden, notFound } from '../platform/platform.js';
 import { projectAccess, type ProjectAccess } from './projects.js';
+import { type Row } from './rows.js';
 
 /** Who acts on a procurement object: the client's project members or the provider organization (R3). */
 
-type Row = Record<string, any>;
 
 /** The orgs the user acts for as a provider (owner, admin or member). */
 export async function myOrgIds(sql: Sql, user: Actor): Promise<string[]> {

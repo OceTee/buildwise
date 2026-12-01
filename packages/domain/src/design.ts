@@ -20,10 +20,11 @@ import {
 } from './building';
 import { cladAreas } from './finishes';
 import { courtsOf, courtsOfDesign } from './courts';
-import { bends, groundBox, groundRects, liftAt, liftOfBlock, splitSteps, stretchAt, trueArea, trueWidth, type Shape } from './shape';
+import { bends, bentArea, blockArea, groundBox, groundRects, roomArea, shapeOf, stretchAt, trueArea, trueLength, truePerimeter, trueWidth, type Shape } from './shape';
 import { linkProblems } from './links';
 import { edgeOnStrip, hallEdges, stairOpenings, stairRun } from './stairs';
 import { affinity, planningAnalysis } from './adjacency';
+import { plural, r1, round } from './num';
 
 // ---------------------------------------------------------------- configuration
 
@@ -440,7 +441,7 @@ export interface Design {
   plot: Plot;
   brief: DesignBrief;
   /** Layout family: rooms off a central hallway, an L-plan with a bedroom wing, and so on. */
-  typology: 'hallway' | 'l-plan' | 'pavilion' | 'hub' | 'core' | 'row' | 'ai';
+  typology: 'l-plan' | 'hub' | 'core' | 'row' | 'ai';
   /** One sentence on the layout idea (the summary adds the numbers). */
   blurb: string;
   /** How many of the person's own edits are applied (0 for a generated design). */
@@ -962,17 +963,10 @@ function layBand(itemsIn: Item[], band: Local, corridorSide: 'start' | 'end', cf
 export const ensuiteName = (i: { kind: RoomKind; name: string }) => (i.kind === 'master' ? 'Ensuite' : `${i.name} ensuite`);
 
 interface Variant {
-  key: string; name: string; orient: 'across' | 'along'; depth: number; mirror: boolean; single?: boolean; blurb: string;
+  key: string; name: string; orient: 'across' | 'along'; depth: number; single?: boolean; blurb: string;
   /** Depth of the rear band when it differs from the front (deep halls behind a shallow foyer band). */
   depthRear?: number;
 }
-const VARIANTS: Variant[] = [
-  { key: 'wide', name: 'Wide frontage', orient: 'across', depth: 3.6, mirror: false, blurb: 'A long, shallow plan facing the street: every room gets daylight from the front or back.' },
-  { key: 'balanced', name: 'Balanced', orient: 'across', depth: 4.5, mirror: true, blurb: 'Well-proportioned rooms either side of a central hallway, with a side passage for access and air flow.' },
-  { key: 'compact', name: 'Compact', orient: 'across', depth: 5.4, mirror: false, blurb: 'Deeper rooms and a shorter house, leaving the most garden.' },
-  { key: 'long', name: 'Long plan', orient: 'along', depth: 3.9, mirror: false, blurb: 'Rooms run front to back off a central hallway: suits narrow, deep plots.' },
-  { key: 'narrow', name: 'Narrow plan', orient: 'along', depth: 3.6, mirror: true, single: true, blurb: 'One row of rooms along a side hallway: fits the narrowest plots.' },
-];
 
 /** Proportions tried for a non-house type: its band depths, facing the street and (first pair) running back. */
 function typeVariants(type: BuildingType): Variant[] {
@@ -980,7 +974,7 @@ function typeVariants(type: BuildingType): Variant[] {
   const sizes = ['Classic', 'Generous', 'Compact', 'Slim'];
   const corridor = info.noCorridor ? '' : info.corridorNames[1].toLowerCase();
   const out: Variant[] = info.bands.map(([f, r], i) => ({
-    key: `front-${i}`, name: `${sizes[i] ?? 'Alternative'} street front`, orient: 'across', depth: f || r, depthRear: r, mirror: false, single: f === 0,
+    key: `front-${i}`, name: `${sizes[i] ?? 'Alternative'} street front`, orient: 'across', depth: f || r, depthRear: r, single: f === 0,
     blurb: info.noCorridor
       ? 'The homes stand side by side along the street, each with its own front door, garden behind and stair.'
       : `A long front to the street, with rooms either side of a central ${corridor} and the stair core at one end.`,
@@ -989,12 +983,12 @@ function typeVariants(type: BuildingType): Variant[] {
   // Rooms on one side of the corridor only: the narrowest building, for tight plots.
   if (!info.noCorridor && f === r) {
     out.push({
-      key: 'narrow', name: 'Narrow plan', orient: 'along', depth: r, mirror: false, single: true,
+      key: 'narrow', name: 'Narrow plan', orient: 'along', depth: r, single: true,
       blurb: `One row of rooms along a side ${corridor}, running back from the street: fits narrow plots and gives every room cross-ventilation.`,
     });
   }
   out.push({
-    key: 'deep', name: 'Deep plan', orient: 'along', depth: f || r, depthRear: r, mirror: false, single: f === 0,
+    key: 'deep', name: 'Deep plan', orient: 'along', depth: f || r, depthRear: r, single: f === 0,
     blurb: info.noCorridor
       ? 'The homes run back from the street side by side: suits deep plots.'
       : `Runs from the street to the back of the plot, rooms either side of the ${corridor}: suits narrow, deep plots.`,
@@ -1070,9 +1064,7 @@ function tryAll(plot: Plot, brief: DesignBrief, base: DesignConfig, max = MAX_DE
       ...(includeComparisonVariants ? [hubPlan(plot, brief, cfg, ENTRY_COURT_VARIANT)] : []),
       ...(includeComparisonVariants && brief.kitchen === 'closed' ? [hubPlan(plot, brief, cfg, HOSTING_VARIANT)] : []),
       narrowPlan(plot, brief, cfg, false), narrowPlan(plot, brief, cfg, true),
-      // The older corridor plans stay as candidates; the hall-length rule rejects any with a hallway strip.
-      ...VARIANTS.map((v) => layout(plot, brief, cfg, v)),
-      ...(brief.storeys === 1 ? L_VARIANTS.map((v) => lPlan(plot, brief, cfg, v)) : PAV_VARIANTS.map((v) => pavilion(plot, brief, cfg, v))),
+      lPlan(plot, brief, cfg),
     ]
     : typeVariants(brief.type).map((v) => layout(plot, brief, cfg, v)));
   // On chosen ground: rooms sized to fill it, then a little smaller while that does not fit.
@@ -1148,7 +1140,6 @@ export function suggestedSite(plot: Plot, briefIn: Partial<DesignBrief>, cfg: De
   return { x: round(x, 2), y: round(y, 2), w: round(w, 2), d: round(dd, 2) };
 }
 export function siteFrame(plot: Plot, brief: DesignBrief, cfg: DesignConfig) {
-  const sb = cfg.setbacksM;
   const parkDepth = brief.parking ? cfg.parking.depthM + 0.5 : 0;
   const envelope = buildingLines(plot, cfg);
   if (brief.site) {
@@ -1196,54 +1187,45 @@ function layout(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Variant): 
   const L = round(Math.max(...fl.flatMap((f) => [bandLength(f.front, Df), bandLength(f.rear, Dr)])), 2);
   const Dt = round((v.single ? 0 : Df) + corr + Dr, 2);
   if (L > AL + 1e-6 || Dt > BL + 1e-6) return null;
-  // Mirrored plans start from the far side; round towards the inside so the house never crosses the building line.
-  const inward = (x: number) => Math.floor(x * 100 + 1e-6) / 100;
-  const a0 = across && v.mirror ? inward(A0 + AL - L) : round(A0, 2);
-  const b0 = !across && v.mirror ? inward(B0 + BL - Dt) : round(B0, 2);
+  const a0 = round(A0, 2), b0 = round(B0, 2);
   const toPlan = (r: Local): Rect => (across ? { x: r.a, y: r.b, w: r.la, d: r.lb } : { x: r.b, y: r.a, w: r.lb, d: r.la });
-  const block: Block = { id: 'b1', name: isHouse(brief.type) ? 'House' : typeOf(brief).label, kind: 'house', storeys: fl.length, ...roundRect(toPlan({ a: a0, b: b0, la: L, lb: Dt })), ridge: 'x' };
+  const block: Block = { id: 'b1', name: typeOf(brief).label, kind: 'house', storeys: fl.length, ...roundRect(toPlan({ a: a0, b: b0, la: L, lb: Dt })), ridge: 'x' };
   block.ridge = block.w >= block.d ? 'x' : 'y';
 
   const rooms: Placed[] = [];
   const place = (kind: RoomKind, name: string, storey: number, r: Local) => rooms.push({ kind, name, storey, block: block.id, ...roundRect(toPlan(r)) });
   fl.forEach((f, s) => {
-    const order = (items: Item[]) => (v.mirror && across ? [...items].reverse() : items);
     let b = b0;
     if (!v.single) {
-      for (const x of layBand(order(f.front), { a: a0, b, la: L, lb: Df }, 'end', cfg, P.filler)) place(x.item.kind, x.item.name, s, x.r);
+      for (const x of layBand(f.front, { a: a0, b, la: L, lb: Df }, 'end', cfg, P.filler)) place(x.item.kind, x.item.name, s, x.r);
       b = round(b + Df, 3);
     }
     if (corr) {
       place('corridor', s === 0 ? P.corridorNames[0] : P.corridorNames[1], s, { a: a0, b, la: L, lb: corr });
       b = round(b + corr, 3);
     }
-    for (const x of layBand(order(f.rear), { a: a0, b, la: L, lb: Dr }, 'start', cfg, P.filler)) {
+    for (const x of layBand(f.rear, { a: a0, b, la: L, lb: Dr }, 'start', cfg, P.filler)) {
       place(x.item.kind, x.item.name, s, x.r);
       if (x.ensuite) place('ensuite', ensuiteName(x.item), s, x.ensuite);
     }
   });
-  const typology: Design['typology'] = isHouse(brief.type) ? 'hallway' : P.noCorridor ? 'row' : 'core';
+  const typology: Design['typology'] = P.noCorridor ? 'row' : 'core';
   return finish(plot, brief, cfg, envelope, { key: v.key, name: v.name, blurb: v.blurb, typology }, [block], rooms);
 }
-
-interface LVariant { key: string; name: string; depth: number; single: boolean; mirror: boolean; blurb: string }
-const L_VARIANTS: LVariant[] = [
-  { key: 'l-plan', name: 'L-plan', depth: 4.2, single: false, mirror: false, blurb: 'Living rooms across the front and the bedrooms in their own wing behind, around a private garden.' },
-  { key: 'l-gallery', name: 'Garden L', depth: 3.9, single: true, mirror: true, blurb: 'A single row of bedrooms off a gallery that looks onto the side garden; every bedroom has its own outside wall.' },
-];
 
 /**
  * L-plan bungalows: a living wing across the front (living, dining, kitchen) and a bedroom wing running back
  * along one side, its hallway opening off the living room. Bedrooms stay away from guests and the street.
  */
-function lPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: LVariant): Design | null {
+function lPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig): Design | null {
   if (brief.storeys !== 1) return null;
   const { envelope, fy0 } = siteFrame(plot, brief, cfg);
   if (envelope.w < 9 || envelope.d < 10) return null;
   const c = cfg.corridorM;
   const masterStack = brief.ensuite ? cfg.rooms.master.minDimM + cfg.rooms.ensuite.minDimM : 0;
-  const Dp = round(Math.max(cfg.minBandM, v.depth), 2);
-  const D = round(Math.max(cfg.minBandM, v.depth, masterStack), 2);
+  const depth = 4.2;
+  const Dp = round(Math.max(cfg.minBandM, depth), 2);
+  const D = round(Math.max(cfg.minBandM, depth, masterStack), 2);
   const [prog] = programme(cfg, brief);
   const wc = prog!.front.filter((i) => i.kind === 'wc');
   // The living room must reach past the bedroom wing's hallway so the hallway opens off it.
@@ -1251,16 +1233,16 @@ function lPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: LVariant): 
   const pub = prog!.front.filter((i) => i.kind !== 'wc').map((i) => (i.kind === 'living' || i.kind === 'living-kitchen' ? { ...i, minDim: Math.max(i.minDim, reach) } : i));
   // The master goes to the far end of the bedroom wing: the quietest spot, with the wing's back wall for light.
   const priv = [...wc, ...prog!.rear.filter((i) => i.kind !== 'master'), ...prog!.rear.filter((i) => i.kind === 'master')];
-  const bands0 = v.single ? { front: priv, rear: [] as Item[] } : balance({ front: priv, rear: [] }, D, D);
+  const bands0 = balance({ front: priv, rear: [] }, D, D);
   const atStart = pub[0]?.kind;
   // A WC that would have to sit against the living rooms (its band has nowhere else for it) moves to the other band.
-  if (!v.single && atStart && affinity(atStart, 'wc') < 0 && bands0.front.filter((i) => !i.withEnsuite).length < 2) {
+  if (atStart && affinity(atStart, 'wc') < 0 && bands0.front.filter((i) => !i.withEnsuite).length < 2) {
     const wcs = bands0.front.filter((i) => i.kind === 'wc');
     bands0.front = bands0.front.filter((i) => i.kind !== 'wc'); bands0.rear = [...bands0.rear, ...wcs];
   }
   const bands = { front: arrange(bands0.front, atStart), rear: arrange(bands0.rear, atStart) };
   const Lb = round(Math.max(bandLength(bands.front, D), bandLength(bands.rear, D)), 2);
-  const Wb = round(v.single ? D + c : 2 * D + c, 2);
+  const Wb = round(2 * D + c, 2);
   // The living wing runs at least a room's width past the bedroom wing, or it would just be a rectangle.
   const Lp = round(Math.max(bandLength(pub, Dp), Wb + cfg.rooms.bedroom.minDimM), 2);
   if (Lp > envelope.w + 1e-6 || Dp + Lb > envelope.y + envelope.d - fy0 + 1e-6) return null;
@@ -1283,114 +1265,8 @@ function lPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: LVariant): 
   };
   putBand(bands.front, x0, 'end');
   rooms.push({ kind: 'corridor', name: 'Hallway', storey: 0, block: bedBlock.id, ...roundRect({ x: x0 + D, y: y1, w: c, d: Lb }) });
-  if (!v.single) putBand(bands.rear, round(x0 + D + c, 3), 'start');
-
-  let blocks = [pubBlock, bedBlock];
-  let placed = rooms;
-  if (v.mirror) {
-    // Flip across the buildable area so the bedroom wing runs down the other side of the plot.
-    const flip = <T extends Rect>(r: T): T => ({ ...r, x: round(envelope.x + envelope.w - (r.x - envelope.x) - r.w, 3) });
-    blocks = blocks.map(flip); placed = placed.map(flip);
-  }
-  return finish(plot, brief, cfg, envelope, { key: v.key, name: v.name, blurb: v.blurb, typology: 'l-plan' }, blocks, placed);
-}
-
-interface PVariant { key: string; name: string; depth: number; pav: number; mirror: boolean; blurb: string }
-const PAV_VARIANTS: PVariant[] = [
-  { key: 'pavilion', name: 'Garden pavilion', depth: 4.2, pav: 5.0, mirror: false, blurb: 'A two-storey house beside a single-storey living pavilion that reaches into the garden: the day rooms get light and breeze from three sides.' },
-  { key: 'pavilion-court', name: 'Pavilion and entry court', depth: 4.5, pav: 5.4, mirror: true, blurb: 'The living pavilion steps back from the street to make an entrance court by the front door; the bedrooms are upstairs in the main house.' },
-];
-
-/**
- * Pavilion plans (two or three storeys): the bedrooms, stair and service rooms in a compact main house, and the
- * living and dining rooms in a single-storey pavilion beside it. The pavilion starts at the line of the hallway, so
- * it steps back from the street and leaves an entrance court by the front door; the hallway runs straight into the
- * dining room, the kitchen sits at the pavilion end of the house sharing a wall with the dining room, and the living
- * room ends the pavilion on the garden side.
- */
-function pavilion(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: PVariant): Design | null {
-  if (!isHouse(brief.type) || brief.storeys < 2) return null;
-  const { envelope, fy0 } = siteFrame(plot, brief, cfg);
-  const floors = programme(cfg, brief);
-  const g = floors[0]!;
-  const ground = [...g.front, ...g.rear];
-  const day = (i: Item) => i.kind === 'living' || i.kind === 'living-kitchen' || i.kind === 'dining';
-  // The pavilion: dining first (it meets the hallway and the kitchen), the living room last (the garden end).
-  const pav = [...ground.filter((i) => i.kind === 'dining' || i.kind === 'living-kitchen'), ...ground.filter((i) => i.kind === 'living')];
-  if (!pav.length) return null;
-  const c = cfg.corridorM;
-  const ens = cfg.rooms.ensuite.minDimM;
-  const masterStack = Math.max(0, ...floors.flatMap((f) => [...f.front, ...f.rear]).filter((i) => i.withEnsuite).map((i) => i.minDim + ens));
-  const Df = round(Math.max(cfg.minBandM, v.depth), 2);
-  const Dr = round(Math.max(cfg.minBandM, v.depth, cfg.stair.minRunM, masterStack), 2);
-  const entry: Item = { kind: 'corridor', name: 'Entrance hall', target: 0, min: 0, minDim: 2.2, fixedW: 2.4, pinEnd: true };
-  const core = ground.filter((i) => i.kind === 'stair' || i.kind === 'lift');
-  const kitchen = ground.filter((i) => i.kind === 'kitchen').map((i) => ({ ...i, pinEnd: true }));
-  // The guest WC goes in the back corner of the entrance hall (guests never pass the kitchen or a bedroom), when the
-  // hall is deep enough to keep a proper lobby in front of it.
-  const wcHall = Df >= 3.8 ? ground.filter((i) => i.kind === 'wc') : [];
-  // The ground-floor store becomes the kitchen's pantry (it sits beside the kitchen; spare length widens it).
-  const rest = ground.filter((i) => !day(i) && i.kind !== 'kitchen' && i.kind !== 'stair' && i.kind !== 'lift' && !wcHall.includes(i))
-    .map((i) => (i.kind === 'store' && kitchen.length ? { ...i, name: 'Pantry and store' } : i));
-  const pantry = (i: Item) => i.name === 'Pantry and store';
-  const split0 = balance({ front: rest.filter((i) => !pantry(i)), rear: [...core, ...rest.filter(pantry)] }, Df, Dr);
-  // The pantry stays in the kitchen's band whatever the balancing did.
-  const split = { front: split0.front.filter((i) => !pantry(i)), rear: [...split0.rear, ...split0.front.filter(pantry)] };
-  const fl = [
-    { front: arrange([...split.front, entry]), rear: arrange([...split.rear, ...kitchen]) },
-    ...floors.slice(1).map((f) => { const b = balance(f, Df, Dr); return { front: arrange(b.front), rear: arrange(b.rear) }; }),
-  ];
-  const L = round(Math.max(...fl.flatMap((f) => [bandLength(f.front, Df), bandLength(f.rear, Dr)])), 2);
-  const Da = round(Df + c + Dr, 2);
-  // Pavilion rooms run back from the hallway line; the dining room overlaps the kitchen enough for a door between them.
-  const Wp = round(Math.max(v.pav, ...pav.map((i) => i.minDim)), 2);
-  const lengths = pav.map((i, k) => round(Math.max(i.target / Wp, i.minDim, i.min / Wp, k === 0 && pav.length > 1 ? c + 1.6 : 0), 2));
-  const Lp = round(lengths.reduce((x, y) => x + y, 0), 2);
-  const yB = round(fy0 + Df, 2);
-  if (L + Wp > envelope.w + 1e-6 || Math.max(fy0 + Da, yB + Lp) > envelope.y + envelope.d + 1e-6) return null;
-
-  const x0 = envelope.x;
-  const main: Block = { id: 'b1', name: 'Main house', kind: 'house', storeys: fl.length, ...roundRect({ x: x0, y: fy0, w: L, d: Da }), ridge: L >= Da ? 'x' : 'y' };
-  const pv: Block = { id: 'b2', name: 'Living pavilion', kind: 'house', storeys: 1, ...roundRect({ x: x0 + L, y: yB, w: Wp, d: Lp }), ridge: 'y' };
-  const rooms: Placed[] = [];
-  const toPlan = (r: Local): Rect => roundRect({ x: r.a, y: r.b, w: r.la, d: r.lb });
-  // Spare length in the service band: a home office if it fits, else a pantry when there is no store yet.
-  const hasStore = ground.some((i) => i.kind === 'store');
-  const service: Filler = { big: { kind: 'study', name: 'Home office' }, small: hasStore ? null : { kind: 'store', name: 'Pantry' } };
-  fl.forEach((f, s) => {
-    for (const x of layBand(f.front, { a: x0, b: fy0, la: L, lb: Df }, 'end', cfg)) {
-      const r = toPlan(x.r);
-      if (s === 0 && x.item.name === 'Entrance hall' && wcHall.length) {
-        // Lobby across the front; behind it the WC on the court side (its window) and a short passage to the hallway.
-        const wcD = round(Math.max(cfg.rooms.wc.minM2 / cfg.rooms.wc.minDimM, 1.8), 2);
-        const wcW = round(Math.max(cfg.rooms.wc.minDimM, 1.0), 2);
-        const yWc = round(r.y + r.d - wcD, 3);
-        rooms.push({ kind: 'corridor', name: 'Entrance hall', storey: 0, block: main.id, ...roundRect({ x: r.x, y: r.y, w: r.w, d: yWc - r.y }) });
-        rooms.push({ kind: 'corridor', name: 'Lobby', storey: 0, block: main.id, ...roundRect({ x: r.x, y: yWc, w: r.w - wcW, d: wcD }) });
-        rooms.push({ kind: 'wc', name: wcHall[0]!.name, storey: 0, block: main.id, ...roundRect({ x: r.x + r.w - wcW, y: yWc, w: wcW, d: wcD }) });
-        continue;
-      }
-      rooms.push({ kind: x.item.kind, name: x.item.name, storey: s, block: main.id, ...r });
-    }
-    rooms.push({ kind: 'corridor', name: s === 0 ? 'Hallway' : 'Landing', storey: s, block: main.id, ...roundRect({ x: x0, y: yB, w: L, d: c }) });
-    for (const x of layBand(f.rear, { a: x0, b: round(yB + c, 3), la: L, lb: Dr }, 'start', cfg, s === 0 ? service : HOME_FILLER)) {
-      rooms.push({ kind: x.item.kind, name: x.item.name, storey: s, block: main.id, ...toPlan(x.r) });
-      if (x.ensuite) rooms.push({ kind: 'ensuite', name: ensuiteName(x.item), storey: s, block: main.id, ...toPlan(x.ensuite) });
-    }
-  });
-  let y = yB;
-  pav.forEach((i, k) => {
-    const d = k === pav.length - 1 ? round(yB + Lp - y, 3) : lengths[k]!;
-    rooms.push({ kind: i.kind, name: i.name, storey: 0, block: pv.id, ...roundRect({ x: x0 + L, y, w: Wp, d }) });
-    y = round(y + d, 3);
-  });
-  let blocks = [main, pv];
-  let placed = rooms;
-  if (v.mirror) {
-    const flip = <T extends Rect>(r: T): T => ({ ...r, x: round(envelope.x + envelope.w - (r.x - envelope.x) - r.w, 3) });
-    blocks = blocks.map(flip); placed = placed.map(flip);
-  }
-  return finish(plot, brief, cfg, envelope, { key: v.key, name: v.name, blurb: v.blurb, typology: 'pavilion' }, blocks, placed);
+  putBand(bands.rear, round(x0 + D + c, 3), 'start');
+  return finish(plot, brief, cfg, envelope, { key: 'l-plan', name: 'L-plan', typology: 'l-plan', blurb: 'Living rooms across the front and the bedrooms in their own wing behind, around a private garden.' }, [pubBlock, bedBlock], rooms);
 }
 
 interface HubVariant {
@@ -1813,11 +1689,13 @@ function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: HubVarian
   let placed = rooms;
   let blocks = houseBlocks;
   if (v.mirror) {
-    const flip = <T extends Rect>(r: T): T => ({ ...r, x: round(envelope.x + envelope.w - (r.x - envelope.x) - r.w, 3) });
-    blocks = blocks.map(flip); placed = placed.map(flip);
+    const flip = flipIn(envelope); blocks = blocks.map(flip); placed = placed.map(flip);
   }
   return finish(plot, brief, cfg, site, { key: v.key, name: v.name, blurb: v.blurb, typology: 'hub' }, blocks, placed);
 }
+
+/** Turned round across the ground it may stand on. */
+const flipIn = (e: Rect) => <T extends Rect>(r: T): T => ({ ...r, x: round(e.x + e.w - (r.x - e.x) - r.w, 3) });
 
 /**
  * Narrow houses (two or three storeys on plots too narrow for a hub plan): the house is planned front to back in three
@@ -1944,8 +1822,7 @@ function narrowPlanAt(plot: Plot, brief: DesignBrief, cfg: DesignConfig, mirror:
   }
   let blocks = [block]; let placed = rooms;
   if (mirror) {
-    const flip = <T extends Rect>(r: T): T => ({ ...r, x: round(envelope.x + envelope.w - (r.x - envelope.x) - r.w, 3) });
-    blocks = blocks.map(flip); placed = placed.map(flip);
+    const flip = flipIn(envelope); blocks = blocks.map(flip); placed = placed.map(flip);
   }
   const d = finish(plot, brief, cfg, site, {
     key: mirror ? 'narrow-house-r' : 'narrow-house', name: 'Narrow house', typology: 'hub',
@@ -2090,7 +1967,7 @@ function assemble(plot: Plot, brief: DesignBrief, cfg: DesignConfig, envelope: R
     elements: [], finishes: [],
   };
   if (own) { design.elements = meta.elements!; design.finishes = meta.finishes ?? defaultFinishes(blocks, brief); }
-  else { const a = defaultArchitecture(design, plan!, cfg); const closed = courtsOf(blocks).filter((c) => c.enclosed);
+  else { const a = defaultArchitecture(design, plan!); const closed = courtsOf(blocks).filter((c) => c.enclosed);
     // A courtyard stays open to the sky: no pergola or veranda is laid over it.
     design.elements = a.elements.filter((e) => !(['pergola', 'veranda', 'porch', 'canopy'].includes(e.kind) && closed.some((c) => Math.min(e.x + e.w, c.x + c.w) - Math.max(e.x, c.x) > 0.05 && Math.min(e.y + e.d, c.y + c.d) - Math.max(e.y, c.y) > 0.05))); design.finishes = a.finishes; }
   design.checks = checkDesign(design, cfg);
@@ -2195,7 +2072,7 @@ function projectFrom(e: Edge, depth: number, width: number): Rect {
 }
 
 /** Porch or canopy at the entrance, balconies, a veranda or pergola to the garden, a feature wall and finishes. */
-function defaultArchitecture(d: Design, plan: { balconies: Set<string> }, cfg: DesignConfig): { elements: ArchElement[]; finishes: BlockFinish[] } {
+function defaultArchitecture(d: Design, plan: { balconies: Set<string> }): { elements: ArchElement[]; finishes: BlockFinish[] } {
   const b = d.brief; const house = isHouse(b.type);
   const finishes = defaultFinishes(d.blocks, b);
   const accent = finishes[0]?.accent ?? 'timber';
@@ -2319,7 +2196,6 @@ export const storeyWord = (n: number) => WORDS[n] ?? String(n);
 export function describeBuilding(brief: DesignBrief, rooms: Pick<Room, 'kind'>[], storeys: number): string {
   const info = typeOf(brief);
   const count = (k: RoomKind) => rooms.filter((r) => r.kind === k).length;
-  const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const tall = storeys === 1 ? 'single-storey' : `${storeyWord(storeys)}-storey`;
   switch (brief.type) {
     case 'terrace': return `Terrace of ${plural(count('living-kitchen'), 'house')}, ${tall}, ${brief.bedrooms} bedrooms each`;
@@ -2999,7 +2875,6 @@ export function reviewDesign(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CONFI
   planningNotes(d, hi, co, (n) => { score += n; });
   if (d.typology === 'l-plan') { hi.push('Bedrooms sit in their own wing off the living room, so sleeping rooms stay quiet and away from visitors.'); score += 6; }
   else if (d.typology === 'hub') { hi.push(d.storeys > 1 ? 'No corridors: you arrive in an entrance hall that opens to the living and dining rooms, and upstairs the bedrooms gather round the family lounge and a short lobby.' : 'No corridors: every room opens off the entrance hall, the living spaces or a short bedroom lobby, so nothing is spent on passages and visitors never pass the bedrooms.'); score += 6; }
-  else if (d.typology === 'pavilion') { hi.push('The living rooms are a single-storey pavilion: light and breeze from three sides, a taller ceiling under the roof, and the bedrooms quiet upstairs in the main house.'); score += 7; }
   else if (d.storeys > 1 && master && master.storey > 0) { hi.push('Living spaces are downstairs and the master suite upstairs, keeping visitors and family rooms apart.'); score += 4; }
   else if (living && master && master.y > living.y + 0.5) { hi.push('Living rooms face the street and the bedrooms the quieter back of the plot.'); score += 3; }
 
@@ -3185,7 +3060,6 @@ export function conceptFor(d: Design): DesignConcept {
 
 /** A compact, numbers-only description of a design for an AI architect to read (no personal data). */
 export function designDigest(d: Design) {
-  const r1 = (n: number) => round(n, 1);
   // Tall buildings repeat their upper floors: the ground and first floor are enough to judge, with a count per floor.
   const shown = d.storeys > 2 ? d.rooms.filter((r) => r.storey <= 1) : d.rooms;
   const house = shown.filter((r) => r.kind !== 'corridor');
@@ -3541,14 +3415,18 @@ export function billOfMaterials(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CO
   const m = cfg.materials;
   const H = d.storeyHeightM;
   // Every block counts: the house wings and any outbuilding.
-  const fpArea = d.blocks.reduce((s, b) => s + b.w * b.d, 0);
-  const allFloors = d.blocks.reduce((s, b) => s + b.w * b.d * b.storeys, 0);
+  // A round or triangular house is measured as it stands, not as its straight plan.
+  const fpArea = d.blocks.reduce((s, b) => s + blockArea(d, b), 0);
+  const allFloors = d.blocks.reduce((s, b) => s + blockArea(d, b) * b.storeys, 0);
   const lines: MaterialLine[] = [];
   const add = (l: MaterialLine) => { if (l.quantity > 0) lines.push(l); };
 
   // Wall lengths and net areas per type (openings deducted).
-  const len = (pred: (w: Wall) => boolean) => d.walls.filter(pred).reduce((s, w) => s + (w.to - w.from), 0);
-  const openArea = (external: boolean) => d.openings.filter((o) => o.external === external).reduce((s, o) => s + openingHeadBands(o).reduce((area, band) => area + (band.to - band.from) * (band.head - o.sillM), 0), 0);
+  const outs = bends(d.shape) ? d.blocks.filter((b) => b.kind === 'outbuilding') : [];
+  const wallLen = (w: Wall) => trueLength(outs.some((b) => onRect(b, w)) && !d.blocks.some((b) => b.kind === 'house' && onRect(b, w)) ? undefined : d.shape, w);
+  const len = (pred: (w: Wall) => boolean) => d.walls.filter(pred).reduce((s, w) => s + wallLen(w), 0);
+  const stretch = new Map(d.openings.map((o) => [o, bends(d.shape) ? trueLength(shapeOf(d, d.rooms.find((r) => r.id === o.roomId)?.block ?? ''), o) / Math.max(1e-6, o.to - o.from) : 1]));
+  const openArea = (external: boolean) => d.openings.filter((o) => o.external === external).reduce((s, o) => s + openingHeadBands(o).reduce((area, band) => area + (band.to - band.from) * (band.head - o.sillM), 0) * stretch.get(o)!, 0);
   const extLen = len((w) => w.external); const intLen = len((w) => !w.external);
   const groundLen = len((w) => w.storey === 0);
   const extArea = extLen * H - openArea(true);
@@ -3557,9 +3435,9 @@ export function billOfMaterials(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CO
   const parapetArea = d.roof.kind === 'flat' || d.roof.kind === 'hidden' ? topExtLen * d.roof.parapetM : 0;
   // The roof as built: sloped planes take the covering; upright faces (gable ends, infill under shed and butterfly
   // roofs) are built in blockwork like the walls.
-  const roofPlanesAll = roofPlanes(d);
-  const roofArea = roofPlanesAll.filter((p) => !isVerticalPlane(p)).reduce((sum, p) => sum + planeArea(p), 0);
-  const gableArea = roofPlanesAll.filter(isVerticalPlane).reduce((sum, p) => sum + planeArea(p), 0);
+  const roofPlanesAll = roofParts(d).flatMap((q) => q.planes.map((plane) => ({ plane, m2: bends(shapeOf(d, q.blockId)) ? bentArea(d.shape, plane) : planeArea(plane) })));
+  const roofArea = roofPlanesAll.filter((p) => !isVerticalPlane(p.plane)).reduce((sum, p) => sum + p.m2, 0);
+  const gableArea = roofPlanesAll.filter((p) => isVerticalPlane(p.plane)).reduce((sum, p) => sum + p.m2, 0);
   const perM2 = 1 / (m.block.faceLengthM * m.block.faceHeightM);
   const waste = 1 + m.block.wastePct / 100;
   const foundationArea = groundLen * m.foundation.coursesBelowDpc * m.block.faceHeightM;
@@ -3576,7 +3454,7 @@ export function billOfMaterials(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CO
   const perimeter = len((w) => w.external && w.storey === 0);
   const columns = Math.ceil(perimeter / m.columnSpacingM) + (d.storeys > 1 ? Math.ceil(intLen / d.storeys / (m.columnSpacingM * 2)) : 0);
   const vColumns = columns * m.ringBeamM * m.ringBeamM * H * d.storeys;
-  const lintelLen = d.openings.reduce((s, o) => s + (o.to - o.from) + 0.3, 0);
+  const lintelLen = d.openings.reduce((s, o) => s + (o.to - o.from) * stretch.get(o)! + 0.3, 0);
   const vLintels = lintelLen * m.ringBeamM * m.ringBeamM;
   const stairs = d.storeys - 1;
   const vStair = stairs * cfg.stair.widthM * Math.hypot(cfg.stair.minRunM, H) * 0.2;
@@ -3645,11 +3523,11 @@ export function billOfMaterials(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CO
     const battens = Math.ceil((roofArea / fin.battenM / m.timber.pieceLengthM) * 1.1);
     add({ key: 'timber-2x4', section: 'roof', name: 'Timber 2" × 4" (rafters, wall plate)', unit: 'piece', quantity: rafters + Math.ceil(perimeter / m.timber.pieceLengthM), basis: `Rafters at ${m.timber.rafterSpacingM} m over ${round(roofArea, 0)} m² of roof, plus the wall plate; ${m.timber.pieceLengthM} m lengths`, shop: { q: '2x4 timber' } });
     add({ key: 'timber-2x3', section: 'roof', name: fin.battenM < 0.5 ? 'Timber battens 2" × 2" (for tiles)' : 'Timber 2" × 3" (purlins)', unit: 'piece', quantity: battens, basis: `${fin.battenM < 0.5 ? 'Battens' : 'Purlins'} at ${fin.battenM} m to suit ${fin.label.toLowerCase()}; ${m.timber.pieceLengthM} m lengths`, shop: { q: fin.battenM < 0.5 ? '2x2 timber' : '2x3 timber' } });
-    const along = d.blocks.reduce((sum, b) => sum + (b.ridge === 'x' ? b.w : b.d), 0);
+    const along = d.blocks.reduce((sum, b) => sum + (b.ridge === 'x' ? trueWidth(shapeOf(d, b.id), b) : b.d), 0);
     if (kind === 'hidden') {
       add({ key: 'box-gutter', section: 'roof', name: 'Box gutter and downpipes (behind the parapets)', unit: 'm', quantity: Math.ceil(topExtLen), basis: 'Along the inside of every parapet; outlets sized by the plumber', shop: { q: 'gutter' }, provisional: true });
     } else {
-      add({ key: 'fascia', section: 'roof', name: 'Fascia board', unit: 'm', quantity: Math.ceil(d.blocks.reduce((sum, b) => sum + 2 * (b.w + b.d + 4 * o), 0)), basis: 'Roof edge', shop: { q: 'fascia board' } });
+      add({ key: 'fascia', section: 'roof', name: 'Fascia board', unit: 'm', quantity: Math.ceil(d.blocks.reduce((sum, b) => sum + truePerimeter(shapeOf(d, b.id), b) + 8 * o, 0)), basis: 'Roof edge', shop: { q: 'fascia board' } });
     }
     if (kind === 'butterfly') add({ key: 'valley-gutter', section: 'roof', name: 'Valley gutter and outlets (butterfly roof)', unit: 'm', quantity: Math.ceil(along + 2 * o * d.blocks.length), basis: 'Along the central valley of each block', shop: { q: 'gutter' }, provisional: true });
     if (kind !== 'shed' && kind !== 'butterfly') {
@@ -3666,13 +3544,13 @@ export function billOfMaterials(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CO
   add({ key: 'door-security', section: 'openings', name: 'Steel security doors (external)', unit: 'piece', quantity: extDoors.length, basis: extDoors.map((x) => x.label).join(', '), shop: { q: 'security door' } });
   add({ key: 'door-flush', section: 'openings', name: 'Flush doors with frames (internal)', unit: 'piece', quantity: intDoors.length, basis: `${intDoors.length} internal doors`, shop: { q: 'flush door' } });
   add({ key: 'door-double', section: 'openings', name: 'Double interior door sets', unit: 'set', quantity: doubleDoors.length, basis: `${doubleDoors.length} paired-leaf openings`, shop: { q: 'double interior door' } });
-  add({ key: 'windows', section: 'openings', name: 'Aluminium casement windows', unit: 'm²', quantity: round(windows.reduce((sum, x) => sum + (x.to - x.from) * (x.headM - x.sillM), 0), 1), basis: `${windows.length} windows`, shop: { q: 'aluminium window' } });
+  add({ key: 'windows', section: 'openings', name: 'Aluminium casement windows', unit: 'm²', quantity: round(windows.reduce((sum, x) => sum + (x.to - x.from) * stretch.get(x)! * (x.headM - x.sillM), 0), 1), basis: `${windows.length} windows`, shop: { q: 'aluminium window' } });
 
   // Finishes.
   const rooms = d.rooms.filter((r) => r.kind !== 'stair');
-  const floorArea = rooms.reduce((sum, r) => sum + r.w * r.d, 0);
+  const floorArea = rooms.reduce((sum, r) => sum + roomArea(d, r), 0);
   const wet = d.rooms.filter((r) => WET.has(r.kind) || r.kind === 'kitchen');
-  const wallTile = wet.reduce((sum, r) => sum + 2 * (r.w + r.d) * m.tile.wetWallHeightM, 0) * (1 - 0.1);
+  const wallTile = wet.reduce((sum, r) => sum + truePerimeter(shapeOf(d, r.block), r) * m.tile.wetWallHeightM, 0) * (1 - 0.1);
   add({ key: 'floor-tiles', section: 'finishes', name: 'Floor tiles', unit: 'm²', quantity: Math.ceil(floorArea * (1 + m.tile.wastePct / 100)), basis: `${round(floorArea, 1)} m² of floors + ${m.tile.wastePct}%`, shop: { q: 'floor tiles' } });
   add({ key: 'wall-tiles', section: 'finishes', name: 'Wall tiles (bathrooms and kitchen)', unit: 'm²', quantity: Math.ceil(wallTile * (1 + m.tile.wastePct / 100)), basis: `${m.tile.wetWallHeightM} m high in wet rooms and the kitchen`, shop: { q: 'wall tiles' } });
   add({ key: 'tile-adhesive', section: 'finishes', name: 'Tile adhesive (20 kg bags)', unit: 'bag', quantity: Math.ceil((floorArea + wallTile) / m.tile.adhesiveM2PerBag), basis: `About ${m.tile.adhesiveM2PerBag} m² per bag`, shop: { q: 'tile adhesive' } });
@@ -3689,7 +3567,7 @@ export function billOfMaterials(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CO
   // Services: provisional counts per room, to be confirmed by the electrician and plumber.
   const habitable = d.rooms.filter((r) => HABITABLE.has(r.kind));
   const wetRooms = d.rooms.filter((r) => WET.has(r.kind));
-  add({ key: 'light-points', section: 'services', name: 'Light points (fittings, switches)', unit: 'point', quantity: d.rooms.filter((r) => r.kind !== 'store').reduce((sum, r) => sum + (r.w * r.d > 16 ? 2 : 1), 0), basis: 'One per room, two in rooms over 16 m²', shop: { q: 'light fitting' }, provisional: true });
+  add({ key: 'light-points', section: 'services', name: 'Light points (fittings, switches)', unit: 'point', quantity: d.rooms.filter((r) => r.kind !== 'store').reduce((sum, r) => sum + (roomArea(d, r) > 16 ? 2 : 1), 0), basis: 'One per room, two in rooms over 16 m²', shop: { q: 'light fitting' }, provisional: true });
   add({ key: 'sockets', section: 'services', name: 'Socket outlets', unit: 'point', quantity: habitable.length * 3 + (d.rooms.some((r) => r.kind === 'kitchen' || r.kind === 'living-kitchen') ? 3 : 0), basis: 'Three per habitable room, three more in the kitchen', shop: { q: 'socket' }, provisional: true });
   add({ key: 'cable', section: 'services', name: 'Electrical cable, 2.5 mm² (100 m coils)', unit: 'coil', quantity: Math.max(2, Math.ceil((d.metrics.grossFloorM2 * 3) / 100)), basis: 'About 3 m per m² of floor', shop: { q: '2.5mm cable' }, provisional: true });
   // Public toilet rooms hold about one WC per 4 m²; flats and hotel rooms have their own bathrooms (and flats a kitchen).
@@ -3707,23 +3585,24 @@ export function billOfMaterials(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CO
 
   // Porches, balconies, canopies, pergolas, screens and cladding (provisional: sized by the architect and engineer).
   const els = d.elements ?? [];
-  const sum = (k: ElementKind[]) => els.filter((e) => k.includes(e.kind)).reduce((s2, e) => s2 + e.w * e.d, 0);
+  const sum = (k: ElementKind[]) => els.filter((e) => k.includes(e.kind)).reduce((s2, e) => s2 + trueArea(d.shape, e), 0);
+  const long = (e: Rect) => (bends(d.shape) && e.w >= e.d ? trueWidth(d.shape, e) : Math.max(e.w, e.d));
   const n = (k: ElementKind) => els.filter((e) => e.kind === k).length;
   const balconyM2 = sum(['balcony']);
   if (balconyM2) {
     add({ key: 'balcony-slabs', section: 'frame', name: 'Balcony slabs (reinforced concrete, 200 mm)', unit: 'm³', quantity: round(balconyM2 * 0.2, 2), basis: `${n('balcony')} balcony slab(s), ${round(balconyM2, 1)} m² × 0.2 m`, shop: { category: 'cement', q: 'ready mix concrete' }, provisional: true });
-    const rail = els.filter((e) => e.kind === 'balcony').reduce((s2, e) => s2 + Math.max(e.w, e.d) + 2 * Math.min(e.w, e.d), 0);
+    const rail = els.filter((e) => e.kind === 'balcony').reduce((s2, e) => s2 + long(e) + 2 * Math.min(e.w, e.d), 0);
     add({ key: 'balcony-railing', section: 'finishes', name: 'Balcony railing (glass or steel)', unit: 'm', quantity: Math.ceil(rail), basis: 'Open sides of each balcony', shop: { q: 'balcony railing' }, provisional: true });
   }
   const roofed = sum(['porch', 'veranda']);
   if (roofed) {
     add({ key: 'porch-roof', section: 'roof', name: 'Porch and veranda roofs (slab or light roof)', unit: 'm²', quantity: Math.ceil(roofed), basis: `${n('porch') + n('veranda')} roofed outdoor area(s)`, shop: { category: 'roofing', q: 'roofing sheet' }, provisional: true });
-    const posts = els.filter((e) => e.kind === 'porch' || e.kind === 'veranda').reduce((c, e) => c + 2 + Math.max(0, Math.floor(Math.max(e.w, e.d) / 3)), 0);
+    const posts = els.filter((e) => e.kind === 'porch' || e.kind === 'veranda').reduce((c, e) => c + 2 + Math.max(0, Math.floor(long(e) / 3)), 0);
     add({ key: 'porch-columns', section: 'frame', name: 'Porch and veranda columns', unit: 'piece', quantity: posts, basis: 'Two outer columns plus one every 3 m', shop: { q: 'column' }, provisional: true });
   }
   if (n('canopy')) add({ key: 'canopies', section: 'roof', name: 'Entrance canopies', unit: 'm²', quantity: Math.ceil(sum(['canopy'])), basis: `${n('canopy')} canopy(ies)`, shop: { q: 'canopy' }, provisional: true });
   if (n('pergola')) add({ key: 'pergolas', section: 'external', name: 'Pergolas (timber or steel)', unit: 'm²', quantity: Math.ceil(sum(['pergola'])), basis: `${n('pergola')} pergola(s)`, shop: { category: 'timber', q: 'pergola' }, provisional: true });
-  const faceM2 = (k: ElementKind) => els.filter((e) => e.kind === k).reduce((s2, e) => s2 + Math.max(e.w, e.d) * (e.heightM ?? d.storeyHeightM), 0);
+  const faceM2 = (k: ElementKind) => els.filter((e) => e.kind === k).reduce((s2, e) => s2 + long(e) * (e.heightM ?? d.storeyHeightM), 0);
   if (n('screen')) add({ key: 'screens', section: 'finishes', name: 'Louvre screens', unit: 'm²', quantity: Math.ceil(faceM2('screen')), basis: `${n('screen')} screen(s), face area`, shop: { q: 'louvre' }, provisional: true });
   if (n('feature-wall')) add({ key: 'cladding', section: 'finishes', name: 'Feature wall cladding (stone, timber or brick)', unit: 'm²', quantity: Math.ceil(faceM2('feature-wall')), basis: `${n('feature-wall')} feature wall(s), face area`, shop: { q: 'wall cladding' }, provisional: true });
   return lines;
@@ -3731,7 +3610,6 @@ export function billOfMaterials(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CO
 
 // ---------------------------------------------------------------- helpers
 
-function round(n: number, dp: number) { const k = 10 ** dp; return Math.round(n * k) / k; }
 function clampInt(n: unknown, lo: number, hi: number) { const v = Math.round(Number(n)); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo; }
 
 // ---------------------------------------------------------------- reading a brief from plain words (no AI needed)

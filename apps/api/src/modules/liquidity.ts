@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { compareQuotes, findArea, liquidityReport, rfqLiquidity, type LiquidityRfq, STAFF_ACCESS } from '@bw/domain';
+import { compareQuotes, findArea, liquidityReport, type LiquidityRfq, STAFF_ACCESS, rfqLiquidity } from '@bw/domain';
 import { iso, many, type Sql } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
 import { lineFromRow, qvDomain } from './procurement.js';
+import { type Row } from './rows.js';
 
 /**
  * Liquidity dashboard for the Release 3 exit gate (spec §25): the share of published requests for quotes that got at
@@ -12,7 +13,6 @@ import { lineFromRow, qvDomain } from './procurement.js';
  * window, against the RFQ version it answered. Staff only, system context (it spans every project).
  */
 
-type Row = Record<string, any>;
 
 export async function liquidityInputs(sql: Sql, s: Services, since: Date): Promise<LiquidityRfq[]> {
   const cfg = s.pack.liquidity;
