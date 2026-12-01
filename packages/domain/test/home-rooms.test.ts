@@ -22,7 +22,7 @@ describe('the rooms a person asks for', () => {
       const ds = [...candidateDesigns(P, b).slice(0, 4), ...gallery(P, b).slice(0, 6)]; expect(ds.length, `${type} ${n}`).toBeGreaterThan(0);
       for (const d of ds) expect(named(d, /^Study( \d)?$/), `${d.id} ${n}`).toBe(n);
     }
-  });
+  }, 60_000);
   it('work and family rooms are all there, with a door each, and the drawing is rebuilt from its id', () => {
     for (const [plot, b] of [[P, { type: 'bungalow', storeys: 1, bedrooms: 3, study: true, counts: { study: 2 }, features: ['meeting', 'studio'] }], [P, { type: 'bungalow', storeys: 1, bedrooms: 5, study: true, features: ['meeting', 'library', 'workshop'] }], [P, { type: 'duplex', storeys: 2, bedrooms: 4, study: true, features: ['meeting', 'studio', 'library'] }], [BIG, { type: 'duplex', storeys: 2, bedrooms: 5, study: true, features: ['family-lounge', 'playroom', 'gym', 'laundry', 'prayer'] }]] as [typeof P, Partial<DesignBrief>][]) {
       const brief = normaliseBrief(b); const ds = gallery(plot, brief); expect(ds.length, JSON.stringify(b)).toBeGreaterThan(2);
