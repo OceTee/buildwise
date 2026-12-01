@@ -284,7 +284,9 @@ describe('dream configuration', () => {
     const off = env({})();
     expect(off.providers.dream).toEqual({ kind: 'none' });
     expect(off.dreamLimits).toEqual({ perMinute: 4, perDay: 200 });
-    const on = env({ DREAM_PROVIDER: 'gemini', GEMINI_API_KEY: 'k' })();
+    // This case only parses configuration with a dummy key.
+    expect(env({ PAID_AI: 'off', DREAM_PROVIDER: 'gemini', GEMINI_API_KEY: 'k' })).toThrow(/PAID_AI=off/);
+    const on = env({ PAID_AI: 'on', DREAM_PROVIDER: 'gemini', GEMINI_API_KEY: 'k' })();
     expect(on.providers.dream).toEqual({ kind: 'gemini', apiKey: 'k', model: 'gemini-nano-banana-2.1,gemini-3.1-flash-image,gemini-3.1-flash-lite-image' });
   });
 });
