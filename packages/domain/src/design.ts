@@ -21,6 +21,7 @@ import {
 import { cladAreas } from './finishes';
 import { courtsOf, courtsOfDesign } from './courts';
 import { bends, bentArea, blockArea, groundBox, groundRects, roomArea, shapeOf, stretchAt, trueArea, trueLength, truePerimeter, trueWidth, type Shape } from './shape';
+import { flatFrontM } from './flats';
 import { linkProblems } from './links';
 import { edgeOnStrip, hallEdges, stairOpenings, stairRun } from './stairs';
 import { affinity, planningAnalysis } from './adjacency';
@@ -332,7 +333,8 @@ export function normaliseBrief(b: Partial<DesignBrief>): DesignBrief {
   const house = isHouse(type);
   const storeys = clampInt(x.storeys, info.storeys.min, info.storeys.max);
   const bedrooms = info.bedrooms ? clampInt(x.bedrooms, info.bedrooms.min, info.bedrooms.max) : clampInt(x.bedrooms, 1, 6);
-  const counts = house ? cleanCounts(x.counts) : {};
+  // A flat may have several studies; its other rooms come with its size.
+  const counts = house ? cleanCounts(x.counts) : info.bedrooms && Number(x.counts?.study) > 1 ? { study: Math.min(2, Math.round(Number(x.counts!.study))) } : {};
   const allEnsuite = house && !!x.allEnsuite;
   const ensuite = !!x.ensuite || allEnsuite;
   return {
@@ -615,7 +617,7 @@ function programmeFor(cfg: DesignConfig, b: DesignBrief): Programme {
     rear: [...(S > 1 ? [stair(), ...(lift ? [liftItem()] : [])] : []), ...rear, ...(S > 1 && two ? [stair('Escape stair')] : [])],
   });
   const floors: { front: Item[]; rear: Item[] }[] = [];
-  const flats = (s: number, count: number) => Array.from({ length: count }, (_, i) => it('flat', `Flat ${tag(s)}${letter(i)} (${b.bedrooms}-bed)`, flatAreaM2(b.bedrooms)));
+  const flats = (s: number, count: number) => Array.from({ length: count }, (_, i) => ({ ...it('flat', `Flat ${tag(s)}${letter(i)} (${b.bedrooms}-bed)`, Math.max(flatAreaM2(b.bedrooms), flatFrontM(b) * 8)), minDim: flatFrontM(b) }));
   const suites = (s: number, count: number) => Array.from({ length: count }, (_, i) => it('open-office', `Office suite ${tag(s)}${i + 1}`, 90));
   const shops = (s: number, count: number) => Array.from({ length: count }, (_, i) => it('shop', `Shop ${tag(s)}${i + 1}`, 20));
   const topGym = (s: number, name: string) => (has('gym') && s === S - 1 ? [it('gym', name, 36)] : []);

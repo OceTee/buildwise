@@ -77,6 +77,18 @@ export function RoomPicker({ brief, setBrief }: { brief: DesignBrief; setBrief: 
           </div>
         </fieldset>
       ))}
+      {!house && info.bedrooms && brief.type !== 'terrace' && (
+        <fieldset className="room-group">
+          <legend className="label">In each flat</legend>
+          <div className="room-list">
+            <div className={`room-row${roomCount(brief, 'study') ? ' on' : ''}`}><Stepper id="rm-study" label="Study or home office" value={roomCount(brief, 'study')} min={0} max={2} onChange={(n) => setBrief(askFor(brief, 'study', n))} /></div>
+            <div className="field checks">
+              {([['ensuite', 'Ensuite for the master bedroom'], ['guestWc', 'Guest toilet'], ['store', 'Store']] as const).map(([key, l]) => <label key={key} className="check"><input type="checkbox" checked={brief[key]} onChange={(e) => setBrief({ [key]: e.target.checked })} /> {l}</label>)}
+              <label className="check"><input type="checkbox" checked={brief.kitchen === 'open'} onChange={(e) => setBrief({ kitchen: e.target.checked ? 'open' : 'closed' })} /> Kitchen in one room with living and dining</label>
+            </div>
+          </div>
+        </fieldset>
+      )}
       {extras.length > 0 && (
         <fieldset className="field">
           <legend className="label">Extras</legend>
