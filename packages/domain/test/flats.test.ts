@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { doorBetween, flatFrontM, flatPlan, flatsOf, furnishFloor, generateDesigns, linkProblems, normaliseBrief, roomLinks } from '../src/index';
+import { doorBetween, flatFrontM, flatProblems, flatPlan, flatsOf, furnishFloor, generateDesigns, linkProblems, normaliseBrief, roomLinks } from '../src/index';
 
 describe('inside a flat', () => {
   it('one to five bedrooms and up to two studies: every room has its door, its size and, where people live, a window', () => {
@@ -28,7 +28,7 @@ describe('inside a flat', () => {
   it('a block is planned with flats their rooms fit into, each with its plan', () => {
     for (const [bedrooms, study] of [[1, 0], [2, 1], [3, 1], [4, 0], [5, 2]] as const) {
       const b = normaliseBrief({ type: 'apartments', storeys: 3, units: 4, bedrooms, study: study > 0, counts: { study } }); const ds = generateDesigns({ widthM: 30, depthM: 45 }, b).designs; expect(ds.length).toBeGreaterThan(0);
-      for (const d of ds) { const f = flatsOf(d); expect(f.reduce((s, x) => s + x.count, 0), `${bedrooms} ${d.id}`).toBe(d.rooms.filter((r) => r.kind === 'flat').length); }
+      for (const d of ds) { const f = flatsOf(d); expect(f.reduce((s, x) => s + x.count, 0), `${bedrooms} ${d.id}`).toBe(d.rooms.filter((r) => r.kind === 'flat').length); expect(flatProblems(d)).toEqual([]); const f0 = d.rooms.find((r) => r.kind === 'flat')!; expect(flatProblems({ ...d, rooms: [{ ...f0, w: 5, d: 4 }] }).join()).toMatch(/needs|need/); }
     }
   }, 30_000);
 });

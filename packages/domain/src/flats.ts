@@ -125,3 +125,9 @@ export function flatsOf(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): {
   }
   return out.map(({ key: _, ...x }) => x);
 }
+
+/** Flats whose rooms do not fit into them, or that are far bigger than their rooms need, in plain words. */
+export function flatProblems(d: Design): string[] {
+  const front = flatFrontM(d.brief); const fits = (L: number, D: number) => D >= 7.9 && D <= 13 && L <= front + 7 && !!flatPlan(d.brief, r2(L), r2(D));
+  return d.rooms.filter((r) => r.kind === 'flat' && !fits(r.w, r.d) && !fits(r.d, r.w)).map((r) => `${r.name} (floor ${r.storey}) is ${r.w.toFixed(1)} × ${r.d.toFixed(1)} m: its ${d.brief.bedrooms}-bedroom rooms need ${front} to ${r2(front + 5)} m of outside wall and 8 to 11 m of depth, so make it about ${r2(front + 1)} × 9 m.`);
+}
