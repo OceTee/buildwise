@@ -4,7 +4,7 @@ import { fitAdvice, generateDesigns, isHouse, remixGallery, tryHouseRequest, try
 export const TASKS = {
   gallery: (a: { plot: Plot; brief: DesignBrief; prefs: Parameters<typeof remixGallery>[2]; opts: Parameters<typeof remixGallery>[3] }) => remixGallery(a.plot, a.brief, a.prefs, a.opts),
   fit: (a: { plot: Plot; brief: DesignBrief; cfg: DesignConfig }): Design | null => (isHouse(a.brief.type) && a.brief.storeys <= 2
-    ? remixGallery(a.plot, a.brief, {}, { seed: 11, count: 1, budget: 170, cfg: a.cfg }).options[0]?.design ?? null
+    ? remixGallery(a.plot, a.brief, {}, { seed: 11, count: 1, budget: 700, cfg: a.cfg }).options[0]?.design ?? null
     : generateDesigns(a.plot, a.brief, a.cfg).designs[0] ?? null),
   rooms: (a: { base: Design; edits: DesignEdit[]; requests: RoomRequest[]; cfg: DesignConfig }): RoomChange[] => {
     let now = a.edits;

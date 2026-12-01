@@ -160,7 +160,7 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: 
     for (const it of order) {
       if (o.single) { put(R, it); continue; }
       const lenL = bandLength(proportioned(L, sdL), sdL); const lenR = bandLength(proportioned(R, sdR), sdR);
-      put((lenL < lenR) !== flip ? L : R, it);
+      put(inboard ? (Math.abs(lenL - lenR) < 0.01 ? flip : lenL < lenR) ? L : R : (lenL < lenR) !== flip ? L : R, it);
     }
     // A stair never stands alone in its band (spare length would push it to the far end on one floor only).
     if (o.stair && stairSide.length === 1) stairSide.push({ ...item(cfg, 'store', 'Store') });

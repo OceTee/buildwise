@@ -1120,7 +1120,7 @@ function tryAll(plot: Plot, brief: DesignBrief, base: DesignConfig, max = MAX_DE
     out.push(d);
   }
   // A full house: the rooms that mind it least move to a garden building, as few as it takes.
-  if (!out.length && isHouse(brief.type) && !brief.garden) for (const k of outdoorSteps(brief).filter((k, i, all) => i % 2 === 1 || k === all[all.length - 1])) {
+  if (!out.length && isHouse(brief.type) && !brief.garden && !brief.allEnsuite) for (const k of outdoorSteps(brief).filter((k, i, all) => i % 2 === 1 || k === all[all.length - 1])) {
     const found = tryAll(plot, { ...brief, garden: k }, base, max, includeComparisonVariants);
     if (found.length) return found;
   }
@@ -1178,13 +1178,6 @@ export function sizedConfig(plot: Plot, brief: DesignBrief, cfg: DesignConfig, f
   return { ...cfg, rooms, sizeScale: round(s, 3), maxHouseHallM: round(cfg.maxHouseHallM * Math.min(s, 1.35), 2), maxHousePassageM: round(cfg.maxHousePassageM * Math.min(s, 1.25), 2) };
 }
 
-/** A first suggestion for where the building stands and how big: what the brief would take, set back behind the parking. */
-export function suggestedSite(plot: Plot, briefIn: Partial<DesignBrief>, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): Rect {
-  const { site: _, ...rest } = briefIn as DesignBrief; const lines = buildingLines(plot, cfg); const d = generateDesigns(plot, rest, cfg).designs[0];
-  const w = Math.min(lines.w, Math.max(6, Math.ceil(((d?.footprint.w ?? lines.w * 0.8) + 0.4) * 2) / 2)), dd = Math.min(lines.d, Math.max(6, Math.ceil(((d?.footprint.d ?? lines.d * 0.5) + 0.4) * 2) / 2));
-  const x = d ? Math.min(lines.x + lines.w - w, Math.max(lines.x, d.footprint.x - 0.2)) : lines.x + (lines.w - w) / 2; const y = Math.min(lines.y + lines.d - dd, Math.max(lines.y, d?.footprint.y ?? lines.y));
-  return { x: round(x, 2), y: round(y, 2), w: round(w, 2), d: round(dd, 2) };
-}
 export function siteFrame(plot: Plot, brief: DesignBrief, cfg: DesignConfig) {
   const parkDepth = brief.parking ? cfg.parking.depthM + 0.5 : 0;
   const envelope = buildingLines(plot, cfg);

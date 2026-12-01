@@ -221,7 +221,7 @@ export function YoursStep({ stepRef, kicker, plot, cfg, brief, setBrief, project
         </p>
         <div className="build-nav">
           <button type="button" className="btn btn-ghost" onClick={onBack}>Back</button>
-          <button type="button" className="btn btn-primary btn-big" onClick={onGenerate} disabled={(!fit.count && !fit.ai) || !project.preferences.taste}><LandPlot size={18} aria-hidden="true" /> Place it on your land</button>
+          <button type="button" className="btn btn-primary btn-big" onClick={onGenerate} disabled={(!fit.count && !fit.ai && !fit.checking) || !project.preferences.taste}><LandPlot size={18} aria-hidden="true" /> Place it on your land</button>
         </div>
       </div>
     </div>
