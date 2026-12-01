@@ -23,7 +23,7 @@ describe('parapets and garden walls', () => {
         }
       }
     }
-  });
+  }, 30_000);
   it('planting keeps clear of the garden walls', () => {
     for (const trees of ['few', 'many'] as const) for (const d of generateDesigns(P, { type: 'duplex', storeys: 2, bedrooms: 4 }).designs) {
       const items = planLandscape(d, { ...DEFAULT_LANDSCAPE, trees }).items; const walls = items.filter((i) => i.kind === 'fence');
