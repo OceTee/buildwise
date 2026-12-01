@@ -1,4 +1,4 @@
-import { generateDesigns, isHouse, remixGallery, tryHouseRequest, tryRoomRequest, type Design, type DesignBrief, type DesignConfig, type DesignEdit, type HouseRequest, type Plot, type RoomChange, type RoomRequest } from '@bw/domain';
+import { fitAdvice, generateDesigns, isHouse, remixGallery, tryHouseRequest, tryRoomRequest, type Design, type DesignBrief, type DesignConfig, type DesignEdit, type HouseRequest, type Plot, type RoomChange, type RoomRequest } from '@bw/domain';
 
 /** The slow parts of designing, run away from the page (see `engine.ts`). Everything in and out is plain data. */
 export const TASKS = {
@@ -10,6 +10,7 @@ export const TASKS = {
     let now = a.edits;
     return a.requests.map((q) => { const c = tryRoomRequest(a.base, now, q, a.cfg); if (c.ok) now = [...now, ...c.edits]; return c; });
   },
+  advise: (a: { plot: Plot; brief: DesignBrief; cfg: DesignConfig }) => fitAdvice(a.plot, a.brief, a.cfg),
   house: (a: { base: Design; edits: DesignEdit[]; request: HouseRequest; cfg: DesignConfig }): RoomChange[] => [tryHouseRequest(a.base, a.edits, a.request, a.cfg)],
 };
 export type Tasks = typeof TASKS;

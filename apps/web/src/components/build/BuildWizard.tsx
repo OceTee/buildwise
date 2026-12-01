@@ -192,14 +192,17 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const choosing = CREATE.some((c) => c.key === step);
   const deferredPlot = useDeferredValue(plot); const deferredBrief = useDeferredValue(brief);
   const genPlot = choosing ? deferredPlot : plot; const genBrief = choosing ? deferredBrief : brief;
-  const generated = useMemo(() => {
-    if (!genPlot) return { designs: [], notes: [] };
-    const g = generateDesigns(genPlot, genBrief, cfg);
-    if (g.designs.length || !isHouse(genBrief.type)) return g;
-    // The layout families have nothing (every bedroom ensuite, say): the house solver may, so ask it before saying no.
-    const more = remixGallery(genPlot, genBrief, {}, { seed: 1, count: 3, budget: 400, cfg }).options.map((o) => o.design);
-    return more.length ? { designs: more, notes: [] } : g;
-  }, [genPlot, genBrief, cfg]);
+  const drawnHere = useMemo(() => (genPlot ? generateDesigns(genPlot, genBrief, cfg) : { designs: [] as Design[], notes: [] as string[] }), [genPlot, genBrief, cfg]);
+  // The layout families have nothing (every bedroom ensuite, say): the house solver may, so it is asked, away from the page.
+  const [rescue, setRescue] = useState<{ plot: Plot; brief: DesignBrief; design: Design | null } | null>(null);
+  useEffect(() => {
+    if (!genPlot || drawnHere.designs.length || !isHouse(genBrief.type)) return;
+    let live = true;
+    void engine('fit', { plot: genPlot, brief: genBrief, cfg }).then((design) => { if (live) setRescue({ plot: genPlot, brief: genBrief, design }); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [genPlot, genBrief, cfg, drawnHere]);
+  const rescued = rescue && rescue.plot === genPlot && rescue.brief === genBrief ? rescue : null;
+  const generated = useMemo(() => (!drawnHere.designs.length && rescued?.design ? { designs: [rescued.design], notes: [] } : drawnHere), [drawnHere, rescued]);
   // What comes next is fetched while the page is quiet, so it opens at once.
   useEffect(() => {
     if (!ready) return;
@@ -385,7 +388,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const pickType = useCallback((t: BuildingType, then: Step = 'where') => {
     const info = BUILDING_TYPES[t];
     const storeys = info.storeys.default; const units = info.units?.default ?? 0;
-    touchBrief({ type: t, storeys, units, features: info.defaultFeatures ?? [], ...(info.bedrooms ? { bedrooms: info.bedrooms.default } : {}), parking: isHouse(t) ? 1 : suggestedParking(t, storeys, units) });
+    touchBrief({ type: t, storeys, units, features: info.defaultFeatures ?? [], counts: {}, ...(info.bedrooms ? { bedrooms: info.bedrooms.default } : {}), parking: isHouse(t) ? 1 : suggestedParking(t, storeys, units) });
     setPicked(true);
     go(then);
   }, [touchBrief]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -821,8 +824,8 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
             {step === 'where' && <WhereStep stepRef={stepRef} kicker={`Step 2 of 4 · ${BUILDING_TYPES[brief.type].label}`} plot={project.preferences.plotUnknown ? null : plot} unit={unit} setUnit={setUnit}
               setPlot={(p) => { setPlot(p); if (brief.site) touchBrief({ site: undefined }); if (p) setProject((x) => recordDecision({ ...x, preferences: { ...x.preferences, plotUnknown: false } }, 'plot', `${p.widthM} × ${p.depthM} m`, 'you')); }}
               project={project} setProject={setProject} onBack={() => go('what')} onNext={() => { if (project.preferences.plotUnknown) setPlot(COMMON_PLOTS[0]!.plot); go('yours'); }} />}
-            {step === 'yours' && <YoursStep stepRef={stepRef} kicker="Step 3 of 4" brief={brief} setBrief={touchBrief} project={project} setProject={setProject} currency={currency}
-              fit={{ count: generated.designs.length }} onBack={() => go('where')} onGenerate={() => go('place')} />}
+            {step === 'yours' && <YoursStep stepRef={stepRef} kicker="Step 3 of 4" plot={plot} cfg={cfg} brief={brief} setBrief={touchBrief} project={project} setProject={setProject} currency={currency}
+              fit={{ count: generated.designs.length, checking: !!plot && isHouse(brief.type) && !drawnHere.designs.length && !rescued }} onBack={() => go('where')} onGenerate={() => go('place')} />}
             {step === 'yours' && refsOn && isHouse(brief.type) && brief.storeys <= 2 && <InspirationUpload patterns={inspiration} onAdd={(p) => setInspiration((xs) => [...xs.filter((x) => x.id !== p.id), p].slice(-3))} onRemove={(id) => setInspiration((xs) => xs.filter((x) => x.id !== id))} />}
             {step === 'generating' && <GeneratingPanel tasks={tasks} onSkip={tasks[1]?.state === 'working' && refsSearch ? () => skip.current?.() : undefined} />}
           </section>

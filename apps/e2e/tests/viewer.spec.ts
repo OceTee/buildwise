@@ -7,7 +7,7 @@ test('3D viewer: walk, floors, section, services, sun, wind, weather, materials,
   const errors: string[] = []; page.on('pageerror', (e) => errors.push(String(e)));
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/build?q=' + encodeURIComponent('A 4 bedroom duplex on a 60 by 120 ft plot'));
-  await expect(page.getByRole('heading', { level: 1, name: 'What should it feel like?' })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('heading', { level: 1, name: 'Make it yours' })).toBeVisible({ timeout: 60_000 });
   await page.getByRole('button', { name: /Tropical & open/ }).click();
   await page.getByRole('button', { name: 'Place it on your land' }).click();
   await page.getByRole('button', { name: 'Let Kọ́léNest place it' }).click();

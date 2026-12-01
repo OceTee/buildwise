@@ -19,6 +19,7 @@
 import { DEFAULT_DESIGN_CONFIG, ENGINE, type Design, type Opening, type Rect, type Room, type RoomKind } from './design';
 import { bends, stretchAt } from './shape';
 import { inflate, r2 } from './num';
+import { isHouse } from './building';
 
 export type FurnishingKind =
   | 'bed' | 'sofa' | 'armchair' | 'coffee-table' | 'tv-unit' | 'side-table' | 'wardrobe'
@@ -544,6 +545,7 @@ function fitOut(design: Pick<Design, 'rooms' | 'openings'>, storey: number): Fur
     else if (WETS.has(room.kind)) ps = bathroom(room, walls, clear);
     else if (room.kind === 'study' || room.kind === 'office') ps = study(room, walls, clear, 'desk');
     else if (room.kind === 'gaming') ps = study(room, walls, clear, 'gaming-desk');
+    else if (room.kind === 'meeting' && brief && isHouse(brief.type)) ps = dining(room, keepClear(room, walls, false, 0.6), true);
     else if (room.kind === 'gym') ps = gym(room, clear);
     ps = keepWalkable(room, walls, ps);
     ps.forEach((p, i) => items.push({ id: `${full.id}:${p.kind}:${i}`, roomId: full.id, kind: p.kind, ...p.rect, back: p.back, turn: p.back === 'e' || p.back === 'w' }));

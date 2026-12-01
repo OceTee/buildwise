@@ -34,7 +34,7 @@ export function linkProblems(d: Design): string[] {
   const links = roomLinks(d); const of = (r: Room) => links.filter((l) => l.a === r.id || l.b === r.id).map((l) => ({ room: d.rooms.find((x) => x.id === (l.a === r.id ? l.b : l.a))!, kind: l.kind })); const out: string[] = [];
   const outside = (r: Room) => d.openings.some((o) => o.external && o.kind === 'door' && o.roomId === r.id);
   for (const r of d.rooms) {
-    if (r.block === 'bq' || r.kind === 'lift') continue; const l = of(r);
+    if (r.block === 'bq' || r.block === 'garden' || r.kind === 'lift') continue; const l = of(r);
     if (!l.length && !outside(r)) { out.push(`${r.name} has no door.`); continue; }
     if (r.kind === 'ensuite' && !l.some((x) => x.room.kind === 'master' || x.room.kind === 'bedroom')) out.push(`${r.name} has no door to its bedroom.`);
     if ((r.kind === 'bathroom' || r.kind === 'wc') && l.length && !l.some((x) => PUBLIC.has(x.room.kind) || x.room.kind === 'kitchen' || x.room.kind === 'laundry') && !outside(r) && !l.every((x) => x.room.kind === 'store')) { const n = d.rooms.filter((x) => x.kind === r.kind).length; if (n > 0) out.push(`${r.name} is reached only through ${l.map((x) => x.room.name).join(' and ')}.`); }

@@ -25,7 +25,8 @@ import { aiBody, aiClient, overCeiling } from './ai-route.js';
 const BRIEF_KEYS = ['type', 'storeys', 'units', 'bedrooms', 'bathrooms', 'ensuite', 'allEnsuite', 'kitchen', 'study', 'guestWc', 'store', 'parking', 'style', 'roof', 'roofFinish', 'roofColour', 'roofPitch', 'bq'] as const;
 const briefPatch = z.object({
   ...Object.fromEntries(BRIEF_KEYS.map((k) => [k, z.union([z.number(), z.string().max(20), z.boolean()]).optional()])),
-  features: z.array(z.string().max(30)).max(20).optional(),
+  features: z.array(z.string().max(30)).max(30).optional(),
+  counts: z.record(z.string().max(20), z.number().int().min(0).max(6)).optional(),
   site: z.object({ x: z.number(), y: z.number(), w: z.number(), d: z.number() }).optional(),
 }).strict();
 

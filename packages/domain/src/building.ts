@@ -14,6 +14,7 @@ export type BuildingType =
 
 export type FeatureKey =
   | 'gym' | 'gaming' | 'cinema' | 'family-lounge' | 'laundry' | 'prayer' | 'lift'
+  | 'meeting' | 'studio' | 'workshop' | 'playroom' | 'visitors-lounge' | 'pantry'
   | 'conference' | 'restaurant' | 'canteen' | 'library' | 'lab' | 'pharmacy' | 'upper-offices';
 
 export const FEATURES: Record<FeatureKey, { label: string; blurb: string }> = {
@@ -23,6 +24,12 @@ export const FEATURES: Record<FeatureKey, { label: string; blurb: string }> = {
   'family-lounge': { label: 'Family lounge', blurb: 'A second, private sitting room.' },
   laundry: { label: 'Laundry', blurb: 'Washing machine, dryer and ironing.' },
   prayer: { label: 'Prayer room', blurb: 'A quiet room for prayer.' },
+  meeting: { label: 'Client meeting room', blurb: 'Near the front door, so visitors do not walk through the house.' },
+  studio: { label: 'Content or podcast studio', blurb: 'A quiet room for filming, recording and calls.' },
+  workshop: { label: 'Workshop or craft room', blurb: 'Sewing, making, repairs or a small business.' },
+  playroom: { label: "Children's playroom", blurb: 'Space to play and do homework.' },
+  'visitors-lounge': { label: "Visitors' lounge", blurb: 'An ante room by the entrance for guests.' },
+  pantry: { label: 'Pantry', blurb: 'Food storage by the kitchen.' },
   lift: { label: 'Lift', blurb: 'A passenger lift (added automatically in tall buildings).' },
   conference: { label: 'Conference room', blurb: 'A large meeting room.' },
   restaurant: { label: 'Restaurant', blurb: 'Dining room with its own kitchen.' },
@@ -66,7 +73,7 @@ export const BUILDING_FAMILIES: Record<BuildingFamily, { label: string; blurb: s
   institutional: { label: 'Institutional', blurb: 'Schools, clinics and places of worship.' },
 };
 
-const HOME_FEATURES: FeatureKey[] = ['family-lounge', 'gym', 'gaming', 'cinema', 'laundry', 'prayer'];
+const HOME_FEATURES: FeatureKey[] = ['family-lounge', 'gym', 'gaming', 'cinema', 'laundry', 'prayer', 'meeting', 'studio', 'library', 'workshop', 'playroom', 'visitors-lounge', 'pantry'];
 
 export const BUILDING_TYPES: Record<BuildingType, BuildingTypeInfo> = {
   bungalow: {

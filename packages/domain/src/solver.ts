@@ -246,7 +246,7 @@ function arrangeKeepStair(xs: Item[]): Item[] {
  * The public zone: one band along the street, `Dp` deep, holding the living room, the dining room and kitchen (or the
  * open-plan room) and the entrance hall, with a guest WC and cloaks store in a column beside the hall.
  */
-function publicZone(cfg: DesignConfig, items: Item[], wc: Item | null, r: Rng, hallAtIn: 'start' | 'middle' | 'end', wingAtStart = false, stacked = false, dpMin = 0): { zone: Zone; hall: [number, number]; column: { a: number; la: number; lb: number } | null; main: [number, number] } | null {
+function publicZone(cfg: DesignConfig, items: Item[], wc: Item | null, r: Rng, hallAtIn: 'start' | 'middle' | 'end', wingAtStart = false, stacked = false, dpMin = 0, office: Item | null = null): { zone: Zone; hall: [number, number]; column: { a: number; la: number; lb: number } | null; main: [number, number] } | null {
   // Stacked: the dining room and kitchen stand one behind the other in a kitchen wing at the end of the row, so the
   // frontage is short enough for a narrower plot (the kitchen at the back, by the yard).
   const hallAt = hallAtIn;
@@ -264,6 +264,8 @@ function publicZone(cfg: DesignConfig, items: Item[], wc: Item | null, r: Rng, h
     : hallAt === 'start' ? [{ kind: 'hall' }, { kind: 'rooms', items: [...living, ...rest] }]
       : hallAt === 'end' ? [{ kind: 'rooms', items: [...living, ...rest] }, { kind: 'hall' }]
         : [{ kind: 'rooms', items: living }, { kind: 'hall' }, { kind: 'rooms', items: rest }];
+  // A room for work or visitors on the hall's outer side: people who come for it never pass the family's rooms.
+  if (office && hallAt === 'end') parts.push({ kind: 'rooms', items: [office] });
   let col: { a: number; la: number; lb: number } | null = null;
   const rooms: ZRoom[] = [];
   let a = 0; let hall: [number, number] = [0, 0];
@@ -271,7 +273,7 @@ function publicZone(cfg: DesignConfig, items: Item[], wc: Item | null, r: Rng, h
     if (p.kind === 'hall') {
       // The WC column goes on the side away from food: toward the living room, or the outer end; when a wing meets
       // the hall's outer side, the column moves inside so the hall's own wall meets the wing's lobby.
-      const colFirst = hallAt === 'start' ? !wingAtStart : hallAt === 'end' ? false : true;
+      const colFirst = hallAt === 'start' ? !wingAtStart : hallAt === 'end' ? !!office : true;
       const colA = colFirst ? a : round(a + hallW, 3);
       const hA = colFirst ? round(a + colW, 3) : a;
       rooms.push({ kind: 'corridor', name: 'Entrance hall', storey: 0, a: hA, b: 0, la: hallW, lb: Dp });
@@ -279,7 +281,7 @@ function publicZone(cfg: DesignConfig, items: Item[], wc: Item | null, r: Rng, h
         rooms.push({ kind: 'wc', name: wc.name, storey: 0, a: colA, b: 0, la: colW, lb: 1.8 });
         // Between the hall and the living room the column stops behind the WC: the hall widens there and opens into the
         // living room (a full-depth column would wall the living room off). On the hall's outer side it holds cloaks.
-        const inside = hallAt === 'middle' || (hallAt === 'start' && wingAtStart);
+        const inside = hallAt === 'middle' || (hallAt === 'start' && wingAtStart) || (hallAt === 'end' && !!office);
         rooms.push(inside ? { kind: 'corridor', name: 'Entrance hall', storey: 0, a: colA, b: 1.8, la: colW, lb: round(Dp - 1.8, 3) }
           : { kind: 'store', name: 'Cloaks', storey: 0, a: colA, b: 1.8, la: colW, lb: round(Dp - 1.8, 3) });
       }
@@ -403,7 +405,9 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   const split = parti === 'split';
   // Two storeys: the living room (or open-plan room) is a single-storey wing; the dining room, kitchen and the rest of
   // the ground floor go under the bedrooms, so the two-storey block has a real ground floor, not spare rooms.
-  const pub = g.filter((i) => (two && (!SPECIAL_ARRANGEMENTS.has(parti) || split) ? ['living', 'living-kitchen', 'gaming', 'cinema'] : ['living', 'living-kitchen', 'dining', 'kitchen', 'laundry', 'gaming', 'cinema', 'lounge']).includes(i.kind));
+  const pub = g.filter((i) => (two && (!SPECIAL_ARRANGEMENTS.has(parti) || split) ? ['living', 'living-kitchen', 'gaming', 'cinema'] : ['living', 'living-kitchen', 'dining', 'kitchen', 'laundry', 'gaming', 'cinema', 'lounge', 'meeting']).includes(i.kind) || (!two && i.name === 'Pantry'));
+  // One lounge, meeting or games room beside the living rooms; further ones join the quiet side, so the frontage stays buildable.
+  if (!two) { let n = 0; for (const x of [...pub]) if (['lounge', 'meeting', 'gaming', 'cinema'].includes(x.kind) && ++n > (env.w >= 18 ? 2 : env.w >= 14 ? 1 : 0)) pub.splice(pub.indexOf(x), 1); }
   const groundPrivate = g.filter((i) => i !== wc && !pub.includes(i));
   if (narrowPlot && wcFound) { groundPrivate.splice(groundPrivate.indexOf(wcFound), 1); groundPrivate.unshift(wcFound); }
   // ...and a bungalow's store joins the kitchen wing (a pantry by the kitchen), keeping the bedroom lobby short.
@@ -414,12 +418,16 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   const stacked = parti === 'court' || (parti !== 'u-court' && parti !== 'forecourt' && (env.w < 14 || (idea.stacked ?? stackDraw)));
   // With a kitchen wing, the hall ends the row and the wing stands at the far end, clear of the bedrooms behind the hall.
   const hallAt = wingSide ? 'start' as const : parti === 'court' || parti === 'spine' ? 'end' as const : parti === 'u-court' || parti === 'forecourt' ? 'middle' as const : idea.upper === 'over-living' || stacked ? 'end' as const : hallDraw;
+  // Work or visitors' rooms may stand by the front door, on the hall's outer side.
+  const oi = !two && hallAt === 'end' && seed % 2 ? ['meeting', 'study', 'lounge'].map((k) => g.find((i) => i.kind === k && i !== wc) ?? null).find(Boolean) ?? null : null;
+  const office = oi && env.w >= 12 ? oi : null;
+  for (const xs of [pub, groundPrivate]) if (office && xs.includes(office)) xs.splice(xs.indexOf(office), 1);
   // The row's depth is the seed's choice; where that makes the frontage wider than the plot allows, a deeper row (shorter
   // rooms along the street) is tried before giving up.
   const widthOf = (z: NonNullable<ReturnType<typeof publicZone>>) => z.zone.la;
   let P: ReturnType<typeof publicZone> = null;
   for (const dpMin of [0, 5.4, 6.0, 6.6].map((x) => x * (cfg.sizeScale ?? 1))) {
-    P = publicZone(cfg, pub, wc, r, hallAt, wingSide, stacked, dpMin);
+    P = publicZone(cfg, pub, wc, r, hallAt, wingSide, stacked, dpMin, office);
     if (P && widthOf(P) <= env.w + 1e-6) break;
   }
   if (!P) return null;
@@ -700,15 +708,15 @@ export function wellPlanned(d: Design): boolean {
 /** Any design by its id: a free design is rebuilt from the seed in its id, an engine design found among the candidates. */
 export function findDesign(plot: Plot, briefIn: Partial<DesignBrief>, id: string, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): Design | null {
   // free-<seed>-<idea>-<storeys>s-<bedrooms>b…: the seed and the idea rebuild the very same house.
-  const m = /^free-(\d+)-(.+?)-\d+s-\d+b/.exec(id);
-  if (m) { const d = freeDesign(plot, briefIn, Number(m[1]), cfg, { idea: m[2] }); return d && d.id === id ? d : null; }
-  return candidateDesigns(plot, briefIn, cfg).find((d) => d.id === id) ?? null;
+  const m = /^free-(\d+)-(.+?)-\d+s-\d+b/.exec(id); const g = /-gp(\d+)$/.exec(id); const brief = g ? { ...briefIn, garden: Number(g[1]) } : briefIn;
+  if (m) { const d = freeDesign(plot, brief, Number(m[1]), cfg, { idea: m[2] }); return d && d.id === id ? d : null; }
+  return candidateDesigns(plot, brief, cfg).find((d) => d.id === id) ?? null;
 }
 
 // ---------------------------------------------------------------- houses that are not on right angles
 
 interface Shaped { plot: Plot; brief: DesignBrief; cfg: DesignConfig; site: Rect; env: Rect; fy0: number; r: Rng; g: Item[]; upper: Item[]; seed: number; idea: DesignIdea }
-const PUBLIC_KINDS: ReadonlySet<RoomKind> = new Set(['living', 'living-kitchen', 'dining', 'kitchen', 'laundry', 'gaming', 'cinema', 'lounge']);
+const PUBLIC_KINDS: ReadonlySet<RoomKind> = new Set(['living', 'living-kitchen', 'dining', 'kitchen', 'laundry', 'gaming', 'cinema', 'lounge', 'meeting']);
 
 /**
  * A round house: a row of rooms curled into a ring. The entrance hall faces the street with the living rooms to one side of

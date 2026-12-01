@@ -8,6 +8,7 @@ export * from './projects';
 export * from './takeoff';
 export * from './estimates';
 export * from './building';
+export * from './home-rooms';
 export * from './design';
 export * from './finishes';
 export * from './links';
