@@ -20,7 +20,6 @@ import { BUILDING_TYPES, FEATURES, isHouse, type FeatureKey } from './building';
 import { DEFAULT_DESIGN_CONFIG, candidateDesigns, conceptFor, generateDesigns, normaliseBrief, type Design, type DesignBrief, type DesignConcept, type DesignConfig, type Plot, type Room, type RoomKind } from './design';
 import { PRIORITIES, TASTES, type BriefRevision, type Preferences, type Priority } from './preferences';
 import { findDesign, freeDesigns } from './solver';
-import type { IdeaPriors } from './ideas';
 import { bends, blockArea, groundRects, roomArea, trueArea } from './shape';
 import { areaOf, r1 } from './num';
 
@@ -285,7 +284,6 @@ export interface ConceptSetOptions {
   /** Designs to consider first (an AI designer's, already checked). */ extra?: Design[];
   /** New concepts from the free-form solver for this seed: a different seed, different houses. */ seed?: number;
   /** Designs already shown (by id): nothing too close to any of them is offered again. */ avoidIds?: string[];
-  /** Learned nudges per idea (see `IdeaPriors`). */ priors?: IdeaPriors;
 }
 
 /**
@@ -298,7 +296,7 @@ export function conceptSet(plot: Plot, briefIn: Partial<DesignBrief>, prefs: Pic
   const matching = exact.filter((d) => !d.id.startsWith('hub-hosting-') || prefs.priorities.includes('host'));
   const engine = matching.length ? matching : generateDesigns(plot, briefIn, cfg).designs;
   // Fresh concepts from the solver join the engine's own; anything too close to what was already shown is left out.
-  const fresh = opts.seed !== undefined ? freeDesigns(plot, briefIn, { seed: opts.seed, cfg, tries: 200, count: 10, prefs, priors: opts.priors }) : [];
+  const fresh = opts.seed !== undefined ? freeDesigns(plot, briefIn, { seed: opts.seed, cfg, tries: 200, count: 10, prefs }) : [];
   const avoid = (opts.avoidIds ?? []).map((id) => findDesign(plot, briefIn, id, cfg)).filter((d): d is Design => !!d);
   const novel = (d: Design) => !avoid.some((a) => a.id === d.id || !distinctDesigns(a, d));
   const checked = [...(opts.extra ?? []), ...fresh, ...engine].filter((d) => d.checks.every((c) => c.status !== 'fail'));

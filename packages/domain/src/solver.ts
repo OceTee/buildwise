@@ -16,7 +16,7 @@
  * (`free-<seed>-…`) by `findDesign`.
  */
 import { isHouse } from './building';
-import { DESIGN_IDEAS, ideaWeight, type DesignIdea, type IdeaPrefs, type IdeaPriors } from './ideas';
+import { DESIGN_IDEAS, ideaWeight, type DesignIdea, type IdeaPrefs } from './ideas';
 import { SPECIAL_ARRANGEMENTS, recipeFromKey, recipeIdea } from './patterns';
 import { planningAnalysis } from './adjacency';
 import {
@@ -348,7 +348,6 @@ export interface FreeOptions {
   /** Design from this idea (its key); else one is drawn by the seed, weighted by the person's choices. */
   idea?: string;
   prefs?: IdeaPrefs;
-  priors?: IdeaPriors;
 }
 /** A weighted draw: weight w of the total. */
 function draw<T>(r: Rng, xs: readonly T[], weight: (x: T) => number): T | null {
@@ -389,7 +388,7 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
     && ((i.parti !== 'u-court' && i.parti !== 'forecourt') || (!two && env.w >= 14 && brief.bedrooms >= 3));
   const allowed = DESIGN_IDEAS.filter(fits);
   // The draw always happens (one random number), so a design rebuilt from its id follows the very same sequence.
-  const drawn = draw(r, allowed, (i) => ideaWeight(i, opts.prefs, opts.priors));
+  const drawn = draw(r, allowed, (i) => ideaWeight(i, opts.prefs));
   // A remix recipe (patterns.ts) is an idea put together from several patterns, held to the same plot and roof rules.
   const recipe = opts.idea?.startsWith('mix.') ? recipeFromKey(opts.idea) : null;
   const mixed = recipe ? recipeIdea(recipe, two ? 2 : 1) : null;

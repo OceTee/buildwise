@@ -34,6 +34,7 @@ export * from './preferences';
 export * from './concepts';
 export * from './solver';
 export * from './ideas';
+export * from './choices';
 export * from './patterns';
 export * from './remix';
 export * from './assistant';

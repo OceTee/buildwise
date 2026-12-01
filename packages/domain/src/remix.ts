@@ -14,6 +14,7 @@ import { DEFAULT_DESIGN_CONFIG, candidateDesigns, generateDesigns, normaliseBrie
 import { isHouse } from './building';
 import { LIBRARY_PATTERNS, SPECIAL_ARRANGEMENTS, allRecipeKeys, recipeFromKey, remixRecipes, type PatternPrefs, type PatternSourceKind, type PlanPattern } from './patterns';
 import { livable } from './design-walk';
+import { ENGINE_CHOICE, leanWeight, type Leaning } from './choices';
 import { ideaOf } from './ideas';
 import { layoutGuide, readPolicy } from './layout-policy';
 import { attemptSeed, findDesign, freeDesign, seededRandom, wellPlanned } from './solver';
@@ -50,6 +51,8 @@ export interface RemixOptions {
   cfg?: DesignConfig;
   /** How many designs to draw at most (a budget for slow phones). */
   budget?: number;
+  /** What people like this person have tended to choose (`leaningFor`): recipes with those parts lead a little. */
+  lean?: Leaning;
   /** False draws without the trained layout guide (tests compare the two). */
   guide?: boolean;
 }
@@ -105,7 +108,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   const storeys = brief.storeys === 2 ? 2 : 1;
   const rng = seededRandom(opts.seed);
   const patterns = [...LIBRARY_PATTERNS, ...(opts.patterns ?? [])];
-  let recipes = remixRecipes(patterns, prefs, storeys, rng);
+  let recipes = remixRecipes(patterns, prefs, storeys, rng).map((r) => ({ ...r, weight: r.weight * leanWeight(r.key, opts.lean) })).sort((a, b) => b.weight - a.weight);
   // "More like this": recipes sharing the liked option's arrangement, or one of its parents, lead.
   const liked = opts.likeId ? ideaOf(opts.likeId) ?? undefined : undefined;
   const likedRecipe = liked ? recipeFromKey(liked) : null;
@@ -142,7 +145,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
     if (!lead.length || lead.length < SPECIAL_ARRANGEMENTS.size) for (const a of SPECIAL_ARRANGEMENTS) {
       if (lead.some((p) => p.r.recipe.arrangement === a)) continue;
       const key = allRecipeKeys(storeys).filter((k) => recipeFromKey(k)!.arrangement === a).map((k) => ({ k, g: net ? readPolicy(net, plot, brief, k, cfg)!.pass : 1 })).sort((x, y) => y.g - x.g)[0];
-      if (key && key.g >= GUIDE.minPass) lead.push({ r: { recipe: recipeFromKey(key.k)!, key: key.k, weight: 0.9, parents: LIBRARY_PATTERNS.filter((p) => p.arrangement === a) }, i: 900 + lead.length, weight: 0.9, attempts: 24 });
+      if (key && key.g >= GUIDE.minPass) lead.push({ r: { recipe: recipeFromKey(key.k)!, key: key.k, weight: 0.9, parents: LIBRARY_PATTERNS.filter((p) => p.arrangement === a) }, i: 900 + lead.length, weight: 0.9 * leanWeight(key.k, opts.lean), attempts: 24 });
     }
     plans = [...lead, ...plans.filter((p) => !lead.some((l) => l.r.key === p.r.key))];
   }
@@ -172,7 +175,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
     }
   }
   // The engine's own well-planned houses can join, behind the remixes.
-  for (const d of engine) if (d.checks.every((c) => c.status !== 'fail') && wellPlanned(d)) drawn.push({ d, weight: 0.5, parents: [] });
+  for (const d of engine) if (d.checks.every((c) => c.status !== 'fail') && wellPlanned(d)) drawn.push({ d, weight: 0.5 * leanWeight(ENGINE_CHOICE, opts.lean), parents: [] });
 
   const score = (x: (typeof drawn)[number]) => x.weight * 20 + x.d.review.score * 0.2;
   const ranked = [...drawn].sort((a, b) => score(b) - score(a));
@@ -183,7 +186,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   // Five of twelve at most, one of each kind first, go to the special layouts this plot allows.
   const special = (d: Design) => { const a = recipeFromKey(ideaOf(d.id) ?? '')?.arrangement; return a && SPECIAL_ARRANGEMENTS.has(a) ? a : null; };
   // The courtyard house first, then the others in an order of this run's own, so every kind has its turn.
-  const kinds = [...SPECIAL_ARRANGEMENTS].slice(1).map((a) => ({ a, r: rng() })).sort((x, y) => x.r - y.r).map((x) => x.a); kinds.unshift([...SPECIAL_ARRANGEMENTS][0]!);
+  const kinds = [...SPECIAL_ARRANGEMENTS].slice(1).map((a) => ({ a, r: rng() - (opts.lean?.[`a:${a}`] ?? 0) })).sort((x, y) => x.r - y.r).map((x) => x.a); kinds.unshift([...SPECIAL_ARRANGEMENTS][0]!);
   if (!likedRecipe && count >= 6) for (let round = 0; round < 2; round++) for (const a of kinds) { if (chosen.length >= Math.round((count * 5) / 12)) break; const x = ranked.find((k) => special(k.d) === a && !chosen.includes(k) && !clash(k.d, true) && livable(k.d)); if (x) chosen.push(x); }
   for (const x of ranked) { if (chosen.length >= count) break; if (!chosen.includes(x) && !clash(x.d, true) && livable(x.d)) chosen.push(x); }
   // Fewer than a page of strictly different houses: fill with ones that still differ visibly, never near-twins.
