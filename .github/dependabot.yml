@@ -6,6 +6,13 @@ updates:
     directory: /
     schedule: { interval: weekly, day: monday }
     open-pull-requests-limit: 10
+    # The same wait as `minimumReleaseAge` in pnpm-workspace.yaml.
+    cooldown: { default-days: 3 }
+    ignore:
+      # The types must match the Node we run (22 in CI, 24 locally), not the newest one.
+      - { dependency-name: '@types/node', update-types: ['version-update:semver-major'] }
+      # A new major of the compiler is a job of its own, with Next.js: taken by hand.
+      - { dependency-name: typescript, update-types: ['version-update:semver-major'] }
     groups:
       minor-and-patch:
         update-types: [minor, patch]
