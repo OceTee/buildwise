@@ -192,7 +192,12 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const choosing = CREATE.some((c) => c.key === step);
   const deferredPlot = useDeferredValue(plot); const deferredBrief = useDeferredValue(brief);
   const genPlot = choosing ? deferredPlot : plot; const genBrief = choosing ? deferredBrief : brief;
-  const drawnHere = useMemo(() => (genPlot ? generateDesigns(genPlot, genBrief, cfg) : { designs: [] as Design[], notes: [] as string[] }), [genPlot, genBrief, cfg]);
+  const drawnHere = useMemo(() => {
+    if (!genPlot) return { designs: [] as Design[], notes: [] as string[] };
+    const g = generateDesigns(genPlot, genBrief, cfg);
+    // A bungalow that does not fit is not answered with a two-storey house: the page says so and offers it.
+    return isHouse(genBrief.type) ? { ...g, designs: g.designs.filter((d) => d.storeys === genBrief.storeys) } : g;
+  }, [genPlot, genBrief, cfg]);
   // The layout families have nothing (every bedroom ensuite, say): the house solver may, so it is asked, away from the page.
   const [rescue, setRescue] = useState<{ plot: Plot; brief: DesignBrief; design: Design | null } | null>(null);
   useEffect(() => {

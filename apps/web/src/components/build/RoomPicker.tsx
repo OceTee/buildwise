@@ -72,7 +72,7 @@ export function RoomPicker({ brief, setBrief }: { brief: DesignBrief; setBrief: 
           <div className="room-list">
             {HOME_ROOM_KEYS.filter((k) => HOME_ROOMS[k].group === g).map((k) => {
               const n = roomCount(brief, k); const r = HOME_ROOMS[k];
-              return <div key={k} className={`room-row${n ? ' on' : ''}`}><Stepper id={`rm-${k}`} label={r.label} hint={r.blurb} value={n} min={0} max={r.max} onChange={(x) => setBrief(askFor(brief, k, x))} /><span className="small muted">{r.blurb}</span></div>;
+              return <div key={k} className={`room-row${n ? ' on' : ''}`}><Stepper id={`rm-${k}`} label={r.label} hint={r.blurb} value={n} min={0} max={r.max} onChange={(x) => setBrief(askFor(brief, k, x))} />{n > 0 && <span className="small muted">{r.blurb}</span>}</div>;
             })}
           </div>
         </fieldset>
