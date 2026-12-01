@@ -431,26 +431,23 @@ function reachable(room: Room, walls: Wall[], ps: Piece[]): number {
   if (!ways.length || nx < 3 || ny < 3) return 1;
   // Furniture is taken a little smaller than it is drawn, as the walk takes it.
   const solid = ps.filter((p) => p.kind !== 'shower').map((p) => { const m = Math.min(0.06, p.rect.w / 6, p.rect.d / 6); return inflate(p.rect, BODY - m); });
-  const edge = BODY; const bare = new Uint8Array(nx * ny); const g = new Uint8Array(nx * ny); let all = 0;
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-    const x = room.x + (i + 0.5) * step, y = room.y + (j + 0.5) * step;
-    if (x - room.x < edge || room.x + room.w - x < edge || y - room.y < edge || room.y + room.d - y < edge) continue;
-    bare[j * nx + i] = 1; all++;
-    if (!solid.some((r) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.d)) g[j * nx + i] = 1;
-  }
+  const g = new Uint8Array(nx * ny); let all = 0;
+  const X = (i: number) => room.x + (i + 0.5) * step, Y = (j: number) => room.y + (j + 0.5) * step;
+  /** The cells whose middles may lie in a rectangle. */
+  const each = (x0: number, y0: number, x1: number, y1: number, f: (k: number, x: number, y: number) => void) => {
+    const i1 = Math.min(nx - 1, Math.ceil((x1 - room.x) / step)), j1 = Math.min(ny - 1, Math.ceil((y1 - room.y) / step)), i0 = Math.max(0, Math.floor((x0 - room.x) / step) - 1);
+    for (let j = Math.max(0, Math.floor((y0 - room.y) / step) - 1); j <= j1; j++) for (let i = i0; i <= i1; i++) f(j * nx + i, X(i), Y(j));
+  };
+  each(room.x, room.y, room.x + room.w, room.y + room.d, (k, x, y) => { if (x - room.x >= BODY && room.x + room.w - x >= BODY && y - room.y >= BODY && room.y + room.d - y >= BODY) { g[k] = 1; all++; } });
   if (!all) return 1;
-  const cells = ways.map((w) => {
-    let k = -1, bd = 0.45 ** 2;
-    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { if (!g[j * nx + i]) continue; const d = (room.x + (i + 0.5) * step - w.x) ** 2 + (room.y + (j + 0.5) * step - w.y) ** 2; if (d < bd) { bd = d; k = j * nx + i; } }
-    return k;
-  });
+  for (const r of solid) each(r.x, r.y, r.x + r.w, r.y + r.d, (k, x, y) => { if (x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.d) g[k] = 0; });
+  const cells = ways.map((w) => { let at = -1, bd = 0.45 ** 2; each(w.x - 0.45, w.y - 0.45, w.x + 0.45, w.y + 0.45, (k, x, y) => { const d = (x - w.x) ** 2 + (y - w.y) ** 2; if (g[k] && d < bd) { bd = d; at = k; } }); return at; });
   if (cells.some((c) => c < 0)) return 0;
-  const seen = new Uint8Array(nx * ny); const q = [cells[0]!]; seen[cells[0]!] = 1; let n = 1;
-  for (let h = 0; h < q.length; h++) {
-    const c = q[h]!; const x = c % nx, y = Math.floor(c / nx);
-    for (const [X, Y] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]] as const) { if (X < 0 || Y < 0 || X >= nx || Y >= ny) continue; const k = Y * nx + X; if (g[k] && !seen[k]) { seen[k] = 1; n++; q.push(k); } }
-  }
-  return cells.every((c) => seen[c]) ? n / all : 0;
+  // Reached cells are marked 2.
+  const q: number[] = []; const go = (k: number) => { if (g[k] === 1) { g[k] = 2; q.push(k); } };
+  go(cells[0]!);
+  for (let h = 0; h < q.length; h++) { const c = q[h]!, x = c % nx; if (x > 0) go(c - 1); if (x < nx - 1) go(c + 1); go(c - nx); go(c + nx); }
+  return cells.every((c) => g[c] === 2) ? q.length / all : 0;
 }
 /** What goes first when a room is too full to walk about in, and what is only ever moved. */
 const SPARE: FurnishingKind[] = ['armchair', 'side-table', 'coffee-table', 'training-bench', 'desk', 'gaming-desk', 'tv-unit', 'sofa'];

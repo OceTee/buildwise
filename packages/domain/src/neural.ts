@@ -3,7 +3,7 @@
  *
  *  - A text encoder: hashed word and letter-group embeddings, pooled, then a residual hidden layer, giving one vector
  *    per text. Trained contrastively (neural-train.ts) so a question lands near the answer that serves it, whatever
- *    words it uses and however it is spelt; a second head reads the kind of message.
+ *    words it uses and however it is spelt.
  *  - A plain multi-layer network (`Mlp`) for tabular inputs (layout-policy.ts).
  *
  * Forward passes only. Weights ship as 8-bit numbers (`packNet`), so a model is a few hundred kilobytes.
@@ -16,8 +16,6 @@ export interface TextNet {
   /** buckets × dim */ emb: Float32Array;
   /** hidden × dim, hidden */ w1: Float32Array; b1: Float32Array;
   /** dim × hidden */ w2: Float32Array;
-  labels: string[];
-  /** labels × dim, labels */ head: Float32Array; hb: Float32Array;
 }
 
 const SMALL = new Set('a an the and or but if of to in on at for with from by as is are was were be been am i me my we our you your it its this that these those there here so do does did can could will would shall should just very really please'.split(' '));
@@ -103,21 +101,15 @@ export function residual(net: TextNet, h: Float32Array, z: Float32Array, a: Floa
   }
 }
 
-export interface Encoded { vec: Float32Array; scores: Record<string, number> }
-
-/** A text as a unit vector, and how likely each label of the second head is. */
-export function encodeText(net: TextNet, text: string): Encoded {
+/** A text as a unit vector. */
+export function encodeText(net: TextNet, text: string): Float32Array {
   const h = new Float32Array(net.dim); const z = new Float32Array(net.dim); const a = new Float32Array(net.hidden);
   pool(net, textFeatures(text, net.buckets), h);
   residual(net, h, z, a);
-  const logits = net.labels.map((_, l) => { let s = net.hb[l]!; for (let j = 0; j < net.dim; j++) s += net.head[l * net.dim + j]! * z[j]!; return s; });
-  const max = Math.max(...logits);
-  const ex = logits.map((x) => Math.exp(x - max)); const sum = ex.reduce((p, c) => p + c, 0);
-  const scores = Object.fromEntries(net.labels.map((l, i) => [l, ex[i]! / sum]));
   let n = 0; for (let j = 0; j < net.dim; j++) n += z[j]! * z[j]!;
   n = Math.sqrt(n) || 1;
   for (let j = 0; j < net.dim; j++) z[j]! /= n;
-  return { vec: z, scores };
+  return z;
 }
 
 export function cosine(a: Float32Array, b: Float32Array): number {
@@ -173,13 +165,12 @@ export function unpack(p: Packed): Float32Array {
   return x;
 }
 
-export interface PackedTextNet { buckets: number; dim: number; hidden: number; labels: string[]; emb: Packed; w1: Packed; b1: Packed; w2: Packed; head: Packed; hb: Packed }
+export interface PackedTextNet { buckets: number; dim: number; hidden: number; emb: Packed; w1: Packed; b1: Packed; w2: Packed }
 export const packNet = (t: TextNet): PackedTextNet => ({
-  buckets: t.buckets, dim: t.dim, hidden: t.hidden, labels: t.labels, emb: pack(t.emb, t.dim), w1: pack(t.w1, t.dim), b1: pack(t.b1, t.hidden),
-  w2: pack(t.w2, t.hidden), head: pack(t.head, t.dim), hb: pack(t.hb, t.labels.length),
+  buckets: t.buckets, dim: t.dim, hidden: t.hidden, emb: pack(t.emb, t.dim), w1: pack(t.w1, t.dim), b1: pack(t.b1, t.hidden), w2: pack(t.w2, t.hidden),
 });
 export const unpackNet = (p: PackedTextNet): TextNet => ({
-  buckets: p.buckets, dim: p.dim, hidden: p.hidden, labels: p.labels, emb: unpack(p.emb), w1: unpack(p.w1), b1: unpack(p.b1), w2: unpack(p.w2), head: unpack(p.head), hb: unpack(p.hb),
+  buckets: p.buckets, dim: p.dim, hidden: p.hidden, emb: unpack(p.emb), w1: unpack(p.w1), b1: unpack(p.b1), w2: unpack(p.w2),
 });
 export interface PackedMlp { sizes: number[]; w: Packed[]; b: Packed[] }
 export const packMlp = (m: Mlp): PackedMlp => ({ sizes: m.sizes, w: m.w.map((x, l) => pack(x, m.sizes[l]!)), b: m.b.map((x) => pack(x, x.length)) });

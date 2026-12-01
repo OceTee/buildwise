@@ -38,8 +38,8 @@ export function expertIndex(docs: SearchDoc[], net: TextNet): ExpertIndex {
     head: head.map((h, i) => new Set([...h, ...(docs[i]!.asks ?? []).flatMap(terms)])),
     asks: docs.map((d) => [d.question, ...(d.asks ?? [])].map((a) => new Set(terms(a)))),
     concepts: docs.map((d) => new Set(conceptsOf(`${d.question} ${d.tags.join(' ')}`))),
-    vec: docs.map((d) => encodeText(net, docText(d)).vec),
-    askVec: docs.map((d) => [d.question, ...(d.asks ?? [])].map((a) => encodeText(net, a).vec)),
+    vec: docs.map((d) => encodeText(net, docText(d))),
+    askVec: docs.map((d) => [d.question, ...(d.asks ?? [])].map((a) => encodeText(net, a))),
   };
 }
 
@@ -49,7 +49,7 @@ export const RANK_FEATURES = 12;
 
 /** The best candidates for a question with the features the ranker weighs. */
 export function candidates(ix: ExpertIndex, net: TextNet, query: string, keep = 12): { i: number; x: Float32Array; base: number }[] {
-  const q = [...new Set(terms(query))]; const qc = new Set(conceptsOf(query)); const v = encodeText(net, query).vec;
+  const q = [...new Set(terms(query))]; const qc = new Set(conceptsOf(query)); const v = encodeText(net, query);
   const qMass = q.reduce((s, t) => s + idf(ix, t), 0) || 1;
   const bm = ix.tf.map((m, i) => { let s = 0; for (const t of q) { const f = m.get(t); if (f) s += idf(ix, t) * ((f * 2.4) / (f + 1.4 * (0.25 + (0.75 * ix.len[i]!) / ix.avg))); } return s; });
   const cd = ix.vec.map((d) => cosine(d, v)); const ca = ix.askVec.map((as) => Math.max(...as.map((a) => cosine(a, v))));

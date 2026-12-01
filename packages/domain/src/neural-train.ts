@@ -49,12 +49,14 @@ export function trainTextNet(docs: string[], pairs: Pair[], labelled: Labelled[]
   const r = seededRandom(o.seed);
   const L = Math.max(1, o.labels.length);
   const net: TextNet = {
-    buckets: o.buckets, dim: o.dim, hidden: o.hidden, labels: o.labels,
+    buckets: o.buckets, dim: o.dim, hidden: o.hidden,
     emb: init(o.buckets * o.dim, 0.1, r), w1: init(o.hidden * o.dim, 1 / Math.sqrt(o.dim), r), b1: new Float32Array(o.hidden),
-    w2: init(o.dim * o.hidden, 0.2 / Math.sqrt(o.hidden), r), head: init(L * o.dim, 0.05, r), hb: new Float32Array(L),
+    w2: init(o.dim * o.hidden, 0.2 / Math.sqrt(o.hidden), r),
   };
-  const G = { emb: new Float32Array(net.emb.length), w1: new Float32Array(net.w1.length), b1: new Float32Array(net.b1.length), w2: new Float32Array(net.w2.length), head: new Float32Array(net.head.length), hb: new Float32Array(net.hb.length) };
-  const opt = { emb: new Adam(net.emb, o.lr, 0, o.dim), w1: new Adam(net.w1, o.lr / 2, o.decay), b1: new Adam(net.b1, o.lr / 2), w2: new Adam(net.w2, o.lr / 2, o.decay), head: new Adam(net.head, o.lr, o.decay), hb: new Adam(net.hb, o.lr) };
+  // A second head that reads the kind of message: it shapes the encoder in training and is not shipped.
+  const head = init(L * o.dim, 0.05, r), hb = new Float32Array(L);
+  const G = { emb: new Float32Array(net.emb.length), w1: new Float32Array(net.w1.length), b1: new Float32Array(net.b1.length), w2: new Float32Array(net.w2.length), head: new Float32Array(head.length), hb: new Float32Array(hb.length) };
+  const opt = { emb: new Adam(net.emb, o.lr, 0, o.dim), w1: new Adam(net.w1, o.lr / 2, o.decay), b1: new Adam(net.b1, o.lr / 2), w2: new Adam(net.w2, o.lr / 2, o.decay), head: new Adam(head, o.lr, o.decay), hb: new Adam(hb, o.lr) };
   const touched = new Set<number>();
 
   const forward = (text: string, drop: number): Pass => {
@@ -116,13 +118,13 @@ export function trainTextNet(docs: string[], pairs: Pair[], labelled: Labelled[]
         for (let k = 0; k < share; k++) {
           const ex0 = lab[lp++ % lab.length]!;
           const p = forward(roughen(ex0.text, r, o.noise), o.drop);
-          const logits = o.labels.map((_, l) => { let x = net.hb[l]!; for (let j = 0; j < o.dim; j++) x += net.head[l * o.dim + j]! * p.z[j]!; return x; });
+          const logits = o.labels.map((_, l) => { let x = hb[l]!; for (let j = 0; j < o.dim; j++) x += head[l * o.dim + j]! * p.z[j]!; return x; });
           const mx = Math.max(...logits); const ex = logits.map((x) => Math.exp(x - mx)); const sum = ex.reduce((a, b) => a + b, 0);
           const gz = new Float32Array(o.dim);
           for (let l = 0; l < o.labels.length; l++) {
             const c = ((ex[l]! / sum - (l === ex0.label ? 1 : 0)) * o.labelWeight) / share;
             G.hb[l]! += c;
-            for (let j = 0; j < o.dim; j++) { G.head[l * o.dim + j]! += c * p.z[j]!; gz[j]! += c * net.head[l * o.dim + j]!; }
+            for (let j = 0; j < o.dim; j++) { G.head[l * o.dim + j]! += c * p.z[j]!; gz[j]! += c * head[l * o.dim + j]!; }
           }
           backZ(p, gz);
         }
