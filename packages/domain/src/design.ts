@@ -20,7 +20,7 @@ import {
 } from './building';
 import { cladAreas } from './finishes';
 import { courtsOf, courtsOfDesign } from './courts';
-import { bends, bentArea, blockArea, groundBox, groundRects, liftAt, liftOfBlock, roomArea, shapeOf, splitSteps, stretchAt, trueArea, trueLength, truePerimeter, trueWidth, type Shape } from './shape';
+import { bends, bentArea, blockArea, groundBox, groundRects, roomArea, shapeOf, stretchAt, trueArea, trueLength, truePerimeter, trueWidth, type Shape } from './shape';
 import { linkProblems } from './links';
 import { edgeOnStrip, hallEdges, stairOpenings, stairRun } from './stairs';
 import { affinity, planningAnalysis } from './adjacency';
@@ -440,7 +440,7 @@ export interface Design {
   plot: Plot;
   brief: DesignBrief;
   /** Layout family: rooms off a central hallway, an L-plan with a bedroom wing, and so on. */
-  typology: 'hallway' | 'l-plan' | 'pavilion' | 'hub' | 'core' | 'row' | 'ai';
+  typology: 'l-plan' | 'hub' | 'core' | 'row' | 'ai';
   /** One sentence on the layout idea (the summary adds the numbers). */
   blurb: string;
   /** How many of the person's own edits are applied (0 for a generated design). */
@@ -580,7 +580,6 @@ export const flatAreaM2 = (beds: number) => 28 + 22 * beds;
 /** The programme for any building type: houses room by room, everything else from its type. */
 function programmeFor(cfg: DesignConfig, b: DesignBrief): Programme {
   const info = typeOf(b);
-  if (isHouse(b.type)) return { floors: programme(cfg, b), corridorM: cfg.corridorM, corridorNames: ['Hallway', 'Landing'], filler: HOME_FILLER };
   const S = b.storeys; const n = b.units;
   const has = (f: FeatureKey) => b.features.includes(f);
   const it = (kind: RuledKind, name: string, target?: number): Item => ({ ...item(cfg, kind, name), ...(target ? { target: Math.max(target, cfg.rooms[kind].minM2) } : {}) });
@@ -962,17 +961,10 @@ function layBand(itemsIn: Item[], band: Local, corridorSide: 'start' | 'end', cf
 export const ensuiteName = (i: { kind: RoomKind; name: string }) => (i.kind === 'master' ? 'Ensuite' : `${i.name} ensuite`);
 
 interface Variant {
-  key: string; name: string; orient: 'across' | 'along'; depth: number; mirror: boolean; single?: boolean; blurb: string;
+  key: string; name: string; orient: 'across' | 'along'; depth: number; single?: boolean; blurb: string;
   /** Depth of the rear band when it differs from the front (deep halls behind a shallow foyer band). */
   depthRear?: number;
 }
-const VARIANTS: Variant[] = [
-  { key: 'wide', name: 'Wide frontage', orient: 'across', depth: 3.6, mirror: false, blurb: 'A long, shallow plan facing the street: every room gets daylight from the front or back.' },
-  { key: 'balanced', name: 'Balanced', orient: 'across', depth: 4.5, mirror: true, blurb: 'Well-proportioned rooms either side of a central hallway, with a side passage for access and air flow.' },
-  { key: 'compact', name: 'Compact', orient: 'across', depth: 5.4, mirror: false, blurb: 'Deeper rooms and a shorter house, leaving the most garden.' },
-  { key: 'long', name: 'Long plan', orient: 'along', depth: 3.9, mirror: false, blurb: 'Rooms run front to back off a central hallway: suits narrow, deep plots.' },
-  { key: 'narrow', name: 'Narrow plan', orient: 'along', depth: 3.6, mirror: true, single: true, blurb: 'One row of rooms along a side hallway: fits the narrowest plots.' },
-];
 
 /** Proportions tried for a non-house type: its band depths, facing the street and (first pair) running back. */
 function typeVariants(type: BuildingType): Variant[] {
@@ -980,7 +972,7 @@ function typeVariants(type: BuildingType): Variant[] {
   const sizes = ['Classic', 'Generous', 'Compact', 'Slim'];
   const corridor = info.noCorridor ? '' : info.corridorNames[1].toLowerCase();
   const out: Variant[] = info.bands.map(([f, r], i) => ({
-    key: `front-${i}`, name: `${sizes[i] ?? 'Alternative'} street front`, orient: 'across', depth: f || r, depthRear: r, mirror: false, single: f === 0,
+    key: `front-${i}`, name: `${sizes[i] ?? 'Alternative'} street front`, orient: 'across', depth: f || r, depthRear: r, single: f === 0,
     blurb: info.noCorridor
       ? 'The homes stand side by side along the street, each with its own front door, garden behind and stair.'
       : `A long front to the street, with rooms either side of a central ${corridor} and the stair core at one end.`,
@@ -989,12 +981,12 @@ function typeVariants(type: BuildingType): Variant[] {
   // Rooms on one side of the corridor only: the narrowest building, for tight plots.
   if (!info.noCorridor && f === r) {
     out.push({
-      key: 'narrow', name: 'Narrow plan', orient: 'along', depth: r, mirror: false, single: true,
+      key: 'narrow', name: 'Narrow plan', orient: 'along', depth: r, single: true,
       blurb: `One row of rooms along a side ${corridor}, running back from the street: fits narrow plots and gives every room cross-ventilation.`,
     });
   }
   out.push({
-    key: 'deep', name: 'Deep plan', orient: 'along', depth: f || r, depthRear: r, mirror: false, single: f === 0,
+    key: 'deep', name: 'Deep plan', orient: 'along', depth: f || r, depthRear: r, single: f === 0,
     blurb: info.noCorridor
       ? 'The homes run back from the street side by side: suits deep plots.'
       : `Runs from the street to the back of the plot, rooms either side of the ${corridor}: suits narrow, deep plots.`,
@@ -1070,9 +1062,7 @@ function tryAll(plot: Plot, brief: DesignBrief, base: DesignConfig, max = MAX_DE
       ...(includeComparisonVariants ? [hubPlan(plot, brief, cfg, ENTRY_COURT_VARIANT)] : []),
       ...(includeComparisonVariants && brief.kitchen === 'closed' ? [hubPlan(plot, brief, cfg, HOSTING_VARIANT)] : []),
       narrowPlan(plot, brief, cfg, false), narrowPlan(plot, brief, cfg, true),
-      // The older corridor plans stay as candidates; the hall-length rule rejects any with a hallway strip.
-      ...VARIANTS.map((v) => layout(plot, brief, cfg, v)),
-      ...(brief.storeys === 1 ? L_VARIANTS.map((v) => lPlan(plot, brief, cfg, v)) : PAV_VARIANTS.map((v) => pavilion(plot, brief, cfg, v))),
+      lPlan(plot, brief, cfg),
     ]
     : typeVariants(brief.type).map((v) => layout(plot, brief, cfg, v)));
   // On chosen ground: rooms sized to fill it, then a little smaller while that does not fit.
@@ -1196,54 +1186,45 @@ function layout(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Variant): 
   const L = round(Math.max(...fl.flatMap((f) => [bandLength(f.front, Df), bandLength(f.rear, Dr)])), 2);
   const Dt = round((v.single ? 0 : Df) + corr + Dr, 2);
   if (L > AL + 1e-6 || Dt > BL + 1e-6) return null;
-  // Mirrored plans start from the far side; round towards the inside so the house never crosses the building line.
-  const inward = (x: number) => Math.floor(x * 100 + 1e-6) / 100;
-  const a0 = across && v.mirror ? inward(A0 + AL - L) : round(A0, 2);
-  const b0 = !across && v.mirror ? inward(B0 + BL - Dt) : round(B0, 2);
+  const a0 = round(A0, 2), b0 = round(B0, 2);
   const toPlan = (r: Local): Rect => (across ? { x: r.a, y: r.b, w: r.la, d: r.lb } : { x: r.b, y: r.a, w: r.lb, d: r.la });
-  const block: Block = { id: 'b1', name: isHouse(brief.type) ? 'House' : typeOf(brief).label, kind: 'house', storeys: fl.length, ...roundRect(toPlan({ a: a0, b: b0, la: L, lb: Dt })), ridge: 'x' };
+  const block: Block = { id: 'b1', name: typeOf(brief).label, kind: 'house', storeys: fl.length, ...roundRect(toPlan({ a: a0, b: b0, la: L, lb: Dt })), ridge: 'x' };
   block.ridge = block.w >= block.d ? 'x' : 'y';
 
   const rooms: Placed[] = [];
   const place = (kind: RoomKind, name: string, storey: number, r: Local) => rooms.push({ kind, name, storey, block: block.id, ...roundRect(toPlan(r)) });
   fl.forEach((f, s) => {
-    const order = (items: Item[]) => (v.mirror && across ? [...items].reverse() : items);
     let b = b0;
     if (!v.single) {
-      for (const x of layBand(order(f.front), { a: a0, b, la: L, lb: Df }, 'end', cfg, P.filler)) place(x.item.kind, x.item.name, s, x.r);
+      for (const x of layBand(f.front, { a: a0, b, la: L, lb: Df }, 'end', cfg, P.filler)) place(x.item.kind, x.item.name, s, x.r);
       b = round(b + Df, 3);
     }
     if (corr) {
       place('corridor', s === 0 ? P.corridorNames[0] : P.corridorNames[1], s, { a: a0, b, la: L, lb: corr });
       b = round(b + corr, 3);
     }
-    for (const x of layBand(order(f.rear), { a: a0, b, la: L, lb: Dr }, 'start', cfg, P.filler)) {
+    for (const x of layBand(f.rear, { a: a0, b, la: L, lb: Dr }, 'start', cfg, P.filler)) {
       place(x.item.kind, x.item.name, s, x.r);
       if (x.ensuite) place('ensuite', ensuiteName(x.item), s, x.ensuite);
     }
   });
-  const typology: Design['typology'] = isHouse(brief.type) ? 'hallway' : P.noCorridor ? 'row' : 'core';
+  const typology: Design['typology'] = P.noCorridor ? 'row' : 'core';
   return finish(plot, brief, cfg, envelope, { key: v.key, name: v.name, blurb: v.blurb, typology }, [block], rooms);
 }
-
-interface LVariant { key: string; name: string; depth: number; single: boolean; mirror: boolean; blurb: string }
-const L_VARIANTS: LVariant[] = [
-  { key: 'l-plan', name: 'L-plan', depth: 4.2, single: false, mirror: false, blurb: 'Living rooms across the front and the bedrooms in their own wing behind, around a private garden.' },
-  { key: 'l-gallery', name: 'Garden L', depth: 3.9, single: true, mirror: true, blurb: 'A single row of bedrooms off a gallery that looks onto the side garden; every bedroom has its own outside wall.' },
-];
 
 /**
  * L-plan bungalows: a living wing across the front (living, dining, kitchen) and a bedroom wing running back
  * along one side, its hallway opening off the living room. Bedrooms stay away from guests and the street.
  */
-function lPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: LVariant): Design | null {
+function lPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig): Design | null {
   if (brief.storeys !== 1) return null;
   const { envelope, fy0 } = siteFrame(plot, brief, cfg);
   if (envelope.w < 9 || envelope.d < 10) return null;
   const c = cfg.corridorM;
   const masterStack = brief.ensuite ? cfg.rooms.master.minDimM + cfg.rooms.ensuite.minDimM : 0;
-  const Dp = round(Math.max(cfg.minBandM, v.depth), 2);
-  const D = round(Math.max(cfg.minBandM, v.depth, masterStack), 2);
+  const depth = 4.2;
+  const Dp = round(Math.max(cfg.minBandM, depth), 2);
+  const D = round(Math.max(cfg.minBandM, depth, masterStack), 2);
   const [prog] = programme(cfg, brief);
   const wc = prog!.front.filter((i) => i.kind === 'wc');
   // The living room must reach past the bedroom wing's hallway so the hallway opens off it.
@@ -1251,16 +1232,16 @@ function lPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: LVariant): 
   const pub = prog!.front.filter((i) => i.kind !== 'wc').map((i) => (i.kind === 'living' || i.kind === 'living-kitchen' ? { ...i, minDim: Math.max(i.minDim, reach) } : i));
   // The master goes to the far end of the bedroom wing: the quietest spot, with the wing's back wall for light.
   const priv = [...wc, ...prog!.rear.filter((i) => i.kind !== 'master'), ...prog!.rear.filter((i) => i.kind === 'master')];
-  const bands0 = v.single ? { front: priv, rear: [] as Item[] } : balance({ front: priv, rear: [] }, D, D);
+  const bands0 = balance({ front: priv, rear: [] }, D, D);
   const atStart = pub[0]?.kind;
   // A WC that would have to sit against the living rooms (its band has nowhere else for it) moves to the other band.
-  if (!v.single && atStart && affinity(atStart, 'wc') < 0 && bands0.front.filter((i) => !i.withEnsuite).length < 2) {
+  if (atStart && affinity(atStart, 'wc') < 0 && bands0.front.filter((i) => !i.withEnsuite).length < 2) {
     const wcs = bands0.front.filter((i) => i.kind === 'wc');
     bands0.front = bands0.front.filter((i) => i.kind !== 'wc'); bands0.rear = [...bands0.rear, ...wcs];
   }
   const bands = { front: arrange(bands0.front, atStart), rear: arrange(bands0.rear, atStart) };
   const Lb = round(Math.max(bandLength(bands.front, D), bandLength(bands.rear, D)), 2);
-  const Wb = round(v.single ? D + c : 2 * D + c, 2);
+  const Wb = round(2 * D + c, 2);
   // The living wing runs at least a room's width past the bedroom wing, or it would just be a rectangle.
   const Lp = round(Math.max(bandLength(pub, Dp), Wb + cfg.rooms.bedroom.minDimM), 2);
   if (Lp > envelope.w + 1e-6 || Dp + Lb > envelope.y + envelope.d - fy0 + 1e-6) return null;
@@ -1283,114 +1264,8 @@ function lPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: LVariant): 
   };
   putBand(bands.front, x0, 'end');
   rooms.push({ kind: 'corridor', name: 'Hallway', storey: 0, block: bedBlock.id, ...roundRect({ x: x0 + D, y: y1, w: c, d: Lb }) });
-  if (!v.single) putBand(bands.rear, round(x0 + D + c, 3), 'start');
-
-  let blocks = [pubBlock, bedBlock];
-  let placed = rooms;
-  if (v.mirror) {
-    // Flip across the buildable area so the bedroom wing runs down the other side of the plot.
-    const flip = <T extends Rect>(r: T): T => ({ ...r, x: round(envelope.x + envelope.w - (r.x - envelope.x) - r.w, 3) });
-    blocks = blocks.map(flip); placed = placed.map(flip);
-  }
-  return finish(plot, brief, cfg, envelope, { key: v.key, name: v.name, blurb: v.blurb, typology: 'l-plan' }, blocks, placed);
-}
-
-interface PVariant { key: string; name: string; depth: number; pav: number; mirror: boolean; blurb: string }
-const PAV_VARIANTS: PVariant[] = [
-  { key: 'pavilion', name: 'Garden pavilion', depth: 4.2, pav: 5.0, mirror: false, blurb: 'A two-storey house beside a single-storey living pavilion that reaches into the garden: the day rooms get light and breeze from three sides.' },
-  { key: 'pavilion-court', name: 'Pavilion and entry court', depth: 4.5, pav: 5.4, mirror: true, blurb: 'The living pavilion steps back from the street to make an entrance court by the front door; the bedrooms are upstairs in the main house.' },
-];
-
-/**
- * Pavilion plans (two or three storeys): the bedrooms, stair and service rooms in a compact main house, and the
- * living and dining rooms in a single-storey pavilion beside it. The pavilion starts at the line of the hallway, so
- * it steps back from the street and leaves an entrance court by the front door; the hallway runs straight into the
- * dining room, the kitchen sits at the pavilion end of the house sharing a wall with the dining room, and the living
- * room ends the pavilion on the garden side.
- */
-function pavilion(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: PVariant): Design | null {
-  if (!isHouse(brief.type) || brief.storeys < 2) return null;
-  const { envelope, fy0 } = siteFrame(plot, brief, cfg);
-  const floors = programme(cfg, brief);
-  const g = floors[0]!;
-  const ground = [...g.front, ...g.rear];
-  const day = (i: Item) => i.kind === 'living' || i.kind === 'living-kitchen' || i.kind === 'dining';
-  // The pavilion: dining first (it meets the hallway and the kitchen), the living room last (the garden end).
-  const pav = [...ground.filter((i) => i.kind === 'dining' || i.kind === 'living-kitchen'), ...ground.filter((i) => i.kind === 'living')];
-  if (!pav.length) return null;
-  const c = cfg.corridorM;
-  const ens = cfg.rooms.ensuite.minDimM;
-  const masterStack = Math.max(0, ...floors.flatMap((f) => [...f.front, ...f.rear]).filter((i) => i.withEnsuite).map((i) => i.minDim + ens));
-  const Df = round(Math.max(cfg.minBandM, v.depth), 2);
-  const Dr = round(Math.max(cfg.minBandM, v.depth, cfg.stair.minRunM, masterStack), 2);
-  const entry: Item = { kind: 'corridor', name: 'Entrance hall', target: 0, min: 0, minDim: 2.2, fixedW: 2.4, pinEnd: true };
-  const core = ground.filter((i) => i.kind === 'stair' || i.kind === 'lift');
-  const kitchen = ground.filter((i) => i.kind === 'kitchen').map((i) => ({ ...i, pinEnd: true }));
-  // The guest WC goes in the back corner of the entrance hall (guests never pass the kitchen or a bedroom), when the
-  // hall is deep enough to keep a proper lobby in front of it.
-  const wcHall = Df >= 3.8 ? ground.filter((i) => i.kind === 'wc') : [];
-  // The ground-floor store becomes the kitchen's pantry (it sits beside the kitchen; spare length widens it).
-  const rest = ground.filter((i) => !day(i) && i.kind !== 'kitchen' && i.kind !== 'stair' && i.kind !== 'lift' && !wcHall.includes(i))
-    .map((i) => (i.kind === 'store' && kitchen.length ? { ...i, name: 'Pantry and store' } : i));
-  const pantry = (i: Item) => i.name === 'Pantry and store';
-  const split0 = balance({ front: rest.filter((i) => !pantry(i)), rear: [...core, ...rest.filter(pantry)] }, Df, Dr);
-  // The pantry stays in the kitchen's band whatever the balancing did.
-  const split = { front: split0.front.filter((i) => !pantry(i)), rear: [...split0.rear, ...split0.front.filter(pantry)] };
-  const fl = [
-    { front: arrange([...split.front, entry]), rear: arrange([...split.rear, ...kitchen]) },
-    ...floors.slice(1).map((f) => { const b = balance(f, Df, Dr); return { front: arrange(b.front), rear: arrange(b.rear) }; }),
-  ];
-  const L = round(Math.max(...fl.flatMap((f) => [bandLength(f.front, Df), bandLength(f.rear, Dr)])), 2);
-  const Da = round(Df + c + Dr, 2);
-  // Pavilion rooms run back from the hallway line; the dining room overlaps the kitchen enough for a door between them.
-  const Wp = round(Math.max(v.pav, ...pav.map((i) => i.minDim)), 2);
-  const lengths = pav.map((i, k) => round(Math.max(i.target / Wp, i.minDim, i.min / Wp, k === 0 && pav.length > 1 ? c + 1.6 : 0), 2));
-  const Lp = round(lengths.reduce((x, y) => x + y, 0), 2);
-  const yB = round(fy0 + Df, 2);
-  if (L + Wp > envelope.w + 1e-6 || Math.max(fy0 + Da, yB + Lp) > envelope.y + envelope.d + 1e-6) return null;
-
-  const x0 = envelope.x;
-  const main: Block = { id: 'b1', name: 'Main house', kind: 'house', storeys: fl.length, ...roundRect({ x: x0, y: fy0, w: L, d: Da }), ridge: L >= Da ? 'x' : 'y' };
-  const pv: Block = { id: 'b2', name: 'Living pavilion', kind: 'house', storeys: 1, ...roundRect({ x: x0 + L, y: yB, w: Wp, d: Lp }), ridge: 'y' };
-  const rooms: Placed[] = [];
-  const toPlan = (r: Local): Rect => roundRect({ x: r.a, y: r.b, w: r.la, d: r.lb });
-  // Spare length in the service band: a home office if it fits, else a pantry when there is no store yet.
-  const hasStore = ground.some((i) => i.kind === 'store');
-  const service: Filler = { big: { kind: 'study', name: 'Home office' }, small: hasStore ? null : { kind: 'store', name: 'Pantry' } };
-  fl.forEach((f, s) => {
-    for (const x of layBand(f.front, { a: x0, b: fy0, la: L, lb: Df }, 'end', cfg)) {
-      const r = toPlan(x.r);
-      if (s === 0 && x.item.name === 'Entrance hall' && wcHall.length) {
-        // Lobby across the front; behind it the WC on the court side (its window) and a short passage to the hallway.
-        const wcD = round(Math.max(cfg.rooms.wc.minM2 / cfg.rooms.wc.minDimM, 1.8), 2);
-        const wcW = round(Math.max(cfg.rooms.wc.minDimM, 1.0), 2);
-        const yWc = round(r.y + r.d - wcD, 3);
-        rooms.push({ kind: 'corridor', name: 'Entrance hall', storey: 0, block: main.id, ...roundRect({ x: r.x, y: r.y, w: r.w, d: yWc - r.y }) });
-        rooms.push({ kind: 'corridor', name: 'Lobby', storey: 0, block: main.id, ...roundRect({ x: r.x, y: yWc, w: r.w - wcW, d: wcD }) });
-        rooms.push({ kind: 'wc', name: wcHall[0]!.name, storey: 0, block: main.id, ...roundRect({ x: r.x + r.w - wcW, y: yWc, w: wcW, d: wcD }) });
-        continue;
-      }
-      rooms.push({ kind: x.item.kind, name: x.item.name, storey: s, block: main.id, ...r });
-    }
-    rooms.push({ kind: 'corridor', name: s === 0 ? 'Hallway' : 'Landing', storey: s, block: main.id, ...roundRect({ x: x0, y: yB, w: L, d: c }) });
-    for (const x of layBand(f.rear, { a: x0, b: round(yB + c, 3), la: L, lb: Dr }, 'start', cfg, s === 0 ? service : HOME_FILLER)) {
-      rooms.push({ kind: x.item.kind, name: x.item.name, storey: s, block: main.id, ...toPlan(x.r) });
-      if (x.ensuite) rooms.push({ kind: 'ensuite', name: ensuiteName(x.item), storey: s, block: main.id, ...toPlan(x.ensuite) });
-    }
-  });
-  let y = yB;
-  pav.forEach((i, k) => {
-    const d = k === pav.length - 1 ? round(yB + Lp - y, 3) : lengths[k]!;
-    rooms.push({ kind: i.kind, name: i.name, storey: 0, block: pv.id, ...roundRect({ x: x0 + L, y, w: Wp, d }) });
-    y = round(y + d, 3);
-  });
-  let blocks = [main, pv];
-  let placed = rooms;
-  if (v.mirror) {
-    const flip = <T extends Rect>(r: T): T => ({ ...r, x: round(envelope.x + envelope.w - (r.x - envelope.x) - r.w, 3) });
-    blocks = blocks.map(flip); placed = placed.map(flip);
-  }
-  return finish(plot, brief, cfg, envelope, { key: v.key, name: v.name, blurb: v.blurb, typology: 'pavilion' }, blocks, placed);
+  putBand(bands.rear, round(x0 + D + c, 3), 'start');
+  return finish(plot, brief, cfg, envelope, { key: 'l-plan', name: 'L-plan', typology: 'l-plan', blurb: 'Living rooms across the front and the bedrooms in their own wing behind, around a private garden.' }, [pubBlock, bedBlock], rooms);
 }
 
 interface HubVariant {
@@ -2999,7 +2874,6 @@ export function reviewDesign(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CONFI
   planningNotes(d, hi, co, (n) => { score += n; });
   if (d.typology === 'l-plan') { hi.push('Bedrooms sit in their own wing off the living room, so sleeping rooms stay quiet and away from visitors.'); score += 6; }
   else if (d.typology === 'hub') { hi.push(d.storeys > 1 ? 'No corridors: you arrive in an entrance hall that opens to the living and dining rooms, and upstairs the bedrooms gather round the family lounge and a short lobby.' : 'No corridors: every room opens off the entrance hall, the living spaces or a short bedroom lobby, so nothing is spent on passages and visitors never pass the bedrooms.'); score += 6; }
-  else if (d.typology === 'pavilion') { hi.push('The living rooms are a single-storey pavilion: light and breeze from three sides, a taller ceiling under the roof, and the bedrooms quiet upstairs in the main house.'); score += 7; }
   else if (d.storeys > 1 && master && master.storey > 0) { hi.push('Living spaces are downstairs and the master suite upstairs, keeping visitors and family rooms apart.'); score += 4; }
   else if (living && master && master.y > living.y + 0.5) { hi.push('Living rooms face the street and the bedrooms the quieter back of the plot.'); score += 3; }
 

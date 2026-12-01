@@ -108,4 +108,3 @@ export function netQuantity(gross: bigint, deductions: bigint, wastePct: number)
   return { net: base + waste, waste };
 }
 
-export const roundDec = (v: bigint, dp: number) => { const f = 10n ** BigInt(6 - dp); return divRound(v, f) * f; };

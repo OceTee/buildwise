@@ -9,6 +9,7 @@ import { clipTo, glassMaterial, patterned, roofMaterial, type Pattern } from './
 import { Plants, type Plant as Planted } from './plants';
 import { isWarming, keepBusy } from './director';
 import { PALETTE, toScene, typeOfBrief, useReducedMotion, type View } from './shared';
+import { elPosts, elSides } from '../elements';
 
 // ---------------------------------------------------------------- the building
 
@@ -195,34 +196,6 @@ function runs(from: number, to: number, holes: [number, number][]): [number, num
   }
   if (to > cur + 1e-3) out.push([cur, to]);
   return out;
-}
-
-// ---------------------------------------------------------------- architectural elements
-
-interface Sides { front: boolean; rear: boolean; left: boolean; right: boolean }
-
-/** Which sides of an element's rectangle stand against the building on its storey (the rest are open). */
-function attachedSides(d: Design, e: ArchElement): Sides {
-  const s = Math.max(0, e.storey);
-  const inside = (x: number, y: number) => d.blocks.some((b) => s < b.storeys && x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.d);
-  const mx = e.x + e.w / 2, my = e.y + e.d / 2, p = 0.12;
-  return { front: inside(mx, e.y - p), rear: inside(mx, e.y + e.d + p), left: inside(e.x - p, my), right: inside(e.x + e.w + p, my) };
-}
-
-/** Column (or post) positions: open outer corners, and every `spacing` metres or less along each open side. */
-function postsFor(e: ArchElement, att: Sides, inset: number, spacing: number): [number, number][] {
-  const x0 = e.x + inset, x1 = e.x + e.w - inset, y0 = e.y + inset, y1 = e.y + e.d - inset;
-  const pts = new Map<string, [number, number]>();
-  const put = (x: number, y: number) => pts.set(`${x.toFixed(2)},${y.toFixed(2)}`, [x, y]);
-  const corners: [number, number, boolean][] = [[x0, y0, !att.front && !att.left], [x1, y0, !att.front && !att.right], [x1, y1, !att.rear && !att.right], [x0, y1, !att.rear && !att.left]];
-  for (const [x, y, ok] of corners) if (ok) put(x, y);
-  const edges: [boolean, number, number, number, number][] = [[!att.front, x0, y0, x1, y0], [!att.rear, x0, y1, x1, y1], [!att.left, x0, y0, x0, y1], [!att.right, x1, y0, x1, y1]];
-  for (const [open, ax, ay, bx, by] of edges) {
-    if (!open) continue;
-    const n = Math.ceil(Math.hypot(bx - ax, by - ay) / spacing - 1e-6);
-    for (let i = 1; i < n; i++) put(ax + ((bx - ax) * i) / n, ay + ((by - ay) * i) / n);
-  }
-  return [...pts.values()];
 }
 
 /**
@@ -540,7 +513,7 @@ export function buildParts(design: Design, plot: Plot, photo: boolean, look: Loo
     if (!(e.w > 0.01 && e.d > 0.01)) continue;
     hung = split ? liftOfElement(design, e) : null;
     const s = Math.min(Math.max(0, Math.round(e.storey)), top - 1);
-    const att = attachedSides(design, e);
+    const att = elSides(design, e);
     const x0 = e.x, x1 = e.x + e.w, y0 = e.y, y1 = e.y + e.d;
     const z = s * H;
     const key: MaterialKey = isMaterial(e.material) ? e.material : accent;
@@ -575,7 +548,7 @@ export function buildParts(design: Design, plot: Plot, photo: boolean, look: Loo
           }
         } else box(s, 'elem', rx0, rx1, ry0, ry1, zt - rt, zt, true);
         const cw = 0.2;
-        for (const [px, py] of postsFor(e, att, 0.22, 3)) {
+        for (const [px, py] of elPosts(e, att, 0.22, 3)) {
           box(s, solid, px - cw / 2, px + cw / 2, py - cw / 2, py + cw / 2, z + 0.12, zt - rt);
           if (photo) {
             const baseMat = key === 'timber' ? (isMaterial(finishOf(design, near?.id)?.base) ? `m:${finishOf(design, near?.id)!.base}` : 'm:stone') : solid;
@@ -634,7 +607,7 @@ export function buildParts(design: Design, plot: Plot, photo: boolean, look: Loo
         const h = att.front || att.rear || att.left || att.right ? Math.min(e.heightM ?? 2.5, H - 0.48) : e.heightM ?? 2.5; const bd = 0.24;
         const mat = solid;
         const pw = 0.15;
-        for (const [px, py] of postsFor(e, att, 0.12, 3)) box(s, mat, px - pw / 2, px + pw / 2, py - pw / 2, py + pw / 2, z, z + h - bd, false);
+        for (const [px, py] of elPosts(e, att, 0.12, 3)) box(s, mat, px - pw / 2, px + pw / 2, py - pw / 2, py + pw / 2, z, z + h - bd, false);
         const beam = (a0: number, a1: number, b0: number, b1: number) => box(s, mat, a0, a1, b0, b1, z + h - bd, z + h, true);
         if (!att.front) beam(x0, x1, y0 + 0.06, y0 + 0.18); else beam(x0, x1, y0, y0 + 0.08);
         if (!att.rear) beam(x0, x1, y1 - 0.18, y1 - 0.06); else beam(x0, x1, y1 - 0.08, y1);
@@ -653,7 +626,7 @@ export function buildParts(design: Design, plot: Plot, photo: boolean, look: Loo
         if (photo) {
           // A few climbers at the posts, and a timber deck or paving under the frame.
           box(s, 'paving', x0, x1, y0, y1, z, z + 0.05, false, false);
-          postsFor(e, att, 0.12, 3).slice(0, 2).forEach(([px, py], k) => plants.push({ s, x: px, y: py, z: z + 0.45, r: 0.45, seed: i * 7 + k }));
+          elPosts(e, att, 0.12, 3).slice(0, 2).forEach(([px, py], k) => plants.push({ s, x: px, y: py, z: z + 0.45, r: 0.45, seed: i * 7 + k }));
         }
         break;
       }

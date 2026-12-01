@@ -1,8 +1,9 @@
 'use client';
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { formatMoney } from '@bw/domain';
-import { call, errorText, newKey } from '@/lib/client';
+import { call, newKey } from '@/lib/client';
+import { useRun } from '@/lib/use-run';
+import { when } from './Display';
 
 /**
  * Sealed tenders for trade packages (R3 last slice, spec §10.5): the package, shared clarifications, the bid opening
@@ -10,20 +11,6 @@ import { call, errorText, newKey } from '@/lib/client';
  * sent to the browser before the opening exists; these controls only show what the API returns.
  */
 
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Lagos' }) : '');
-
-function useRun() {
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const run = async (fn: () => Promise<string | void>) => {
-    setBusy(true); setMsg(null);
-    try { const t = await fn(); if (t) setMsg({ ok: true, text: t }); router.refresh(); return true; }
-    catch (e) { setMsg({ ok: false, text: errorText(e) }); return false; } finally { setBusy(false); }
-  };
-  const status = <div role="status" aria-live="polite">{msg && <p className={`small notice ${msg.ok ? 'notice-good' : 'notice-bad'}`} style={{ margin: 0 }}>{msg.text}</p>}</div>;
-  return { busy, run, status };
-}
 
 // ---------------------------------------------------------------- package
 export function TenderPackage({ rfqId, pkg }: { rfqId: string; pkg: any }) {

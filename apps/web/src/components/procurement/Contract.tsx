@@ -1,7 +1,8 @@
 'use client';
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { call, errorText, newKey } from '@/lib/client';
+import { call, newKey } from '@/lib/client';
+import { useRun } from '@/lib/use-run';
+import { Pill, when } from './Display';
 
 /**
  * Milestones, variations and award revisions on an order or contract page, for both sides (R3 last slice, spec §9.5,
@@ -25,22 +26,7 @@ const MILESTONE_CMD: Record<string, string> = { ready: 'Mark ready to start', st
 const VARIATION_CMD: Record<string, string> = { assess: 'Price it', submit: 'Send for decision', return: 'Send back for a new price', approve: 'Approve variation', reject: 'Reject variation', withdraw: 'Withdraw', instruct: 'Instruct', execute: 'Mark carried out', value: 'Mark valued' };
 const NEEDS_REASON = ['reject', 'block', 'dispute', 'cancel', 'resolve'];
 
-const Pill = ({ map, k }: { map: Record<string, { label: string; cls: string }>; k: string }) => <span className={`pill ${map[k]?.cls ?? ''}`}>{map[k]?.label ?? k}</span>;
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Lagos' }) : '');
 const days = (n: number) => `${n > 0 ? '+' : ''}${n} day${Math.abs(n) === 1 ? '' : 's'}`;
-
-function useRun() {
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const run = async (fn: () => Promise<string | void>) => {
-    setBusy(true); setMsg(null);
-    try { const t = await fn(); if (t) setMsg({ ok: true, text: t }); router.refresh(); return true; }
-    catch (e) { setMsg({ ok: false, text: errorText(e) }); return false; } finally { setBusy(false); }
-  };
-  const status = <div role="status" aria-live="polite">{msg && <p className={`small notice ${msg.ok ? 'notice-good' : 'notice-bad'}`} style={{ margin: 0 }}>{msg.text}</p>}</div>;
-  return { busy, run, status };
-}
 
 export function ContractPanel({ c }: { c: C }) {
   const s = c.summary;

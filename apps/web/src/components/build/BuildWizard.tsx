@@ -1062,16 +1062,3 @@ function BuyStep({ stepRef, bom, onBack, onNext }: { stepRef: StepRef; bom: Mate
   );
 }
 
-/** A smaller JPEG of a PNG snapshot (for sending to the designer): 1280 px wide at most. */
-async function snapshotJpeg(png: string | null): Promise<string | null> {
-  if (!png) return null;
-  try {
-    const img = new Image();
-    await new Promise<void>((ok, bad) => { img.onload = () => ok(); img.onerror = () => bad(new Error('image')); img.src = png; });
-    const k = Math.min(1, 1280 / img.width);
-    const c = document.createElement('canvas');
-    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
-    return c.toDataURL('image/jpeg', 0.85);
-  } catch { return null; }
-}

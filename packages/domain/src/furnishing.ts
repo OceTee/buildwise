@@ -132,7 +132,6 @@ function positions([a, b]: [number, number], w: number): number[] {
   return out;
 }
 const grow = (r: Rect, by: number): Rect => ({ x: r.x - by, y: r.y - by, w: r.w + 2 * by, d: r.d + 2 * by });
-const best = <T>(xs: T[], score: (x: T) => number): T | null => xs.reduce<T | null>((b, x) => (b === null || score(x) > score(b) ? x : b), null);
 
 function livingOptions(room: Room, walls: Wall[], clear: Rect[], entrance: Side | null, tight = false): { ps: Piece[]; score: number }[] {
   const options: { ps: Piece[]; score: number }[] = [];

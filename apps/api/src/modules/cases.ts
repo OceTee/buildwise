@@ -36,9 +36,6 @@ async function clientUsers(sql: Sql, orderId: string) {
   const o = await one<Row>(sql, `select o.awarded_by, r.created_by from orders o join rfqs r on r.id = o.rfq_id where o.id = $1`, [orderId]);
   return [o?.awarded_by, o?.created_by].filter(Boolean) as string[];
 }
-async function sideUsers(sql: Sql, c: Row, side: 'client' | 'provider' | 'both') {
-  return [...(side !== 'provider' ? await clientUsers(sql, c.order_id) : []), ...(side !== 'client' ? await orgUsers(sql, c.provider_org_id) : [])];
-}
 async function staffUsers(sql: Sql, roles: string[]) {
   return (await many<{ id: string }>(sql, `select id from users where is_staff and staff_role = any($1::text[]) and status = 'active'`, [roles])).map((u) => u.id);
 }

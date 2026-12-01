@@ -13,7 +13,6 @@ import { deliveryRecordScore, type PerformanceSummary } from './performance';
 
 // ---------------------------------------------------------------- configuration (market pack, [Proposed])
 export type RfqType = 'material' | 'trade' | 'service' | 'logistics';
-export const RFQ_TYPES: readonly RfqType[] = ['material', 'trade', 'service', 'logistics'];
 /** Who is asked to quote (§10.4 step 2): every eligible provider, chosen eligible providers, the client's approved (framework) suppliers, or suppliers the client names. */
 export type SourcingMode = 'open' | 'invited' | 'framework' | 'nominated';
 export const SOURCING_MODES: readonly SourcingMode[] = ['open', 'invited', 'framework', 'nominated'];
@@ -79,9 +78,6 @@ export const rfqMachine = defineMachine<RfqState, RfqCommand>('Rfq', RFQ_STATES,
   { from: ['closed'], command: 'no_award', to: 'no_award' },
   { from: ['draft', 'published', 'closed'], command: 'cancel', to: 'cancelled' },
 ]);
-export const RFQ_ACTOR: Record<RfqCommand, 'client' | 'client_or_system'> = {
-  publish: 'client', revise: 'client', close: 'client_or_system', award: 'client', cancel: 'client', no_award: 'client',
-};
 
 /**
  * One quote version. Submitted versions are immutable; negotiation or an RFQ change produces a new version, and
@@ -100,9 +96,6 @@ export const quoteMachine = defineMachine<QuoteState, QuoteCommand>('QuoteVersio
   { from: ['submitted', 'needs_revision'], command: 'reject', to: 'rejected' },
   { from: ['submitted'], command: 'accept', to: 'accepted' },
 ]);
-export const QUOTE_ACTOR: Record<QuoteCommand, 'provider' | 'client' | 'system'> = {
-  submit: 'provider', request_revision: 'system', replace: 'system', withdraw: 'provider', expire: 'system', reject: 'client', accept: 'client',
-};
 /** Versions that still count as the provider's live answer (shown in the comparison). */
 export const LIVE_QUOTE_STATES: readonly QuoteState[] = ['submitted', 'needs_revision'];
 
@@ -490,11 +483,6 @@ export function checkReasons(c: Pick<ProviderCandidate, 'checks'>, req: MatchReq
     reasons.push(now ? `${checkLabel(t)} check expires before the deadline.` : `${checkLabel(t)} check not passed.`);
   }
   return reasons;
-}
-
-/** Hard eligibility (§13.1.1). Returns the reasons a provider is out; empty means eligible. */
-export function eligibilityReasons(c: ProviderCandidate, req: MatchRequest, cfg: ProcurementConfig, extraChecks: CheckType[] = []): string[] {
-  return [...(c.active ? [] : [c.inactiveReason ?? 'Not accepting requests at the moment.']), ...coverageReasons(c, req, cfg), ...checkReasons(c, req, cfg, extraChecks)];
 }
 
 const clamp = (n: number) => Math.max(0, Math.min(1, n));

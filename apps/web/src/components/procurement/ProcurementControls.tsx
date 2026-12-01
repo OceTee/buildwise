@@ -1,23 +1,10 @@
 'use client';
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { call, errorText, newKey } from '@/lib/client';
+import { call, newKey } from '@/lib/client';
+import { useRun } from '@/lib/use-run';
 import { readTenderResponse, TenderResponseFields } from './Tender';
 
 /** Client controls for structured procurement (R3): create and run an RFQ, quote, compare, award and confirm. */
-
-function useRun() {
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const run = async (fn: () => Promise<string | void>) => {
-    setBusy(true); setMsg(null);
-    try { const t = await fn(); if (t) setMsg({ ok: true, text: t }); router.refresh(); return true; }
-    catch (e) { setMsg({ ok: false, text: errorText(e) }); return false; } finally { setBusy(false); }
-  };
-  const status = <div role="status" aria-live="polite">{msg && <p className={`small notice ${msg.ok ? 'notice-good' : 'notice-bad'}`} style={{ margin: 0 }}>{msg.text}</p>}</div>;
-  return { busy, run, status, router };
-}
 
 const localInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 

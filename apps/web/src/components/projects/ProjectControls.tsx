@@ -2,20 +2,8 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ApiFailure, call, errorText, newKey, uploadFile } from '@/lib/client';
+import { useRun } from '@/lib/use-run';
 import { stateLabel } from '@/lib/documents';
-
-function useRun() {
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const run = async (fn: () => Promise<string | void>) => {
-    setBusy(true); setMsg(null);
-    try { const t = await fn(); if (t) setMsg({ ok: true, text: t }); router.refresh(); return true; }
-    catch (e) { setMsg({ ok: false, text: errorText(e) }); return false; } finally { setBusy(false); }
-  };
-  const status = <div role="status" aria-live="polite">{msg && <p className={`small notice ${msg.ok ? 'notice-good' : 'notice-bad'}`} style={{ margin: 0 }}>{msg.text}</p>}</div>;
-  return { busy, run, status, router };
-}
 
 // ---------------------------------------------------------------- invitations and team
 export function InvitationResponse({ invitation }: { invitation: { id: string; projectName: string; role: string; invitedBy: string } }) {
