@@ -32,7 +32,7 @@ export function DrawingsView() {
     // The person's own edits and landscaping, exactly as in the build flow.
     return chosen ? applyEdits(chosen, saved.edits[designKey(saved.plot, saved.brief, chosen.id)] ?? [], cfg).design : null;
   }, [saved, cfg]);
-  const landscape = useMemo(() => (design && saved && saved !== 'none' && saved.landscape ? planLandscape(design, saved.landscape, cfg) : null), [design, saved, cfg]);
+  const landscape = useMemo(() => (design && saved && saved !== 'none' && saved.landscape ? planLandscape(design, saved.landscape) : null), [design, saved, cfg]);
 
   if (saved === null) return <p className="muted">Loading your design…</p>;
   if (!design) {

@@ -7,12 +7,13 @@ import { planningAnalysis } from './adjacency';
 import { isHouse } from './building';
 import { conceptMetrics } from './concepts';
 import { HABITABLE, WET, type Design, type Room } from './design';
+import { r1 } from './num';
 
 export interface ArchitectFinding { aspect: 'light' | 'air' | 'privacy' | 'movement' | 'proportion' | 'outdoors' | 'form' | 'planning'; verdict: 'strong' | 'fair' | 'weak'; text: string }
 export interface DesignMove { title: string; where: string; why: string; cost: 'saves' | 'little' | 'some' | 'more'; control: string }
 export interface ArchitectReading { findings: ArchitectFinding[]; moves: DesignMove[] }
 
-const r0 = Math.round; const r1 = (n: number) => Math.round(n * 10) / 10;
+const r0 = Math.round;
 const names = (rs: Room[], max = 3) => [...new Set(rs.map((r) => r.name))].slice(0, max).join(', ') + (new Set(rs.map((r) => r.name)).size > max ? ' and others' : '');
 const grade = (x: number, strong: number, fair: number): ArchitectFinding['verdict'] => (x >= strong ? 'strong' : x >= fair ? 'fair' : 'weak');
 

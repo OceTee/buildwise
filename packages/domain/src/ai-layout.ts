@@ -11,6 +11,7 @@ import {
   type ArchElement, type Block, type BlockFinish, type Design, type DesignBrief, type DesignConcept, type DesignConfig, type DesignPlanning, type ElementKind, type Glazing,
   type MaterialKey, type Plot, type RoofKind, type Room, type RoomKind,
 } from './design';
+import { r2 } from './num';
 
 export interface AiLayoutBlock { id: string; name: string; x: number; y: number; w: number; d: number; storeys: number; outbuilding?: boolean }
 export interface AiLayoutRoom { block: string; storey: number; kind: RoomKind; name: string; x: number; y: number; w: number; d: number; glazing?: Glazing }
@@ -42,7 +43,6 @@ export const AI_ROOM_KINDS: RoomKind[] = [
 
 // 1 cm: cleans an AI's float noise without moving engine or Studio geometry (which is already on the centimetre) past a building line.
 const snap = (n: number, step = 0.01) => Math.round(Number(n) / step) * step;
-const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /** Tidies a layout: snapped coordinates, rooms nudged onto block edges, upper floors repeated in tall buildings. */
 export function normaliseLayout(layout: AiLayout, briefIn: Partial<DesignBrief>): AiLayout {

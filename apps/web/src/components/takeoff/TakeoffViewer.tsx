@@ -181,7 +181,7 @@ export function TakeoffViewer({ projectId, revision, page, onPage, disciplines, 
       {revision.preview === 'pdf' && fileUrl && (
         <PdfCanvas
           url={fileUrl} page={page} pageW={size.w} pageH={size.h} scale={scale} onFit={setScale}
-          measurements={pageMeasurements} cal={cal} draft={draft} tool={tool} layer={layer}
+          measurements={pageMeasurements} cal={cal} draft={draft} tool={tool}
           interactive={editable && tool !== 'select' && !blocked}
           onPoint={addPoint} onFinish={finish} onKey={onKey} preview={preview}
         />
@@ -219,9 +219,9 @@ export function TakeoffViewer({ projectId, revision, page, onPage, disciplines, 
 }
 
 // ---------------------------------------------------------------- canvas and overlay
-function PdfCanvas({ url, page, pageW, pageH, scale, onFit, measurements, cal, draft, tool, layer, interactive, onPoint, onFinish, onKey, preview }: {
+function PdfCanvas({ url, page, pageW, pageH, scale, onFit, measurements, cal, draft, tool, interactive, onPoint, onFinish, onKey, preview }: {
   url: string; page: number; pageW: number; pageH: number; scale: number; onFit: (s: number) => void;
-  measurements: Measurement[]; cal: Cal | null; draft: Pt[]; tool: Tool; layer: string; interactive: boolean;
+  measurements: Measurement[]; cal: Cal | null; draft: Pt[]; tool: Tool; interactive: boolean;
   onPoint: (p: Pt) => void; onFinish: () => void; onKey: (e: React.KeyboardEvent) => void; preview: string | null;
 }) {
   const wrap = useRef<HTMLDivElement>(null);

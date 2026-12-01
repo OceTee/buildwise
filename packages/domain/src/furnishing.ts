@@ -18,6 +18,7 @@
  */
 import { DEFAULT_DESIGN_CONFIG, ENGINE, type Design, type Opening, type Rect, type Room, type RoomKind } from './design';
 import { bends, stretchAt } from './shape';
+import { inflate, r2 } from './num';
 
 export type FurnishingKind =
   | 'bed' | 'sofa' | 'armchair' | 'coffee-table' | 'tv-unit' | 'side-table' | 'wardrobe'
@@ -38,7 +39,6 @@ export interface Furnishing extends Rect {
 // ---------------------------------------------------------------- geometry
 
 const EPS = 1e-6;
-const r2 = (n: number) => Math.round(n * 100) / 100;
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w - EPS && a.x + a.w > b.x + EPS && a.y < b.y + b.d - EPS && a.y + a.d > b.y + EPS;
 const inside = (a: Rect, r: Rect) => a.x >= r.x - EPS && a.y >= r.y - EPS && a.x + a.w <= r.x + r.w + EPS && a.y + a.d <= r.y + r.d + EPS;
 const along = (s: Side) => (s === 'n' || s === 's' ? 'x' : 'y');
@@ -131,7 +131,6 @@ function positions([a, b]: [number, number], w: number): number[] {
   for (let k = 1; k * 0.1 <= room + EPS; k++) out.push(mid - k * 0.1, mid + k * 0.1);
   return out;
 }
-const grow = (r: Rect, by: number): Rect => ({ x: r.x - by, y: r.y - by, w: r.w + 2 * by, d: r.d + 2 * by });
 
 function livingOptions(room: Room, walls: Wall[], clear: Rect[], entrance: Side | null, tight = false): { ps: Piece[]; score: number }[] {
   const options: { ps: Piece[]; score: number }[] = [];
@@ -189,10 +188,10 @@ function openPlan(room: Room, walls: Wall[], clear: Rect[], entrance: Side | nul
   const doorways = keepClear(room, walls, false);
   const groups = [...livingOptions(room, walls, clear, entrance).slice(0, 24), ...livingOptions(room, walls, clear, entrance, true).slice(0, 24), ...livingOptions(room, walls, doorways, entrance, true).slice(0, 24)];
   for (const [k, g] of [...groups, { ps: [] as Piece[], score: 0 }].entries()) {
-    const taken = g.ps.map((p) => grow(p.rect, 0.35));
+    const taken = g.ps.map((p) => inflate(p.rect, 0.35));
     const kit = kitchen(room, walls, [...doorways, ...taken]);
-    let table = dining(room, [...doorways, ...taken, ...kit.map((p) => grow(p.rect, 0.75))], true);
-    if (!table.length) table = dining(room, [...keepClear(room, walls, false, 0.7), ...g.ps.map((p) => grow(p.rect, 0.1)), ...kit.map((p) => grow(p.rect, 0.6))], true);
+    let table = dining(room, [...doorways, ...taken, ...kit.map((p) => inflate(p.rect, 0.75))], true);
+    if (!table.length) table = dining(room, [...keepClear(room, walls, false, 0.7), ...g.ps.map((p) => inflate(p.rect, 0.1)), ...kit.map((p) => inflate(p.rect, 0.6))], true);
     const has = (x: FurnishingKind) => kit.some((p) => p.kind === x);
     const score = (g.ps.length ? 10 : 0) + (has('counter') ? 8 : 0) + (has('fridge') ? 4 : 0) + (table.length ? 7 : 0) + g.ps.length * 0.3 - k * 0.02;
     if (score > most) { most = score; chosen = [...g.ps, ...kit, ...table]; }
@@ -431,7 +430,7 @@ function reachable(room: Room, walls: Wall[], ps: Piece[]): number {
   const ways: { x: number; y: number }[] = walls.flatMap((w) => [...w.doors, ...w.open].map(([a, b]) => { const z = against(room, w.side, (a + b) / 2, 0.2, 0.2, BODY + 0.1); return { x: z.x + z.w / 2, y: z.y + z.d / 2 }; }));
   if (!ways.length || nx < 3 || ny < 3) return 1;
   // Furniture is taken a little smaller than it is drawn, as the walk takes it.
-  const solid = ps.filter((p) => p.kind !== 'shower').map((p) => { const m = Math.min(0.06, p.rect.w / 6, p.rect.d / 6); return grow(p.rect, BODY - m); });
+  const solid = ps.filter((p) => p.kind !== 'shower').map((p) => { const m = Math.min(0.06, p.rect.w / 6, p.rect.d / 6); return inflate(p.rect, BODY - m); });
   const edge = BODY; const bare = new Uint8Array(nx * ny); const g = new Uint8Array(nx * ny); let all = 0;
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     const x = room.x + (i + 0.5) * step, y = room.y + (j + 0.5) * step;

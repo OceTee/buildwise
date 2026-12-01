@@ -1,13 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import {
-  counterpartVisible, findArea, overallRating, ratingProblems, REVIEW_DIMENSIONS, REVIEW_REMOVAL_KEYS, REVIEW_REMOVAL_REASONS, reviewEligibilityFor, scanText,
-  TRANSACTION_REVIEW_NOTICE, uuidv7,
-  type OrderState, type ReviewRemovalReason, type ReviewSide, STAFF_ACCESS } from '@bw/domain';
+import { counterpartVisible, findArea, overallRating, ratingProblems, REVIEW_DIMENSIONS, REVIEW_REMOVAL_KEYS, REVIEW_REMOVAL_REASONS, reviewEligibilityFor, scanText, TRANSACTION_REVIEW_NOTICE, uuidv7, type OrderState, type ReviewRemovalReason, type ReviewSide, STAFF_ACCESS } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
 import { audit, conflict, forbidden, notFound, notify, publish, unprocessable } from '../platform/platform.js';
 import { orderSide, orgUsers, type OrderSide } from './parties.js';
+import { json, type Row } from './rows.js';
 
 /**
  * Transaction reviews, R3 third slice (spec §13.4). After a completed or terminated order each side reviews the other
@@ -17,8 +15,6 @@ import { orderSide, orgUsers, type OrderSide } from './parties.js';
  * Removal needs a policy reason and is audited.
  */
 
-type Row = Record<string, any>;
-const json = <T>(v: unknown): T => (typeof v === 'string' ? JSON.parse(v) : v) as T;
 const removalReason = z.enum(REVIEW_REMOVAL_KEYS as [ReviewRemovalReason, ...ReviewRemovalReason[]]);
 
 const orderFacts = (o: Row) => ({ state: o.state as OrderState, confirmedAt: iso(o.confirmed_at), fulfilledAt: iso(o.fulfilled_at), closedAt: iso(o.closed_at), updatedAt: iso(o.updated_at)! });

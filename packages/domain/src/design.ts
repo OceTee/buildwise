@@ -24,6 +24,7 @@ import { bends, bentArea, blockArea, groundBox, groundRects, roomArea, shapeOf, 
 import { linkProblems } from './links';
 import { edgeOnStrip, hallEdges, stairOpenings, stairRun } from './stairs';
 import { affinity, planningAnalysis } from './adjacency';
+import { plural, r1, round } from './num';
 
 // ---------------------------------------------------------------- configuration
 
@@ -1138,7 +1139,6 @@ export function suggestedSite(plot: Plot, briefIn: Partial<DesignBrief>, cfg: De
   return { x: round(x, 2), y: round(y, 2), w: round(w, 2), d: round(dd, 2) };
 }
 export function siteFrame(plot: Plot, brief: DesignBrief, cfg: DesignConfig) {
-  const sb = cfg.setbacksM;
   const parkDepth = brief.parking ? cfg.parking.depthM + 0.5 : 0;
   const envelope = buildingLines(plot, cfg);
   if (brief.site) {
@@ -1965,7 +1965,7 @@ function assemble(plot: Plot, brief: DesignBrief, cfg: DesignConfig, envelope: R
     elements: [], finishes: [],
   };
   if (own) { design.elements = meta.elements!; design.finishes = meta.finishes ?? defaultFinishes(blocks, brief); }
-  else { const a = defaultArchitecture(design, plan!, cfg); const closed = courtsOf(blocks).filter((c) => c.enclosed);
+  else { const a = defaultArchitecture(design, plan!); const closed = courtsOf(blocks).filter((c) => c.enclosed);
     // A courtyard stays open to the sky: no pergola or veranda is laid over it.
     design.elements = a.elements.filter((e) => !(['pergola', 'veranda', 'porch', 'canopy'].includes(e.kind) && closed.some((c) => Math.min(e.x + e.w, c.x + c.w) - Math.max(e.x, c.x) > 0.05 && Math.min(e.y + e.d, c.y + c.d) - Math.max(e.y, c.y) > 0.05))); design.finishes = a.finishes; }
   design.checks = checkDesign(design, cfg);
@@ -2070,7 +2070,7 @@ function projectFrom(e: Edge, depth: number, width: number): Rect {
 }
 
 /** Porch or canopy at the entrance, balconies, a veranda or pergola to the garden, a feature wall and finishes. */
-function defaultArchitecture(d: Design, plan: { balconies: Set<string> }, cfg: DesignConfig): { elements: ArchElement[]; finishes: BlockFinish[] } {
+function defaultArchitecture(d: Design, plan: { balconies: Set<string> }): { elements: ArchElement[]; finishes: BlockFinish[] } {
   const b = d.brief; const house = isHouse(b.type);
   const finishes = defaultFinishes(d.blocks, b);
   const accent = finishes[0]?.accent ?? 'timber';
@@ -2194,7 +2194,6 @@ export const storeyWord = (n: number) => WORDS[n] ?? String(n);
 export function describeBuilding(brief: DesignBrief, rooms: Pick<Room, 'kind'>[], storeys: number): string {
   const info = typeOf(brief);
   const count = (k: RoomKind) => rooms.filter((r) => r.kind === k).length;
-  const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const tall = storeys === 1 ? 'single-storey' : `${storeyWord(storeys)}-storey`;
   switch (brief.type) {
     case 'terrace': return `Terrace of ${plural(count('living-kitchen'), 'house')}, ${tall}, ${brief.bedrooms} bedrooms each`;
@@ -3059,7 +3058,6 @@ export function conceptFor(d: Design): DesignConcept {
 
 /** A compact, numbers-only description of a design for an AI architect to read (no personal data). */
 export function designDigest(d: Design) {
-  const r1 = (n: number) => round(n, 1);
   // Tall buildings repeat their upper floors: the ground and first floor are enough to judge, with a count per floor.
   const shown = d.storeys > 2 ? d.rooms.filter((r) => r.storey <= 1) : d.rooms;
   const house = shown.filter((r) => r.kind !== 'corridor');
@@ -3610,7 +3608,6 @@ export function billOfMaterials(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CO
 
 // ---------------------------------------------------------------- helpers
 
-function round(n: number, dp: number) { const k = 10 ** dp; return Math.round(n * k) / k; }
 function clampInt(n: unknown, lo: number, hi: number) { const v = Math.round(Number(n)); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo; }
 
 // ---------------------------------------------------------------- reading a brief from plain words (no AI needed)

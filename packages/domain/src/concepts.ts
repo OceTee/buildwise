@@ -22,6 +22,7 @@ import { PRIORITIES, TASTES, type BriefRevision, type Preferences, type Priority
 import { findDesign, freeDesigns } from './solver';
 import type { IdeaPriors } from './ideas';
 import { bends, blockArea, groundRects, roomArea, trueArea } from './shape';
+import { areaOf, r1 } from './num';
 
 // ---------------------------------------------------------------- measuring a design
 
@@ -53,8 +54,6 @@ export interface ConceptMetrics {
 
 const PUBLIC: ReadonlySet<RoomKind> = new Set(['living', 'living-kitchen', 'dining', 'lounge']);
 const CIRC: ReadonlySet<RoomKind> = new Set(['corridor', 'stair', 'lift']);
-const r1 = (n: number) => Math.round(n * 10) / 10;
-const area = (r: { w: number; d: number }) => r.w * r.d;
 
 export function massingForm(d: Design): MassingForm {
   const house = d.blocks.filter((b) => b.kind === 'house');
@@ -86,7 +85,7 @@ export function conceptMetrics(d: Design): ConceptMetrics {
   const rear = Math.max(...house.map((b) => b.y + b.d));
   const frontY = Math.min(...house.map((b) => b.y));
   const depth = Math.max(1, rear - frontY);
-  const out = d.blocks.filter((b) => b.kind === 'outbuilding').reduce((s, b) => s + area(b), 0);
+  const out = d.blocks.filter((b) => b.kind === 'outbuilding').reduce((s, b) => s + areaOf(b), 0);
   const floor = d.rooms.reduce((s, r) => s + roomArea(d, r), 0);
   const circ = d.rooms.filter((r) => CIRC.has(r.kind)).reduce((s, r) => s + roomArea(d, r), 0);
   const ground = d.rooms.filter((r) => r.storey === 0 && house.some((b) => b.id === r.block));

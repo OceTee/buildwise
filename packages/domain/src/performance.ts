@@ -4,6 +4,7 @@
  * records. Pure functions. A figure with fewer records than `minSample` is shown as a count, never as a score, and
  * is not used by ranking.
  */
+import { plural } from './num';
 
 // ---------------------------------------------------------------- configuration (market pack, [Proposed])
 export interface PerformanceConfig {
@@ -79,7 +80,6 @@ export interface PerformanceSummary {
 export const EMPTY_PERFORMANCE: PerformanceSummary = { onTimeRate: null, discrepancyRate: null, invoiceMatchRate: null, quoteReliability: null, medianResponseHours: null, deliveries: 0 };
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The local calendar date of an instant. */
 export function localDate(at: string | Date, utcOffsetMinutes: number): string {

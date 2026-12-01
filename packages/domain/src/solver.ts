@@ -24,6 +24,7 @@ import {
   type Block, type Design, type DesignBrief, type DesignConfig, type EngineFiller, type EngineItem, type EnginePlaced, type Plot, type Rect, type RoomKind,
 } from './design';
 import { sizedConfig } from './design';
+import { round } from './num';
 
 type Item = EngineItem;
 const { item, programme, layBand, arrange, siteFrame, cmInside, finish, bandLength } = ENGINE;
@@ -49,7 +50,6 @@ export function attemptSeed(seed: number, k: number): number {
 }
 type Rng = () => number;
 const pick = <T>(r: Rng, xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
-const round = (n: number, dp = 3) => { const k = 10 ** dp; return Math.round(n * k) / k; };
 
 // ---------------------------------------------------------------- zones, in their own frame
 

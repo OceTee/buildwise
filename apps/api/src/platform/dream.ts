@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Fetch } from './providers.js';
 import { RENDER_SIZE, createOpenAiRender, isPng } from './render.js';
+import { clip } from './providers.js';
 
 /**
  * "Dream renders": AI-painted photoreal impressions of a design, and Claude as the art director who checks each
@@ -203,7 +204,6 @@ Decide whether the painting would mislead the client about the building they are
 
 Be strict about storeys, roof form and wings; be lenient about everything else. Write short, plain sentences.`;
 
-const clip = (t: string, n: number) => { const x = t.trim().replace(/\s+/g, ' '); return x.length <= n ? x : `${x.slice(0, n - 1).replace(/\s+\S*$/, '')}…`; };
 
 /** Anthropic's Claude comparing the painting with the 3D model. Structured output: a valid verdict or nothing. */
 export async function createClaudeChecker(cfg: { apiKey: string; model: string }): Promise<CheckerProvider> {

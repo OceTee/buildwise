@@ -1,11 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { redact } from '@bw/domain';
-import { one } from '../db/database.js';
-import { clientOf, type Services } from '../http/route.js';
-import { ApiError, badRequest } from '../platform/platform.js';
+import { type Services } from '../http/route.js';
+import { badRequest } from '../platform/platform.js';
 import { isPng } from '../platform/render.js';
 import { recordAiOutcome } from './ops.js';
+import { aiBody, aiClient, overCeiling } from './ai-route.js';
 
 /**
  * Photoreal render (POST /v1/build/render). The browser sends a PNG snapshot of its 3D model; an image model
@@ -50,12 +50,8 @@ export function renderPrompt(b: Pick<RenderBody, 'type' | 'style' | 'storeys' | 
 
 export function registerRender(app: FastifyInstance, s: Services) {
   app.post('/v1/build/render', { bodyLimit: MAX_RENDER_DATA_URL + 64 * 1024 }, async (req, reply) => {
-    const client = clientOf(req, s);
-    const wait = await s.limiter.hit(`ip:${client.ip}`, s.config.rateLimit.perMinute);
-    if (wait) { reply.header('retry-after', String(wait)); throw new ApiError(429, 'RATE_LIMITED', 'Too many requests. Try again shortly.'); }
-    const parsed = renderBody.safeParse(req.body ?? {});
-    if (!parsed.success) throw badRequest('VALIDATION_FAILED', 'Check the snapshot.', parsed.error.issues.map((i) => ({ path: i.path.map(String).join('.') || 'body', message: i.message })));
-    const b = parsed.data;
+    const client = await aiClient(req, reply, s);
+    const b = aiBody(req, renderBody, 'Check the snapshot.');
     const png = Buffer.from(b.image.slice(DATA_URL_PREFIX.length), 'base64');
     if (png.length > MAX_PNG_BYTES || !isPng(png)) throw badRequest('NOT_PNG', 'The snapshot must be a PNG image under 3 MB.');
     reply.header('cache-control', 'private, no-store');
@@ -63,9 +59,7 @@ export function registerRender(app: FastifyInstance, s: Services) {
     const none = (reason: 'not_connected' | 'busy' | 'unavailable') => ({ source: 'none' as const, reason });
     if (s.render.kind === 'none') return none('not_connected');
     if (await s.limiter.hit(`render:${client.ip}`, s.config.renderLimits.perMinute)) return none('busy');
-    const used = await s.db.tx({ kind: 'system' }, (sql) => one<{ n: number }>(sql,
-      `insert into ai_usage (day, kind, n) values (current_date, 'render', 1) on conflict (day, kind) do update set n = ai_usage.n + 1 returning n`));
-    if ((used?.n ?? 0) > s.config.renderLimits.perDay) return none('busy');
+    if (await overCeiling(s, 'render', s.config.renderLimits.perDay)) return none('busy');
 
     let out: { png: Buffer } | null = null;
     try {

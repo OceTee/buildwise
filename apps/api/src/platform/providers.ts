@@ -201,7 +201,7 @@ export const ArchitectOutput = z.object({
     }),
   }),
 });
-const clip = (t: string, n: number) => { const x = t.trim().replace(/\s+/g, ' '); return x.length <= n ? x : `${x.slice(0, n - 1).replace(/\s+\S*$/, '')}…`; };
+export const clip = (t: string, n: number) => { const x = t.trim().replace(/\s+/g, ' '); return x.length <= n ? x : `${x.slice(0, n - 1).replace(/\s+\S*$/, '')}…`; };
 const clips = (xs: string[], n: number, max: number) => xs.map((x) => clip(x, n)).filter(Boolean).slice(0, max);
 
 export const ARCHITECT_SYSTEM = `You are a master architect with decades of practice in homes, apartment blocks, commercial, hospitality and institutional buildings, reviewing concept designs for a client who is planning to build on their own plot. A rules engine generated each design and already checked it for setbacks, site coverage, minimum room sizes, window area, ventilation of wet rooms, corridor and door widths, stairs, lifts and escape stairs. You cannot change the designs; you judge them and present the best one.

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { balconyRails, elPosts, elSides, elementSpan, elementsOf, slatsOf } from './elements';
 import { Dim, EL_NAME, StairLines, chain, doorLeaves, extentOf, floorOf, lineOn, mm, planFrame, rectAlong, rectOn, slatLines, thicknessAt, wallPieces } from './plan-parts';
 import { FurnitureSymbol, type PlanFrame } from './plan-symbols';
-import { MATERIALS, PORCH_DROP_M, WET, isVerticalPlane, loggiaColumns, loggias, roofParts, roofPlanes, type ArchElement, type Design, type Landscape, type LandscapeItem, type Opening, type Room } from '@bw/domain';
+import { PORCH_DROP_M, WET, isVerticalPlane, loggiaColumns, loggias, roofParts, roofPlanes, type ArchElement, type Design, type Landscape, type LandscapeItem, type Opening, type Room } from '@bw/domain';
 
 /**
  * A concept drawing set for one generated design, drawn as SVG on A3 landscape sheets in millimetres: site plan,

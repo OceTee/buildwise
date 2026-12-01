@@ -28,7 +28,7 @@ function fnv(s: string): number {
   return h >>> 0;
 }
 
-const stem = (w: string) => (w.length > 4 ? w.replace(/(ings?|ed|ies|es|s)$/, '') : w);
+export const stem = (w: string) => (w.length > 4 ? w.replace(/(ings?|ed|ies|es|s)$/, '') : w);
 
 /** Every concept phrase as its words, longest first, so "soak away pit" is found before "pit". */
 let phrases: Map<string, { ws: string[]; c: number }[]> | null = null;

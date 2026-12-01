@@ -5,6 +5,7 @@ import { iso, many, one, type Sql } from '../db/database.js';
 import { errorEnvelope, route, type Actor, type Services } from '../http/route.js';
 import { ApiError, audit, conflict, forbidden, notFound, notify, unprocessable } from '../platform/platform.js';
 import { newRecoveryCodes, newTotpSecret, openSecret, otpauthUrl, recoveryCodeHash, sealSecret, totp, verifyTotp } from '../platform/totp.js';
+import { type Row } from './rows.js';
 
 /**
  * Staff access (spec §7.6, §19.1): TOTP as the second factor on every staff session, and staff roles granted and
@@ -13,7 +14,6 @@ import { newRecoveryCodes, newTotpSecret, openSecret, otpauthUrl, recoveryCodeHa
 const MAX_FAILED = 5;
 const LOCK_MINUTES = 15;
 
-type Row = Record<string, any>;
 
 /** Grants and revokes need a code entered within the last few minutes (step-up, §19.1 "access elevation"). */
 function requireStepUp(s: Services, user: Actor) {

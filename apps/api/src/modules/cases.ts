@@ -1,14 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import {
-  appealProblems, CASE_ACTOR, CASE_OUTCOME_KEYS, CASE_OUTCOMES, CASE_STATE_LABEL, CASE_TYPE_KEYS, caseClock, caseMachine, caseQueueOrder, caseTypeLabel,
-  defaultSeverity, DISCREPANCY_LABEL, isSafetyCase, OPEN_CASE_STATES, responseDueAt, SEVERITIES, SEVERITY_LABEL, staffConflict, STAFF_CASE_COMMANDS,
-  standingOutcome, uuidv7,
-  type CaseCommand, type CaseOutcome, type CaseSide, type CaseSource, type CaseState, type CaseType, type DiscrepancyKind, type Severity, STAFF_ACCESS } from '@bw/domain';
+import { appealProblems, CASE_ACTOR, CASE_OUTCOME_KEYS, CASE_OUTCOMES, CASE_STATE_LABEL, CASE_TYPE_KEYS, caseClock, caseMachine, caseQueueOrder, caseTypeLabel, defaultSeverity, DISCREPANCY_LABEL, isSafetyCase, OPEN_CASE_STATES, responseDueAt, SEVERITIES, SEVERITY_LABEL, staffConflict, STAFF_CASE_COMMANDS, standingOutcome, uuidv7, type CaseCommand, type CaseOutcome, type CaseSide, type CaseSource, type CaseState, type CaseType, type DiscrepancyKind, type Severity, STAFF_ACCESS } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Actor, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, forbidden, notFound, notify, publish, unprocessable } from '../platform/platform.js';
 import { orderSide, orgUsers, type OrderSide } from './parties.js';
+import { type Row } from './rows.js';
 
 /**
  * Trust and safety cases, R3 third slice (spec §9.10, §13.3). A contested discrepancy or a disputed order becomes a
@@ -19,7 +16,6 @@ import { orderSide, orgUsers, type OrderSide } from './parties.js';
  * system context.
  */
 
-type Row = Record<string, any>;
 const ref = (n: number) => `CASE-${String(n).padStart(3, '0')}`;
 const poRef = (n: number) => `PO-${String(n).padStart(3, '0')}`;
 const caseType = z.enum(CASE_TYPE_KEYS as [CaseType, ...CaseType[]]);

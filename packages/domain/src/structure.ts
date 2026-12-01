@@ -7,12 +7,9 @@
 import { loggias, type Block, type Design, type Room, type RoomKind } from './design';
 import { isHouse } from './building';
 import { DEFAULT_PLANNING_CONFIG, DEFAULT_STRUCTURE_CONFIG, type Calc, type PlanningConfig, type StructureConfig } from './planning';
+import { listed, r1, r2, sumOf as sum } from './num';
 
-const r1 = (n: number) => Math.round(n * 10) / 10;
-const r2 = (n: number) => Math.round(n * 100) / 100;
-const sum = <T>(xs: readonly T[], f: (x: T) => number) => xs.reduce((s, x) => s + f(x), 0);
 const up = (n: number, step: number) => Math.ceil(n / step - 1e-9) * step;
-const list = (xs: string[], max = 4) => (xs.length > max ? `${xs.slice(0, max).join(', ')} and ${xs.length - max} more` : xs.join(', '));
 
 export interface StructureOptions { bearingKpa: number; tankLitres: number }
 export interface GridBlock { block: string; xs: number[]; ys: number[]; /** Lines added inside big rooms, to be hidden in partitions or the stair core. */ added: number[]; /** Rooms those lines cross that stay clear of columns. */ clear: string[]; maxSpanM: number; columns: number }
@@ -230,11 +227,11 @@ export function structurePlan(d: Design, opts: Partial<StructureOptions> = {}, c
     ...(slabSpan > c.slab.solidMaxM ? [`A floor span of ${r1(slabSpan)} m is past a solid slab's economy (${c.slab.solidMaxM} m): a ${slab.kind} slab about ${slab.thicknessMm} mm deep, or another line of columns.`] : []),
     ...(beamSpan > c.beam.warnM ? [`Beams of ${r1(beamSpan)} m need about ${depthMm} mm of depth: check headroom and ducts.`] : []),
     ...gridLong.map((g) => `${g.block}: ${g.maxSpanM} m between possible column lines. Add columns in the plan (or steel or post-tensioned beams).`),
-    ...grids.filter((g) => g.clear.length).map((g) => `${list(g.clear)}: kept clear of columns, so the floor over needs longer, deeper beams there, or columns along the room's edge with transfer beams.`),
+    ...grids.filter((g) => g.clear.length).map((g) => `${listed(g.clear, 4)}: kept clear of columns, so the floor over needs longer, deeper beams there, or columns along the room's edge with transfer beams.`),
     ...hallsUnder.map((r) => `${r.name} has a floor above it and a clear span of ${r1(Math.min(r.w, r.d))} m: plan columns inside it, deep steel or post-tensioned beams, or keep the floor above off it.`),
     ...doubles.map((r) => `${r.name} is open through two floors: its columns are slender and the floor edge needs a beam.`),
     ...cantilevers.filter((x) => x.projectionM > c.cantileverM).map((x) => `${x.qty > 1 ? `${x.qty} balconies project` : 'A balcony projects'} ${x.projectionM} m: over ${c.cantileverM} m, put columns under it or tie it well back into the slab.`),
-    ...(outT.length ? [`About ${r1(sum(outT, (x) => x.lengthM))} m of upper outside wall has no wall under it (${list([...new Set(outT.map((x) => x.over))])}): transfer beams are needed there.`] : []),
+    ...(outT.length ? [`About ${r1(sum(outT, (x) => x.lengthM))} m of upper outside wall has no wall under it (${listed([...new Set(outT.map((x) => x.over))], 4)}): transfer beams are needed there.`] : []),
     ...(roof.kind === 'steel truss' ? [`The roof spans ${roof.spanM} m: steel trusses or portal frames, designed for wind uplift.`] : []),
   ];
   const system = S === 1 && kind === 'strip' ? 'Load-bearing block walls with a reinforced ring beam, columns at corners and wide openings, and a ground slab'

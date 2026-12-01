@@ -1,5 +1,5 @@
 import { defineMachine } from './core';
-import { divRound, formatDec, parseDec, SCALE } from './decimal';
+import { divRound, formatDec, parseDec, mulDec, pctOf } from './decimal';
 import type { OrderCommand, OrderState } from './procurement';
 
 /**
@@ -372,13 +372,11 @@ export interface InvoiceLineInput {
 export interface InvoiceInput { lines: InvoiceLineInput[]; deliveryMinor: bigint; deliveryTaxRatePct: number; statedTotalMinor: bigint }
 export interface InvoiceTotals { linesMinor: bigint; deliveryMinor: bigint; taxMinor: bigint; grossMinor: bigint }
 
-const taxOf = (amount: bigint, pct: number) => divRound(amount * BigInt(Math.round(pct * 10_000)), 1_000_000n);
-const lineAmount = (q: bigint, price: bigint) => divRound(q * price, SCALE);
 
 export function invoiceTotals(inv: Pick<InvoiceInput, 'lines' | 'deliveryMinor' | 'deliveryTaxRatePct'>): InvoiceTotals {
   let linesMinor = 0n; let tax = 0n;
-  for (const l of inv.lines) { const a = lineAmount(l.quantity, l.unitPriceMinor); linesMinor += a; tax += taxOf(a, l.taxRatePct); }
-  tax += taxOf(inv.deliveryMinor, inv.deliveryTaxRatePct);
+  for (const l of inv.lines) { const a = mulDec(l.quantity, l.unitPriceMinor); linesMinor += a; tax += pctOf(a, l.taxRatePct); }
+  tax += pctOf(inv.deliveryMinor, inv.deliveryTaxRatePct);
   return { linesMinor, deliveryMinor: inv.deliveryMinor, taxMinor: tax, grossMinor: linesMinor + inv.deliveryMinor + tax };
 }
 
@@ -438,9 +436,9 @@ export function threeWayMatch(
   const seen = new Map<string, bigint>();
   for (const il of invoice.lines) {
     const ol = il.lineKey ? order.lines.find((x) => x.lineKey === il.lineKey && x.priced) : undefined;
-    const amount = lineAmount(il.quantity, il.unitPriceMinor);
+    const amount = mulDec(il.quantity, il.unitPriceMinor);
     if (!ol) {
-      variances.push({ kind: 'not_on_order', lineKey: il.lineKey, description: il.description, expected: '—', invoiced: qty(il.quantity, il.unit), impactMinor: amount + taxOf(amount, il.taxRatePct), message: `${il.description}: not on the order.` });
+      variances.push({ kind: 'not_on_order', lineKey: il.lineKey, description: il.description, expected: '—', invoiced: qty(il.quantity, il.unit), impactMinor: amount + pctOf(amount, il.taxRatePct), message: `${il.description}: not on the order.` });
       lines.push({ lineKey: il.lineKey, description: il.description, unit: il.unit, ordered: 0n, received: 0n, accepted: 0n, awaitingInspection: 0n, previouslyInvoiced: 0n, invoiced: il.quantity, orderUnitPriceMinor: null, invoiceUnitPriceMinor: il.unitPriceMinor, amountMinor: amount, variances: ['not_on_order'] });
       continue;
     }
@@ -458,7 +456,7 @@ export function threeWayMatch(
         kinds.push('quantity');
         variances.push({
           kind: 'quantity', lineKey: ol.lineKey, description: ol.description, expected: qty(max0(lp.netAccepted - before), ol.unit), invoiced: qty(il.quantity, il.unit),
-          impactMinor: lineAmount(over < il.quantity ? over : il.quantity, il.unitPriceMinor),
+          impactMinor: mulDec(over < il.quantity ? over : il.quantity, il.unitPriceMinor),
           message: `${ol.description}: billed ${qty(before + il.quantity, ol.unit)} in total; ${qty(lp.netAccepted, ol.unit)} received, inspected and kept.`,
         });
       }
@@ -467,16 +465,16 @@ export function threeWayMatch(
         kinds.push('price');
         variances.push({
           kind: 'price', lineKey: ol.lineKey, description: ol.description, expected: String(ol.unitPriceMinor), invoiced: String(il.unitPriceMinor),
-          impactMinor: lineAmount(il.quantity, il.unitPriceMinor - ol.unitPriceMinor), message: `${ol.description}: unit price differs from the awarded quote.`,
+          impactMinor: mulDec(il.quantity, il.unitPriceMinor - ol.unitPriceMinor), message: `${ol.description}: unit price differs from the awarded quote.`,
         });
       }
     }
     if (Math.abs(il.taxRatePct - ol.taxRatePct) > 1e-9) {
       kinds.push('tax');
-      variances.push({ kind: 'tax', lineKey: ol.lineKey, description: ol.description, expected: `${ol.taxRatePct}%`, invoiced: `${il.taxRatePct}%`, impactMinor: taxOf(amount, il.taxRatePct) - taxOf(amount, ol.taxRatePct), message: `${ol.description}: tax rate ${il.taxRatePct}% on the invoice, ${ol.taxRatePct}% on the order.` });
+      variances.push({ kind: 'tax', lineKey: ol.lineKey, description: ol.description, expected: `${ol.taxRatePct}%`, invoiced: `${il.taxRatePct}%`, impactMinor: pctOf(amount, il.taxRatePct) - pctOf(amount, ol.taxRatePct), message: `${ol.description}: tax rate ${il.taxRatePct}% on the invoice, ${ol.taxRatePct}% on the order.` });
     }
-    const atOrder = lineAmount(il.quantity, ol.unitPriceMinor);
-    expected += atOrder + taxOf(atOrder, ol.taxRatePct);
+    const atOrder = mulDec(il.quantity, ol.unitPriceMinor);
+    expected += atOrder + pctOf(atOrder, ol.taxRatePct);
     if (lp.awaitingInspection > 0n) notes.push(`${ol.description}: ${qty(lp.awaitingInspection, ol.unit)} received but not inspected yet, so not billable yet.`);
     lines.push({
       lineKey: ol.lineKey, description: ol.description, unit: ol.unit, ordered: ol.quantity, received: lp.received, accepted: lp.netAccepted, awaitingInspection: lp.awaitingInspection,
@@ -489,7 +487,7 @@ export function threeWayMatch(
     variances.push({ kind: 'delivery', lineKey: null, description: 'Delivery', expected: String(deliveryAllowed), invoiced: String(invoice.deliveryMinor), impactMinor: invoice.deliveryMinor - deliveryAllowed, message: 'The delivery charge is more than the order allows.' });
   }
   const billedDelivery = invoice.deliveryMinor < deliveryAllowed ? invoice.deliveryMinor : deliveryAllowed;
-  expected += billedDelivery + taxOf(billedDelivery, order.deliveryTaxRatePct);
+  expected += billedDelivery + pctOf(billedDelivery, order.deliveryTaxRatePct);
   const totals = invoiceTotals(invoice);
   const diff = invoice.statedTotalMinor - totals.grossMinor;
   if ((diff < 0n ? -diff : diff) > BigInt(tol.totalToleranceMinor)) {

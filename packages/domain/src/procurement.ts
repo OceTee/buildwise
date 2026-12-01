@@ -1,9 +1,10 @@
 import { defineMachine } from './core';
-import { divRound, formatDec, SCALE } from './decimal';
+import { divRound, formatDec, SCALE, pctOf } from './decimal';
 import { calcLine, MATURITY, type LineInput, type Maturity } from './estimates';
 import type { ListingType } from './market';
 import { comparablePrice, UNITS, type PackSize } from './units';
 import { deliveryRecordScore, type PerformanceSummary } from './performance';
+import { r3 } from './num';
 
 /**
  * Structured procurement, first slice of Release 3 (spec §3.17, §9.2–§9.4, §10.4 steps 1–7, §13.1, §13.5, §14.1).
@@ -259,12 +260,11 @@ export interface QuoteTerms {
 export interface QuoteTotals { linesMinor: bigint; deliveryMinor: bigint; taxMinor: bigint; grossMinor: bigint }
 
 export const quoteLineAmount = (l: Pick<QuoteLineInput, 'status' | 'quantity' | 'unitPriceMinor'>) => (l.status === 'excluded' ? 0n : divRound(l.quantity * l.unitPriceMinor, SCALE));
-const taxOf = (amount: bigint, pct: number) => divRound(amount * BigInt(Math.round(pct * 10_000)), 1_000_000n);
 
 export function quoteTotals(lines: QuoteLineInput[], terms: Pick<QuoteTerms, 'deliveryMinor' | 'deliveryTaxRatePct'>): QuoteTotals {
   let linesMinor = 0n; let tax = 0n;
-  for (const l of lines) { const a = quoteLineAmount(l); linesMinor += a; tax += taxOf(a, l.taxRatePct); }
-  tax += taxOf(terms.deliveryMinor, terms.deliveryTaxRatePct);
+  for (const l of lines) { const a = quoteLineAmount(l); linesMinor += a; tax += pctOf(a, l.taxRatePct); }
+  tax += pctOf(terms.deliveryMinor, terms.deliveryTaxRatePct);
   return { linesMinor, deliveryMinor: terms.deliveryMinor, taxMinor: tax, grossMinor: linesMinor + terms.deliveryMinor + tax };
 }
 
@@ -486,7 +486,6 @@ export function checkReasons(c: Pick<ProviderCandidate, 'checks'>, req: MatchReq
 }
 
 const clamp = (n: number) => Math.max(0, Math.min(1, n));
-const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
 /** Soft ranking factors, each 0–1, with the detail a client sees under "why this provider" (§13.1.2–3). */
 export function rankingFactors(c: Pick<ProviderCandidate, (typeof RANKING_INPUTS)[number]>, req: MatchRequest, cfg: ProcurementConfig): MatchFactor[] {
@@ -522,7 +521,7 @@ export function rankingFactors(c: Pick<ProviderCandidate, (typeof RANKING_INPUTS
     price = clamp(1 - (ratio - 0.8) / 0.4);
     priceDetail = ratio <= 0.98 ? `Advertised prices below the local median` : ratio >= 1.02 ? 'Advertised prices above the local median' : 'Advertised prices near the local median';
   }
-  const f = (key: keyof RankingWeights, label: string, value: number, detail: string): MatchFactor => ({ key, label, value: round3(value), weight: w[key], contribution: round3(value * w[key]), detail });
+  const f = (key: keyof RankingWeights, label: string, value: number, detail: string): MatchFactor => ({ key, label, value: r3(value), weight: w[key], contribution: r3(value * w[key]), detail });
   return [
     f('specFit', 'Specification fit', listed ? spec : 0.5, !listed ? `No live listing in ${req.categoryName} (named by the client)` : spec === 1 ? `Lists ${req.categoryName}` : `Lists ${req.categoryName}, specification to confirm`),
     f('responseReliability', 'Response reliability', clamp(reliability), reliabilityDetail),
@@ -558,7 +557,7 @@ export function matchProviders(candidates: ProviderCandidate[], req: MatchReques
     if (reasons.length) { ineligible.push({ orgId: c.orgId, name: c.name, handle: c.handle, eligible: false, reasons: [...new Set(reasons)] }); continue; }
     const inputs = { listings: c.listings, checks: c.checks, stats: c.stats, marketMedianPerBase: c.marketMedianPerBase };
     const factors = rankingFactors(inputs, req, cfg);
-    const score = round3(factors.reduce((s, x) => s + x.contribution, 0));
+    const score = r3(factors.reduce((s, x) => s + x.contribution, 0));
     const why = [...factors].sort((a, b) => b.contribution - a.contribution).slice(0, 3).map((x) => x.detail);
     eligible.push({
       orgId: c.orgId, name: c.name, handle: c.handle, eligible: true, score, factors, why, promoted: !!c.promoted,

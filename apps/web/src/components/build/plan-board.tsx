@@ -1,6 +1,6 @@
 'use client';
 import type { ReactNode } from 'react';
-import { WET, loggiaColumns, type Design, type Furnishing, type Rect, type Room } from '@bw/domain';
+import { WET, loggiaColumns, type Design, type Furnishing, type Room } from '@bw/domain';
 import { balconyRails, elPosts, elSides } from './elements';
 import { StairLines, doorLeaves, elementLabel, entranceDoor, entryArrow, extentOf, floorName, floorOf, lineOn, outdoorSet, overlapArea, planFrame, rectAlong, rectOn, roomLabel, slatLines, swingZones, thicknessAt, wallPieces } from './plan-parts';
 import { FurnitureSymbol, Plant, rugsFor, type PlanFrame } from './plan-symbols';

@@ -10,8 +10,8 @@ const gauss = (r: Rng) => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.
 const init = (n: number, scale: number, r: Rng) => { const x = new Float32Array(n); for (let i = 0; i < n; i++) x[i] = gauss(r) * scale; return x; };
 
 class Adam {
-  private m: Float32Array; private v: Float32Array; private last: Int32Array | null = null; private t = 0;
-  constructor(private x: Float32Array, private lr: number, private decay = 0, private rowLen = 0) { this.m = new Float32Array(x.length); this.v = new Float32Array(x.length); if (rowLen) this.last = new Int32Array(x.length / rowLen); }
+  private m: Float32Array; private v: Float32Array; private t = 0;
+  constructor(private x: Float32Array, private lr: number, private decay = 0, private rowLen = 0) { this.m = new Float32Array(x.length); this.v = new Float32Array(x.length); }
   tick() { this.t++; }
   private one(i: number, g: number, c1: number, c2: number) {
     this.m[i] = 0.9 * this.m[i]! + 0.1 * g; this.v[i] = 0.999 * this.v[i]! + 0.001 * g * g;
@@ -35,7 +35,7 @@ export const TEXT_DEFAULTS: TextTrainOptions = { buckets: 8192, dim: 48, hidden:
 const PREFIX = ['', '', '', 'please ', 'abeg ', 'i want to know ', 'can you tell me ', 'explain ', 'pls ', 'good day ', 'how i go take know '];
 /** The way people really type: a letter missing, doubled or swapped, a word left out, a polite opening. */
 export function roughen(text: string, r: Rng, p: number): string {
-  const ws = text.split(' ').filter((_, i, all) => all.length < 4 || r() > p * 0.3).map((w) => {
+  const ws = text.split(' ').filter((_, _i, all) => all.length < 4 || r() > p * 0.3).map((w) => {
     if (w.length < 4 || r() > p * 0.5) return w;
     const i = 1 + Math.floor(r() * (w.length - 2)); const k = r();
     return k < 0.35 ? w.slice(0, i) + w.slice(i + 1) : k < 0.65 ? w.slice(0, i) + w[i] + w.slice(i) : w.slice(0, i) + w[i + 1] + w[i] + w.slice(i + 2);

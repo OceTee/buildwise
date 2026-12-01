@@ -1,20 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import {
-  CASE_TYPE_KEYS, type CaseType,
-  awardBlockers, canonicalJson, checkLabel, compareQuotes, distanceKm, estimateCanFeedRfq, findArea, formatDec, formatMoney, invitationMachine,
-  LIVE_QUOTE_STATES, matchProviders, quoteStateAt, rfqStateAt, MATURITY, orderMachine, ORDER_ACTOR, parseDec, parseMajor, quoteMachine, quoteProblems, quoteTotals,
-  quoteLineAmount, RECORD_ONLY_PAYMENT_NOTICE, rfqChanges, rfqLineFromQuoteRequest, rfqLinesFromEstimate, rfqMachine, rfqScopeLabel, rfqTypeFor,
-  REVIEW_DIMENSIONS, TRANSACTION_REVIEW_NOTICE, unitLabel, UNITS, uuidv7, VERIFICATION_STATEMENT,
-  EMPTY_TENDER_RESPONSE, pricesSealed, responseNotes, responseProblems, SOURCING_MODE_LABELS, SOURCING_MODES, sourcingScreen, withdrawalBlocker,
-  type SealState, type SourcingMode, type TenderResponse,
-  type CheckRecord, type CheckType, type ComparisonQuote, type Maturity, type MatchRequest, type MatchResult, type OrderCommand, type ProviderCandidate,
-  type QuoteLineInput, type QuoteState, type QuoteTerms, type RfqCommand, type RfqLine, type RfqState, STAFF_ACCESS } from '@bw/domain';
+import { CASE_TYPE_KEYS, type CaseType, awardBlockers, canonicalJson, checkLabel, compareQuotes, distanceKm, estimateCanFeedRfq, findArea, formatDec, formatMoney, invitationMachine, LIVE_QUOTE_STATES, matchProviders, quoteStateAt, rfqStateAt, MATURITY, orderMachine, ORDER_ACTOR, parseMajor, quoteMachine, quoteTotals, quoteLineAmount, RECORD_ONLY_PAYMENT_NOTICE, rfqChanges, rfqLineFromQuoteRequest, rfqLinesFromEstimate, rfqMachine, rfqScopeLabel, rfqTypeFor, REVIEW_DIMENSIONS, TRANSACTION_REVIEW_NOTICE, unitLabel, UNITS, uuidv7, VERIFICATION_STATEMENT, EMPTY_TENDER_RESPONSE, pricesSealed, responseNotes, responseProblems, SOURCING_MODE_LABELS, SOURCING_MODES, sourcingScreen, withdrawalBlocker, type SealState, type SourcingMode, type TenderResponse, type CheckRecord, type CheckType, type ComparisonQuote, type Maturity, type MatchRequest, type MatchResult, type OrderCommand, type ProviderCandidate, type QuoteLineInput, type QuoteTerms, type RfqCommand, type RfqLine, STAFF_ACCESS, quoteProblems } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Actor, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, forbidden, notFound, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { categoryDef } from './listings.js';
-import { toLine } from './estimates.js';
 import { projectAccess, projectRow, type ProjectAccess } from './projects.js';
 import { myOrgIds, orderSide, orgUsers, providerOrg } from './parties.js';
 import { orderCloseCheck, syncOrder } from './fulfilment.js';
@@ -23,6 +13,8 @@ import { performanceFor, summaryOf, transactionReviewStats } from './reputation.
 import { clientPolicy } from './supplier-lists.js';
 import { contractCloseCheck, createFirstRevision } from './contracts.js';
 import { createPackage, packageOf, packageInput, openTender, tenderClientExtras, tenderComparisonExtras, tenderProviderExtras, type PackageBody } from './tenders.js';
+import { dec, json, today, type Row } from './rows.js';
+import { toLine } from './estimates.js';
 
 /**
  * Structured procurement, R3 first slice (spec §3.17, §9.2–§9.4, §10.4 steps 1–7, §13.1, §13.5, §14.1): provider
@@ -30,10 +22,6 @@ import { createPackage, packageOf, packageInput, openTender, tenderClientExtras,
  * quotes with immutable versions, normalised comparison, award and a record-only order.
  */
 
-type Row = Record<string, any>;
-const json = <T>(v: unknown): T => (typeof v === 'string' ? JSON.parse(v) : v) as T;
-const dec = (v: unknown) => parseDec(String(v ?? '0')) ?? 0n;
-const today = () => new Date().toISOString().slice(0, 10);
 const DAY = 86_400_000;
 
 /** Shortest response window: the pack's days, or a development-only override in minutes (e2e runs a real deadline). */
@@ -42,7 +30,7 @@ export function minResponseMs(s: Services, days: number) { return s.config.minRe
 export const sealOf = (r: Row): SealState => ({ kind: r.kind, sealed: r.sealed, state: r.state, deadline: iso(r.deadline)!, openedAt: iso(r.opened_at) });
 export const rfqRef = (r: Row) => `${r.kind === 'tender' ? 'TND' : 'RFQ'}-${String(r.number).padStart(3, '0')}`;
 
-function moneyOf(s: Services) {
+export function moneyOf(s: Services) {
   return (minor: bigint | string | number, currency = s.pack.currency) => ({ amountMinor: String(minor), currency, display: formatMoney({ amountMinor: String(minor), currency }, s.pack.locale) });
 }
 const majorOf = (minor: bigint | string, currency: string) => {
@@ -133,7 +121,7 @@ export async function sideOf(sql: Sql, user: Actor, rfq: Row): Promise<Side> {
 }
 
 
-async function categoryInfo(sql: Sql, s: Services, slug: string) {
+async function categoryInfo(sql: Sql, slug: string) {
   const def = await categoryDef(sql, slug).catch(() => null);
   if (!def) throw badRequest('VALIDATION_FAILED', 'Choose a marketplace category.', [{ path: 'categorySlug', message: 'Unknown category.' }]);
   const children = (await many<{ slug: string }>(sql, `select slug from categories where parent_slug = $1 and status = 'active'`, [slug])).map((r) => r.slug);
@@ -147,7 +135,7 @@ async function categoryInfo(sql: Sql, s: Services, slug: string) {
  * Fee, commission and promotion data are never passed to ranking; promotion is read only for its label.
  */
 async function candidatesFor(sql: Sql, s: Services, rfq: { categorySlug: string; areaCode: string; projectId: string; lineText: string; extraOrgIds?: string[] }, clientOrgIds: string[]): Promise<{ candidates: ProviderCandidate[]; req: Omit<MatchRequest, 'deadline'> }> {
-  const cat = await categoryInfo(sql, s, rfq.categorySlug);
+  const cat = await categoryInfo(sql, rfq.categorySlug);
   const area = findArea(s.pack, rfq.areaCode);
   if (!area) throw badRequest('VALIDATION_FAILED', 'The project needs an area in this market before you can find suppliers.');
   const listings = await many<Row>(sql, `select l.id, l.seller_org_id, l.area_code, l.service_areas, l.lat, l.lng, l.per_base_minor, l.compare_key, l.attributes, l.title,
@@ -277,7 +265,7 @@ async function versionsOf(sql: Sql, rfqId: string) {
 }
 
 async function clientView(sql: Sql, s: Services, r: Row, access: ProjectAccess) {
-  const cat = await categoryInfo(sql, s, r.category_slug);
+  const cat = await categoryInfo(sql, r.category_slug);
   const lines = r.current_version_id ? await rfqLines(sql, r.current_version_id) : [];
   const inv = await many<Row>(sql, `select i.*, o.name, o.handle, q.id as quote_id, q.status as quote_status,
       (select number from quote_versions v where v.id = q.current_version_id) as quote_version_number
@@ -363,7 +351,7 @@ async function clarificationsOf(sql: Sql, quoteId: string) {
 }
 
 async function providerView(sql: Sql, s: Services, r: Row, side: Extract<Side, { side: 'provider' }>) {
-  const cat = await categoryInfo(sql, s, r.category_slug);
+  const cat = await categoryInfo(sql, r.category_slug);
   const lines = r.current_version_id ? await rfqLines(sql, r.current_version_id) : [];
   const org = await one<Row>(sql, `select id, name from organizations where id = $1`, [side.orgId]);
   const q = await one<Row>(sql, `select * from quotes where rfq_id = $1 and provider_org_id = $2`, [r.id, side.orgId]);
@@ -476,7 +464,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       if (access.viaStaffSession) throw forbidden();
       const p = await projectRow(sql, params.id);
       if (!p.area_code) throw unprocessable('AREA_REQUIRED', 'Add the project area to the brief first: suppliers are matched by area.');
-      const cat = await categoryInfo(sql, s, body.categorySlug);
+      const cat = await categoryInfo(sql, body.categorySlug);
       const deadline = new Date(body.deadline);
       const win = body.kind === 'tender' ? s.pack.tenders : cfg;
       if (deadline.getTime() < Date.now() + minResponseMs(s, win.minResponseDays) || deadline.getTime() > Date.now() + win.maxResponseDays * DAY) {
@@ -903,7 +891,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       const { v, r, side } = await loadQv(sql, user, params.id);
       const lines = await rfqLines(sql, r.current_version_id);
       const view = quoteVersionView(s, v, await qLines(sql, v.id));
-      const cat = await categoryInfo(sql, s, r.category_slug);
+      const cat = await categoryInfo(sql, r.category_slug);
       return {
         ...view, side: side.side, editable: side.side === 'provider' && v.state === 'draft', commands: side.side === 'provider' ? view.commands : [],
         rfq: { ...rfqBase(s, r, cat.name), lines: lines.map(lineView) }, clarifications: await clarificationsOf(sql, v.quote_id),

@@ -7,14 +7,13 @@
  * probability that a document answers the question. Below `answerAt` the assistant says it does not know.
  */
 import { words, type KnowledgeDoc } from './assistant';
-import { conceptsOf, cosine, docText, encodeText, mlpForward, type Mlp, type TextNet } from './neural';
+import { conceptsOf, cosine, docText, encodeText, mlpForward, type Mlp, type TextNet, stem } from './neural';
 
 export interface ExpertModel { net: TextNet; ranker: Mlp; mean: number[]; std: number[]; /** Answer directly at or above this probability. */ answerAt: number; version: string }
 export interface SearchDoc extends KnowledgeDoc { asks?: string[]; discipline?: string }
 export interface ExpertHit { doc: SearchDoc; score: number; prob: number; /** How likely it is that this or the next two answer it: several documents often answer one question and share its probability. */ sure: number }
 
 const STOP = new Set('a an the and or but if of to in on at for with from by as is are was were be been am i me my we our you your it its this that these those there here so do does did can could would will shall should just very really please want wants need needs like also some any about into than then how what'.split(' '));
-const stem = (w: string) => (w.length > 4 ? w.replace(/(ings?|ed|ies|es|s)$/, '') : w);
 
 /** Search terms: stems and concepts (`~12`). */
 export function terms(text: string): string[] {

@@ -7,6 +7,7 @@
 import { DEFAULT_DESIGN_CONFIG, type Design, type DesignConfig, type MaterialLine, type Rect } from './design';
 import { courtsOfDesign } from './courts';
 import { bends, gardenSteps, groundRects, toGround } from './shape';
+import { inflate, r2 } from './num';
 
 export type PlaceableKind = 'tree' | 'palm' | 'shrub' | 'bed' | 'light';
 export type PavingMaterial = 'interlock' | 'concrete' | 'gravel';
@@ -76,8 +77,6 @@ export function normaliseLandscape(o: Partial<LandscapeOptions> | null | undefin
 }
 
 const T = 0.225; // fence wall thickness
-const r2 = (n: number) => Math.round(n * 100) / 100;
-const inflate = (r: Rect, m: number): Rect => ({ x: r.x - m, y: r.y - m, w: r.w + 2 * m, d: r.d + 2 * m });
 const hits = (a: Rect, b: Rect) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 1e-6 && Math.min(a.y + a.d, b.y + b.d) - Math.max(a.y, b.y) > 1e-6;
 const inside = (r: Rect, W: number, D: number) => r.x >= -1e-6 && r.y >= -1e-6 && r.x + r.w <= W + 1e-6 && r.y + r.d <= D + 1e-6;
 const area = (r: Rect) => r.w * r.d;
@@ -95,7 +94,7 @@ function subtract(strip: Rect, obstacles: Rect[], minLen = 0.5): Rect[] {
 }
 
 /** Lays the landscape out around the design. */
-export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): Landscape {
+export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>): Landscape {
   const o = normaliseLandscape(optsIn);
   const W = d.plot.widthM; const D = d.plot.depthM;
   const items: LandscapeItem[] = [];

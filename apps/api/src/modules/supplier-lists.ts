@@ -1,13 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import {
-  listEntryProblems, relatedGroups, SOURCING_MODE_LABELS, SUPPLIER_LIST_KINDS, SUPPLIER_LIST_LABELS, uuidv7,
-  type ConflictFacts, type ProviderCandidate, type SourcingPolicy, type SupplierListEntry, type SupplierListKind,
-} from '@bw/domain';
+import { listEntryProblems, relatedGroups, SOURCING_MODE_LABELS, SUPPLIER_LIST_KINDS, SUPPLIER_LIST_LABELS, uuidv7, type ConflictFacts, type ProviderCandidate, type SourcingPolicy, type SupplierListEntry, type SupplierListKind } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, forbidden, notFound, unprocessable } from '../platform/platform.js';
 import { projectAccess } from './projects.js';
+import { day, type Row } from './rows.js';
 
 /**
  * Client supplier lists (spec §13.1.5): preferred, blocked, approved (framework) and declared conflicts of interest,
@@ -15,8 +13,6 @@ import { projectAccess } from './projects.js';
  * they are removed with a reason and a new one added, so every sourcing decision stays traceable.
  */
 
-type Row = Record<string, any>;
-const day = (v: unknown) => (v ? String(iso(v)).slice(0, 10) : null);
 
 export async function listEntries(sql: Sql, ownerOrgId: string): Promise<SupplierListEntry[]> {
   return (await many<Row>(sql, `select * from supplier_lists where owner_org_id = $1 and removed_at is null`, [ownerOrgId])).map((r) => ({

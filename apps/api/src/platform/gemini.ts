@@ -89,7 +89,7 @@ export function tidyReply(t: string): string {
     .replace(/^\s*#{1,6}\s+(.+?)\s*#*\s*$/, (_m, h: string) => `**${h.replace(/\*\*/g, '')}**`))
     .join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
-const jsonOf = (s: string | null): unknown => { if (!s) return null; try { return JSON.parse(s.replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch { return null; } };
+export const jsonOf = (s: string | null): unknown => { if (!s) return null; try { return JSON.parse(s.replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch { return null; } };
 
 // ---------------------------------------------------------------- the Builder AI conversation
 

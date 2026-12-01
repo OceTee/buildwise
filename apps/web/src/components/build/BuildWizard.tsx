@@ -5,10 +5,10 @@ import { memo, startTransition, useCallback, useDeferredValue, useEffect, useMem
 import { Box, Check, FileText, Moon, Ruler, ShoppingCart, Sparkles, Sun, Trees } from 'lucide-react';
 import {
   BUILDING_TYPES, COMMON_PLOTS, PRIORITIES, PURPOSES, TASTES, DEFAULT_BRIEF, DEFAULT_DESIGN_CONFIG, DEFAULT_LANDSCAPE, DEFAULT_PLANNING_CONFIG, DEFAULT_PROJECT, ROOF_FINISHES, ROOF_OPTIONS,
-  applyAiReview, applyEdits, applyFinishes, billOfMaterials, chooseTaste, findDesign, ideaOf, conceptTitle, designConcept, describePreferences, shapedBy, tasteBrief, designFromLayout, designKey, generateDesigns, isBuildingType, isHouse, landscapeMaterials, normaliseBrief,
+  applyAiReview, applyEdits, applyFinishes, billOfMaterials, chooseTaste, findDesign, ideaOf, conceptTitle, designConcept, shapedBy, tasteBrief, designFromLayout, designKey, generateDesigns, isBuildingType, isHouse, landscapeMaterials, normaliseBrief,
   normaliseLandscape, normaliseProject, planLandscape, planProject, recordDecision, remixGallery, suggestedParking, validPlot, conceptMetrics, normalisePattern, nudge, nudgeHouse, readFollowUp, readRoomRequests,
   type AiArchitectReview, type AiLayout, type BuildingType, type Design, type DesignBrief, type DesignConfig, type DesignEdit, type FinishChanges, type Overrides, type LandscapeOptions, type MaterialLine,
-  type LearnedPriors, type PlanningConfig, type PlanPattern, type Plot, type ProjectRecord, type PreferenceReading, type RemixOption, type HouseRequest, type RoomRequest,
+  type PlanningConfig, type PlanPattern, type Plot, type ProjectRecord, type PreferenceReading, type RemixOption, type HouseRequest, type RoomRequest,
 } from '@bw/domain';
 import { call, errorText } from '@/lib/client';
 import { money } from '@/lib/format';
@@ -134,13 +134,8 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const [builderOn, setBuilderOn] = useState(false);
   const [architectOn, setArchitectOn] = useState(false);
   const [renderOn, setRenderOn] = useState(false);
-  const [designerOn, setDesignerOn] = useState(false);
-  const [designerModel, setDesignerModel] = useState('');
-  const [critiqueOn, setCritiqueOn] = useState(false);
-  const [engineGeometry, setEngineGeometry] = useState(false);
   const [dreamOn, setDreamOn] = useState(false);
   /** What the designer changed after looking at the 3D model of its design (shown with the concept). */
-  const [refined, setRefined] = useState<{ key: string; notes: string[] } | null>(null);
   const [aiLayouts, setAiLayouts] = useState<Saved['aiLayouts']>(null);
   const [ideas, setIdeas] = useState<NonNullable<Saved['ideas']>>(() => ({ seed: newSeed(), seen: [] }));
   // The patterns the options are remixed from, beyond BuildWise's library: uploads, and plans read on the web.
@@ -149,8 +144,6 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const [refsOn, setRefsOn] = useState(false);
   const [refsSearch, setRefsSearch] = useState(false);
   const [gallery, setGallery] = useState<NonNullable<Saved['gallery']>>([]);
-  // What people chose before, learned by BuildWise into small nudges per design idea and taste.
-  const [learned, setLearned] = useState<LearnedPriors>({});
   const pending = useRef<Pending[]>([]);
   const [view, setView] = useState<View>('outside');
   const [facing, setFacing] = useState<'street' | 'garden'>('street');
@@ -159,8 +152,6 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const [dusk, setDusk] = useState(false);
   const [animateReveal, setAnimateReveal] = useState(false);
   const [compare, setCompare] = useState(false);
-  const [critiquePreview, setCritiquePreview] = useState<Design | null>(null);
-  const critiqueCapture = useRef<(() => string | null) | null>(null);
   const capture = useRef<(() => string | null) | null>(null);
 
   // Restore a build in progress, and read the market's design rules.
@@ -187,9 +178,9 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     const st = s.step ? (OLD_STEPS[s.step] ?? s.step) as Step : null;
     if (st && !initialMessage && !initialType && !initialPlan) setStep(st === 'generating' ? (s.designId ? 'overview' : 'yours') : st);
     setReady(true);
-    call<{ design: DesignConfig; planning?: PlanningConfig; currency?: string; architect?: { connected: boolean }; builderAi?: { connected: boolean }; render?: { connected: boolean }; designer?: { connected: boolean; model?: string; critique?: boolean; engineGeometry?: boolean }; dream?: { connected: boolean }; references?: { connected: boolean; search?: boolean }; ideaPriors?: LearnedPriors }>('/v1/build/config').then((c) => {
-      setCfg(c.design); if (c.ideaPriors) setLearned(c.ideaPriors); if (c.planning) setPlanningCfg(c.planning); if (c.currency) setCurrency(c.currency);
-      setArchitectOn(!!c.architect?.connected); setBuilderOn(!!c.builderAi?.connected); setRenderOn(!!c.render?.connected); setDesignerOn(!!c.designer?.connected); setDesignerModel(c.designer?.model ?? ''); setCritiqueOn(!!c.designer?.critique); setEngineGeometry(!!c.designer?.engineGeometry); setDreamOn(!!c.dream?.connected); setRefsOn(!!c.references?.connected); setRefsSearch(!!c.references?.search);
+    call<{ design: DesignConfig; planning?: PlanningConfig; currency?: string; architect?: { connected: boolean }; builderAi?: { connected: boolean }; render?: { connected: boolean }; dream?: { connected: boolean }; references?: { connected: boolean; search?: boolean } }>('/v1/build/config').then((c) => {
+      setCfg(c.design); if (c.planning) setPlanningCfg(c.planning); if (c.currency) setCurrency(c.currency);
+      setArchitectOn(!!c.architect?.connected); setBuilderOn(!!c.builderAi?.connected); setRenderOn(!!c.render?.connected); setDreamOn(!!c.dream?.connected); setRefsOn(!!c.references?.connected); setRefsSearch(!!c.references?.search);
     }).catch(() => undefined);
     const html = document.documentElement;
     const sync = () => setDark(html.dataset.theme === 'dark' || (!html.dataset.theme && window.matchMedia('(prefers-color-scheme: dark)').matches));
@@ -369,7 +360,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const design: Design | null = useMemo(() => (edited ? applyFinishes(edited.design, myFinishes) : null), [edited, myFinishes]);
   const setMyEdits = useCallback((ops: DesignEdit[]) => { if (editKey) setEdits((e) => ({ ...e, [editKey]: ops })); }, [editKey]);
 
-  const landscape = useMemo(() => (design && landscapeOpts ? planLandscape(design, landscapeOpts, cfg) : null), [design, landscapeOpts, cfg]);
+  const landscape = useMemo(() => (design && landscapeOpts ? planLandscape(design, landscapeOpts) : null), [design, landscapeOpts, cfg]);
   const bom = useMemo(() => (design ? [...billOfMaterials(design, cfg), ...(landscape ? landscapeMaterials(landscape, design, cfg) : [])] : []), [design, landscape, cfg]);
   const projectPlans = useMemo(() => (design ? planProject(design, project, planningCfg) : null), [design, project, planningCfg]);
 
@@ -456,7 +447,6 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const discovered = sourceEvidence?.location === sourceLocation ? sourceEvidence.review : undefined;
   const run = useRef(0);
   const skip = useRef<(() => void) | null>(null);
-  const canCritique = designerOn && critiqueOn && !(engineGeometry && isHouse(brief.type));
   /** The place and size chosen on the land reach the brief first; the run starts once they have. */
   const [starting, setStarting] = useState(false);
   useEffect(() => { if (!starting) return; setStarting(false); void designForMe(); }, [starting, brief]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -819,9 +809,6 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
             </ol>
           </nav>
         )}
-        {critiquePreview && plot && <div className="concept-review-buffer" aria-hidden="true">
-          <Scene plot={plot} setbacks={cfg.setbacksM} design={critiquePreview} view="outside" buildKey="critique" dark={dark} mode="photo" captureRef={critiqueCapture} />
-        </div>}
         {step === 'place' && plot ? (
           <PlaceStep stepRef={stepRef} plot={plot} brief={brief} cfg={cfg} example={project.preferences.plotUnknown} money={(m) => fmtCompact(m, currency)}
             costPerM2={planningCfg.cost.perM2Minor[project.budget.finish] * (BUILDING_TYPES[brief.type].costFactor ?? 1)}
@@ -915,9 +902,6 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
         </div>
         <button type="button" className="btn" onClick={() => go('reveal')}>Review design options</button>
       </div>
-      {refined?.key === aiKey && design.id === 'ai-1' && (
-        <p className="notice small" role="status"><strong>Refined after looking at the 3D model:</strong> {refined.notes.join(' ')}</p>
-      )}
       {dreamOn && (
         <section className="card" aria-label="AI impressions">
           <DreamGallery key={design.id} connected={dreamOn} autoStart capture={() => capture.current?.() ?? null}

@@ -1,12 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import {
-  FEEDBACK_CATEGORIES, FEEDBACK_CATEGORY_LABELS, STAFF_ACCESS, FEEDBACK_MAX_CHARS, FEEDBACK_MIN_CHARS, FEEDBACK_STATES,
-  feedbackContact, feedbackMachine, feedbackPagePath, screenFeedback, uuidv7, type FeedbackCommand, type FeedbackState,
-} from '@bw/domain';
+import { FEEDBACK_CATEGORIES, FEEDBACK_CATEGORY_LABELS, STAFF_ACCESS, FEEDBACK_MAX_CHARS, FEEDBACK_MIN_CHARS, FEEDBACK_STATES, feedbackContact, feedbackMachine, feedbackPagePath, screenFeedback, uuidv7, type FeedbackCommand, type FeedbackState } from '@bw/domain';
 import { iso, many, one } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, notFound, sha256, tooMany } from '../platform/platform.js';
+import { type Row } from './rows.js';
 
 /**
  * Public-beta feedback and bug reports (`POST /v1/feedback`, anyone) and the staff triage list
@@ -15,7 +13,6 @@ import { audit, badRequest, conflict, notFound, sha256, tooMany } from '../platf
  * the triage columns. Status changes go into the audit log.
  */
 
-type Row = Record<string, any>;
 
 const hashOf = (s: Services, kind: string, value: string) => sha256(`${s.config.authSecret}:feedback:${kind}:${value}`);
 

@@ -26,7 +26,7 @@ export function ModelGrounds({ plot, items, dark }: { plot: Plot; items: Landsca
   };
   return (
     <group>
-      {items.map((it, n) => {
+      {items.map((it) => {
         const [X, Z] = at(it.x + it.w / 2, it.y + it.d / 2);
         switch (it.kind) {
           case 'lawn': return flat(it, 0.025, c.lawn);

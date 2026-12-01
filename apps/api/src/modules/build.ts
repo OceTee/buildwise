@@ -1,18 +1,16 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import {
-  DESIGN_ENGINE_VERSION, DESIGN_IDEAS, designDigest, generateDesigns, learnIdeaPriors, normaliseBrief, redact, respond, unitsNeeded, uuidv7, validPlot,
-  type AiArchitectReview, type DesignBrief, type LearnedPriors,
-} from '@bw/domain';
+import { DESIGN_ENGINE_VERSION, DESIGN_IDEAS, designDigest, generateDesigns, learnIdeaPriors, normaliseBrief, redact, respond, unitsNeeded, uuidv7, validPlot, type AiArchitectReview, type DesignBrief, type LearnedPriors } from '@bw/domain';
 import { many, one } from '../db/database.js';
 import { clientOf, route, type Services } from '../http/route.js';
-import { ApiError, badRequest, sha256, tooMany } from '../platform/platform.js';
+import { badRequest, sha256, tooMany } from '../platform/platform.js';
 import { brainInfo, getBrain, registerAssistantAdmin, sessionOf } from './assistant.js';
 import { registerBuilderAi } from './builder-ai.js';
 import { registerBuildSources } from './build-sources.js';
 import { registerPlanLibrary } from './plan-library.js';
 import { cardsFor, searchMany } from './listings.js';
 import { recordAiOutcome } from './ops.js';
+import { aiBody, aiClient, overCeiling } from './ai-route.js';
 
 /**
  * The AI-first build flow's server side (the design engine is pure and runs in the browser):
@@ -66,9 +64,7 @@ export function registerBuild(app: FastifyInstance, s: Services) {
     const client = clientOf(req, s);
     const wait = (await s.limiter.hit(`ip:${client.ip}`, s.config.rateLimit.perMinute)) || (await s.limiter.hit(`assistant:${client.ip}`, s.config.assistantPerMinute));
     if (wait) { reply.header('retry-after', String(wait)); throw tooMany('You are sending messages very quickly. Try again in a moment.', wait); }
-    const parsed = interpretBody.safeParse(req.body ?? {});
-    if (!parsed.success) throw badRequest('VALIDATION_FAILED', 'Check the message.', parsed.error.issues.map((i) => ({ path: i.path.map(String).join('.') || 'body', message: i.message })));
-    const body = parsed.data;
+    const body = aiBody(req, interpretBody, 'Check the message.');
     reply.header('cache-control', 'private, no-store');
     const state = { plot: body.plot && validPlot(body.plot) ? body.plot : null, brief: (body.brief ?? {}) as Partial<DesignBrief> };
     const id = uuidv7();
@@ -84,9 +80,7 @@ export function registerBuild(app: FastifyInstance, s: Services) {
     });
     const local = { messageId: id, source: 'local' as const, intent: r.intent, confidence: r.confidence, plot: r.plot, brief: r.brief, reply: r.reply, knowledgeId: r.knowledgeId, preferences: r.preferences, revision: r.revision, route: r.route };
     if (!s.brain.live) return local;
-    const used = await s.db.tx({ kind: 'system' }, (sql) => one<{ n: number }>(sql,
-      `insert into ai_usage (day, kind, n) values (current_date, 'brain', 1) on conflict (day, kind) do update set n = ai_usage.n + 1 returning n`));
-    if ((used?.n ?? 0) > s.config.assistantDailyLimit) return local;
+    if (await overCeiling(s, 'brain', s.config.assistantDailyLimit)) return local;
     let read = null;
     try {
       read = await s.brain.read({ message, state, local: { intent: r.intent, plot: r.plot, brief: r.brief, preferences: r.preferences, revision: r.revision, route: r.route } });
@@ -284,14 +278,11 @@ const architectBody = z.object({
  */
 function registerArchitect(app: FastifyInstance, s: Services) {
   app.post('/v1/build/architect', async (req, reply) => {
-    const client = clientOf(req, s);
-    const wait = await s.limiter.hit(`ip:${client.ip}`, s.config.rateLimit.perMinute);
-    if (wait) { reply.header('retry-after', String(wait)); throw new ApiError(429, 'RATE_LIMITED', 'Too many requests. Try again shortly.'); }
-    const parsed = architectBody.safeParse(req.body ?? {});
-    if (!parsed.success) throw badRequest('VALIDATION_FAILED', 'Check the form.', parsed.error.issues.map((i) => ({ path: i.path.map(String).join('.') || 'body', message: i.message })));
-    const { plot } = parsed.data;
+    const client = await aiClient(req, reply, s);
+    const input = aiBody(req, architectBody);
+    const { plot } = input;
     if (!validPlot(plot)) throw badRequest('INVALID_PLOT', 'Enter a plot between 6 m and 200 m on each side.');
-    const brief = normaliseBrief(parsed.data.brief as Partial<DesignBrief>);
+    const brief = normaliseBrief(input.brief as Partial<DesignBrief>);
     const result = generateDesigns(plot, brief, s.pack.design);
     const ids = result.designs.map((d) => d.id);
     const engine = (why: 'not_connected' | 'no_designs' | 'busy' | 'unavailable') => ({ source: 'engine' as const, reason: why, order: ids });
@@ -299,7 +290,7 @@ function registerArchitect(app: FastifyInstance, s: Services) {
     if (!result.designs.length) return engine('no_designs');
     if (!s.architect.live) return engine('not_connected');
 
-    const location = parsed.data.location || undefined;
+    const location = input.location || undefined;
     const cacheKey = sha256(JSON.stringify({ v: DESIGN_ENGINE_VERSION, model: s.architect.model, market: s.pack.id, plot: { w: Math.round(plot.widthM * 100), d: Math.round(plot.depthM * 100) }, brief, ids, location }));
     const hit = await s.db.tx({ kind: 'system' }, (sql) => one<{ review: AiArchitectReview }>(sql,
       `select review from architect_reviews where cache_key = $1 and created_at > now() - make_interval(days => $2)`, [cacheKey, ARCHITECT_CACHE_DAYS]));

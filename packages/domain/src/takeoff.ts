@@ -1,4 +1,4 @@
-import { decFromNumber, formatDec, parseDec, pctOf, SCALE, divRound } from './decimal';
+import { decFromNumber, formatDec, parseDec, pctOf, SCALE } from './decimal';
 
 /**
  * Takeoff geometry (spec §11.2). Points are in PDF page units (points, 1/72 in) on an unrotated page.

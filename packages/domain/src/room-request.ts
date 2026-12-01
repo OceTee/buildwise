@@ -7,6 +7,7 @@ import { applyEdits, type DesignEdit, type EditSide } from './design-edit';
 import { DEFAULT_DESIGN_CONFIG, type Design, type DesignConfig, type Room, type RoomKind } from './design';
 import { planningAnalysis } from './adjacency';
 import { stretchAt, trueArea } from './shape';
+import { areaOf, r2 } from './num';
 
 export type Amount = 'a touch' | 'a little' | 'some' | 'much' | 'as large as it can be';
 export interface RoomRequest {
@@ -124,7 +125,7 @@ export function tryHouseRequest(base: Design, edits: DesignEdit[], q: HouseReque
   }
   const m2 = (v: number) => `${v.toFixed(0)} m²`; const word = q.grow === 1 ? 'larger' : 'smaller';
   if (!got) return { ok: false, room: '', name: 'the house', before: A, after: A, target, edits: [], design: now, others: [], houseBefore: A, houseAfter: A, message: `The house (${m2(A)}) cannot be made ${word} here. ${reason || 'The land and the building rules leave no room for it.'}` };
-  const changed = got.design.rooms.flatMap((o) => { const was = now.rooms.find((x) => x.id === o.id); return was && o.kind !== 'stair' && o.kind !== 'lift' && Math.abs(o.w * o.d - was.w * was.d) > 0.05 ? [{ name: o.name, storey: o.storey, kind: o.kind, before: r1(trueArea(now.shape, was)), after: r1(trueArea(got!.design.shape, o)) }] : []; });
+  const changed = got.design.rooms.flatMap((o) => { const was = now.rooms.find((x) => x.id === o.id); return was && o.kind !== 'stair' && o.kind !== 'lift' && Math.abs(o.w * o.d - was.w * was.d) > 0.05 ? [{ name: o.name, storey: o.storey, kind: o.kind, before: r2(trueArea(now.shape, was)), after: r2(trueArea(got!.design.shape, o)) }] : []; });
   const after = got.design.metrics.grossFloorM2; const all = got.design.rooms.filter((r) => r.kind !== 'stair' && r.kind !== 'lift' && r.kind !== 'corridor').every((r) => changed.some((c) => c.name === r.name && c.storey === r.storey));
   const show = ['living', 'living-kitchen', 'kitchen', 'master', 'bedroom'].flatMap((k) => changed.filter((c) => c.kind === k).slice(0, 1)).slice(0, 4).map((c) => `${c.name} ${c.before.toFixed(1)} to ${c.after.toFixed(1)} m²`).join(', ');
   return { ok: true, room: '', name: 'the house', before: A, after, target: Math.round(target), edits: got.edits, design: got.design, others: changed, houseBefore: A, houseAfter: after,
@@ -150,8 +151,6 @@ export interface RoomChange {
   /** Rooms that changed with it (m² before and after), and the floor area of the whole house. */
   others: { name: string; storey: number; before: number; after: number }[]; houseBefore: number; houseAfter: number; message: string;
 }
-const r1 = (n: number) => Math.round(n * 100) / 100;
-const area = (r: { w: number; d: number }) => Math.round(r.w * r.d * 100) / 100;
 /** How much each kind of room is missed when it gives up space. */
 const MISSED: Partial<Record<RoomKind, number>> = { corridor: 0.5, store: 0.7, study: 0.9, lounge: 0.8, living: 0.6, dining: 0.9, kitchen: 1.2, 'living-kitchen': 0.6, master: 0.8, bedroom: 1.1, bathroom: 1.6, ensuite: 1.5, wc: 2 };
 
@@ -181,10 +180,10 @@ export function tryRoomRequest(base: Design, edits: DesignEdit[], q: RoomRequest
     if (best && Math.abs((best as Try).after - target) / Math.max(1, Math.abs(want)) < 0.12) break;
   }
   const got = best as Try | null; const K = stretchAt(now.shape, r.y + r.d / 2); const m2 = (v: number) => `${(v * K).toFixed(1)} m²`;
-  if (!got) return { ok: false, room: r.id, name: r.name, before: area(r), after: area(r), target, edits: [], design: now, others: [], houseBefore: now.metrics.grossFloorM2, houseAfter: now.metrics.grossFloorM2, message: `${r.name} (${m2(A)}) cannot be made ${q.grow === 1 ? 'larger' : 'smaller'} here on its own. ${reason || 'Every wall round it is held by the stair, another wing or the building line.'} You could choose another layout, or tell me what may give up space.` };
-  const others = got.design.rooms.flatMap((o) => { const was = now.rooms.find((x) => x.id === o.id); return was && o.id !== r.id && Math.abs(was.w * was.d - o.w * o.d) > 0.05 ? [{ name: o.name, storey: o.storey, before: area(was), after: area(o) }] : []; });
+  if (!got) return { ok: false, room: r.id, name: r.name, before: r2(areaOf(r)), after: r2(areaOf(r)), target, edits: [], design: now, others: [], houseBefore: now.metrics.grossFloorM2, houseAfter: now.metrics.grossFloorM2, message: `${r.name} (${m2(A)}) cannot be made ${q.grow === 1 ? 'larger' : 'smaller'} here on its own. ${reason || 'Every wall round it is held by the stair, another wing or the building line.'} You could choose another layout, or tell me what may give up space.` };
+  const others = got.design.rooms.flatMap((o) => { const was = now.rooms.find((x) => x.id === o.id); return was && o.id !== r.id && Math.abs(was.w * was.d - o.w * o.d) > 0.05 ? [{ name: o.name, storey: o.storey, before: r2(areaOf(was)), after: r2(areaOf(o)) }] : []; });
   const short = Math.abs(got.after - target) > 0.25 * Math.abs(want); const lost = others.filter((o) => o.after < o.before), gained = others.filter((o) => o.after > o.before);
   const list = (xs: typeof others) => xs.slice(0, 3).map((o) => `${o.name}${xs.filter((x) => x.name === o.name).length > 1 || now.rooms.filter((x) => x.name === o.name).length > 1 ? ` (${o.storey === 0 ? 'ground floor' : o.storey === 1 && now.storeys === 2 ? 'upstairs' : `floor ${o.storey}`})` : ''} ${m2(o.before)} to ${m2(o.after)}`).join(', ') + (xs.length > 3 ? ` and ${xs.length - 3} more` : '');
-  return { ok: true, room: r.id, name: r.name, before: area(r), after: Math.round(got.after * 100) / 100, target: Math.round(target * 100) / 100, edits: got.edits, design: got.design, others, houseBefore: now.metrics.grossFloorM2, houseAfter: got.design.metrics.grossFloorM2,
+  return { ok: true, room: r.id, name: r.name, before: r2(areaOf(r)), after: Math.round(got.after * 100) / 100, target: Math.round(target * 100) / 100, edits: got.edits, design: got.design, others, houseBefore: now.metrics.grossFloorM2, houseAfter: got.design.metrics.grossFloorM2,
     message: `${r.name} is now ${m2(got.after)} (it was ${m2(A)}).${lost.length ? ` Smaller: ${list(lost)}.` : ''}${gained.length ? ` Also larger: ${list(gained)}.` : ''}${Math.abs(got.design.metrics.grossFloorM2 - now.metrics.grossFloorM2) > 0.2 ? ` The house is ${m2(Math.abs(got.design.metrics.grossFloorM2 - now.metrics.grossFloorM2))} ${got.design.metrics.grossFloorM2 > now.metrics.grossFloorM2 ? 'larger' : 'smaller'} in all.` : ''}${got.design.metrics.grossFloorM2 - now.metrics.grossFloorM2 > Math.max(6, 2 * Math.abs(want)) ? ' The walls here line up across the house, so it grows with them; ask for a little less, or undo, to keep it smaller.' : ''}${short ? ` That is as near to ${m2(target)} as the plan allows.` : ''}` };
 }

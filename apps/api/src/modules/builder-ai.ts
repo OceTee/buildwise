@@ -1,17 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import {
-  ENGINEERING_KEYS, EDITABLE_KINDS, PRIORITIES, PURPOSES, TASTES, walkThrough, applyEdits, architectReading, conceptSet, engineeringPlans, engineeringSummary, designDigest, designFromLayout, formatMoney, findDesign, generateDesigns, normaliseBrief, normaliseProject, planProject,
-  projectChecks, projectFacts, redact, respond, reviseBrief, uuidv7, validPlot,
-  type AiLayout, type BriefRevision, type Design, type DesignBrief, type DesignEdit, type EngineeringKey, type Plot, type ProjectRecord, type RevisedBrief,
-} from '@bw/domain';
+import { ENGINEERING_KEYS, EDITABLE_KINDS, PRIORITIES, PURPOSES, TASTES, walkThrough, applyEdits, conceptSet, engineeringPlans, engineeringSummary, designDigest, designFromLayout, formatMoney, findDesign, generateDesigns, normaliseBrief, normaliseProject, planProject, projectChecks, projectFacts, redact, respond, reviseBrief, uuidv7, validPlot, type AiLayout, type BriefRevision, type Design, type DesignBrief, type DesignEdit, type EngineeringKey, type Plot, type ProjectRecord, type RevisedBrief, architectReading } from '@bw/domain';
 import { BUILDER_PROMPT_VERSION, BUILDER_SYSTEM_PROMPT } from '../ai/builder-prompt.js';
-import { one } from '../db/database.js';
-import { clientOf, type Services } from '../http/route.js';
-import { ApiError, badRequest } from '../platform/platform.js';
+import { type Services } from '../http/route.js';
 import type { BuilderTool } from '../platform/providers.js';
 import { getBrain, sessionOf } from './assistant.js';
 import { recordAiOutcome } from './ops.js';
+import { aiBody, aiClient, overCeiling } from './ai-route.js';
 
 /**
  * The Builder AI conversation (POST /v1/build/chat). Every message goes to the connected model with the master
@@ -158,12 +153,8 @@ const compact = (x: unknown) => JSON.parse(JSON.stringify(x, (_k, v) => (typeof 
 
 export function registerBuilderAi(app: FastifyInstance, s: Services) {
   app.post('/v1/build/chat', async (req, reply) => {
-    const client = clientOf(req, s);
-    const wait = await s.limiter.hit(`ip:${client.ip}`, s.config.rateLimit.perMinute);
-    if (wait) { reply.header('retry-after', String(wait)); throw new ApiError(429, 'RATE_LIMITED', 'Too many requests. Try again shortly.'); }
-    const parsed = chatBody.safeParse(req.body ?? {});
-    if (!parsed.success) throw badRequest('VALIDATION_FAILED', 'Check the message.', parsed.error.issues.map((i) => ({ path: i.path.map(String).join('.') || 'body', message: i.message })));
-    const b = parsed.data;
+    const client = await aiClient(req, reply, s);
+    const b = aiBody(req, chatBody, 'Check the message.');
     reply.header('cache-control', 'private, no-store');
 
     const plot = b.plot && validPlot(b.plot) ? b.plot : null;
@@ -248,9 +239,7 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
     const fallback = (reason: string) => { const reply = localReply(); return { source: 'local' as const, reason, messageId, intent: local.intent, route: local.route, reply, promptVersion: BUILDER_PROMPT_VERSION, ...(proposal ? { proposal } : {}) }; };
     if (!s.builder.live) return fallback('not_connected');
     if (await s.limiter.hit(`builder:${client.ip}`, s.config.builderLimits.perMinute)) return fallback('busy');
-    const used = await s.db.tx({ kind: 'system' }, (sql) => one<{ n: number }>(sql,
-      `insert into ai_usage (day, kind, n) values (current_date, 'builder', 1) on conflict (day, kind) do update set n = ai_usage.n + 1 returning n`));
-    if ((used?.n ?? 0) > s.config.builderLimits.perDay) return fallback('busy');
+    if (await overCeiling(s, 'builder', s.config.builderLimits.perDay)) return fallback('busy');
 
     const runTool = async (name: string, input: unknown) => {
       const args = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;

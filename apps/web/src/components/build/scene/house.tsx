@@ -1,6 +1,6 @@
 'use client';
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
-import { bends, gardenSteps, liftAt, liftOfBlock, liftOfElement, splitSteps, toPlan, MATERIALS, PORCH_DROP_M, isVerticalPlane, risingStairs, roofForm, roofParts, roofSurface, solidsFor, stairRail, stairRun, stairWell, type ArchElement, type BlockFinish, type Design, type MaterialKey, type Plot } from '@bw/domain';
+import { bends, gardenSteps, liftAt, liftOfBlock, liftOfElement, splitSteps, toPlan, MATERIALS, PORCH_DROP_M, isVerticalPlane, risingStairs, roofForm, roofParts, roofSurface, solidsFor, stairRail, stairRun, stairWell, type BlockFinish, type Design, type MaterialKey, type Plot } from '@bw/domain';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { FurnishedFloor } from '../FurnishedFloor';
@@ -255,7 +255,6 @@ export function buildParts(design: Design, plot: Plot, photo: boolean, look: Loo
   const has = (k: string, fallback: string) => (photo && k ? k : fallback);
   const wallMat = (blockId: string | undefined) => (finishOf(design, blockId) && isMaterial(finishOf(design, blockId)!.walls) ? `wall:${blockId}` : 'wall');
 
-  const stairs = design.rooms.filter((r) => r.kind === 'stair');
   const wells = (storey: number) => risingStairs(design.rooms).filter((r) => r.storey === storey - 1);
   if (split) {
     // The raised wing stands on a plinth; the gallery up to it has steps from the living level and a landing at the top.

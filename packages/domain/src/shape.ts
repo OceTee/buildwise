@@ -5,6 +5,7 @@
  * factor that depends only on y (`stretchAt`). A split-level house keeps its plan and lifts some of its blocks.
  */
 import type { Block, Design, Rect } from './design';
+import { r3 } from './num';
 
 export type Shape =
   /** The plan's front edge (y0) is the outer wall, radius `ro`; plan x runs along the ring, true at radius `rm`. */
@@ -14,7 +15,6 @@ export type Shape =
   /** Blocks raised above the ground floor (m), and the gallery whose floor climbs to them in steps. */
   | { kind: 'split'; lift: number; raised: string[]; steps: { block: string; x: number; y: number; w: number; d: number; n: number } };
 
-const round3 = (n: number) => Math.round(n * 1000) / 1000;
 export const bends = (s: Shape | undefined | null): s is Extract<Shape, { kind: 'round' | 'triangle' }> => !!s && s.kind !== 'split';
 
 /** How much the plan's x is stretched on the ground at this y (1 is true length). */
@@ -95,9 +95,9 @@ export function groundRects(d: Pick<Design, 'blocks' | 'shape'>): (Rect & { kind
     if (b.kind !== 'house') return [{ x: b.x, y: b.y, w: b.w, d: b.d, kind: b.kind, storeys: b.storeys, id: b.id }];
     const out: (Rect & { kind: Block['kind']; storeys: number; id: string })[] = [];
     if (s.kind === 'triangle') {
-      const n = Math.max(1, Math.round(b.d / 1)); for (let i = 0; i < n; i++) { const y = b.y + (b.d * i) / n, h = b.d / n; const k = stretchAt(s, y); const x0 = s.xc + (b.x - s.xc) * k, x1 = s.xc + (b.x + b.w - s.xc) * k; out.push({ x: round3(x0), y: round3(y), w: round3(x1 - x0), d: round3(h), kind: b.kind, storeys: b.storeys, id: b.id }); }
+      const n = Math.max(1, Math.round(b.d / 1)); for (let i = 0; i < n; i++) { const y = b.y + (b.d * i) / n, h = b.d / n; const k = stretchAt(s, y); const x0 = s.xc + (b.x - s.xc) * k, x1 = s.xc + (b.x + b.w - s.xc) * k; out.push({ x: r3(x0), y: r3(y), w: r3(x1 - x0), d: r3(h), kind: b.kind, storeys: b.storeys, id: b.id }); }
     } else {
-      const n = Math.max(2, Math.ceil(b.w / 0.9)); for (let i = 0; i < n; i++) { const pts = groundOutline(s, { x: b.x + (b.w * i) / n, y: b.y, w: b.w / n, d: b.d }, 0.3); const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]); const x = Math.min(...xs), y = Math.min(...ys); out.push({ x: round3(x), y: round3(y), w: round3(Math.max(...xs) - x), d: round3(Math.max(...ys) - y), kind: b.kind, storeys: b.storeys, id: b.id }); }
+      const n = Math.max(2, Math.ceil(b.w / 0.9)); for (let i = 0; i < n; i++) { const pts = groundOutline(s, { x: b.x + (b.w * i) / n, y: b.y, w: b.w / n, d: b.d }, 0.3); const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]); const x = Math.min(...xs), y = Math.min(...ys); out.push({ x: r3(x), y: r3(y), w: r3(Math.max(...xs) - x), d: r3(Math.max(...ys) - y), kind: b.kind, storeys: b.storeys, id: b.id }); }
     }
     return out;
   });
@@ -105,7 +105,7 @@ export function groundRects(d: Pick<Design, 'blocks' | 'shape'>): (Rect & { kind
 /** The box round a shaped house on the ground. */
 export function groundBox(s: Shape | undefined | null, rects: Rect[]): Rect {
   const pts = rects.flatMap((r) => groundOutline(s, r)); const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]); const x = Math.min(...xs), y = Math.min(...ys);
-  return { x: round3(x), y: round3(y), w: round3(Math.max(...xs) - x), d: round3(Math.max(...ys) - y) };
+  return { x: r3(x), y: r3(y), w: r3(Math.max(...xs) - x), d: r3(Math.max(...ys) - y) };
 }
 
 // ---------------------------------------------------------------- split levels
@@ -127,7 +127,7 @@ export function liftAt(d: Pick<Design, 'blocks' | 'shape'>, x: number, y: number
 export function splitSteps(d: Pick<Design, 'shape'>): { x: number; y: number; w: number; d: number; top: number }[] {
   const s = d.shape; if (s?.kind !== 'split') return [];
   const { x, y, w, d: dd, n } = s.steps; const go = dd / n;
-  return Array.from({ length: n }, (_, i) => ({ x, y: round3(y + go * i), w, d: round3(go), top: round3((s.lift * (i + 1)) / n) }));
+  return Array.from({ length: n }, (_, i) => ({ x, y: r3(y + go * i), w, d: r3(go), top: r3((s.lift * (i + 1)) / n) }));
 }
 
 // ---------------------------------------------------------------- directions

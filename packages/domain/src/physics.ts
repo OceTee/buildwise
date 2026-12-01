@@ -319,7 +319,7 @@ export class Navigator {
   private nx: number; private ny: number;
   /** The grid's corner: the plot's, or further out where a bent house's plan runs past it. */
   private ox = 0; private oy = 0; private links: { storey: number; path: Waypoint[] }[] = [];
-  constructor(private d: Design, private w: World) {
+  constructor(private d: Design, w: World) {
     let x1 = d.plot.widthM, y1 = d.plot.depthM;
     if (bends(d.shape)) { this.ox = Math.floor(Math.min(0, ...d.blocks.map((b) => b.x - 3))); this.oy = Math.floor(Math.min(0, ...d.blocks.map((b) => b.y - 3))); x1 = Math.max(x1, ...d.blocks.map((b) => b.x + b.w + 3)); y1 = Math.max(y1, ...d.blocks.map((b) => b.y + b.d + 3)); }
     this.nx = Math.ceil((x1 - this.ox) / STEP); this.ny = Math.ceil((y1 - this.oy) / STEP);

@@ -4,14 +4,13 @@ import { iso, many, one, str, type Sql } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
 import { audit, conflict, sha256, signFileToken, tooMany } from '../platform/platform.js';
 import { applyListingStatus } from './effects.js';
+import { json, type Row } from './rows.js';
 
 /**
  * Data rights (spec §20.2, §20.3, §28): a person can export everything BuildWise holds about them, and deleting
  * an account closes, archives and leaves what it should while keeping what law and audit require.
  */
 
-type Row = Record<string, any>;
-const json = (v: unknown) => (typeof v === 'string' ? JSON.parse(v) : v);
 
 // ---------------------------------------------------------------- export
 /**

@@ -8,6 +8,7 @@ import { HABITABLE, MATERIALS, WET, type Design, type MaterialKey, type RoomKind
 import { cladAreas } from './finishes';
 import { roomArea, shapeOf, trueLength } from './shape';
 import { BUILDING_TYPES, isHouse } from './building';
+import { r1, r2 } from './num';
 
 // ---------------------------------------------------------------- configuration
 
@@ -281,8 +282,6 @@ export const DEFAULT_PLANNING_CONFIG: PlanningConfig = {
 export interface CalcStep { label: string; value: number; unit: string; how: string }
 export interface Calc<T> { result: T; steps: CalcStep[]; assumptions: string[]; warnings: string[] }
 
-const r1 = (n: number) => Math.round(n * 10) / 10;
-const r2 = (n: number) => Math.round(n * 100) / 100;
 const pick = (sizes: number[], need: number) => sizes.find((s) => s >= need) ?? sizes[sizes.length - 1]!;
 
 // ---------------------------------------------------------------- cooling
