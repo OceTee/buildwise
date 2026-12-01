@@ -12,6 +12,11 @@ export function sharedEdge(a: Room, b: Room): { dir: 'h' | 'v'; at: number; from
   if (Math.abs(y1 - y0) < 0.02 && x1 - x0 > 0.3) return { dir: 'h', at: (y0 + y1) / 2, from: x0, to: x1 };
   return null;
 }
+/** Whether a door (or opening) stands in the wall two rooms share. */
+export function doorBetween(openings: Opening[], a: Room, b: Room): boolean {
+  const e = sharedEdge(a, b);
+  return !!e && openings.some((o) => o.kind === 'door' && o.storey === a.storey && o.dir === e.dir && Math.abs(o.at - e.at) < 0.02 && Math.min(o.to, e.to) - Math.max(o.from, e.from) > 0.35);
+}
 /** How two rooms connect directly, or null when a wall stands between them. */
 export function linkBetween(d: Pick<Design, 'openings' | 'walls'>, a: Room, b: Room): LinkKind | null {
   const e = sharedEdge(a, b); if (!e) return null;

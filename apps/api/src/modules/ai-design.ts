@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { DESIGN_ENGINE_VERSION, accessProblems, aiLayoutSchema, designFromLayout, designerBrief, distinctDesigns, isHouse, normaliseBrief, planningAnalysis, requiredRooms, underlitRooms, validPlot, walkThrough, type AiLayout, type Design, type DesignBrief, type RuledKind } from '@bw/domain';
+import { DESIGN_ENGINE_VERSION, accessProblems, institutionalProblems, aiLayoutSchema, designFromLayout, designerBrief, distinctDesigns, isHouse, normaliseBrief, planningAnalysis, requiredRooms, underlitRooms, validPlot, walkThrough, type AiLayout, type Design, type DesignBrief, type RuledKind } from '@bw/domain';
 import { CRITIQUE_INSTRUCTIONS, DESIGNER_PROMPT_VERSION, DESIGNER_SYSTEM_PROMPT } from '../ai/designer-prompt.js';
 import { one } from '../db/database.js';
 import { type Services } from '../http/route.js';
@@ -69,7 +69,7 @@ const problemList = (ps: string[]) => ps.slice(0, 14).map((p, i) => `${i + 1}. $
 function lived<T extends { design: Design | null; problems: string[] }>(r: T): T {
   if (!r.design) return r;
   const stops = walkThrough(r.design).findings.filter((f) => f.level === 'stop').slice(0, 8).map((f) => `Walk-through: ${f.room}: ${f.text}`);
-  const shut = isHouse(r.design.brief.type) ? [] : accessProblems(r.design).slice(0, 8);
+  const shut = isHouse(r.design.brief.type) ? [] : [...accessProblems(r.design).slice(0, 8), ...institutionalProblems(r.design).slice(0, 4)];
   return stops.length || shut.length ? { ...r, problems: [...r.problems, ...stops, ...shut] } : r;
 }
 

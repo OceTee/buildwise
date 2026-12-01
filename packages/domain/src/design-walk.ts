@@ -7,6 +7,7 @@
 import { isHouse } from './building';
 import { DEFAULT_DESIGN_CONFIG, ENGINE, WET, type Design, type Opening, type Room, type RoomKind } from './design';
 import { furnishFloor, type FurnishingKind } from './furnishing';
+import { doorBetween } from './links';
 
 export interface WalkFinding { level: 'stop' | 'note'; room: string; text: string }
 export interface WalkReport { ok: boolean; findings: WalkFinding[]; /** What was done in the house, in a few words, for showing. */ did: string[]; score: number }
@@ -101,10 +102,10 @@ function walkHouse(d: Design): WalkReport {
     for (const r of home.filter((x) => x.storey === s)) {
       const need = NEEDS[r.kind];
       if (!need) continue;
-      const missing = need.must.filter((k) => !items.some((f) => f.roomId === r.id && f.kind === k));
+      const missing = need.must.filter((k) => !items.some((f) => f.kind === k && (f.roomId === r.id || (r.kind === 'kitchen' && k === 'fridge' && home.some((o) => o.id === f.roomId && o.kind === 'store' && shared(o, r))))));
       if (missing.length) add('stop', r.name, `Nobody could ${need.text} here: no room for ${missing.map((k) => SAY[k] ?? k).join(' and ')}.`);
       if ((r.kind === 'bedroom' || r.kind === 'master') && !items.some((f) => f.roomId === r.id && f.kind === 'wardrobe')
-        && !home.some((o) => /wardrobe/i.test(o.name) && o.storey === s && shared(o, r))) add('note', r.name, 'Nowhere for clothes.');
+        && !home.some((o) => /wardrobe/i.test(o.name) && o.storey === s && doorBetween(d.openings, o, r))) add('stop', r.name, 'It has no wardrobe, and no wall free for one.');
     }
   }
   const count = (k: RoomKind) => home.filter((r) => r.kind === k).length;

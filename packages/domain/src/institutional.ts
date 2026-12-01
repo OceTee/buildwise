@@ -74,8 +74,9 @@ export function institutionalProblems(d: Design): string[] {
     const cells = rooms.filter((r) => r.storey === s && CELLS.has(r.kind)); const seen = new Set<string>();
     for (const c of cells) {
       const line = (r: Room) => (along === 'x' ? Math.abs(r.y - c.y) < 0.4 && Math.abs(r.d - c.d) < 0.4 : Math.abs(r.x - c.x) < 0.4 && Math.abs(r.w - c.w) < 0.4) && r.kind === c.kind && Math.abs(r.w * r.d - c.w * c.d) < 0.12 * c.w * c.d;
-      const row = cells.filter(line).sort((p, q) => (along === 'x' ? p.x - q.x : p.y - q.y)); let run: Room[] = [];
-      for (const r of row) { const last = run[run.length - 1]; const touch = last && Math.abs((along === 'x' ? last.x + last.w - r.x : last.y + last.d - r.y)) < 0.3; run = touch ? [...run, r] : [r]; if (run.length > INSTITUTIONAL.row && !seen.has(run[0]!.id)) { seen.add(run[0]!.id); out.push(`${run.length} equal ${c.kind.replace('-', ' ')}s stand in one unbroken row from ${run[0]!.name} (floor ${s}): after every ${INSTITUTIONAL.row} put something else (a lounge, a lobby, a stair, a court), step the row by ${INSTITUTIONAL.breakM} m or more, or turn it into another wing.`); } }
+      const row = cells.filter(line).sort((p, q) => (along === 'x' ? p.x - q.x : p.y - q.y)); const runs: Room[][] = [];
+      for (const r of row) { const run = runs[runs.length - 1], last = run?.[run.length - 1]; if (last && Math.abs(along === 'x' ? last.x + last.w - r.x : last.y + last.d - r.y) < 0.3) run!.push(r); else runs.push([r]); }
+      for (const run of runs) if (run.length > INSTITUTIONAL.row && !seen.has(run[0]!.id)) { seen.add(run[0]!.id); out.push(`${run.length} equal ${c.kind.replace('-', ' ')}s stand in one unbroken row from ${run[0]!.name} (floor ${s}): after every ${INSTITUTIONAL.row} put something else (a lounge, a lobby, a stair, a court), step the row by ${INSTITUTIONAL.breakM} m or more, or turn it into another wing.`); }
     }
   }
   for (const w of plainWalls(d)) out.push(`An outside wall ${r1(w.to - w.from)} m long is one flat plane with nothing on it: step it by ${INSTITUTIONAL.breakM} m, or give it a veranda, balconies, a screen or a feature wall.`);

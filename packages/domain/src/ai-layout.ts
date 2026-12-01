@@ -295,7 +295,7 @@ export function designerBrief(plot: Plot, briefIn: Partial<DesignBrief>, cfg: De
     maxSiteCoveragePct: cfg.maxCoveragePct,
     maxFootprintM2: r2((plot.widthM * plot.depthM * cfg.maxCoveragePct) / 100),
     storeyHeightM: isHouse(brief.type) ? cfg.storeyHeightM : info.storeyHeightM,
-    ...(isHouse(brief.type) ? { houseOptions: { sharedBathrooms: brief.bathrooms, masterEnsuite: brief.ensuite, everyBedroomEnsuite: brief.allEnsuite, kitchen: brief.kitchen, study: brief.study, guestWc: brief.guestWc, store: brief.store, boysQuarters: brief.bq } } : {}),
+    ...(isHouse(brief.type) ? { houseOptions: { sharedBathrooms: brief.bathrooms, masterEnsuite: brief.ensuite, everyBedroomEnsuite: brief.allEnsuite, kitchen: brief.kitchenWalls ? 'behind its own walls' : brief.kitchen === 'open' ? 'one room with living and dining' : 'its own room sharing a wall of 1.2 m or more with the dining or living room (that wall is left out), its store beside it (no wall between)', wardrobes: 'every bedroom: its own wardrobe', study: brief.study, guestWc: brief.guestWc, store: brief.store, boysQuarters: brief.bq } } : {}),
   };
 }
 

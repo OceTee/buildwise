@@ -22,7 +22,7 @@ import { cladAreas } from './finishes';
 import { courtsOf, courtsOfDesign } from './courts';
 import { bends, bentArea, blockArea, groundBox, groundRects, roomArea, shapeOf, stretchAt, trueArea, trueLength, truePerimeter, trueWidth, type Shape } from './shape';
 import { flatFrontM } from './flats';
-import { linkProblems } from './links';
+import { doorBetween, linkProblems } from './links';
 import { courtPlan } from './wings';
 import { CELLS, INSTITUTIONAL, prisonHall, reliefFor } from './institutional';
 import { edgeOnStrip, hallEdges, stairOpenings, stairRun } from './stairs';
@@ -224,6 +224,8 @@ export interface DesignBrief {
   /** Every bedroom has its own bathroom (houses), not only the master. */
   allEnsuite: boolean;
   kitchen: 'open' | 'closed';
+  /** They asked for a kitchen behind its own walls: otherwise it and its store open to the living space beside it. */
+  kitchenWalls?: boolean;
   study: boolean;
   guestWc: boolean;
   store: boolean;
@@ -250,6 +252,9 @@ export const DEFAULT_BRIEF: DesignBrief = {
   type: 'bungalow', storeys: 1, units: 0, features: [], bedrooms: 3, bathrooms: 1, ensuite: true, allEnsuite: false, kitchen: 'closed', study: false, guestWc: true, store: true,
   parking: 1, style: 'modern', roof: 'hip', roofFinish: 'aluminium', roofColour: 'auto', roofPitch: 25, bq: false,
 };
+
+/** Where a person's brief starts: every bedroom has its own toilet unless they say otherwise (its wardrobe comes with the room). */
+export const STARTING_BRIEF: Partial<DesignBrief> = { allEnsuite: true };
 
 // ---------------------------------------------------------------- roof choices
 
@@ -337,7 +342,7 @@ export function normaliseBrief(b: Partial<DesignBrief>): DesignBrief {
   const bedrooms = info.bedrooms ? clampInt(x.bedrooms, info.bedrooms.min, info.bedrooms.max) : clampInt(x.bedrooms, 1, 6);
   // A flat may have several studies; its other rooms come with its size.
   const counts = house ? cleanCounts(x.counts) : info.bedrooms && Number(x.counts?.study) > 1 ? { study: Math.min(2, Math.round(Number(x.counts!.study))) } : {};
-  const allEnsuite = house && !!x.allEnsuite;
+  const allEnsuite = !!x.allEnsuite;
   const ensuite = !!x.ensuite || allEnsuite;
   return {
     type,
@@ -350,6 +355,7 @@ export function normaliseBrief(b: Partial<DesignBrief>): DesignBrief {
       : Math.max(house ? leastBathrooms(bedrooms, ensuite, allEnsuite) : 0, clampInt(x.bathrooms ?? 1, 0, 4)),
     ensuite, allEnsuite,
     kitchen: x.kitchen === 'open' ? 'open' : 'closed',
+    ...(x.kitchenWalls && x.kitchen !== 'open' ? { kitchenWalls: true } : {}),
     study: !!x.study, guestWc: !!x.guestWc, store: !!x.store,
     parking: clampInt(x.parking, 0, house ? 2 : 60),
     style: (['modern', 'classic', 'tropical'] as const).includes(x.style) ? x.style : 'modern',
@@ -497,6 +503,8 @@ interface Item {
   pinEnd?: boolean;
   /** A guest WC: in a deep band it keeps its window on the outside wall and is reached through a short lobby. */
   lobby?: boolean;
+  /** A bedroom whose ensuite stands by the hall beside its doorway, so the room is short along the hall. */
+  inboard?: boolean;
 }
 
 function item(cfg: DesignConfig, kind: RuledKind, name: string): Item {
@@ -2354,20 +2362,29 @@ const PROBE = 0.05;
 /** Halls run into each other without a wall; in a building that is not a home, a lobby opens wide onto its corridor. */
 const openHalls = (a: Room, b: Room, brief: DesignBrief) => (a.kind === 'corridor' && (b.kind === 'corridor' || (b.kind === 'lobby' && !isHouse(brief.type)))) || (a.kind === 'lobby' && b.kind === 'corridor' && !isHouse(brief.type));
 
+/** A store that serves the kitchen it stands beside (not a wardrobe or a linen store). */
+const kitchenStore = (r: Room) => r.kind === 'store' && /^(pantry|store|kitchen store)\b/i.test(r.name);
+
 /** Adjacent rooms remain named zones, with a continuous floor between the public spaces of the house. */
 function openLivingBoundary(a: Room, b: Room, brief: DesignBrief, cfg: DesignConfig): boolean {
   if (!isHouse(brief.type) || a.storey !== b.storey || a.block === 'bq' || b.block === 'bq' || a.block === 'garden' || b.block === 'garden') return false;
   const publicRoom = (r: Room) => r.kind === 'living' || r.kind === 'dining' || r.kind === 'living-kitchen';
   const entry = (r: Room) => r.kind === 'corridor' && (r.name === 'Entrance hall' || r.name === 'Garden hall');
-  const kitchen = (r: Room) => brief.kitchen === 'open' && r.kind === 'kitchen';
+  const kitchen = (r: Room) => brief.kitchen === 'open' && !brief.kitchenWalls && r.kind === 'kitchen';
   const familyLounge = (r: Room) => r.kind === 'lounge' && /^(?:upstairs |family )?lounge$/i.test(r.name.trim());
   const opensInto = (from: Room, to: Room) => {
     if (from.storey > 0) return familyLounge(from) && to.kind === 'corridor';
     if (kitchen(from)) return publicRoom(to);
     return (publicRoom(from) || familyLounge(from)) && (publicRoom(to) || familyLounge(to) || entry(to));
   };
-  // A kitchen beside the dining room is one space with it: no wall between (an archway in a classic house).
-  if (brief.style !== 'classic' && a.storey === 0 && ((a.kind === 'kitchen' && b.kind === 'dining') || (b.kind === 'kitchen' && a.kind === 'dining'))) { const e = shared(a, b); return !!e && e.to - e.from >= 1.2; }
+  // A kitchen beside the living, dining or lounge is one space with it, and its store is part of the kitchen: no walls
+  // between them, unless they asked for a kitchen behind its own walls.
+  const food = a.kind === 'kitchen' ? [a, b] as const : b.kind === 'kitchen' ? [b, a] as const : null;
+  if (food && !brief.kitchenWalls) {
+    const e = shared(a, b); const len = e ? e.to - e.from : 0;
+    if (publicRoom(food[1]) || (food[1].kind === 'lounge' && food[1].storey === 0)) return len >= 1.2;
+    if (kitchenStore(food[1])) return len >= 0.9;
+  }
   if (brief.style === 'classic' && (a.storey > 0 || brief.kitchen !== 'open')) return false;
   const edge = opensInto(a, b) || opensInto(b, a) ? shared(a, b) : null;
   return !!edge && edge.to - edge.from >= cfg.minDoorM;
@@ -2581,7 +2598,9 @@ function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], brief: Des
         : undefined;
       // A kitchen opens from the dining room it serves before any hall (guests at the door never look into it).
       const servery = r.kind === 'kitchen' ? same.find((h) => h.kind === 'dining' && shared(r, h) && shared(r, h)!.to - shared(r, h)!.from >= 1.2) : undefined;
-      if (owner && (annex || !hall)) door(r, shared(r, owner)!, width, false, `${r.name} door`);
+      const oneUnit = r.kind === 'store' && same.some((k) => k.kind === 'kitchen' && openLivingBoundary(r, k, brief, cfg));
+      if (oneUnit) { /* part of the kitchen: no wall, no door */ }
+      else if (owner && (annex || !hall)) door(r, shared(r, owner)!, width, false, `${r.name} door`);
       else if (servery) door(r, shared(r, servery)!, width, false, 'Kitchen to dining door');
       else if (hall) door(r, shared(r, hall)!, width, false, `${r.name} door`);
       else if (hub && !living) door(r, shared(r, hub)!, width, false, `${r.name} door`);
@@ -2881,6 +2900,11 @@ export function checkDesign(d: Design, base: DesignConfig = DEFAULT_DESIGN_CONFI
       ? `Rooms open off halls, lobbies and living spaces; the longest is ${round(longestHall, 1)} m.`
       : `${tooLong[0]!.name} runs ${round(len(tooLong[0]!), 1)} m; homes are planned round halls and short lobbies (passages at most ${cfg.maxHousePassageM} m, lobbies ${cfg.maxHouseHallM} m).`);
   }
+  if (house && d.brief.allEnsuite) {
+    // Every bedroom of its own house (not the boys' quarters) has its own toilet, unless they said otherwise.
+    const own = d.rooms.filter((r) => r.kind === 'ensuite'); const left = d.rooms.filter((r) => (r.kind === 'bedroom' || r.kind === 'master') && r.block !== 'bq' && r.block !== 'garden' && !own.some((e) => doorBetween(d.openings, r, e)));
+    push('own-toilet', 'A toilet for every bedroom', !left.length, left.length ? `${left.map((r) => r.name).join(', ')} ${left.length > 1 ? 'have' : 'has'} no toilet of ${left.length > 1 ? 'their' : 'its'} own.` : 'Every bedroom has its own toilet and shower.');
+  }
   if (house) { const bad = linkProblems(d); push('connections', 'How the rooms connect', !bad.length, bad.length ? bad.slice(0, 3).join(' ') : 'Every room has its own door, arch or open side; bathrooms open to the rooms they serve.'); }
   push('corridors', 'Corridor width', corridors.every((c) => Math.min(c.w, c.d) >= cfg.minCorridorM - 1e-6), `Hallways are ${cfg.corridorM} m wide (minimum ${cfg.minCorridorM} m).`);
   const narrow = d.openings.filter((o) => o.kind === 'door' && (o.to - o.from) * (o.dir === 'h' ? stretchAt(d.shape, o.at) : 1) < cfg.minDoorM - 0.011);
@@ -3136,7 +3160,7 @@ export function hasMasterEnsuite(d: Pick<Design, 'rooms' | 'openings'>): boolean
 }
 
 /** Bumped whenever the generator changes what it produces, so cached AI reviews of old designs are not reused. */
-export const DESIGN_ENGINE_VERSION = 'design-2026.12za';
+export const DESIGN_ENGINE_VERSION = 'design-2026.12zb';
 
 /** What an AI architect returns: an order (best first) and its notes per design. Geometry is never its to change. */
 export interface AiArchitectReview {
@@ -3791,10 +3815,11 @@ export function readBriefText(text: string): BriefReading {
   // "5 toilets" counts them all: the ensuites and the guest toilet first, the rest shared.
   const baths = t.match(/(\d|one|two|three|four)\s*-?\s*bath(?:room)?s?\b(?! (?:per|for each|for every|in each|in every))/);
   const toilets = t.match(/(\d|one|two|three|four|five|six)\s*-?\s*(?:toilets?|wcs?)\b(?! (?:per|for each|for every|in each|in every|down|up))/);
-  if (baths && !everyRoom) brief.bathrooms = num(baths[1]!);
+  // Fewer bathrooms than bedrooms, or bathrooms to share, says that not every bedroom has its own.
+  if (baths && !everyRoom) { const n = num(baths[1]!); if (brief.bedrooms && n >= brief.bedrooms) { brief.allEnsuite = true; brief.ensuite = true; } else { brief.bathrooms = n; if (brief.bedrooms) brief.allEnsuite = false; } }
   else if (toilets && !everyRoom) {
     const n = num(toilets[1]!); const rooms = brief.bedrooms ?? 3;
-    if (n > rooms) { brief.allEnsuite = true; brief.ensuite = true; brief.guestWc = true; } else brief.bathrooms = Math.max(1, Math.min(4, n - 1 - (noWc ? 0 : 1)));
+    if (n > rooms) { brief.allEnsuite = true; brief.ensuite = true; brief.guestWc = true; } else { brief.bathrooms = Math.max(1, Math.min(4, n - 1 - (noWc ? 0 : 1))); brief.allEnsuite = false; }
   }
   const type = TYPE_WORDS.find(([, re]) => re.test(t))?.[0];
   if (type) brief.type = type;
@@ -3837,11 +3862,13 @@ export function readBriefText(text: string): BriefReading {
   if (Object.keys(counts).length) brief.counts = cleanCounts(counts);
   if (counts.store || /\bstore ?rooms?\b/.test(t)) brief.store = true;
   if (/\bopen[- ]plan\b/.test(t)) brief.kitchen = 'open';
+  else if (/\b(?:closed|enclosed|separate|walled)(?:[- ]off)? kitchen\b|\bkitchen (?:closed off|behind (?:its own )?walls?|separate(?:d)? from|with (?:its own )?(?:walls?|door))/.test(t)) { brief.kitchen = 'closed'; brief.kitchenWalls = true; }
   // "Remove the study", "no study", "we don't need a study" take it out; otherwise naming it asks for one.
   const DROP = DROP_WORDS;
   if (new RegExp(`\\b${DROP} (?:the |a |an )?(?:study|home office)\\b`).test(t)) brief.study = false;
   else if (/\b(study|studies|home offices?)\b/.test(t) || (!type && /\boffice\b/.test(t))) brief.study = true;
-  if (/\b(no|without) (an? )?ensuite\b/.test(t)) brief.ensuite = false;
+  if (/\bshar(?:e|ed|ing) (?:an? |one |the |\d )?(?:bath ?rooms?|toilets?|baths?)\b|\bonly (?:the )?(?:master|main)(?: bed ?room)? (?:is |to be |should be )?(?:an? )?(?:en-?suite|self[- ]contained)\b|\b(?:en-?suite|toilet|bath ?room) (?:for|in) (?:the )?(?:master|main)(?: bed ?room)? only\b/.test(t) && !everyRoom) brief.allEnsuite = false;
+  if (/\b(no|without) (an? )?ensuite\b/.test(t)) { brief.ensuite = false; brief.allEnsuite = false; }
   else if (/\b(ensuite|en-suite|master bath)\b/.test(t)) brief.ensuite = true;
   if (new RegExp(`\\b${DROP} (?:the |a |an )?(?:bq|boys'? ?quarters?|staff quarters?)\\b`).test(t)) brief.bq = false;
   else if (/\b(bq|boys'? ?quarters?|staff quarters?|servants'? quarters?|domestic quarters?)\b/.test(t)) brief.bq = true;

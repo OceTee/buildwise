@@ -3,7 +3,7 @@ import { DEFAULT_DESIGN_CONFIG, type Design, type Room } from '../src/index';
 /** Public zones can have an open side. Enclosed rooms still need a drawn door. */
 export function hasPlanAccess(d: Design, room: Room): boolean {
   if (d.openings.some((o) => o.roomId === room.id && o.kind === 'door')) return true;
-  if (!['living', 'dining', 'living-kitchen', 'kitchen', 'lounge'].includes(room.kind)) return false;
+  if (!(room.kind === 'store' && /pantry|store/i.test(room.name)) && !['living', 'dining', 'living-kitchen', 'kitchen', 'lounge'].includes(room.kind)) return false;
 
   const same = (a: number, b: number) => Math.abs(a - b) < 0.001;
   for (const other of d.rooms) {

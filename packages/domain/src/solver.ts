@@ -61,6 +61,9 @@ interface Zone { la: number; lb: number; rooms: ZRoom[]; /** Where the zone is e
 /** A bedroom with its own bathroom, and the two rooms it is laid as. */
 const suite = (i: Item) => i.kind === 'bedroom' && !!i.withEnsuite;
 const suiteOf = (cfg: DesignConfig, i: Item): [Item, Item] => [{ ...i, withEnsuite: false, target: cfg.rooms.bedroom.targetM2 }, { ...item(cfg, 'ensuite', `${i.name} ensuite`) }];
+const inboardOf = (i: Item): Item => ({ ...i, withEnsuite: false, inboard: true, fixedW: INBOARD.width });
+/** A suite with its bathroom by the hall (m): hotel-wise, so four or five of them still open off one short lobby. */
+const INBOARD = { width: 3.3, band: 5.15, depth: 1.9, recess: 1.5 };
 const BED: ReadonlySet<RoomKind> = new Set(['bedroom', 'master']);
 const STUDY_FILLER: EngineFiller = { big: { kind: 'study', name: 'Study' }, small: { kind: 'store', name: 'Linen store' } };
 
@@ -74,6 +77,13 @@ function lay(itemsIn: Item[], band: { a: number; b: number; la: number; lb: numb
   const studied = out.some((z) => z.storey === storey && z.name === 'Study');
   const fill: EngineFiller = studied && filler.big?.kind === 'study' ? { big: null, small: filler.small } : filler;
   for (const p of layBand(items, band, side, cfg, fill)) {
+    if (p.item.inboard) {
+      // By the hall: the ensuite, and beside it a recess with the bedroom's door; the bedroom keeps the outside wall.
+      const { a, b, la, lb } = p.r; const near = side === 'end' ? round(b + lb - INBOARD.depth, 3) : b; const ew = round(la - INBOARD.recess, 3);
+      out.push({ kind: p.item.kind, name: p.item.name, storey, a, b: side === 'end' ? b : round(b + INBOARD.depth, 3), la, lb: round(lb - INBOARD.depth, 3) });
+      out.push({ kind: 'ensuite', name: ensuiteName(p.item), storey, a, b: near, la: ew, lb: INBOARD.depth }, { kind: 'corridor', name: `${p.item.name} lobby`, storey, a: round(a + ew, 3), b: near, la: INBOARD.recess, lb: INBOARD.depth });
+      continue;
+    }
     out.push({ kind: p.item.kind, name: p.item.name, storey, a: p.r.a, b: p.r.b, la: p.r.la, lb: p.r.lb });
     if (p.ensuite) out.push({ kind: 'ensuite', name: ensuiteName(p.item), storey, a: p.ensuite.a, b: p.ensuite.b, la: p.ensuite.la, lb: p.ensuite.lb });
   }
@@ -97,7 +107,7 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: 
   const run = cfg.stair.minRunM;
   const stairItem = (): Item => ({ kind: 'stair', name: 'Stair', target: cfg.stair.foldedM * run, min: 0, minDim: cfg.stair.foldedM, fixedW: cfg.stair.foldedM });
   const flip = r() < 0.5;
-  const planFor = (sdL: number, sdR: number, pair = false) => floors.map((items, f) => {
+  const planFor = (sdL: number, sdR: number, pair = false, inboard = false) => floors.map((items, f) => {
     const all = items.filter((i) => i.kind !== 'stair' && i.kind !== 'lift');
     const mi = all.findIndex((i) => i.kind === 'master');
     let master = mi >= 0 ? all.splice(mi, 1)[0]! : null;
@@ -126,7 +136,7 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: 
       // Dining nearest the lobby's start (the hall), the kitchen beyond it, by the family room.
       const foodSide = stairSide === L ? R : L;
       foodSide.push(...food.filter((i) => i.kind === 'dining'), ...food.filter((i) => i.kind !== 'dining'));
-      stairSide.push(...all.filter((i) => BED.has(i.kind) || i.kind === 'bathroom' || i.kind === 'wc').flatMap((i) => (suite(i) ? suiteOf(cfg, i) : [i])));
+      stairSide.push(...all.filter((i) => BED.has(i.kind) || i.kind === 'bathroom' || i.kind === 'wc').flatMap((i) => (suite(i) ? (inboard ? [inboardOf(i)] : suiteOf(cfg, i)) : [i])));
       const rest = all.filter((i) => !BED.has(i.kind) && i.kind !== 'bathroom' && i.kind !== 'wc');
       for (const it of rest) (bandLength(proportioned(L, sdL), sdL) <= bandLength(proportioned(R, sdR), sdR) ? L : R).push(it);
       return { master, endItem, twin, L: stairSide === L ? arrangeKeepStair(L) : L, R: stairSide === R ? arrangeKeepStair(R) : R, f };
@@ -140,6 +150,7 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: 
     order.push(...rest);
     const put = (side: Item[], it: Item) => {
       if (!suite(it)) { side.push(it); return; }
+      if (inboard) { side.push(inboardOf(it)); return; }
       // A suite's bathroom stands beside its bedroom on the outside wall (the bedroom keeps its windows), back to back
       // with the next suite's where two meet.
       const [bed, bath] = suiteOf(cfg, it);
@@ -171,6 +182,12 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: 
     const len = round(Math.max(2.4, ...ps.map((p) => Math.max(sdL ? bandLength(proportioned(p.L, sdL), sdL) : 0, bandLength(proportioned(p.R, sdR), sdR)))), 2);
     if (len <= (wl >= 1.6 - 1e-6 ? cfg.maxHouseHallM + (o.stair ? cfg.stairHallExtraM : 0) : cfg.maxHousePassageM)) { plans = ps; Lc = len; break; }
   } }
+  // Too many suites for one lobby: their bathrooms move beside their doorways, in deeper bands.
+  if (!plans && floors.some((f) => f.some(suite))) for (const pair of o.single ? [false] : [false, true]) {
+    wl = pair ? 2.2 : 1.8; const d = round(INBOARD.band * Math.min(k, 1.2), 2); sdL = o.single ? 0 : o.stair ? Math.max(run, d) : d; sdR = o.single && o.stair ? Math.max(run, d) : d;
+    const ps = planFor(sdL, sdR, pair, true); const len = round(Math.max(2.4, ...ps.map((p) => Math.max(sdL ? bandLength(proportioned(p.L, sdL), sdL) : 0, bandLength(proportioned(p.R, sdR), sdR)))), 2);
+    if (len <= cfg.maxHouseHallM + (o.stair ? cfg.stairHallExtraM : 0)) { plans = ps; Lc = len; break; }
+  }
   if (!plans) return null;
   const Lb = round(sdL + wl + sdR, 2);
   // The end band: the master bedroom across the lobby's end, its ensuite and walk-in wardrobe in a column beside it.

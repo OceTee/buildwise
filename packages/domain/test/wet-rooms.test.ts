@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { stretchAt, candidateDesigns, checkDesign, furnishFloor, generateDesigns, normaliseBrief, readBriefText, livable, remixGallery, roofForm, suggestedBathrooms, walkThrough, type Design, type Furnishing, type Room } from '../src/index';
+import { sharedEdge, stretchAt, candidateDesigns, checkDesign, furnishFloor, generateDesigns, normaliseBrief, readBriefText, livable, remixGallery, roofForm, suggestedBathrooms, walkThrough, type Design, type Furnishing, type Room } from '../src/index';
 
 const CASES = [
   [{ widthM: 15, depthM: 30 }, { bedrooms: 2 }], [{ widthM: 15, depthM: 30 }, { bedrooms: 3 }], [{ widthM: 18, depthM: 36 }, { bedrooms: 4, kitchen: 'open' as const }], [{ widthM: 20, depthM: 36 }, { bedrooms: 5 }],
@@ -17,7 +17,7 @@ describe('every fitting a home needs is drawn', () => {
     const missing: string[] = [];
     for (const { d } of sets) for (let s = 0; s < d.storeys; s++) {
       const items = furnishFloor(d, s);
-      for (const r of d.rooms.filter((x) => x.storey === s)) for (const k of NEED[r.kind] ?? []) if (!items.some((f) => f.roomId === r.id && f.kind === k)) missing.push(`${k}: ${name(d, r)}`);
+      for (const r of d.rooms.filter((x) => x.storey === s)) for (const k of NEED[r.kind] ?? []) if (!items.some((f) => f.kind === k && (f.roomId === r.id || (k === 'fridge' && d.rooms.some((o) => o.id === f.roomId && o.kind === 'store' && sharedEdge(o, r)))))) missing.push(`${k}: ${name(d, r)}`);
     }
     expect(missing).toEqual([]);
   });
@@ -91,7 +91,8 @@ describe('enough toilets and bathrooms', () => {
     for (const t of ['3 bedrooms all ensuite', 'five bedroom duplex, all rooms ensuite', 'each room with its own toilet', 'one bathroom per room', 'every bedroom should have its own bathroom', 'all the rooms are ensuite']) expect(b(t).allEnsuite, t).toBe(true);
     expect(b('4 bedroom house with 5 toilets')).toMatchObject({ bedrooms: 4, allEnsuite: true, guestWc: true });
     expect(b('3 bedroom bungalow with 3 toilets')).toMatchObject({ bedrooms: 3, bathrooms: 1 });
-    expect(b('4 bedroom house with 4 bathrooms').bathrooms).toBe(4);
+    expect(b('4 bedroom house with 4 bathrooms').allEnsuite).toBe(true);
+    for (const t of ['3 bedroom house with 2 bathrooms', '4 bedrooms with a shared bathroom', '3 bedroom, only the master ensuite']) expect(b(t).allEnsuite, t).toBe(false);
     expect(b('a house with a guest toilet').guestWc).toBe(true);
     expect(b('no guest toilet').guestWc).toBe(false);
     expect(b('master ensuite').allEnsuite).toBeUndefined();

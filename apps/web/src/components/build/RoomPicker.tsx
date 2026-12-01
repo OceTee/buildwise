@@ -55,12 +55,12 @@ export function RoomPicker({ brief, setBrief }: { brief: DesignBrief; setBrief: 
           <fieldset className="field">
             <legend className="label">Kitchen</legend>
             <div className="segs">
-              {(['closed', 'open'] as const).map((k) => <label key={k} className={`seg${brief.kitchen === k ? ' on' : ''}`}><input type="radio" name="kitchen" checked={brief.kitchen === k} onChange={() => setBrief({ kitchen: k })} />{k === 'open' ? 'One room with living and dining' : 'A separate room'}</label>)}
+              {([['closed', false, 'Open to living and dining'], ['open', false, 'All one room'], ['closed', true, 'Behind its own walls']] as const).map(([kitchen, walls, l]) => { const on = brief.kitchen === kitchen && !!brief.kitchenWalls === walls; return <label key={l} className={`seg${on ? ' on' : ''}`}><input type="radio" name="kitchen" checked={on} onChange={() => setBrief({ kitchen, kitchenWalls: walls })} />{l}</label>; })}
             </div>
           </fieldset>
           <fieldset className="field checks">
             <legend className="label">Bathrooms and outside</legend>
-            {([['ensuite', 'Ensuite for the master bedroom'], ['allEnsuite', 'Every bedroom ensuite'], ['guestWc', 'Guest toilet'], ['bq', "Boys' quarters (detached, at the back)"]] as const).map(([key, l]) => (
+            {([['allEnsuite', 'A toilet for every bedroom'], ['ensuite', 'Ensuite for the master bedroom'], ['guestWc', 'Guest toilet'], ['bq', "Boys' quarters (detached, at the back)"]] as const).map(([key, l]) => (
               <label key={key} className="check"><input type="checkbox" checked={brief[key]} onChange={(e) => setBrief({ [key]: e.target.checked })} /> {l}</label>
             ))}
           </fieldset>
@@ -83,8 +83,9 @@ export function RoomPicker({ brief, setBrief }: { brief: DesignBrief; setBrief: 
           <div className="room-list">
             <div className={`room-row${roomCount(brief, 'study') ? ' on' : ''}`}><Stepper id="rm-study" label="Study or home office" value={roomCount(brief, 'study')} min={0} max={2} onChange={(n) => setBrief(askFor(brief, 'study', n))} /></div>
             <div className="field checks">
-              {([['ensuite', 'Ensuite for the master bedroom'], ['guestWc', 'Guest toilet'], ['store', 'Store']] as const).map(([key, l]) => <label key={key} className="check"><input type="checkbox" checked={brief[key]} onChange={(e) => setBrief({ [key]: e.target.checked })} /> {l}</label>)}
+              {([['allEnsuite', 'A toilet for every bedroom'], ['ensuite', 'Ensuite for the master bedroom'], ['guestWc', 'Guest toilet'], ['store', 'Store']] as const).map(([key, l]) => <label key={key} className="check"><input type="checkbox" checked={brief[key]} onChange={(e) => setBrief({ [key]: e.target.checked })} /> {l}</label>)}
               <label className="check"><input type="checkbox" checked={brief.kitchen === 'open'} onChange={(e) => setBrief({ kitchen: e.target.checked ? 'open' : 'closed' })} /> Kitchen in one room with living and dining</label>
+              <label className="check"><input type="checkbox" checked={!!brief.kitchenWalls} onChange={(e) => setBrief({ kitchenWalls: e.target.checked, ...(e.target.checked ? { kitchen: 'closed' as const } : {}) })} /> Kitchen behind its own walls</label>
             </div>
           </div>
         </fieldset>

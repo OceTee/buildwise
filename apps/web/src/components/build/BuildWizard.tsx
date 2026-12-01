@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { memo, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Wand2, Loader2, Box, Check, FileText, Moon, Ruler, ShoppingCart, Sparkles, Sun, Trees } from 'lucide-react';
 import {
-  BUILDING_TYPES, COMMON_PLOTS, PRIORITIES, PURPOSES, TASTES, DEFAULT_BRIEF, DEFAULT_DESIGN_CONFIG, DEFAULT_LANDSCAPE, DEFAULT_PLANNING_CONFIG, DEFAULT_PROJECT, ROOF_FINISHES, ROOF_OPTIONS,
+  BUILDING_TYPES, COMMON_PLOTS, PRIORITIES, PURPOSES, TASTES, DEFAULT_DESIGN_CONFIG, DEFAULT_LANDSCAPE, DEFAULT_PLANNING_CONFIG, DEFAULT_PROJECT, STARTING_BRIEF, ROOF_FINISHES, ROOF_OPTIONS,
   applyAiReview, applyEdits, applyFinishes, billOfMaterials, chooseTaste, findDesign, choiceKey, ideaOf, leaningFor, conceptTitle, designConcept, shapedBy, tasteBrief, designFromLayout, designKey, generateDesigns, isBuildingType, isHouse, landscapeMaterials, normaliseBrief,
   normaliseLandscape, normaliseProject, planLandscape, planProject, recordDecision, remixGallery, suggestedParking, validPlot, conceptMetrics, normalisePattern, nudge, nudgeHouse, readFollowUp, readRoomRequests,
   type AiArchitectReview, type AiLayout, type BuildingType, type Design, type DesignBrief, type DesignConfig, type DesignEdit, type FinishChanges, type Overrides, type LandscapeOptions, type MaterialLine,
@@ -120,7 +120,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const [step, setStep] = useState<Step>('what');
   const [plot, setPlot] = useState<Plot | null>(null);
   const [unit, setUnit] = useState<'ft' | 'm'>('ft');
-  const [brief, setBrief] = useState<DesignBrief>(DEFAULT_BRIEF);
+  const [brief, setBrief] = useState<DesignBrief>(() => normaliseBrief(STARTING_BRIEF));
   const [picked, setPicked] = useState(false);
   const [designId, setDesignId] = useState<string | null>(null);
   const [chat, setChat] = useState<Chat[]>([]);
@@ -162,7 +162,8 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     const s = load();
     if (s.plot && validPlot(s.plot)) setPlot(s.plot);
     if (s.unit) setUnit(s.unit);
-    if (s.brief) setBrief(normaliseBrief(s.brief));
+    // A brief from before the rule keeps shared bathrooms only where the person chose them or has a design.
+    if (s.brief) setBrief(normaliseBrief({ ...s.brief, ...(!s.designId && !s.project?.briefSource?.allEnsuite && !s.project?.briefSource?.bathrooms ? STARTING_BRIEF : {}) }));
     setPicked(!!s.picked || !!s.designId);
     if (s.designId) { autoPick.current = false; setDesignId(s.designId); }
     if (s.chat) setChat(s.chat.slice(-12));

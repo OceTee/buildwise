@@ -154,7 +154,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   const drawn: { d: Design; weight: number; parents: PlanPattern[] }[] = [];
   const drawRecipe = ({ r, i, weight, attempts }: (typeof plans)[number], garden = 0) => {
     const mine: Design[] = [];
-    for (let k = 0; k < attempts && mine.length < 3 && tries < budget * 1.6; k++) {
+    for (let k = 0; k < attempts && mine.length < 3 && tries < budget * 2.6; k++) {
       tries++;
       const d = freeDesign(plot, garden ? { ...brief, garden } : briefIn, attemptSeed(opts.seed + i * 7919, k), cfg, { idea: r.key });
       if (!d || d.checks.some((c) => c.status === 'fail') || !wellPlanned(d)) continue;
@@ -175,6 +175,11 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
       if (tries >= (outdoors0 ? budget * 0.6 : budget) || drawn.length >= count * 3) break;
       drawRecipe({ r: { recipe: recipeFromKey(x.key)!, key: x.key, weight: 0.8, parents: [] }, i: 500 + k, weight: 0.8, attempts: Math.round(Math.min(GUIDE.maxAttempts, Math.max(GUIDE.minAttempts, GUIDE.hits / x.g.pass))) });
     }
+  }
+  // Next to nothing: the guide may be wrong about a brief it has seen little of, so every arrangement is tried without it.
+  if (net && drawn.length < 6 && (drawn.length || !outdoors0)) {
+    const end = tries + budget; const keys = allRecipeKeys(storeys);
+    for (let k = 0; k < keys.length && tries < end && drawn.length < count * 2; k++) drawRecipe({ r: { recipe: recipeFromKey(keys[(k * 37) % keys.length]!)!, key: keys[(k * 37) % keys.length]!, weight: 0.7, parents: [] }, i: 1200 + k, weight: 0.7, attempts: 8 });
   }
   // Still short of a page with extra rooms asked for: the house is full. Rooms that mind it least go to a garden building,
   // as few as it takes.
@@ -230,6 +235,7 @@ export function fitAdvice(plot: Plot, briefIn: DesignBrief, cfg: DesignConfig = 
   const one = [...asked].sort((p, q) => big(q) - big(p)).slice(0, 2);
   const tries: FitAdvice[] = [
     ...(b.storeys < 3 ? [{ label: b.storeys === 1 ? 'Build it on two storeys' : 'Build it on three storeys', patch: { type: 'duplex' as const, storeys: b.storeys + 1 } }] : []),
+    ...(b.allEnsuite && b.bedrooms > 1 ? [{ label: 'Let the other bedrooms share a bathroom', patch: { allEnsuite: false } }] : []),
     ...one.map((k) => ({ label: `Leave out the ${HOME_ROOMS[k].name.toLowerCase()}`, patch: without([k]) })),
     ...(b.bedrooms > BUILDING_TYPES[b.type].bedrooms!.min + 1 ? [{ label: `${b.bedrooms - 1} bedrooms`, patch: { bedrooms: b.bedrooms - 1 } }] : []),
     ...(b.bq ? [{ label: "Leave out the boys' quarters", patch: { bq: false } }] : []),
