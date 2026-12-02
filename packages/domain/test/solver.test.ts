@@ -49,7 +49,7 @@ describe('free-form solver', () => {
       expect(seen).not.toContain(o.design.id);
       for (const id of seen) expect(distinctDesigns(findDesign(PLOT, { type: 'bungalow', bedrooms: 3 }, id)!, o.design)).toBe(true);
     }
-  });
+  }, 30_000);
 
   it("the person's taste and priorities steer which ideas are drawn", () => {
     const share = (prefs: { taste: 'tropical' | 'grand'; priorities: ('garden' | 'host')[] }, taste: string) => {

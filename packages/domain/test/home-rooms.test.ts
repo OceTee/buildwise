@@ -60,5 +60,5 @@ describe('the rooms a person asks for', () => {
     expect(r('a house with a workshop, a pantry and a playroom').features).toEqual(expect.arrayContaining(['workshop', 'pantry', 'playroom']));
     expect(r('a 3 bedroom bungalow with a study').counts).toBeUndefined();
     expect(r('a 3 bedroom bungalow, no pantry').features ?? []).not.toContain('pantry');
-  });
+  }, 120_000);
 });

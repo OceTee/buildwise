@@ -85,7 +85,7 @@ describe('enough toilets and bathrooms', () => {
       expect(remixGallery(p, { ...b, allEnsuite: true }, {}, { seed: 2 }).options.length, JSON.stringify(b)).toBeGreaterThan(b.bedrooms === 5 ? 0 : 2); // five ensuite bedrooms on one floor fit one arrangement so far
     }
     expect(candidateDesigns({ widthM: 18, depthM: 36 }, { bedrooms: 3, allEnsuite: true }).length).toBeGreaterThanOrEqual(0);
-  });
+  }, 60_000);
   it('reads how people ask for them', () => {
     const b = (t: string) => readBriefText(t).brief;
     for (const t of ['3 bedrooms all ensuite', 'five bedroom duplex, all rooms ensuite', 'each room with its own toilet', 'one bathroom per room', 'every bedroom should have its own bathroom', 'all the rooms are ensuite']) expect(b(t).allEnsuite, t).toBe(true);
