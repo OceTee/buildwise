@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  accessProblems, designFromLayout, fillFrame, fitLengths, flatProblems, framesFor, framesPrompt, getMarket, institutionalProblems, normaliseBrief, planDistance,
+  accessProblems, designFromLayout, fillFrame, frameAnswerProblems, fitLengths, flatProblems, framesFor, framesPrompt, getMarket, institutionalProblems, normaliseBrief, planDistance,
   type AiLayoutRoom, type Frame,
 } from '../src/index';
 
@@ -74,11 +74,51 @@ describe('frames: the engine keeps the halls and stairs, an AI arranges the room
     expect(two).toEqual(one);
   });
 
+  it('counts a strip as holding at least what the engine already put in it, even a flat turned across its hall', () => {
+    const brief = normaliseBrief({ type: 'apartments', storeys: 3, units: 4 });
+    const frames = framesFor({ widthM: 35, depthM: 50 }, brief, cfg);
+    const p = framesPrompt(frames, brief, cfg);
+    for (const [i, f] of p.frames.entries()) for (const [j, s] of f.strips.entries()) {
+      const now = frames[i]!.strips[j]!.rooms.filter((r) => r.kind === 'flat').length;
+      expect((s.holdsAtMost as Record<string, number>).flat ?? 0, `${f.frame} ${s.id}`).toBeGreaterThanOrEqual(now);
+    }
+  });
+
+  it('tells a tall building to place each floor\'s rooms, not a total multiplied twice by the floors', () => {
+    const brief = normaliseBrief({ type: 'hotel', storeys: 5, units: 40 });
+    const frames = framesFor({ widthM: 40, depthM: 60 }, brief, cfg);
+    expect(frames.length).toBeGreaterThan(0);
+    const p = framesPrompt(frames, brief, cfg);
+    expect(p).not.toHaveProperty('programmeAtLeast');
+    expect(p.upperFloors).toMatch(/Floors 2 to 4 repeat floor 1/);
+    const f = frames[0]!;
+    expect(problemsOf({ type: 'hotel', storeys: 5, units: 40, plot: { widthM: 40, depthM: 60 } } as never, fillFrame(frames, asItIs(f), cfg)).problems).toEqual([]);
+  });
+
+  it('says strip by strip what an answer got wrong: rooms left out, too many in a strip, too many on a long hall', () => {
+    const brief = normaliseBrief({ type: 'hotel', storeys: 5, units: 40 });
+    const frames = framesFor({ widthM: 40, depthM: 60 }, brief, cfg);
+    const f = frames[0]!;
+    expect(frameAnswerProblems(frames, asItIs(f), cfg)).toEqual([]);
+    const long = f.strips.find((s) => s.storey === 0 && s.hallM > 16 && s.rooms.some((r) => r.kind === 'guest-room'))!;
+    const ground = f.strips.filter((s) => s.storey === 0);
+    // Every guest room on the ground floor piled into the strip on the long hall, the others left with their service rooms.
+    const guests = ground.flatMap((s) => s.rooms.filter((r) => r.kind === 'guest-room'));
+    const piled = { ...asItIs(f), strips: ground.map((s) => ({ id: s.id, rooms: s === long ? guests : s.rooms.filter((r) => r.kind !== 'guest-room') })).filter((s) => s.rooms.length) };
+    const said = frameAnswerProblems(frames, piled, cfg).join(' ');
+    expect(said).toMatch(new RegExp(`Strip ${long.id} lies on a [0-9.]+ m hall and has ${guests.length} rooms like guest rooms`));
+    const first = long.rooms.findIndex((r) => r.kind === 'guest-room');
+    const dropped = { ...asItIs(f), strips: [{ id: long.id, rooms: long.rooms.filter((_, i) => i !== first) }] };
+    expect(frameAnswerProblems(frames, dropped, cfg).join(' ')).toMatch(/Floor 0 has \d+ guest-room rooms; place all \d+/);
+    expect(frameAnswerProblems(frames, { frame: 'f9' }, cfg)[0]).toMatch(/no frame "f9"/);
+  });
+
   it('tells the model the programme it must keep and each strip, never coordinates to draw', () => {
     const c = CASES[0];
     const brief = normaliseBrief(c);
     const p = framesPrompt(framesFor(c.plot, brief, cfg), brief, cfg);
-    expect(p.programmeAtLeast['guest-room']).toBeGreaterThanOrEqual(16);
+    const ground = p.frames[0]!.roomsToPlace.find((x) => x.floor === 0)!.rooms.find((r) => r.kind === 'guest-room')!;
+    expect(ground.count).toBeGreaterThan(0);
     const strip = p.frames[0]!.strips[0]!;
     expect(strip).toHaveProperty('lengthM');
     expect(strip).toHaveProperty('opensOnto');
