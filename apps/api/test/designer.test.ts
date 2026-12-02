@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { designFromLayout, distinctDesigns, hasMasterEnsuite, type AiLayout } from '@bw/domain';
+import { designFromLayout, distinctDesigns, framesFor, hasMasterEnsuite, normaliseBrief, type AiLayout } from '@bw/domain';
 import { chainDesigners, claudeSchema, createGeminiDesigner, interactionText, noDesigner, type CritiqueInput, type DesignerInput, type DesignerProvider } from '../src/platform/designer.js';
 import { harness } from './helpers.js';
 
@@ -125,6 +125,31 @@ describe('the AI designer', () => {
     const bad = await h.ok(null, 'POST', '/v1/build/design', { plot, brief: { ...brief, style: 'classic' } }, visitor(5));
     expect(bad).toMatchObject({ source: 'engine', reason: 'unusable' });
     expect(bad.problems.join(' ')).toMatch(/not covered/);
+  });
+
+  it('fills the engine frame of a taller building: the model arranges rooms along the halls, the code lays them out', async () => {
+    const seen: DesignerInput[] = [];
+    const framesIn = (prompt: string) => JSON.parse(prompt.slice(prompt.indexOf('{')).split('\n\n')[0]!).frames as { frame: string; strips: { id: string }[]; roomsToPlace: unknown[] }[];
+    const hotel = { type: 'hotel' as const, storeys: 2, units: 16 };
+    // A model that answers in strips: it turns round the rooms of every strip of the first frame it is shown.
+    const own = framesFor({ widthM: 40, depthM: 60 }, normaliseBrief(hotel), h.services.pack.design);
+    use({ live: true, model: 'frame-test', compose: async (i) => {
+      seen.push(i);
+      const f = framesIn(i.prompt)[0]!;
+      expect(f.roomsToPlace.length).toBeGreaterThan(0);
+      const mine = own.find((x) => x.key === f.frame)!;
+      return { options: [{ frame: f.frame, name: 'Rooms turned round', idea: 'Guest rooms first, service at the end.', strips: mine.strips.map((st) => ({ id: st.id, rooms: [...st.rooms].reverse() })) }] };
+    } });
+    const r = await h.ok(null, 'POST', '/v1/build/design', { plot: { widthM: 40, depthM: 60 }, brief: hotel }, visitor(60));
+    expect(r).toMatchObject({ source: 'ai', composition: 'engine-frame', model: 'frame-test' });
+    expect(r.layouts[0].name).toBe('Rooms turned round');
+    expect(seen[0]!.prompt).toMatch(/programmeAtLeast/);
+    expect(JSON.stringify(seen[0]!.schema)).toMatch(/"strips"/);
+    expect(designFromLayout({ widthM: 40, depthM: 60 }, hotel, r.layouts[0], 'ai-1').problems).toEqual([]);
+    // With no answer the request falls through to drawing from scratch, and then to the engine.
+    use({ live: true, model: 'frame-test', compose: async () => null });
+    const same = await h.ok(null, 'POST', '/v1/build/design', { plot: { widthM: 40, depthM: 60 }, brief: { ...hotel, units: 14 } }, visitor(61));
+    expect(same.source).toBe('engine');
   });
 
   it('exploring goes on correcting, quickly, until designs pass; it says what was shown and gives up honestly', async () => {
