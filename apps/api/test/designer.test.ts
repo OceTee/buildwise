@@ -143,9 +143,18 @@ describe('the AI designer', () => {
     const r = await h.ok(null, 'POST', '/v1/build/design', { plot: { widthM: 40, depthM: 60 }, brief: hotel }, visitor(60));
     expect(r).toMatchObject({ source: 'ai', composition: 'engine-frame', model: 'frame-test' });
     expect(r.layouts[0].name).toBe('Rooms turned round');
-    expect(seen[0]!.prompt).toMatch(/programmeAtLeast/);
+    expect(seen[0]!.prompt).toMatch(/roomsToPlace/);
     expect(JSON.stringify(seen[0]!.schema)).toMatch(/"strips"/);
     expect(designFromLayout({ widthM: 40, depthM: 60 }, hotel, r.layouts[0], 'ai-1').problems).toEqual([]);
+    // An answer that only copies the frame is tried with every strip read the other way, which is new enough to keep.
+    use({ live: true, model: 'frame-test', compose: async (i) => {
+      const f = framesIn(i.prompt)[0]!;
+      const mine = own.find((x) => x.key === f.frame)!;
+      return { options: [{ frame: f.frame, name: 'Copied', idea: 'The frame as it is.', strips: mine.strips.map((st) => ({ id: st.id, rooms: st.rooms })) }] };
+    } });
+    const copied = await h.ok(null, 'POST', '/v1/build/design', { plot: { widthM: 40, depthM: 60 }, brief: { ...hotel, style: 'tropical' } }, visitor(62));
+    expect(copied).toMatchObject({ source: 'ai', composition: 'engine-frame' });
+    expect(copied.layouts[0].name).toBe('Copied');
     // With no answer the request falls through to drawing from scratch, and then to the engine.
     use({ live: true, model: 'frame-test', compose: async () => null });
     const same = await h.ok(null, 'POST', '/v1/build/design', { plot: { widthM: 40, depthM: 60 }, brief: { ...hotel, units: 14 } }, visitor(61));

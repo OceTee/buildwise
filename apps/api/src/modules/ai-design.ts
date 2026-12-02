@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { DESIGN_ENGINE_VERSION, FRAME_INSTRUCTIONS, fillFrame, frameSchema, framesFor, framesPrompt, planDistance, accessProblems, institutionalProblems, aiLayoutSchema, designFromLayout, designerBrief, distinctDesigns, flatProblems, generateDesigns, isHouse, layoutFromDesign, normaliseBrief, planningAnalysis, requiredRooms, underlitRooms, validPlot, walkThrough, type AiLayout, type Design, type DesignBrief, type RuledKind } from '@bw/domain';
+import { DESIGN_ENGINE_VERSION, FRAME_INSTRUCTIONS, fillFrame, frameAnswerProblems, frameSchema, framesFor, framesPrompt, planDistance, accessProblems, institutionalProblems, aiLayoutSchema, designFromLayout, designerBrief, distinctDesigns, flatProblems, generateDesigns, isHouse, layoutFromDesign, normaliseBrief, planningAnalysis, requiredRooms, underlitRooms, validPlot, walkThrough, type AiLayout, type Design, type DesignBrief, type RuledKind } from '@bw/domain';
 import { CRITIQUE_INSTRUCTIONS, DESIGNER_PROMPT_VERSION, DESIGNER_SYSTEM_PROMPT } from '../ai/designer-prompt.js';
 import { one } from '../db/database.js';
 import { type Services } from '../http/route.js';
@@ -193,6 +193,12 @@ export function registerAiDesign(app: FastifyInstance, s: Services) {
   });
 }
 
+/** An answer with every strip's rooms in the reverse order. */
+const turnStrips = (choice: unknown) => {
+  const c = (choice ?? {}) as { strips?: { rooms?: unknown[] }[] };
+  return { ...c, strips: (Array.isArray(c.strips) ? c.strips : []).map((st) => ({ ...st, rooms: Array.isArray(st.rooms) ? [...st.rooms].reverse() : st.rooms })) };
+};
+
 /** A frame filled differently enough from the engine's designs, and from each other, to be worth showing. */
 const FRAME_NEW = 0.1;
 
@@ -214,18 +220,20 @@ async function framedDesigns(s: Services, log: { warn: (o: object, m: string) =>
       const layout = fillFrame(frames, choice as object, s.pack.design);
       if (!layout) return [];
       const r = lived(designFromLayout(a.plot, a.brief, layout, `ai-${a.cacheKey.slice(0, 8)}-f${i + 1}`, s.pack.design));
-      return [{ choice, layout: r.layout, design: r.design, problems: r.problems }];
+      // A failing answer goes back with what it did wrong strip by strip first: light models fix that best.
+      return [{ choice, layout: r.layout, design: r.design, problems: r.problems.length ? [...frameAnswerProblems(frames, choice as object, s.pack.design), ...r.problems] : [] }];
     });
   const good: Tried[] = [];
   // A passing arrangement that only renames the frame's rooms is no new design: it goes back with that as its problem.
+  const fresh = (t: Tried) => !frames.some((f) => planDistance(t.design!, f.design) < FRAME_NEW) && !good.some((g) => planDistance(g.design!, t.design!) < FRAME_NEW);
   const keep = (tried: Tried[]) => {
     for (const t of tried) {
       if (!t.design || t.problems.length) continue;
-      if (frames.some((f) => planDistance(t.design!, f.design) < FRAME_NEW) || good.some((g) => planDistance(g.design!, t.design!) < FRAME_NEW)) {
-        t.problems = ['The rooms stand almost exactly where they stood in the frame (or in a design already drawn): move them, as the instructions say.'];
-        continue;
-      }
-      good.push(t);
+      if (fresh(t)) { good.push(t); continue; }
+      // Too close to the frame (tight blocks of flats leave little to move): the same rooms, each strip read the other way.
+      const turned = check({ options: [turnStrips(t.choice)] })[0];
+      if (turned?.design && !turned.problems.length && fresh(turned)) { good.push(turned); continue; }
+      t.problems = ['The rooms stand almost exactly where they stood in the frame (or in a design already drawn): move them, as the instructions say.'];
     }
   };
   const want = a.explore ? EXPLORE.want : 1;
@@ -248,7 +256,14 @@ async function framedDesigns(s: Services, log: { warn: (o: object, m: string) =>
     // Correct the closest attempt; when it stops getting closer, ask afresh.
     best = failing && (!best || failing.problems.length < best.problems.length) ? failing : null;
   }
-  return good.slice(0, 4).map((g) => g.layout);
+  // No two options under one name.
+  const names = new Set<string>();
+  return good.slice(0, 4).map((g) => {
+    let name = g.layout.name;
+    for (let n = 2; names.has(name); n++) name = `${g.layout.name} ${n}`;
+    names.add(name);
+    return { ...g.layout, name };
+  });
 }
 
 async function saveLayouts(s: Services, cacheKey: string, layouts: AiLayout[]) {
