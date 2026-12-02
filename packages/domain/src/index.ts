@@ -61,3 +61,4 @@ export * from './privacy';
 export * from './engineering';
 export * from './architecture-reading';
 export * from './design-walk';
+export * from './frames';

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { DESIGN_ENGINE_VERSION, accessProblems, institutionalProblems, aiLayoutSchema, designFromLayout, designerBrief, distinctDesigns, flatProblems, generateDesigns, isHouse, layoutFromDesign, normaliseBrief, planningAnalysis, requiredRooms, underlitRooms, validPlot, walkThrough, type AiLayout, type Design, type DesignBrief, type RuledKind } from '@bw/domain';
+import { DESIGN_ENGINE_VERSION, FRAME_INSTRUCTIONS, fillFrame, frameSchema, framesFor, framesPrompt, planDistance, accessProblems, institutionalProblems, aiLayoutSchema, designFromLayout, designerBrief, distinctDesigns, flatProblems, generateDesigns, isHouse, layoutFromDesign, normaliseBrief, planningAnalysis, requiredRooms, underlitRooms, validPlot, walkThrough, type AiLayout, type Design, type DesignBrief, type RuledKind } from '@bw/domain';
 import { CRITIQUE_INSTRUCTIONS, DESIGNER_PROMPT_VERSION, DESIGNER_SYSTEM_PROMPT } from '../ai/designer-prompt.js';
 import { one } from '../db/database.js';
 import { type Services } from '../http/route.js';
@@ -102,6 +102,15 @@ export function registerAiDesign(app: FastifyInstance, s: Services) {
     if (await s.limiter.hit(`designer:${client.ip}`, s.config.designerLimits.perMinute)) return engine('busy');
     if (await overCeiling(s, 'designer', s.config.designerLimits.perDay)) return engine('busy');
 
+    // A building of two or more storeys other than a home: the engine's halls and stairs, the model's rooms (frames.ts).
+    // Light models lose the stair and leave rooms with no hall when they draw such buildings from scratch.
+    if (!isHouse(brief.type) && brief.storeys >= 2) {
+      const framed = await framedDesigns(s, req.log, { plot, brief, cacheKey, explore, started, shown: input.shown, preferences });
+      if (framed.length) {
+        await saveLayouts(s, cacheKey, framed);
+        return { source: 'ai' as const, composition: 'engine-frame', model: s.designer.model, cached: false, layouts: framed, conceptSite, planningSources };
+      }
+    }
     // Exploring a larger building: one that passes shows the model how rooms tile and connect; its own must be another building.
     const drawn = explore && !isHouse(brief.type) ? generateDesigns(plot, brief, s.pack.design).designs : [];
     const example = drawn.find((d) => d.typology === 'wings') ?? drawn[0];
@@ -182,6 +191,64 @@ export function registerAiDesign(app: FastifyInstance, s: Services) {
     await saveLayouts(s, cacheKey, layouts);
     return { source: 'ai' as const, composition, model: s.designer.model, cached: false, layouts, conceptSite, planningSources };
   });
+}
+
+/** A frame filled differently enough from the engine's designs, and from each other, to be worth showing. */
+const FRAME_NEW = 0.1;
+
+/**
+ * Rounds of frame filling: the model says what goes in each strip of the engine's frames, the code lays the rooms out
+ * and checks them; options with problems go back once (or, exploring, until the rounds or the time run out).
+ */
+async function framedDesigns(s: Services, log: { warn: (o: object, m: string) => void }, a: {
+  plot: { widthM: number; depthM: number }; brief: DesignBrief; cacheKey: string; explore: boolean; started: number; shown?: string[];
+  preferences?: z.infer<typeof body>['preferences'];
+}): Promise<AiLayout[]> {
+  const frames = framesFor(a.plot, a.brief, s.pack.design);
+  if (!frames.length) return [];
+  const base = `${FRAME_INSTRUCTIONS}\n\n${JSON.stringify({ ...(a.preferences ? { preferences: a.preferences } : {}), site: designerBrief(a.plot, a.brief, s.pack.design), ...framesPrompt(frames, a.brief, s.pack.design) })}`
+    + (a.shown?.length ? `\n\nThe person has already seen designs called: ${a.shown.join('; ')}. Arrange the rooms another way.` : '');
+  type Tried = { choice: unknown; layout: AiLayout; design: Design | null; problems: string[] };
+  const check = (answer: unknown): Tried[] => (Array.isArray((answer as { options?: unknown })?.options) ? (answer as { options: unknown[] }).options : [])
+    .flatMap((choice, i) => {
+      const layout = fillFrame(frames, choice as object, s.pack.design);
+      if (!layout) return [];
+      const r = lived(designFromLayout(a.plot, a.brief, layout, `ai-${a.cacheKey.slice(0, 8)}-f${i + 1}`, s.pack.design));
+      return [{ choice, layout: r.layout, design: r.design, problems: r.problems }];
+    });
+  const good: Tried[] = [];
+  // A passing arrangement that only renames the frame's rooms is no new design: it goes back with that as its problem.
+  const keep = (tried: Tried[]) => {
+    for (const t of tried) {
+      if (!t.design || t.problems.length) continue;
+      if (frames.some((f) => planDistance(t.design!, f.design) < FRAME_NEW) || good.some((g) => planDistance(g.design!, t.design!) < FRAME_NEW)) {
+        t.problems = ['The rooms stand almost exactly where they stood in the frame (or in a design already drawn): move them, as the instructions say.'];
+        continue;
+      }
+      good.push(t);
+    }
+  };
+  const want = a.explore ? EXPLORE.want : 1;
+  const rounds = a.explore ? EXPLORE.rounds : 1 + MAX_REPAIRS;
+  let best: Tried | null = null;
+  for (let round = 0; good.length < want && round < rounds && (!a.explore || Date.now() - a.started < EXPLORE.ms); round++) {
+    const prompt = best
+      ? `${base}\n\nYour previous answer failed Kọ́léNest's checks:\n${problemList(best.problems)}\n\nPrevious answer (JSON):\n${JSON.stringify({ options: [best.choice] })}\n\nReturn corrected options that fix every problem while keeping the idea.`
+      : `${base}${good.length ? `\n\nAlready drawn: ${good.map((g) => g.layout.name).join('; ')}. Arrange the rooms differently.` : ''}`;
+    let answer: unknown = null;
+    try {
+      answer = await s.designer.compose({ system: DESIGNER_SYSTEM_PROMPT, prompt, schema: frameSchema(2), quick: a.explore });
+    } catch (err) {
+      log.warn({ err: String(err) }, 'AI frame filling failed');
+    }
+    await recordAiOutcome(s, 'designer', answer != null, answer != null ? undefined : 'no answer');
+    const tried = check(answer);
+    keep(tried);
+    const failing = tried.filter((t) => t.problems.length).sort((x, y) => x.problems.length - y.problems.length)[0] ?? null;
+    // Correct the closest attempt; when it stops getting closer, ask afresh.
+    best = failing && (!best || failing.problems.length < best.problems.length) ? failing : null;
+  }
+  return good.slice(0, 4).map((g) => g.layout);
 }
 
 async function saveLayouts(s: Services, cacheKey: string, layouts: AiLayout[]) {

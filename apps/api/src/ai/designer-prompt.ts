@@ -4,7 +4,7 @@
  */
 import { planningPrinciples } from '@bw/domain';
 
-export const DESIGNER_PROMPT_VERSION = 'designer.v13';
+export const DESIGNER_PROMPT_VERSION = 'designer.v14';
 
 export const DESIGNER_SYSTEM_PROMPT = String.raw`Compose original contemporary concept designs from the homeowner's room programme, purpose, priorities and taste. Leave climate, material availability and local regulation open for later confirmation. Design useful spaces without repetitive corridors or rows of identical doors.
 
