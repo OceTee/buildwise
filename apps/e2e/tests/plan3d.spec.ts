@@ -30,8 +30,8 @@ test('a plan drawing becomes 3D walls, doors and windows, measured from the draw
   await sheet.scrollIntoViewIfNeeded(); const box = (await sheet.boundingBox())!;
   const at = async (fx: number, fy: number) => page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
   const ends = await page.evaluate(() => {
-    const svg = document.querySelector('.plan3d-sheet svg')!; const [x, y, w, h] = svg.getAttribute('viewBox')!.split(' ').map(Number);
-    const walls = [...svg.querySelectorAll('line.read-wall')].map((l) => ({ x1: Number(l.getAttribute('x1')), x2: Number(l.getAttribute('x2')), y: Number(l.getAttribute('y1')), y2: Number(l.getAttribute('y2')), t: Number(l.getAttribute('stroke-width')) }));
+    const svg = document.querySelector('.plan3d-sheet svg')!; const [x = 0, y = 0, w = 1, h = 1] = svg.getAttribute('viewBox')!.split(' ').map(Number);
+    const walls = Array.from(svg.querySelectorAll('line.read-wall')).map((l) => ({ x1: Number(l.getAttribute('x1')), x2: Number(l.getAttribute('x2')), y: Number(l.getAttribute('y1')), y2: Number(l.getAttribute('y2')), t: Number(l.getAttribute('stroke-width')) }));
     const front = walls.filter((l) => l.y === l.y2).sort((a, b) => a.y - b.y)[0]!;
     return { a: [(front.x1 - front.t / 2 - x) / w, (front.y - y) / h], b: [(front.x2 + front.t / 2 - x) / w, (front.y - y) / h] };
   });
