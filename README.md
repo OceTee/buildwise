@@ -55,6 +55,8 @@ For the Gemini/local setup, use `BUILDER_AI_PROVIDER=gemini`, optionally `ASSIST
 
 **Published plan library.** Set `EXA_API_KEY` on the API server. The library requests publisher image metadata and uses public publisher-hosted floor-plan or exterior previews when available. The AI filter requires explicit attribution in the source. The homepage search does not request design generation.
 
+**Your plan in 3D.** Upload a floor-plan drawing (a PDF or a picture of it) at `/build/from-plan` and see its walls, doors and windows in 3D, measured from the drawing itself with no AI: a printed scale such as 1:100 gives true sizes, otherwise one known length does. The drawing stays in the browser.
+
 **What every design keeps.** Every bedroom has its own toilet and wardrobe unless the person says otherwise; a kitchen beside the living or dining room opens to it, with its store; and no building reads as a prison: long halls of doors, rows of identical rooms and long blank walls are measured and refused, and larger buildings are offered as wings round a garden. "Design more with AI" in the gallery asks the AI for further layouts of any building, held to the same checks.
 
 **Gemini-guided homes.** With `DESIGNER_PROVIDER=gemini`, Gemini proposes distinct planning directions for houses. Kọ́léNest sizes and places the rooms, assembles each direction into geometry, and checks the resulting layout before returning it. This path requires the requested study and leisure rooms, direct access from the master bedroom to its ensuite when requested, and daylight checks. An unavailable direction is skipped. The app can still show checked local concepts if Gemini is unavailable. Other building categories use the existing layout validation path.

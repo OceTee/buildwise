@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ArrowRight, Store } from 'lucide-react';
+import { ArrowRight, FileUp, Store } from 'lucide-react';
 import { WelcomePrompt } from '@/components/build/WelcomePrompt';
 
 const HOW = [
@@ -17,6 +17,11 @@ export default function Welcome() {
         <h1 id="hero-h" className="rise rise-2">What would you like to <span className="accent">build</span> today?</h1>
         <p className="lede rise rise-3">Pick a building type and a look you like. Browse published floor plans and exterior previews, then check build rights with the publisher.</p>
         <WelcomePrompt />
+        <Link href="/build/from-plan" className="shop-link rise rise-4">
+          <FileUp size={18} aria-hidden="true" />
+          <span><strong>Already have a plan?</strong> Upload the drawing and see it in 3D</span>
+          <ArrowRight size={16} aria-hidden="true" />
+        </Link>
         <Link href="/market" className="shop-link rise rise-4">
           <Store size={18} aria-hidden="true" />
           <span><strong>Just shopping?</strong> Browse materials, tools and trades in the marketplace</span>

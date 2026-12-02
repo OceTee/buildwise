@@ -14,6 +14,7 @@ export * from './institutional';
 export * from './design';
 export * from './finishes';
 export * from './links';
+export * from './plan-read';
 export * from './room-request';
 export * from './courts';
 export * from './shape';
