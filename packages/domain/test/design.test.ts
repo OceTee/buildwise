@@ -31,11 +31,13 @@ it('opens modern public rooms, and the kitchen beside the dining room, while kee
   expect(modern.openings.some((o) => o.dir === 'v' && o.at === 7)).toBe(false);
   expect(solidsFor(modern).some((solid) => solid.kind === 'wall' && solid.cx === 7 && solid.cy === 8.5)).toBe(false);
   expect(at(make('modern', 'open'), 11)).toBe(false);
-  // A classic house keeps the walls, with an archway from the kitchen to the dining room.
+  // A classic house keeps the wall between its living and dining rooms; the kitchen opens to the room beside it in any style.
   const classic = make('classic', 'closed');
   expect(at(classic, 7)).toBe(true);
-  expect(at(classic, 11)).toBe(true);
-  expect(classic.openings.some((o) => o.dir === 'v' && o.at === 11 && o.passage === 'arch')).toBe(true);
+  expect(at(classic, 11)).toBe(false);
+  // Unless they asked for a kitchen behind its own walls.
+  const walled = assembleFromRooms({ widthM: 25, depthM: 25 }, { type: 'bungalow', style: 'modern', kitchenWalls: true }, [block], rooms, { id: 'test', name: 'House', blurb: '' });
+  expect(at(walled, 11)).toBe(true);
 });
 
 it('opens the living wing into the dining room across a block join', () => {

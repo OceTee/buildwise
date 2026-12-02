@@ -447,6 +447,19 @@ dl.facts dd { margin: 0; }
 .brief-grid fieldset { border: 0; padding: 0; margin: 0; }
 .brief-grid .label, .stepper .label { display: block; font-weight: 550; margin-bottom: .3rem; font-size: .95rem; padding: 0; }
 .brief-grid .checks { grid-column: 1 / -1; display: grid; gap: .35rem; }
+.room-picker h2, .step-sub { font-size: 1.1rem; margin: 0; }
+.flat-plans { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.flat-plans figure { margin: 0; }
+.explore-ai { display: flex; gap: 1rem; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.explore-ai > div { flex: 1 1 20rem; }
+.explore-ai .h-sub { display: flex; gap: .4rem; align-items: center; margin: 0; }
+.room-group { border: 0; padding: 0; margin: 0; }
+.room-group legend { padding: 0; margin-bottom: .45rem; font-weight: 650; }
+.room-list { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); }
+.room-row { display: grid; gap: .2rem; align-content: start; padding: .35rem .6rem; border: 1px solid var(--border); border-radius: var(--radius); }
+.room-row.on { border-color: var(--accent); background: color-mix(in oklab, var(--accent) 7%, transparent); }
+.room-row .stepper { display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin: 0; }
+.room-row .stepper .label { margin: 0; }
 .stepper [role="group"] { display: inline-flex; align-items: center; gap: .5rem; }
 .stepper output { min-width: 1.6rem; text-align: center; font-weight: 700; font-size: 1.05rem; }
 .stepper .btn { width: 36px; padding: 0; font-size: 1.1rem; }

@@ -12,6 +12,8 @@ import {
   type MaterialKey, type Plot, type RoofKind, type Room, type RoomKind,
 } from './design';
 import { r2 } from './num';
+import { HOME_ROOMS, askedRooms } from './home-rooms';
+import { reliefFor } from './institutional';
 
 export interface AiLayoutBlock { id: string; name: string; x: number; y: number; w: number; d: number; storeys: number; outbuilding?: boolean }
 export interface AiLayoutRoom { block: string; storey: number; kind: RoomKind; name: string; x: number; y: number; w: number; d: number; glazing?: Glazing }
@@ -161,7 +163,10 @@ export function designFromLayout(plot: Plot, briefIn: Partial<DesignBrief>, raw:
   const info = BUILDING_TYPES[brief.type];
   const storeys = Math.max(0, ...layout.blocks.filter((b) => !b.outbuilding).map((b) => b.storeys));
   if (storeys !== brief.storeys) problems.push(`The main building has ${storeys} storey(s); the brief asks for ${brief.storeys}.`);
-  if (isHouse(brief.type) && brief.study && !count(['study'])) problems.push('The brief asks for a study.');
+  if (isHouse(brief.type)) for (const kind of new Set(askedRooms(brief).map((x) => HOME_ROOMS[x.key].kind))) {
+    const want = askedRooms(brief).filter((x) => HOME_ROOMS[x.key].kind === kind).map((x) => x.name.toLowerCase());
+    if (count([kind]) < want.length) problems.push(`The brief asks for ${want.length === 1 ? `a ${want[0]}` : want.join(', ')}.`);
+  }
   if (isHouse(brief.type) && brief.bq && !layout.blocks.some((b) => b.outbuilding)) problems.push('The brief asks for separate staff quarters.');
   if (isHouse(brief.type) && count(['master', 'bedroom']) < brief.bedrooms) problems.push(`Only ${count(['master', 'bedroom'])} bedrooms; the brief asks for ${brief.bedrooms} (one master).`);
   if (isHouse(brief.type) && brief.ensuite && !count(['ensuite'])) problems.push('The master bedroom needs its own ensuite (kind "ensuite", entered from the master bedroom).');
@@ -186,6 +191,8 @@ export function designFromLayout(plot: Plot, briefIn: Partial<DesignBrief>, raw:
   if (offPlot.length) problems.push(`These elements are off the plot: ${offPlot.map((e) => e.label ?? e.kind).join(', ')}.`);
   const elements: ArchElement[] = (layout.elements ?? []).map((e, i) => ({ id: `e${i + 1}`, ...e }));
   const design = assembleFromRooms(plot, brief, blocks, rooms, { id, name: layout.name, blurb: layout.idea, elements, finishes: layout.finishes?.length ? layout.finishes : undefined }, cfg);
+  // Long plain walls get bays of cladding and louvres, as the engine's own do.
+  design.elements = [...design.elements, ...reliefFor(design, design.finishes[0]?.accent ?? 'timber').map((e, i) => ({ id: `bay${i + 1}`, ...e }))];
   // Failing checks, and the planning mistakes an architect would never sign off (a toilet beside the kitchen).
   for (const c of design.checks.filter((x) => x.status === 'fail' || (x.code === 'hygiene' && x.status !== 'pass'))) problems.push(`${c.label}: ${c.detail}`);
   // Rooms that work against each other (a kitchen or a cinema against a bedroom), beyond the hygiene rule above.
@@ -288,7 +295,7 @@ export function designerBrief(plot: Plot, briefIn: Partial<DesignBrief>, cfg: De
     maxSiteCoveragePct: cfg.maxCoveragePct,
     maxFootprintM2: r2((plot.widthM * plot.depthM * cfg.maxCoveragePct) / 100),
     storeyHeightM: isHouse(brief.type) ? cfg.storeyHeightM : info.storeyHeightM,
-    ...(isHouse(brief.type) ? { houseOptions: { sharedBathrooms: brief.bathrooms, masterEnsuite: brief.ensuite, everyBedroomEnsuite: brief.allEnsuite, kitchen: brief.kitchen, study: brief.study, guestWc: brief.guestWc, store: brief.store, boysQuarters: brief.bq } } : {}),
+    ...(isHouse(brief.type) ? { houseOptions: { sharedBathrooms: brief.bathrooms, masterEnsuite: brief.ensuite, everyBedroomEnsuite: brief.allEnsuite, kitchen: brief.kitchenWalls ? 'behind its own walls' : brief.kitchen === 'open' ? 'one room with living and dining' : 'its own room sharing a wall of 1.2 m or more with the dining or living room (that wall is left out), its store beside it (no wall between)', wardrobes: 'every bedroom: its own wardrobe', study: brief.study, guestWc: brief.guestWc, store: brief.store, boysQuarters: brief.bq } } : {}),
   };
 }
 

@@ -1,12 +1,13 @@
 'use client';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Check, CircleAlert, Download, FileText, Layers, Loader2, PencilRuler, RefreshCw, TriangleAlert } from 'lucide-react';
-import { BUILDING_TYPES, bends, designConcept, isHouse, roomArea, shapeOf, walkThrough, type Design, type DesignConcept, type ProjectPlans } from '@bw/domain';
+import { BUILDING_TYPES, bends, designConcept, flatsOf, isHouse, roomArea, shapeOf, walkThrough, type Design, type DesignConcept, type ProjectPlans } from '@bw/domain';
 import { money } from '@/lib/format';
 import { fmtCompact } from './planning-ui';
 import { RenderButton } from './RenderButton';
 import type { View } from './Scene';
+import { PaperPlan } from './paper-plan';
 
 // ---------------------------------------------------------------- generating
 
@@ -100,6 +101,7 @@ export function OverviewTab({ design, designs, notes, overview, choose, view, se
   facing?: 'street' | 'garden'; setFacing?: (f: 'street' | 'garden') => void; plans: PlanCard[];
 }) {
   const walk = walkThrough(design);
+  const flats = useMemo(() => flatsOf(design), [design]);
   const warns = design.checks.filter((c) => c.status !== 'pass');
   const others = designs.filter((d) => d.id !== design.id);
   return (
@@ -158,6 +160,19 @@ export function OverviewTab({ design, designs, notes, overview, choose, view, se
           ))}
         </ul>
       </details>
+      {flats.length > 0 && (
+        <section className="stack-sm" aria-labelledby="flats-h">
+          <h3 id="flats-h">Inside {flats.length > 1 ? 'the flats' : 'a flat'}</h3>
+          <div className="flat-plans">
+            {flats.map((f) => (
+              <figure key={f.name} className="stack-sm">
+                <PaperPlan design={f.plan} storey={0} label={f.name} />
+                <figcaption className="small"><strong>{f.count === 1 ? '1 flat' : `${f.count} flats`} like this, {f.areaM2} m² each.</strong> {f.plan.rooms.filter((r) => r.kind !== 'corridor').map((r) => `${r.name} ${(r.w * r.d).toFixed(0)} m²`).join(', ')}. The outside wall is at the bottom.</figcaption>
+              </figure>
+            ))}
+          </div>
+        </section>
+      )}
       <details className="checklist">
         <summary><strong>Rooms</strong> <span className="small muted">{design.rooms.filter((r) => r.kind !== 'corridor').length}</span></summary>
         <div className="table-wrap">

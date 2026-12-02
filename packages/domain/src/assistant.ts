@@ -16,6 +16,7 @@
 import { BUILDING_TYPES, isHouse } from './building';
 import { ROOF_FINISHES, ROOF_OPTIONS, normaliseBrief, parsePlotSize, readBriefText, type DesignBrief, type Plot } from './design';
 import { TASTES, readPreferences, readRevision, routeFor, type BriefRevision, type PreferenceReading, type Route } from './preferences';
+import { HOME_ROOMS, askedRooms } from './home-rooms';
 
 // ---------------------------------------------------------------- text features
 
@@ -289,7 +290,7 @@ function describe(b: Partial<DesignBrief>): string {
   if (b.bedrooms && home) bits.push(`${b.bedrooms}-bedroom`);
   if (b.storeys && home) bits.push(b.storeys === 1 ? 'bungalow' : b.storeys === 2 ? 'two-storey' : `${b.storeys}-storey`);
   if (b.kitchen === 'open') bits.push('open-plan kitchen');
-  if (b.study) bits.push('a study');
+  const extra = askedRooms({ study: !!b.study, store: false, features: b.features ?? [], counts: b.counts ?? {} }); for (const k of new Set(extra.map((x) => x.key))) { const n = extra.filter((x) => x.key === k).length; bits.push(`${n > 1 ? n : 'a'} ${HOME_ROOMS[k].name.toLowerCase()}${n > 1 ? (k === 'study' ? '' : 's') : ''}`.replace(/(\d) study$/, '$1 studies')); }
   if (b.parking) bits.push(`${b.parking} parking space${b.parking > 1 ? 's' : ''}`);
   if (b.roof) bits.push(`${ROOF_OPTIONS[b.roof]?.label.toLowerCase() ?? b.roof} roof`);
   if (b.roofFinish) bits.push(ROOF_FINISHES[b.roofFinish]?.label.toLowerCase() ?? b.roofFinish);

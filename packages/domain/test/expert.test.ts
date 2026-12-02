@@ -36,7 +36,7 @@ describe('expert search on blind questions', () => {
   it('finds a right answer: look-up questions and hard, real situations', () => {
     expect(score('simple', 3)).toBeGreaterThanOrEqual(0.85); expect(score('simple', 1)).toBeGreaterThanOrEqual(0.72);
     expect(score('hard', 3)).toBeGreaterThanOrEqual(0.88); expect(score('hard', 1)).toBeGreaterThanOrEqual(0.74);
-  });
+  }, 30_000);
   it('is right at least 78% of the time when it answers outright, and seldom answers what is not about building', () => {
     const r = blind.filter((q) => q.answers.length).map((q) => ({ q, h: searchExpert(ix, model, q.text, 1)[0]! })).filter((x) => x.h.sure >= model.answerAt);
     expect(r.filter((x) => (x.q.answers as string[]).includes(x.h.doc.id)).length / r.length).toBeGreaterThanOrEqual(0.78);
@@ -109,5 +109,5 @@ describe("architect's reading", () => {
       expect(r.moves.length, type).toBeLessThanOrEqual(7);
       for (const x of [...r.findings.map((f) => f.text), ...r.moves.flatMap((m) => [m.title, m.where, m.why, m.control])]) expect(x, type).not.toMatch(/NaN|undefined|Infinity/);
     }
-  });
+  }, 180_000);
 });

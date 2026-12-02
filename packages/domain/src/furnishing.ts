@@ -19,6 +19,8 @@
 import { DEFAULT_DESIGN_CONFIG, ENGINE, type Design, type Opening, type Rect, type Room, type RoomKind } from './design';
 import { bends, stretchAt } from './shape';
 import { inflate, r2 } from './num';
+import { isHouse } from './building';
+import { doorBetween } from './links';
 
 export type FurnishingKind =
   | 'bed' | 'sofa' | 'armchair' | 'coffee-table' | 'tv-unit' | 'side-table' | 'wardrobe'
@@ -516,7 +518,8 @@ function clearRoom(full: Room, walls: Design['walls'] | undefined): { room: Room
 function fitOut(design: Pick<Design, 'rooms' | 'openings'>, storey: number): Furnishing[] {
   const items: Furnishing[] = [];
   const rooms = design.rooms.filter((r) => r.storey === storey);
-  for (const full of rooms) {
+  // Stores last: what their kitchen has no room for may stand in them.
+  for (const full of [...rooms].sort((a, b) => Number(a.kind === 'store') - Number(b.kind === 'store'))) {
     // Rooms meet on the middle of their walls; things stand inside the plaster, so half of each wall comes off.
     const { room, shift } = clearRoom(full, (design as Partial<Design>).walls);
     const brief = (design as Partial<Design>).brief;
@@ -527,8 +530,8 @@ function fitOut(design: Pick<Design, 'rooms' | 'openings'>, storey: number): Fur
     const clear = keepClear(room, walls, !(room.kind === 'dining' || room.kind === 'kitchen' || WETS.has(room.kind)), room.kind === 'wc' ? 0.6 : 1.0);
     // The side the room is entered from: the focal wall is never there.
     const entrance = walls.find((w) => w.doors.length)?.side ?? null;
-    const hasWalkIn = rooms.some((o) => o.kind === 'store' && /wardrobe/i.test(o.name)
-      && Math.min(o.x + o.w, full.x + full.w) - Math.max(o.x, full.x) > -EPS && Math.min(o.y + o.d, full.y + full.d) - Math.max(o.y, full.y) > -EPS);
+    // A walk-in wardrobe counts for the bedroom that opens into it, not for a neighbour behind its wall.
+    const hasWalkIn = rooms.some((o) => o.kind === 'store' && /wardrobe/i.test(o.name) && doorBetween(design.openings, full, o));
     let ps: Piece[] = [];
     if (LIVING.has(room.kind)) {
       ps = room.kind === 'living-kitchen' ? openPlan(room, walls, clear, entrance) : living(room, walls, clear, entrance);
@@ -542,8 +545,15 @@ function fitOut(design: Pick<Design, 'rooms' | 'openings'>, storey: number): Fur
     else if (room.kind === 'dining') { ps = dining(room, clear); if (!ps.length) ps = dining(room, keepClear(room, walls, false, 0.6), true); }
     else if (room.kind === 'kitchen') { ps = kitchen(room, walls, clear); if (!ps.some((p) => p.kind === 'fridge')) { const t = kitchen(room, walls, keepClear(room, walls, false, 0.7)); if (t.length >= ps.length) ps = t; } }
     else if (WETS.has(room.kind)) ps = bathroom(room, walls, clear);
+    // The kitchen's store is one space with it: where the kitchen has no free wall left for the fridge, it stands there.
+    else if (room.kind === 'store' && openTo.some((o) => o.kind === 'kitchen' && !items.some((i) => i.roomId === o.id && i.kind === 'fridge'))) {
+      const runs = walls.flatMap((wall) => solidStretches(room, wall).map((st) => ({ wall, st }))).filter((x) => x.st[1] - x.st[0] >= 0.74).sort((a, b) => b.st[1] - b.st[0] - (a.st[1] - a.st[0]));
+      const spot = runs.flatMap((x) => [x.st[0] + 0.37, x.st[1] - 0.37].map((at) => piece('fridge', against(room, x.wall.side, at, 0.7, 0.7, 0.02), x.wall.side))).find((f) => fits(room, clear, [f]));
+      if (spot) ps = [spot];
+    }
     else if (room.kind === 'study' || room.kind === 'office') ps = study(room, walls, clear, 'desk');
     else if (room.kind === 'gaming') ps = study(room, walls, clear, 'gaming-desk');
+    else if (room.kind === 'meeting' && brief && isHouse(brief.type)) ps = dining(room, keepClear(room, walls, false, 0.6), true);
     else if (room.kind === 'gym') ps = gym(room, clear);
     ps = keepWalkable(room, walls, ps);
     ps.forEach((p, i) => items.push({ id: `${full.id}:${p.kind}:${i}`, roomId: full.id, kind: p.kind, ...p.rect, back: p.back, turn: p.back === 'e' || p.back === 'w' }));

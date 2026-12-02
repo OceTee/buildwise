@@ -10,14 +10,16 @@
  * Buildings other than one- and two-storey houses keep the engine's own designs.
  */
 import { conceptMetrics, conceptTitle, distinctDesigns, massingDistance, planDistance, type ConceptMetrics } from './concepts';
-import { DEFAULT_DESIGN_CONFIG, candidateDesigns, generateDesigns, normaliseBrief, type Design, type DesignBrief, type DesignConfig, type Plot } from './design';
-import { isHouse } from './building';
+import { DEFAULT_DESIGN_CONFIG, buildingLines, candidateDesigns, generateDesigns, normaliseBrief, type Design, type DesignBrief, type DesignConfig, type Plot, type Rect } from './design';
+import { BUILDING_TYPES, isHouse } from './building';
+import { HOME_ROOMS, askFor, askedRooms, gardenRooms, outdoorSteps, type HomeRoomKey } from './home-rooms';
 import { LIBRARY_PATTERNS, SPECIAL_ARRANGEMENTS, allRecipeKeys, recipeFromKey, remixRecipes, type PatternPrefs, type PatternSourceKind, type PlanPattern } from './patterns';
 import { livable } from './design-walk';
 import { ENGINE_CHOICE, leanWeight, type Leaning } from './choices';
 import { ideaOf } from './ideas';
 import { layoutGuide, readPolicy } from './layout-policy';
-import { attemptSeed, findDesign, freeDesign, seededRandom, wellPlanned } from './solver';
+import { r2 } from './num';
+import { attemptSeed, findDesign, freeDesign, freeDesigns, seededRandom, wellPlanned } from './solver';
 
 export interface RemixOption {
   design: Design;
@@ -149,13 +151,13 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
     }
     plans = [...lead, ...plans.filter((p) => !lead.some((l) => l.r.key === p.r.key))];
   }
-  let tries = 0;
+  let tries = 0; const outdoors0 = gardenRooms(brief).length > 0;
   const drawn: { d: Design; weight: number; parents: PlanPattern[] }[] = [];
-  const drawRecipe = ({ r, i, weight, attempts }: (typeof plans)[number]) => {
+  const drawRecipe = ({ r, i, weight, attempts }: (typeof plans)[number], garden = 0) => {
     const mine: Design[] = [];
-    for (let k = 0; k < attempts && mine.length < 3 && tries < budget; k++) {
+    for (let k = 0; k < attempts && mine.length < 3 && tries < budget * 2.6; k++) {
       tries++;
-      const d = freeDesign(plot, briefIn, attemptSeed(opts.seed + i * 7919, k), cfg, { idea: r.key });
+      const d = freeDesign(plot, garden ? { ...brief, garden } : briefIn, attemptSeed(opts.seed + i * 7919, k), cfg, { idea: r.key });
       if (!d || d.checks.some((c) => c.status === 'fail') || !wellPlanned(d)) continue;
       if (mine.some((m) => !distinctDesigns(m, d))) continue;
       mine.push(d);
@@ -163,16 +165,30 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
       drawn.push({ d, weight: weight * (1 - 0.15 * (mine.length - 1)), parents: r.parents });
     }
   };
-  for (const p of plans) { if (tries >= budget || drawn.length >= count * 4) break; drawRecipe(p); }
+  // With extra rooms that could stand in the garden, part of the budget is kept for that.
+  for (const p of plans) { if (tries >= (outdoors0 ? budget * (drawn.length ? 0.6 : 0.25) : budget) || drawn.length >= count * 4) break; drawRecipe(p); }
   // A short page on a hard plot: the guide searches every recipe there is for ones it expects to work here.
-  if (net && drawn.length < count * 2) {
+  if (net && drawn.length < count * 2 && (drawn.length || !outdoors0)) {
     const tried = new Set(recipes.map((r) => r.key));
     const more = allRecipeKeys(storeys).filter((k) => !tried.has(k)).map((key) => ({ key, g: readPolicy(net, plot, brief, key, cfg)! }))
       .filter((x) => x.g.pass >= GUIDE.minPass).sort((a, b) => b.g.pass * b.g.quality - a.g.pass * a.g.quality).slice(0, 40);
     for (const [k, x] of more.entries()) {
-      if (tries >= budget || drawn.length >= count * 3) break;
+      if (tries >= (outdoors0 ? budget * 0.6 : budget) || drawn.length >= count * 3) break;
       drawRecipe({ r: { recipe: recipeFromKey(x.key)!, key: x.key, weight: 0.8, parents: [] }, i: 500 + k, weight: 0.8, attempts: Math.round(Math.min(GUIDE.maxAttempts, Math.max(GUIDE.minAttempts, GUIDE.hits / x.g.pass))) });
     }
+  }
+  // Next to nothing: the guide may be wrong about a brief it has seen little of, so every arrangement is tried without it.
+  if (net && drawn.length < Math.min(6, count * 2) && (drawn.length || !outdoors0)) {
+    const end = tries + budget; const keys = allRecipeKeys(storeys);
+    for (let k = 0; k < keys.length && tries < end && drawn.length < count * 2; k++) drawRecipe({ r: { recipe: recipeFromKey(keys[(k * 37) % keys.length]!)!, key: keys[(k * 37) % keys.length]!, weight: 0.7, parents: [] }, i: 1200 + k, weight: 0.7, attempts: 8 });
+  }
+  // Still short of a page with extra rooms asked for: the house is full. Rooms that mind it least go to a garden building,
+  // as few as it takes.
+  for (const g of outdoorSteps(brief)) {
+    if (drawn.length >= count) break;
+    const end = tries + 120; const was = drawn.length;
+    for (const p of plans) { if (tries >= end || drawn.length >= count * 2) break; drawRecipe({ ...p, weight: p.weight * 0.85, attempts: Math.min(p.attempts, 10) }, g); }
+    if (drawn.length - was >= count) break;
   }
   // The engine's own well-planned houses can join, behind the remixes.
   for (const d of engine) if (d.checks.every((c) => c.status !== 'fail') && wellPlanned(d)) drawn.push({ d, weight: 0.5 * leanWeight(ENGINE_CHOICE, opts.lean), parents: [] });
@@ -208,4 +224,47 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   // Two options on a page never share a name: a repeat carries its floor area.
   options.forEach((o, i) => { if (options.findIndex((x) => x.title === o.title) < i) o.title = `${o.title}, ${r0(o.metrics.grossFloorM2)} m²`; });
   return { options, more: ranked.length > chosen.length || recipes.length * 12 > tries, considered: drawn.length };
+}
+
+export interface FitAdvice { label: string; patch: Partial<DesignBrief> }
+/** When a home's wish list does not fit its land: up to three of the smallest changes that do, each checked. */
+export function fitAdvice(plot: Plot, briefIn: DesignBrief, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): FitAdvice[] {
+  const b = normaliseBrief(briefIn); if (!isHouse(b.type)) return [];
+  const without = (keys: HomeRoomKey[]): Partial<DesignBrief> => keys.reduce<Partial<DesignBrief>>((p, k) => ({ ...p, ...askFor({ ...b, ...p }, k, 0) }), {});
+  const asked = [...new Set(askedRooms(b).map((x) => x.key))]; const big = (k: HomeRoomKey) => HOME_ROOMS[k].targetM2 ?? cfg.rooms[HOME_ROOMS[k].kind as 'study'].targetM2;
+  const family = asked.filter((k) => HOME_ROOMS[k].group === 'family'), work = asked.filter((k) => HOME_ROOMS[k].group === 'work');
+  const one = [...asked].sort((p, q) => big(q) - big(p)).slice(0, 2);
+  const tries: FitAdvice[] = [
+    ...(b.storeys < 3 ? [{ label: b.storeys === 1 ? 'Build it on two storeys' : 'Build it on three storeys', patch: { type: 'duplex' as const, storeys: b.storeys + 1 } }] : []),
+    ...(b.allEnsuite && b.bedrooms > 1 ? [{ label: 'Let the other bedrooms share a bathroom', patch: { allEnsuite: false } }] : []),
+    ...one.map((k) => ({ label: `Leave out the ${HOME_ROOMS[k].name.toLowerCase()}`, patch: without([k]) })),
+    ...(b.bedrooms > BUILDING_TYPES[b.type].bedrooms!.min + 1 ? [{ label: `${b.bedrooms - 1} bedrooms`, patch: { bedrooms: b.bedrooms - 1 } }] : []),
+    ...(b.bq ? [{ label: "Leave out the boys' quarters", patch: { bq: false } }] : []),
+    ...(family.length > 1 ? [{ label: 'Leave out the family and leisure rooms', patch: without(family) }] : []),
+    ...(work.length > 1 ? [{ label: 'Keep one study of the work rooms', patch: { ...without(work), ...askFor({ ...b, ...without(work) }, 'study', 1) } }] : []),
+    ...(asked.length > 1 ? [{ label: 'Only the bedrooms and living rooms', patch: without(asked) }] : []),
+    ...(b.parking ? [{ label: 'No parking in front', patch: { parking: 0 } }] : []),
+  ];
+  const fits = (p: Partial<DesignBrief>) => { const x = normaliseBrief({ ...b, ...p }); return generateDesigns(plot, x, cfg).designs.some((d) => d.brief.storeys === x.storeys) || (x.storeys <= 2 && remixGallery(plot, x, {}, { seed: 1, count: 1, budget: 700, cfg }).options.length > 0); };
+  const out: FitAdvice[] = [];
+  for (const t of tries) { if (out.length === 3) break; if (fits(t.patch)) out.push(t); }
+  return out;
+}
+
+// ---------------------------------------------------------------- where it stands
+
+/** One of the middling ones: ground for the smallest would leave little to choose from. */
+const middling = (ds: Design[]): Design | undefined => [...ds].sort((a, b) => a.footprint.w * a.footprint.d - b.footprint.w * b.footprint.d)[Math.floor(ds.length * 0.6)];
+
+/** A first suggestion for where the building stands and how big: what the brief would take, set back behind the parking. */
+export function suggestedSite(plot: Plot, briefIn: Partial<DesignBrief>, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): Rect {
+  const { site: _, ...rest } = normaliseBrief(briefIn); const lines = buildingLines(plot, cfg); const home = isHouse(rest.type) && rest.storeys <= 2;
+  // A gym never shares a wall with a bedroom, so it usually stands in the garden: the house is sized without it.
+  const steps = outdoorSteps(rest), garden = steps.length ? { ...rest, garden: steps[steps.length - 1]! } : null;
+  const free = (b: DesignBrief | null) => (b ? middling(freeDesigns(plot, b, { seed: 1, tries: 160, count: 10, cfg })) : undefined);
+  const d = home ? (rest.features.includes('gym') ? free(garden) ?? free(rest) : free(rest) ?? free(garden)) ?? generateDesigns(plot, rest, cfg).designs.find((x) => x.storeys === rest.storeys)
+    : generateDesigns(plot, rest, cfg).designs[0];
+  const w = Math.min(lines.w, Math.max(6, Math.ceil(((d?.footprint.w ?? lines.w * 0.8) + (home ? 1 : 0.4)) * 2) / 2)), dd = Math.min(lines.d, Math.max(6, Math.ceil(((d?.footprint.d ?? lines.d * 0.5) + (home ? 1.5 : 0.4)) * 2) / 2));
+  const x = d ? Math.min(lines.x + lines.w - w, Math.max(lines.x, d.footprint.x - 0.2)) : lines.x + (lines.w - w) / 2; const y = Math.min(lines.y + lines.d - dd, Math.max(lines.y, d?.footprint.y ?? lines.y));
+  return { x: r2(x), y: r2(y), w: r2(w), d: r2(dd) };
 }

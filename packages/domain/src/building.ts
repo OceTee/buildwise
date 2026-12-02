@@ -14,6 +14,7 @@ export type BuildingType =
 
 export type FeatureKey =
   | 'gym' | 'gaming' | 'cinema' | 'family-lounge' | 'laundry' | 'prayer' | 'lift'
+  | 'meeting' | 'studio' | 'workshop' | 'playroom' | 'visitors-lounge' | 'pantry'
   | 'conference' | 'restaurant' | 'canteen' | 'library' | 'lab' | 'pharmacy' | 'upper-offices';
 
 export const FEATURES: Record<FeatureKey, { label: string; blurb: string }> = {
@@ -23,6 +24,12 @@ export const FEATURES: Record<FeatureKey, { label: string; blurb: string }> = {
   'family-lounge': { label: 'Family lounge', blurb: 'A second, private sitting room.' },
   laundry: { label: 'Laundry', blurb: 'Washing machine, dryer and ironing.' },
   prayer: { label: 'Prayer room', blurb: 'A quiet room for prayer.' },
+  meeting: { label: 'Client meeting room', blurb: 'Near the front door, so visitors do not walk through the house.' },
+  studio: { label: 'Content or podcast studio', blurb: 'A quiet room for filming, recording and calls.' },
+  workshop: { label: 'Workshop or craft room', blurb: 'Sewing, making, repairs or a small business.' },
+  playroom: { label: "Children's playroom", blurb: 'Space to play and do homework.' },
+  'visitors-lounge': { label: "Visitors' lounge", blurb: 'An ante room by the entrance for guests.' },
+  pantry: { label: 'Pantry', blurb: 'Food storage by the kitchen.' },
   lift: { label: 'Lift', blurb: 'A passenger lift (added automatically in tall buildings).' },
   conference: { label: 'Conference room', blurb: 'A large meeting room.' },
   restaurant: { label: 'Restaurant', blurb: 'Dining room with its own kitchen.' },
@@ -66,7 +73,7 @@ export const BUILDING_FAMILIES: Record<BuildingFamily, { label: string; blurb: s
   institutional: { label: 'Institutional', blurb: 'Schools, clinics and places of worship.' },
 };
 
-const HOME_FEATURES: FeatureKey[] = ['family-lounge', 'gym', 'gaming', 'cinema', 'laundry', 'prayer'];
+const HOME_FEATURES: FeatureKey[] = ['family-lounge', 'gym', 'gaming', 'cinema', 'laundry', 'prayer', 'meeting', 'studio', 'library', 'workshop', 'playroom', 'visitors-lounge', 'pantry'];
 
 export const BUILDING_TYPES: Record<BuildingType, BuildingTypeInfo> = {
   bungalow: {
@@ -81,13 +88,13 @@ export const BUILDING_TYPES: Record<BuildingType, BuildingTypeInfo> = {
   },
   terrace: {
     label: 'Terrace houses', family: 'home', blurb: 'A row of townhouses, each with its own front door.',
-    storeys: { min: 2, max: 3, default: 2 }, bedrooms: { label: 'Bedrooms per house', min: 2, max: 4, default: 3 },
+    storeys: { min: 2, max: 3, default: 2 }, bedrooms: { label: 'Bedrooms per house', min: 2, max: 5, default: 3 },
     units: { label: 'Houses in the row', short: 'houses', min: 2, max: 8, step: 1, default: 4, perFloor: false },
     features: [], storeyHeightM: 3.0, corridorM: 0, corridorNames: ['', ''], bands: [[0, 8], [0, 9.5], [0, 11]], noCorridor: true, costFactor: 1, m2PerPerson: 30,
   },
   apartments: {
     label: 'Block of flats', family: 'home', blurb: 'Apartments around a shared stair (and lift when tall).',
-    storeys: { min: 2, max: 10, default: 4 }, bedrooms: { label: 'Bedrooms per flat', min: 1, max: 4, default: 2 },
+    storeys: { min: 2, max: 10, default: 4 }, bedrooms: { label: 'Bedrooms per flat', min: 1, max: 5, default: 2 },
     units: { label: 'Flats per floor', short: 'flats per floor', min: 2, max: 8, step: 1, default: 4, perFloor: true },
     features: ['gym', 'laundry', 'lift'], storeyHeightM: 3.0, corridorM: 1.5, corridorNames: ['Entrance corridor', 'Corridor'],
     bands: [[9, 9], [10.5, 10.5], [8, 8]], costFactor: 1.05, m2PerPerson: 30,
@@ -108,7 +115,7 @@ export const BUILDING_TYPES: Record<BuildingType, BuildingTypeInfo> = {
   },
   'mixed-use': {
     label: 'Mixed-use', family: 'commercial', blurb: 'Shops on the ground floor, flats or offices above.',
-    storeys: { min: 2, max: 10, default: 4 }, bedrooms: { label: 'Bedrooms per flat', min: 1, max: 3, default: 2 },
+    storeys: { min: 2, max: 10, default: 4 }, bedrooms: { label: 'Bedrooms per flat', min: 1, max: 5, default: 2 },
     units: { label: 'Shops on the ground floor', short: 'shops', min: 2, max: 12, step: 1, default: 4, perFloor: false },
     features: ['upper-offices', 'gym', 'lift'], storeyHeightM: 3.3, corridorM: 1.8, corridorNames: ['Service corridor', 'Corridor'],
     bands: [[9, 9], [7.5, 7.5], [10.5, 10.5]], costFactor: 1.1, m2PerPerson: 15,

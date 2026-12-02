@@ -2,12 +2,13 @@
 import { useState } from 'react';
 import { Check, Crown, Home, LandPlot, Leaf, MapPin, Plus, Sparkles, Wand2 } from 'lucide-react';
 import {
-  BUILDING_FAMILIES, BUILDING_TYPES, BUILDING_TYPE_KEYS, FEATURES, FT, TASTES, TASTE_KEYS, PRIORITIES, PRIORITY_KEYS, chooseTaste, describePreferences, purposeQuestion, tasteBrief, isHouse, needsLift, suggestedParking, validPlot,
-  type BuildingFamily, type BuildingType, type DesignBrief, type FeatureKey, type FinishBand, type Plot, type ProjectRecord, type Taste, type Purpose,
+  BUILDING_FAMILIES, BUILDING_TYPES, BUILDING_TYPE_KEYS, FT, TASTES, TASTE_KEYS, PRIORITIES, PRIORITY_KEYS, chooseTaste, describePreferences, purposeQuestion, tasteBrief, isHouse, validPlot,
+  type BuildingFamily, type BuildingType, type DesignBrief, type FinishBand, type DesignConfig, type Plot, type ProjectRecord, type Taste, type Purpose,
 } from '@bw/domain';
 import { fmtMinor } from './planning-ui';
 import { Nav, StepHead, type StepRef } from './ui';
 import { TYPE_ICON } from './type-icons';
+import { FitHelp, RoomPicker } from './RoomPicker';
 
 /** An icon for each taste, as on the taste cards. */
 const TASTE_ICON: Record<Taste, typeof Home> = { simple: Home, modern: Sparkles, tropical: Leaf, grand: Crown };
@@ -148,21 +149,6 @@ export function WhereStep({ stepRef, kicker, plot, unit, setUnit, setPlot, proje
 
 // ---------------------------------------------------------------- 3. make it yours
 
-export function Stepper({ id, label, value, min, max, step = 1, format, onChange }: {
-  id: string; label: string; value: number; min: number; max: number; step?: number; format?: (n: number) => string; onChange: (n: number) => void;
-}) {
-  return (
-    <div className="field stepper">
-      <span id={id} className="label">{label}</span>
-      <div role="group" aria-labelledby={id}>
-        <button type="button" className="btn btn-small" aria-label={`Fewer: ${label.toLowerCase()}`} disabled={value <= min} onClick={() => onChange(Math.max(min, value - step))}>−</button>
-        <output aria-live="polite">{format ? format(value) : value}</output>
-        <button type="button" className="btn btn-small" aria-label={`More: ${label.toLowerCase()}`} disabled={value >= max} onClick={() => onChange(Math.min(max, value + step))}>+</button>
-      </div>
-    </div>
-  );
-}
-
 const FINISHES: { key: FinishBand; label: string; blurb: string }[] = [
   { key: 'basic', label: 'Basic', blurb: 'Simple, durable finishes' },
   { key: 'standard', label: 'Standard', blurb: 'Good tiles, fittings and ceilings' },
@@ -170,26 +156,24 @@ const FINISHES: { key: FinishBand; label: string; blurb: string }[] = [
 ];
 
 /** Step 3: the few choices that matter for this kind of building, then "Design it for me". */
-export function YoursStep({ stepRef, kicker, brief, setBrief, project, setProject, currency, fit, onBack, onGenerate }: {
-  stepRef: StepRef; kicker: string; brief: DesignBrief; setBrief: (patch: Partial<DesignBrief>) => void;
+export function YoursStep({ stepRef, kicker, plot, cfg, brief, setBrief, project, setProject, currency, fit, onBack, onGenerate }: {
+  stepRef: StepRef; kicker: string; plot: Plot | null; cfg: DesignConfig; brief: DesignBrief; setBrief: (patch: Partial<DesignBrief>) => void;
   project: ProjectRecord; setProject: (f: (p: ProjectRecord) => ProjectRecord) => void; currency: string;
-  fit: { count: number };
+  fit: { count: number; checking?: boolean; /** AI can draw what the engine has no layout for. */ ai?: boolean };
   onBack: () => void; onGenerate: () => void;
 }) {
-  const info = BUILDING_TYPES[brief.type];
   const house = isHouse(brief.type);
   const pickTaste = (taste: Taste, tasteChosenForMe = false) => {
     setBrief(tasteBrief(taste, project.decisions.some((d) => d.topic === 'roof' && d.status === 'confirmed')));
     setProject((p) => ({ ...p, preferences: { ...p.preferences, taste, tasteChosenForMe } }));
   };
-  const toggle = (f: FeatureKey) => setBrief({ features: brief.features.includes(f) ? brief.features.filter((x) => x !== f) : [...brief.features, f] });
   const setBudget = (minor: number | null) => setProject((p) => ({ ...p, budget: { ...p.budget, amountMinor: minor } }));
   const toMinor = (s: string) => (s.trim() === '' ? null : Math.max(0, Math.round(Number(s.replace(/[^\d.]/g, '')) * 100)));
-  const units = info.units;
-  const big = units && units.max > 24;
   return (
     <div className="stack">
-      <StepHead stepRef={stepRef} kicker={kicker} title="What should it feel like?">{[project.location.city, describePreferences(project.preferences)].filter(Boolean).join(' · ') || 'Pick a direction and we’ll develop the design.'}</StepHead>
+      <StepHead stepRef={stepRef} kicker={kicker} title="Make it yours">{[project.location.city, describePreferences(project.preferences)].filter(Boolean).join(' · ') || 'Choose the rooms you need and the look you like.'}</StepHead>
+      <RoomPicker brief={brief} setBrief={setBrief} />
+      <h2 className="step-sub">The look</h2>
       <div className="taste-cards" role="group" aria-label="How it should feel">
         {TASTE_KEYS.map((key) => {
           const Icon = TASTE_ICON[key]; const on = project.preferences.taste === key;
@@ -213,65 +197,7 @@ export function YoursStep({ stepRef, kicker, brief, setBrief, project, setProjec
           return { ...p, preferences: { ...p.preferences, priorities: priorities.includes(key) ? priorities.filter((it) => it !== key) : [...priorities, key] } };
         })}>{on ? <Check size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />} {PRIORITIES[key].label}</button>; })}</div>
       </fieldset>
-      <details className="checklist stack"><summary><strong>Add details</strong></summary>
-      <div className="brief-grid">
-        {info.storeys.max > info.storeys.min && (
-          <Stepper id="st-storeys" label="Storeys" value={brief.storeys} min={info.storeys.min} max={info.storeys.max}
-            format={(n) => (n === 1 ? '1 (ground only)' : `${n} (G+${n - 1})`)} onChange={(n) => setBrief({ storeys: n })} />
-        )}
-        {units && (
-          big
-            ? (
-              <div className="field">
-                <label htmlFor="units" className="label">{units.label}: <strong>{brief.units.toLocaleString('en')}</strong></label>
-                <input id="units" type="range" min={units.min} max={units.max} step={units.step} value={brief.units} onChange={(e) => setBrief({ units: Number(e.target.value) })} />
-              </div>
-            )
-            : <Stepper id="st-units" label={units.label} value={brief.units} min={units.min} max={units.max} step={units.step} onChange={(n) => setBrief({ units: n })} />
-        )}
-        {info.bedrooms && <Stepper id="st-bed" label={info.bedrooms.label} value={brief.bedrooms} min={info.bedrooms.min} max={info.bedrooms.max} onChange={(n) => setBrief({ bedrooms: n })} />}
-        <Stepper id="st-park" label="Parking spaces" value={brief.parking} min={0} max={house ? 2 : 60} onChange={(n) => setBrief({ parking: n })} />
-      </div>
-      {!house && brief.parking !== suggestedParking(brief.type, brief.storeys, brief.units) && (
-        <p className="small muted">Planning offices often ask for about {suggestedParking(brief.type, brief.storeys, brief.units)} spaces for this. <button type="button" className="btn btn-small btn-ghost" onClick={() => setBrief({ parking: suggestedParking(brief.type, brief.storeys, brief.units) })}>Use that</button></p>
-      )}
-
-      {info.features.length > 0 && (
-        <fieldset className="field">
-          <legend className="label">Extras</legend>
-          <div className="chips">
-            {info.features.map((f) => {
-              // A building this tall gets a lift whatever is chosen: show it as included.
-              const auto = f === 'lift' && !brief.features.includes('lift') && needsLift(brief.type, brief.storeys, []);
-              return auto
-                ? <span key={f} className="chip on" title="Added automatically for this height">{FEATURES[f].label} · included</span>
-                : <button key={f} type="button" className={`chip${brief.features.includes(f) ? ' on' : ''}`} aria-pressed={brief.features.includes(f)} title={FEATURES[f].blurb} onClick={() => toggle(f)}>{FEATURES[f].label}</button>;
-            })}
-          </div>
-        </fieldset>
-      )}
-
-      {house && (
-        <details className="checklist">
-          <summary><strong>More about the rooms</strong> <span className="small muted">optional</span></summary>
-          <div className="brief-grid">
-            <Stepper id="st-bath" label="Shared bathrooms" value={brief.bathrooms} min={brief.allEnsuite || (brief.ensuite && brief.bedrooms === 1) ? 0 : 1} max={4} onChange={(n) => setBrief({ bathrooms: n })} />
-            <fieldset className="field">
-              <legend className="label">Kitchen</legend>
-              <div className="segs">
-                {(['closed', 'open'] as const).map((k) => <label key={k} className={`seg${brief.kitchen === k ? ' on' : ''}`}><input type="radio" name="kitchen" checked={brief.kitchen === k} onChange={() => setBrief({ kitchen: k })} />{k === 'open' ? 'One room with living' : 'Opens to dining'}</label>)}
-              </div>
-            </fieldset>
-            <fieldset className="field checks">
-              <legend className="label">Also include</legend>
-              {([['ensuite', 'Ensuite for the master bedroom'], ['allEnsuite', 'Every bedroom ensuite'], ['study', 'Study or home office'], ['guestWc', 'Guest toilet'], ['store', 'Store room'], ['bq', "Boys' quarters (detached, at the back)"]] as const).map(([key, l]) => (
-                <label key={key} className="check"><input type="checkbox" checked={brief[key]} onChange={(e) => setBrief({ [key]: e.target.checked })} /> {l}</label>
-              ))}
-            </fieldset>
-          </div>
-        </details>
-      )}
-
+      <details className="checklist stack"><summary><strong>Budget and finish</strong> <span className="small muted">optional</span></summary>
       <div className="brief-grid">
         <div className="field">
           <label htmlFor="budget" className="label">Budget ({currency}, optional)</label>
@@ -287,14 +213,15 @@ export function YoursStep({ stepRef, kicker, brief, setBrief, project, setProjec
       </div>
 
       </details>
+      {!fit.count && !fit.checking && plot && house && <FitHelp plot={plot} brief={brief} cfg={cfg} setBrief={setBrief} />}
       <div className="generate-bar card-inset">
         <p className="small" role="status" style={{ margin: 0 }}>
           {project.preferences.plotUnknown ? 'Preliminary concepts will use an example plot. Fit on your land is unverified.'
-            : !fit.count ? 'This brief needs more space. Try changing the plot or opening Add details.' : 'Review several concept options before choosing your design.'}
+            : fit.checking ? 'Checking that these rooms fit your land…' : !fit.count ? (fit.ai ? 'Kọ́léNest has no ready layout for this land: AI will draw one and Kọ́léNest will check it.' : 'This brief needs more space.') : 'Review several concept options before choosing your design.'}
         </p>
         <div className="build-nav">
           <button type="button" className="btn btn-ghost" onClick={onBack}>Back</button>
-          <button type="button" className="btn btn-primary btn-big" onClick={onGenerate} disabled={!fit.count || !project.preferences.taste}><LandPlot size={18} aria-hidden="true" /> Place it on your land</button>
+          <button type="button" className="btn btn-primary btn-big" onClick={onGenerate} disabled={(!fit.count && !fit.ai && !fit.checking) || !project.preferences.taste}><LandPlot size={18} aria-hidden="true" /> Place it on your land</button>
         </div>
       </div>
     </div>

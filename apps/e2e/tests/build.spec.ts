@@ -33,18 +33,19 @@ test('pick a building, give the plot, and a saved build shows 3D, notes, cost, m
   await page.getByRole('link', { name: 'Bungalow' }).click();
   await page.getByRole('button', { name: 'My family' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Where will it stand?' })).toBeVisible({ timeout: 90_000 });
-  await page.getByRole('button', { name: '50 × 100 ft (full plot)' }).click();
-  await expect(page.getByRole('img', { name: /3D model of a 15.24 m by 30.48 m plot/ })).toBeVisible({ timeout: 60_000 });
+  await page.getByRole('button', { name: '60 × 120 ft' }).click();
+  await expect(page.getByRole('img', { name: /3D model of a 18.29 m by 36.58 m plot/ })).toBeVisible({ timeout: 60_000 });
   await page.getByLabel(/Town or city/).fill('Ibadan');
   await page.getByRole('button', { name: 'Next: make it yours' }).click();
 
-  await expect(page.getByRole('heading', { level: 1, name: 'What should it feel like?' })).toBeVisible();
-  await page.getByText('Add details', { exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Make it yours' })).toBeVisible();
   await expect(page.getByRole('group', { name: 'Bedrooms' }).locator('output')).toHaveText('3');
   await page.getByRole('button', { name: 'More: bedrooms' }).click();
   await expect(page.getByRole('group', { name: 'Bedrooms' }).locator('output')).toHaveText('4');
-  await page.getByRole('button', { name: 'Gym' }).click();
-  await expect(page.getByRole('button', { name: 'Gym' })).toHaveAttribute('aria-pressed', 'true');
+  // Rooms are in plain sight, each with how many.
+  for (const name of ['Work from home', 'Family and leisure', 'Service']) await expect(page.getByRole('group', { name, exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'More: gym' }).click();
+  await expect(page.getByRole('group', { name: 'Gym' }).locator('output')).toHaveText('1');
   await expect(page.getByText(/Review several concept options before choosing your design/)).toBeVisible();
   await expectAccessible(page, 'build: make it yours');
 
@@ -77,8 +78,7 @@ test('pick a building, give the plot, and a saved build shows 3D, notes, cost, m
 
 test('a commercial building from one sentence: a four-storey hotel with a lift, drawn floor by floor', async ({ page }) => {
   await page.goto(`/build?q=${encodeURIComponent('A 4-storey hotel with 40 rooms on a 100 by 120 ft plot')}`);
-  await expect(page.getByRole('heading', { level: 1, name: 'What should it feel like?' })).toBeVisible({ timeout: 90_000 });
-  await page.getByText('Add details', { exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Make it yours' })).toBeVisible({ timeout: 90_000 });
   await expect(page.getByRole('group', { name: 'Storeys' }).locator('output')).toHaveText('4 (G+3)');
   await expect(page.getByRole('group', { name: 'Guest rooms per floor' }).locator('output')).toHaveText('10');
   await expect(page.getByRole('button', { name: 'Restaurant' })).toHaveAttribute('aria-pressed', 'true');
@@ -100,9 +100,7 @@ test('a commercial building from one sentence: a four-storey hotel with a lift, 
 
 test('a house design comes with ready-made plans from the marketplace and printable concept drawings', async ({ page }) => {
   await page.goto(`/build?q=${encodeURIComponent('A 3 bedroom bungalow on a 60 by 120 ft plot with boys quarters')}`);
-  await expect(page.getByRole('heading', { level: 1, name: 'What should it feel like?' })).toBeVisible({ timeout: 90_000 });
-  await page.getByText('Add details', { exact: true }).click();
-  await page.getByText('More about the rooms').click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Make it yours' })).toBeVisible({ timeout: 90_000 });
   await expect(page.getByLabel(/Boys' quarters/)).toBeChecked();
   await openSavedDesign(page);
   await expect(page.getByText(/Architect.s notes/)).toBeVisible();
@@ -121,7 +119,7 @@ test('a house design comes with ready-made plans from the marketplace and printa
 
 test('the person adjusts the design, picks a roof and landscapes the plot', async ({ page }) => {
   await page.goto(`/build?q=${encodeURIComponent('A 3 bedroom bungalow on a 50 by 100 ft plot')}`);
-  await expect(page.getByRole('heading', { level: 1, name: 'What should it feel like?' })).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByRole('heading', { level: 1, name: 'Make it yours' })).toBeVisible({ timeout: 90_000 });
   await openSavedDesign(page);
   await page.getByRole('navigation', { name: 'Your design' }).getByRole('button', { name: 'Adjust rooms' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Adjust your home' })).toBeVisible();
@@ -164,7 +162,7 @@ test('the person adjusts the design, picks a roof and landscapes the plot', asyn
 
 test('the Design Studio edits the building in 2D and 3D and takes it back to the build', async ({ page }) => {
   await page.goto(`/build?q=${encodeURIComponent('A 3 bedroom bungalow on a 50 by 100 ft plot')}`);
-  await expect(page.getByRole('heading', { level: 1, name: 'What should it feel like?' })).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByRole('heading', { level: 1, name: 'Make it yours' })).toBeVisible({ timeout: 90_000 });
   await openSavedDesign(page);
   await page.getByRole('link', { name: 'Open in Design Studio' }).click();
   const plan = page.getByRole('group', { name: /^Plan of floor 0/ });
@@ -207,7 +205,7 @@ test('systems with optional solar, the cost plan and the project record', async 
   await page.getByLabel(/^State/).fill('Oyo');
   await page.getByLabel(/^Country/).fill('Nigeria');
   await page.getByRole('button', { name: 'Next: make it yours' }).click();
-  await page.getByText('Add details', { exact: true }).click();
+  await page.getByText('Budget and finish', { exact: true }).click();
   await page.getByLabel(/^Budget/).fill('30000000');
   await openSavedDesign(page);
 
@@ -270,8 +268,7 @@ test('entering the land size by hand draws the plot to scale', async ({ page }) 
   await expect(page.getByRole('img', { name: /3D model of a 20 m by 40 m plot/ })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole('status').filter({ hasText: '800 m²' })).toBeVisible();
   await page.getByRole('button', { name: 'Next: make it yours' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'What should it feel like?' })).toBeVisible();
-  await page.getByText('Add details', { exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Make it yours' })).toBeVisible();
   await expect(page.getByRole('group', { name: 'Storeys' }).locator('output')).toHaveText('4 (G+3)');
 });
 
@@ -309,7 +306,7 @@ test('the plot stays empty until Design it for me, then a gallery of distinct co
   const onlyPlot = page.getByRole('img', { name: '3D model of a 15.24 m by 30.48 m plot.', exact: true });
   await expect(onlyPlot).toBeVisible({ timeout: 60_000 });
   await page.getByRole('button', { name: 'Next: make it yours' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'What should it feel like?' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Make it yours' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Place it on your land' })).toBeDisabled();
   await page.getByRole('button', { name: /Tropical & open/ }).click();
   await page.getByRole('button', { name: 'Bigger garden', exact: true }).click();
@@ -390,4 +387,50 @@ test('the plot stays empty until Design it for me, then a gallery of distinct co
   await expect(drawn).toBeVisible({ timeout: 60_000 });
   expect(Math.round(Number((await drawn.textContent())!.match(/([\d.]+) m² on a/)![1]))).toBe(Number(area));
   await expect(page.getByRole('heading', { level: 1, name: `Concept drawings: ${chosenName}` })).toBeVisible();
+});
+
+test('a person chooses how many studies and work rooms, and the design has exactly those', async ({ page }) => {
+  await page.goto(`/build?q=${encodeURIComponent('A 4 bedroom duplex with two studies on a 60 by 120 ft plot')}`);
+  await expect(page.getByRole('heading', { level: 1, name: 'Make it yours' })).toBeVisible({ timeout: 90_000 });
+  const studies = page.getByRole('group', { name: 'Study or home office' }).locator('output');
+  await expect(studies).toHaveText('2');
+  await page.getByRole('button', { name: 'More: bedrooms' }).click();
+  await expect(page.getByRole('group', { name: 'Bedrooms' }).locator('output')).toHaveText('5');
+  await page.getByRole('button', { name: 'More: content or podcast studio' }).click();
+  await expect(page.getByText(/5 bedrooms and \d extra rooms/)).toBeVisible();
+  await openSavedDesign(page);
+  await page.locator('summary', { hasText: 'Rooms' }).click();
+  for (const name of ['Study', 'Study 2', 'Studio']) await expect(page.getByRole('cell', { name, exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Study 3', exact: true })).toHaveCount(0);
+  await expect(page.locator('.check-row.fail')).toHaveCount(0);
+});
+
+test('when the rooms do not fit the land, the page says what would and one press does it', async ({ page }) => {
+  await page.goto(`/build?q=${encodeURIComponent('A 5 bedroom bungalow on a 50 by 100 ft plot')}`);
+  await expect(page.getByRole('heading', { level: 1, name: 'Make it yours' })).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText('These rooms do not all fit this land.')).toBeVisible({ timeout: 60_000 });
+  await page.getByRole('button', { name: 'Build it on two storeys' }).click({ timeout: 60_000 });
+  await expect(page.getByRole('group', { name: 'Storeys' }).locator('output')).toHaveText('2 (G+1)');
+  await expect(page.getByText(/Review several concept options/)).toBeVisible({ timeout: 60_000 });
+});
+
+test('a home with a toilet for every bedroom that does not fit: the page says so and offers sharing', async ({ page }) => {
+  await page.goto(`/build?q=${encodeURIComponent('A 4 bedroom bungalow with a gym on a 50 by 100 ft plot')}`);
+  await expect(page.getByRole('heading', { level: 1, name: 'Make it yours' })).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByRole('checkbox', { name: 'A toilet for every bedroom' })).toBeChecked();
+  await page.getByRole('button', { name: 'Let the other bedrooms share a bathroom' }).click({ timeout: 60_000 });
+  await expect(page.getByRole('checkbox', { name: 'A toilet for every bedroom' })).not.toBeChecked();
+  await expect(page.getByText(/Review several concept options before choosing your design/)).toBeVisible({ timeout: 60_000 });
+});
+
+test('a block of flats: five bedrooms and a study in each, with a plan of the inside of the flat', async ({ page }) => {
+  await page.goto(`/build?q=${encodeURIComponent('A 3 storey block of flats on a 100 by 150 ft plot')}`);
+  await expect(page.getByRole('heading', { level: 1, name: 'Make it yours' })).toBeVisible({ timeout: 90_000 });
+  for (let i = 0; i < 2; i++) await page.getByRole('button', { name: 'More: bedrooms per flat' }).click();
+  await expect(page.getByRole('group', { name: 'Bedrooms per flat' }).locator('output')).toHaveText('5');
+  await page.getByRole('button', { name: 'More: study or home office' }).click();
+  await openSavedDesign(page);
+  await expect(page.getByRole('heading', { name: /^Inside (a flat|the flats)$/ })).toBeVisible();
+  await expect(page.getByText(/Master bedroom \d+ m².*Bedroom 5 \d+ m².*/).first()).toBeVisible();
+  await expectAccessible(page, 'build: flats');
 });

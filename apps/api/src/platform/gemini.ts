@@ -158,7 +158,7 @@ export interface BrainProvider { live: boolean; model: string; read(input: Brain
 
 export const noBrain: BrainProvider = { live: false, model: 'local', read: async () => null };
 
-const BRIEF_FIELDS = ['type', 'storeys', 'units', 'bedrooms', 'bathrooms', 'ensuite', 'allEnsuite', 'kitchen', 'study', 'guestWc', 'store', 'parking', 'style', 'roof', 'bq', 'features'] as const;
+const BRIEF_FIELDS = ['type', 'storeys', 'units', 'bedrooms', 'bathrooms', 'ensuite', 'allEnsuite', 'kitchen', 'kitchenWalls', 'study', 'guestWc', 'store', 'parking', 'style', 'roof', 'bq', 'features'] as const;
 
 export const BrainOutput = z.object({
   intent: z.enum(ASSISTANT_INTENTS as [AssistantIntent, ...AssistantIntent[]]),
@@ -177,6 +177,7 @@ export const BrainOutput = z.object({
     ensuite: z.boolean().optional(),
     allEnsuite: z.boolean().optional(),
     kitchen: z.enum(['open', 'closed']).optional(),
+    kitchenWalls: z.boolean().optional(),
     study: z.boolean().optional(),
     guestWc: z.boolean().optional(),
     store: z.boolean().optional(),

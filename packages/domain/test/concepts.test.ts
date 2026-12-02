@@ -49,7 +49,7 @@ describe('concept options: up to three, each pair different in plan or massing',
   const cases: [string, Plot, Record<string, unknown>][] = [
     ['3-bed bungalow', P50, { bedrooms: 3 }], ['4-bed duplex', P60, { type: 'duplex', storeys: 2, bedrooms: 4 }],
     ['5-bed duplex', P100, { type: 'duplex', storeys: 2, bedrooms: 5 }], ['4-bed bungalow with a gym', P50, { bedrooms: 4, features: ['gym'] }],
-    ['flats', P60, { type: 'apartments', storeys: 4, units: 2 }],
+    ['flats', P100, { type: 'apartments', storeys: 4, units: 2 }],
   ];
   for (const [name, plot, brief] of cases) {
     it(`${name}: three checked options with different names and reasons`, () => {

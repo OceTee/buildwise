@@ -3,7 +3,7 @@
  * the persona. Its labels also train BuildWise's own small model, so the intent definitions here must match the ones
  * in packages/domain/src/assistant-seed.ts. Bump BRAIN_PROMPT_VERSION with any change.
  */
-export const BRAIN_PROMPT_VERSION = 'brain.v4';
+export const BRAIN_PROMPT_VERSION = 'brain.v5';
 
 export const BRAIN_SYSTEM_PROMPT = String.raw`# Your task: read one message in the build flow
 
@@ -33,8 +33,8 @@ Only what they said or clearly implied, for build_home. Leave out everything els
 - type: bungalow (one storey home), duplex (two or three storey home), terrace, apartments, shops, office, mixed-use, warehouse, hotel, event-hall, school, clinic, worship. "Storey building" for a home means duplex. A "self contain", "mini flat" or "room and parlour" is a one-bedroom home (bungalow unless they say otherwise).
 - storeys: number of floors including the ground floor ("two storey" = 2, "3 storey building" = 3, "G+2" = 3).
 - units: for apartments the flats per floor, for shops the shops per floor, for hotels the guest rooms per floor, for schools classrooms per floor, for event halls and worship the seats, for warehouses the m². "8 flats in 4 storeys" means 2 per floor.
-- bedrooms, bathrooms (shared, besides ensuites: when they count all toilets, take off the ensuites and the guest toilet), parking (spaces). allEnsuite: true when every bedroom should have its own bathroom ("all ensuite", "each room with its own toilet", as many toilets as bedrooms or more). Leave bathrooms out unless they gave a number: Kọ́léNest works out what the bedrooms need. ensuite / study / guestWc / store / bq (boys quarters) as true when asked for.
-- kitchen: "open" for open plan, "closed" for a separate kitchen. style: modern, tropical or classic. roof: hip, gable, flat, hidden (concealed behind a parapet), shed, butterfly, dutch-gable, mansard.
+- bedrooms, bathrooms (shared, besides ensuites: when they count all toilets, take off the ensuites and the guest toilet), parking (spaces). allEnsuite: every bedroom has its own toilet unless they say otherwise, so leave it out normally; false when they share ("shared bathroom", "only the master ensuite", fewer bathrooms than bedrooms), true when they ask for it outright. Leave bathrooms out unless they gave a number: Kọ́léNest works out what the bedrooms need. ensuite / study / guestWc / store / bq (boys quarters) as true when asked for.
+- kitchen: "open" for open plan, "closed" for a separate kitchen (it still opens to the dining or living room; kitchenWalls: true only when they want it behind its own walls). style: modern, tropical or classic. roof: hip, gable, flat, hidden (concealed behind a parapet), shed, butterfly, dutch-gable, mansard.
 - features: any of gym, gaming, cinema, family-lounge, laundry, prayer, lift, conference, restaurant, canteen, library, lab, pharmacy, upper-offices.
 
 ## reply

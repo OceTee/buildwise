@@ -10,6 +10,7 @@ import { DEFAULT_PREFERENCES, normalisePreferences, type Preferences } from './p
 import { DEFAULT_PLANNING_CONFIG, budgetPlan, coolingPlan, defaultLoads, energyPlan, waterPlan, type BudgetPlan, type EnergyPlan, type FinishBand, type Load, type PlanningConfig, type SolarOptions, type WaterPlan } from './planning';
 import type { CoordinationCheck } from './mep';
 import { normaliseSite, type SiteFacts } from './engineering';
+import { HOME_ROOMS, type HomeRoomKey } from './home-rooms';
 
 // ---------------------------------------------------------------- stages
 
@@ -149,8 +150,8 @@ export function addQuestion(p: ProjectRecord, question: string, stage: StageKey,
 // ---------------------------------------------------------------- facts, derived
 
 const BRIEF_LABELS: Record<keyof DesignBrief, string> = {
-  type: 'Building type', units: 'Size', features: 'Extra rooms and services', storeys: 'Storeys', bedrooms: 'Bedrooms', bathrooms: 'Shared bathrooms', ensuite: 'Master ensuite', allEnsuite: 'Every bedroom ensuite', kitchen: 'Kitchen', study: 'Study', guestWc: 'Guest toilet',
-  store: 'Store room', parking: 'Parking spaces', style: 'Style', roof: 'Roof form', roofFinish: 'Roof covering', roofColour: 'Roof colour', roofPitch: 'Roof pitch', bq: "Boys' quarters", site: 'Where the house stands',
+  type: 'Building type', units: 'Size', features: 'Extra rooms and services', storeys: 'Storeys', bedrooms: 'Bedrooms', bathrooms: 'Shared bathrooms', ensuite: 'Master ensuite', allEnsuite: 'Every bedroom ensuite', kitchen: 'Kitchen', kitchenWalls: 'Kitchen behind its own walls', study: 'Study', guestWc: 'Guest toilet',
+  store: 'Store room', parking: 'Parking spaces', style: 'Style', roof: 'Roof form', roofFinish: 'Roof covering', roofColour: 'Roof colour', roofPitch: 'Roof pitch', bq: "Boys' quarters", site: 'Where the house stands', counts: 'How many of each', garden: 'Rooms in the garden building',
 };
 
 /** Everything known about the project, each with where it came from. */
@@ -169,13 +170,14 @@ export function projectFacts(p: ProjectRecord, plot: Plot | null, brief: DesignB
     if (!house && HOUSE_ONLY.has(k)) continue;
     if (k === 'units' && !info.units) continue;
     if (k === 'bedrooms' && !info.bedrooms) continue;
-    if (k === 'site' && !brief.site) continue;
+    if ((k === 'site' && !brief.site) || (k === 'counts' && !brief.counts) || (k === 'garden' && !brief.garden)) continue;
     const v = brief[k];
     const value = k === 'type' ? info.label
       : k === 'units' ? `${v} ${info.units!.short}`
       : k === 'bedrooms' ? `${v}${info.bedrooms && info.bedrooms.label !== 'Bedrooms' ? ` (${info.bedrooms.label.toLowerCase()})` : ''}`
       : k === 'features' ? (brief.features.length ? brief.features.map((x) => FEATURES[x].label).join(', ') : 'None')
       : k === 'site' ? `${brief.site!.w} × ${brief.site!.d} m, ${brief.site!.y} m back from the street and ${brief.site!.x} m from the left`
+      : k === 'counts' ? Object.entries(brief.counts!).map(([r, n]) => `${n} × ${HOME_ROOMS[r as HomeRoomKey].label.toLowerCase()}`).join(', ')
       : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v);
     const src = p.briefSource[k];
     f(`brief-${k}`, BRIEF_LABELS[k], value, src ? 'confirmed' : 'assumed', src ?? 'engine', k.startsWith('roof') || k === 'style' ? 'concept' : 'understand');
