@@ -997,3 +997,20 @@ input.num { width: 5.5rem; }
 .scene-canvas:has(canvas[data-picture="preparing"])::after { content: "Preparing the 3D view…"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: .95rem; pointer-events: none; }
 .plan-soon { aspect-ratio: 4 / 3; border-radius: var(--radius-sm); background: var(--surface-2); }
 @media (max-width: 640px) { .vw-better { padding: 0 .75rem; } .vw-better span { display: none; } .vw-stick { left: .7rem; } }
+
+/* Your plan in 3D (/build/from-plan) */
+.plan3d { max-width: 1240px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+.plan3d-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+.plan3d-sheet svg { width: 100%; height: auto; display: block; background: #fff; border-radius: var(--radius); border: 1px solid var(--hairline); }
+.plan3d-sheet svg.marking { cursor: crosshair; }
+.plan3d-view { height: min(70vh, 560px); border-radius: var(--radius); overflow: hidden; border: 1px solid var(--hairline); }
+.plan3d-canvas { width: 100%; height: 100%; }
+.read-wall { stroke: color-mix(in oklab, var(--accent) 75%, transparent); stroke-linecap: square; opacity: .55; }
+.read-door { stroke: #e08a00; opacity: .8; }
+.read-window { stroke: #1f78c8; opacity: .8; }
+.read-measure { stroke: #c0262d; }
+.read-mark { fill: #c0262d; }
+.key-wall, .key-door, .key-window { display: inline-block; width: .9em; height: .9em; border-radius: 2px; vertical-align: -.1em; margin: 0 .2em 0 .6em; }
+.key-wall { background: color-mix(in oklab, var(--accent) 60%, white); } .key-door { background: #e08a00; } .key-window { background: #1f78c8; }
+.plan3d-pick { display: inline-flex; align-items: center; gap: .5rem; }
+.plan3d-sheet { display: grid; gap: .5rem; justify-items: start; }
