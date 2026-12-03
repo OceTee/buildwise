@@ -20,9 +20,9 @@
     "e2e": "pnpm --filter @bw/e2e e2e"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
+    "@types/node": "^24.19.4",
     "esbuild": "^0.28.2",
     "typescript": "~5.9.3",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.2"
   }
 }
