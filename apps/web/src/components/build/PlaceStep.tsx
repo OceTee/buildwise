@@ -101,7 +101,11 @@ export function PlaceStep({ stepRef, plot, brief, cfg, costPerM2, money, example
           {([['w', 'Width', lines.w], ['d', 'Depth', lines.d], ['x', 'From the left', lines.x + lines.w], ['y', 'From the street', lines.y + lines.d]] as const).map(([f, label, max]) => <label key={f} className="field"><span className="small">{label} (m)</span><input className="num" type="number" inputMode="decimal" step={SNAP} min={f === 'w' || f === 'd' ? MIN : lines[f]} max={max} value={site[f]} onChange={(e) => field(f, Number(e.target.value))} /></label>)}
         </div>
         <p className="small" role="status">
-          <strong>{Math.round(m2)} m² of ground</strong>{brief.storeys > 1 ? ` on ${brief.storeys} floors` : ''}, about {Math.round(floor)} m² of floor in all, roughly {money(floor * costPerM2)} to build.{' '}
+          {/* The floor area is the one the options will show: measured on a design that fits here, the same way. Before it is
+              known, the ground's room for floor is given, and called that. */}
+          <strong>{Math.round(m2)} m² of ground</strong>{brief.storeys > 1 ? ` on ${brief.storeys} floors` : ''}{ghost && ok
+            ? `: a design with your rooms fits in about ${Math.round(ghost.metrics.grossFloorM2)} m² of floor, roughly ${money(ghost.metrics.grossFloorM2 * costPerM2)} to build (each option differs a little).`
+            : `: room for up to about ${Math.round(floor)} m² of floor.`}{' '}
           {ok === null ? 'Checking that it fits…' : ok ? `A ${what} fits here.` : `A ${what} does not fit in this space. Make it larger (about ${first.w} × ${first.d} m is comfortable), or choose fewer rooms or another floor.`}
         </p>
         {example && <p className="small muted">This is an example plot: fit on your own land is unverified.</p>}

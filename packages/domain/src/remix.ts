@@ -15,6 +15,7 @@ import { BUILDING_TYPES, isHouse } from './building';
 import { HOME_ROOMS, askFor, askedRooms, gardenRooms, outdoorSteps, type HomeRoomKey } from './home-rooms';
 import { LIBRARY_PATTERNS, SPECIAL_ARRANGEMENTS, allRecipeKeys, recipeFromKey, remixRecipes, type PatternPrefs, type PatternSourceKind, type PlanPattern } from './patterns';
 import { livable } from './design-walk';
+import { bedroomLine } from './links';
 import { ENGINE_CHOICE, leanWeight, type Leaning } from './choices';
 import { ideaOf } from './ideas';
 import { layoutGuide, readPolicy } from './layout-policy';
@@ -61,15 +62,26 @@ export interface RemixOptions {
 
 const r0 = (n: number) => Math.round(n);
 
+/**
+ * The layout family a design belongs to: its arrangement for a remix or a solver idea (a court house, wings off a hall,
+ * pavilions...), else the engine's own form (a street front, a deep plan, wings round a court). Variants of one family
+ * differ in sizes and room order, not in the idea: a page shows one of each, and "More like this" shows the variants.
+ */
+export function layoutFamily(d: Design): string {
+  const idea = ideaOf(d.id) ?? ''; const recipe = recipeFromKey(idea);
+  if (recipe) return recipe.arrangement;
+  if (idea) return idea.replace(/-\d+$/, '');
+  const key = d.id.replace(new RegExp(`^${d.brief.type}-`), '').replace(/-\d+s-.*$/, '');
+  return `${d.typology}:${key.replace(/-\d+$/, '').replace(/-r$/, '')}`;
+}
+
 /** How the trained layout guide is used (tuned in bench/policy-eval.ts). */
 const GUIDE = { minPass: 0.01, hits: 4, minAttempts: 10, maxAttempts: 60, qualityPull: 3 };
 
 function pointsFor(d: Design, m: ConceptMetrics): string[] {
-  const beds = d.rooms.filter((r) => r.kind === 'bedroom' || r.kind === 'master').length;
-  const suites = d.rooms.filter((r) => r.kind === 'ensuite').length;
   return [
     `${r0(m.grossFloorM2)} m² over ${d.storeys} ${d.storeys === 1 ? 'storey' : 'storeys'}`,
-    beds ? (suites >= beds ? `${beds} bedrooms, all with their own bathroom` : `${beds} bedrooms, ${suites} with their own bathroom`) : '',
+    bedroomLine(d),
     `${m.openPct}% of the plot stays open`,
   ].filter(Boolean);
 }
@@ -84,27 +96,40 @@ const TAGS: { tag: string; value: (m: ConceptMetrics) => number }[] = [
   { tag: 'Strongest arrival', value: (m) => m.arrival },
   { tag: 'Least hallway', value: (m) => -m.circulationPct },
 ];
-function tagsFor(ms: ConceptMetrics[]): string[] {
+/** What an option's layout family is, in a few words: its real difference when it leads the page on no measure. */
+const FAMILY_TAGS: Record<string, string> = {
+  behind: 'Bedrooms behind the living rooms', offset: 'L-shaped, round a garden corner', pavilion: 'Two pavilions and a court', 'side-wing': 'Long, low frontage',
+  'split-wings': "Master's wing apart", court: 'Round a courtyard', spine: 'Pavilions off a garden gallery', 'u-court': 'Wings round a back garden',
+  forecourt: 'Entrance court in front', round: 'Round house', triangle: 'Narrows to the back', split: 'Split level',
+};
+export function familyTag(d: Design): string {
+  const f = layoutFamily(d); if (FAMILY_TAGS[f]) return FAMILY_TAGS[f]!;
+  const [typology, key = ''] = f.split(':');
+  return typology === 'wings' ? (key.startsWith('u') ? 'Wings round a garden court' : 'Two wings and a garden') : key === 'deep' ? 'Deep plan, end to the street'
+    : key === 'narrow' ? 'One row of rooms, side hall' : key === 'front' ? 'Long street front' : key.includes('pavilion') ? 'Living pavilion in front'
+      : key.includes('compact') ? 'Compact, one block' : key.includes('generous') || key.includes('wing') ? 'Bedroom wing into the garden' : 'Rooms round a central hall';
+}
+function tagsFor(ms: ConceptMetrics[], ds: Design[]): string[] {
   const used = new Set<string>();
-  return ms.map((m) => {
+  return ms.map((m, i) => {
     for (const t of TAGS) {
       if (used.has(t.tag)) continue;
       const vs = ms.map(t.value);
       if (ms.length > 1 && t.value(m) === Math.max(...vs) && Math.max(...vs) - Math.min(...vs) > 1e-6) { used.add(t.tag); return t.tag; }
     }
-    return 'A different take';
+    return familyTag(ds[i]!);
   });
 }
 
 /** A page of up to `count` different checked houses remixed from patterns for this plot, brief and person. */
 export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: PatternPrefs, opts: RemixOptions): RemixPage {
   const cfg = opts.cfg ?? DEFAULT_DESIGN_CONFIG;
-  const count = opts.count ?? 12;
+  const count = opts.count ?? 6;
   const brief = normaliseBrief(briefIn);
   // Other buildings, and houses above two storeys, are designed by the engine.
   if (!isHouse(brief.type) || brief.storeys > 2) {
     const designs = generateDesigns(plot, briefIn, cfg).designs.filter((d) => d.checks.every((c) => c.status !== 'fail'));
-    const ms = designs.map(conceptMetrics); const tags = tagsFor(ms);
+    const ms = designs.map(conceptMetrics); const tags = tagsFor(ms, designs);
     return { options: designs.slice(0, count).map((d, i) => ({ design: d, title: conceptTitle(d), story: d.blurb, moves: [], inspiredBy: [], tag: tags[i]!, points: pointsFor(d, ms[i]!), metrics: ms[i]! })), more: false, considered: designs.length };
   }
   const storeys = brief.storeys === 2 ? 2 : 1;
@@ -198,12 +223,17 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   const chosen: typeof drawn = [];
   // Never close to anything shown before; on the page, a fill-in may be a looser match than a first choice, never a twin.
   const near = (o: Design, d: Design, strict: boolean) => o.id === d.id || (strict ? !distinctDesigns(o, d) : massingDistance(o, d) < 0.06 && planDistance(o, d) < 0.2);
-  const clash = (d: Design, strict: boolean) => avoid.some((o) => near(o, d, true)) || chosen.some((c) => near(c.d, d, strict));
+  // One option per layout family on a page (variants are behind "More like this"); families shown on earlier pages come
+  // after new ones.
+  const perFamily = !likedRecipe; const seenFamilies = new Set(avoid.map(layoutFamily));
+  const sameFamily = (d: Design) => perFamily && chosen.some((c) => layoutFamily(c.d) === layoutFamily(d));
+  const clash = (d: Design, strict: boolean) => sameFamily(d) || avoid.some((o) => near(o, d, true)) || chosen.some((c) => near(c.d, d, strict));
   // Five of twelve at most, one of each kind first, go to the special layouts this plot allows.
   const special = (d: Design) => { const a = recipeFromKey(ideaOf(d.id) ?? '')?.arrangement; return a && SPECIAL_ARRANGEMENTS.has(a) ? a : null; };
   // The courtyard house first, then the others in an order of this run's own, so every kind has its turn.
   const kinds = [...SPECIAL_ARRANGEMENTS].slice(1).map((a) => ({ a, r: rng() - (opts.lean?.[`a:${a}`] ?? 0) })).sort((x, y) => x.r - y.r).map((x) => x.a); kinds.unshift([...SPECIAL_ARRANGEMENTS][0]!);
   if (!likedRecipe && count >= 6) for (let round = 0; round < 2; round++) for (const a of kinds) { if (chosen.length >= Math.round((count * 5) / 12)) break; const x = ranked.find((k) => special(k.d) === a && !chosen.includes(k) && !clash(k.d, true) && livable(k.d)); if (x) chosen.push(x); }
+  for (const x of ranked) { if (chosen.length >= count) break; if (!chosen.includes(x) && (!perFamily || !seenFamilies.has(layoutFamily(x.d))) && !clash(x.d, true) && livable(x.d)) chosen.push(x); }
   for (const x of ranked) { if (chosen.length >= count) break; if (!chosen.includes(x) && !clash(x.d, true) && livable(x.d)) chosen.push(x); }
   // Fewer than a page of strictly different houses: fill with ones that still differ visibly, never near-twins.
   if (chosen.length < count) for (const x of ranked) { if (chosen.length >= count) break; if (!chosen.includes(x) && !clash(x.d, false) && livable(x.d)) chosen.push(x); }
@@ -212,7 +242,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   const plain = chosen.filter((x) => !special(x.d)).sort((a, b) => score(b) - score(a)), odd = chosen.filter((x) => special(x.d)).sort((a, b) => score(b) - score(a));
   chosen.length = 0; while (plain.length || odd.length) { if (odd.length && (chosen.length % 2 === 1 || !plain.length)) chosen.push(odd.shift()!); else chosen.push(plain.shift()!); }
   const ms = chosen.map((x) => conceptMetrics(x.d));
-  const tags = tagsFor(ms);
+  const tags = tagsFor(ms, chosen.map((x) => x.d));
   const options = chosen.map((x, i): RemixOption => ({
     design: x.d,
     title: conceptTitle(x.d),

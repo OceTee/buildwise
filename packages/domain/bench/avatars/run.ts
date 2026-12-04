@@ -1,0 +1,157 @@
+/**
+ * The avatar runner (PROMPT.md, Phase 2): test briefs from `gen-briefs.cjs` (or the sweep, `gen-sweep.cjs`) put through
+ * the same design function the Build form uses (`remixGallery`, as the wizard's worker calls it), and scored.
+ *
+ *   pnpm avatars [count] [seed]            avatar briefs (default 300, today's date)
+ *   pnpm avatars --sweep [sample] [seeds]  the full sweep, or a sample of it
+ *
+ * Every brief and result is test data: nothing is written to the database or to any stats; results go to
+ * `bench/avatars/out/` (not committed) and a summary to standard output.
+ */
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  COMMON_PLOTS, LIBRARY_PATTERNS, STARTING_BRIEF, accessProblems, askFor, buildingLines, distinctDesigns, doorBetween, ideaOf, institutionalProblems,
+  isHouse, layoutFamily, normaliseBrief, readBriefText, recipeFromKey, remixGallery, walkThrough, type Design, type DesignBrief, type HomeRoomKey, type Plot, type Preferences,
+} from '../../src/index';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2); const sweep = args[0] === '--sweep';
+
+// ---------------------------------------------------------------- briefs into the engine's terms
+
+const FT = 0.3048;
+const ROOM: Record<string, HomeRoomKey> = {
+  home_office: 'study', home_library: 'library', workshop: 'workshop', family_lounge: 'family-lounge', visitors_lounge: 'visitors-lounge',
+  childrens_playroom: 'playroom', gaming_room: 'gaming', home_cinema: 'cinema', gym: 'gym', prayer_room: 'prayer', store_room: 'store', pantry: 'pantry', laundry: 'laundry',
+};
+const LOOK: Record<string, Preferences['taste']> = { 'simple-welcoming': 'simple', 'modern-clean': 'modern', 'tropical-open': 'tropical', 'grand-striking': 'grand', 'choose-for-me': null };
+const PRIORITY: Record<string, 'garden' | 'privacy' | 'host'> = { bigger_garden: 'garden', more_privacy: 'privacy', room_to_host: 'host' };
+const PLOTS: Record<string, Plot> = {
+  '30x60ft': { widthM: 9.14, depthM: 18.29 }, '50x100ft': { widthM: 15.24, depthM: 30.48 }, '60x120ft': { widthM: 18.29, depthM: 36.58 }, '100x100ft': { widthM: 30.48, depthM: 30.48 },
+  '30x40m': { widthM: 30, depthM: 40 }, '25x100ft-narrow': { widthM: 7.62, depthM: 30.48 }, '2acres': { widthM: 90, depthM: 90 }, '5acres': { widthM: 142, depthM: 142 }, '10acres': { widthM: 201, depthM: 201 },
+};
+
+/** What the engine is asked, and what the form could not say to it yet (later phases add those). */
+interface Asked { plot: Plot; brief: Partial<DesignBrief>; prefs: Partial<Preferences>; unsupported: string[] }
+
+function kitchen(k?: string): Partial<DesignBrief> { return k === 'all-one-room' ? { kitchen: 'open' } : k === 'own-walls' ? { kitchen: 'closed', kitchenWalls: true } : { kitchen: 'closed' }; }
+
+/** An avatar brief (gen-briefs) as the form would send it. */
+function fromAvatar(b: any): Asked {
+  const s3 = b.step3_make_it_yours ?? {}; const unsupported: string[] = [];
+  const p = b.step2_where.plot; const plotUnknown = p === 'unknown';
+  const plot: Plot = plotUnknown ? COMMON_PLOTS[0]!.plot : { widthM: p.w * (p.unit === 'ft' ? FT : 1), depthM: p.d * (p.unit === 'ft' ? FT : 1) };
+  let brief: Partial<DesignBrief> = { ...STARTING_BRIEF, type: b.step1_what.type, storeys: s3.storeys ?? 1 };
+  // The sentence is read the way the form reads it without the online model.
+  if (b.step1_what.sentence) brief = { ...brief, ...readBriefText(b.step1_what.sentence).brief, type: b.step1_what.type };
+  if (s3.bedrooms) brief.bedrooms = s3.bedrooms;
+  if (s3.shared_bathrooms !== undefined) brief.bathrooms = s3.shared_bathrooms;
+  if (s3.kitchen) Object.assign(brief, kitchen(s3.kitchen));
+  const t = s3.ticks ?? {};
+  if ('toilet_every_bedroom' in t) brief.allEnsuite = t.toilet_every_bedroom; if ('ensuite_master' in t) brief.ensuite = t.ensuite_master;
+  if ('guest_toilet' in t) brief.guestWc = t.guest_toilet; if ('boys_quarters' in t) brief.bq = t.boys_quarters;
+  let n = normaliseBrief(brief);
+  for (const [k, v] of Object.entries(s3.rooms ?? {})) { const key = ROOM[k]; if (key) n = normaliseBrief({ ...n, ...askFor(n, key, Number(v)) }); else unsupported.push(`room ${k}`); }
+  if ((s3.extras ?? []).includes('lift')) n = normaliseBrief({ ...n, features: [...n.features, 'lift'] });
+  if (s3.parking !== undefined) { n = normaliseBrief({ ...n, parking: s3.parking }); if (n.parking < s3.parking) unsupported.push(`parking ${s3.parking} (capped at ${n.parking})`); }
+  if (s3.parking_position) unsupported.push('parking position');
+  if (s3.size_m2) unsupported.push('floor-area range');
+  if (s3.budget_naira) unsupported.push('budget (not used by the design engine)');
+  const place = b.step4_place_it;
+  if (place?.custom_share) { const L = buildingLines(plot); const c = place.custom_share; n = normaliseBrief({ ...n, site: { x: L.x + c.left * L.w, y: L.y + c.street * L.d, w: c.w * L.w, d: c.d * L.d } }); }
+  if (place?.custom) { const c = place.custom; n = normaliseBrief({ ...n, site: { x: c.left, y: c.street, w: c.w, d: c.d } }); }
+  if (place?.region) unsupported.push('region');
+  if (b.then_resize_to_m2) unsupported.push('resize after picking');
+  const look = LOOK[s3.look ?? 'choose-for-me'] ?? null;
+  return { plot, brief: n, prefs: { purpose: b.step1_what.who_for, taste: look, priorities: (s3.priorities ?? []).map((x: string) => PRIORITY[x]).filter(Boolean), plotUnknown }, unsupported };
+}
+
+/** A sweep brief (gen-sweep) as the form would send it. */
+function fromSweep(b: any): Asked {
+  const unsupported: string[] = [];
+  const plotUnknown = b.plot === 'unknown'; const plot = plotUnknown ? COMMON_PLOTS[0]!.plot : PLOTS[b.plot]!;
+  let n = normaliseBrief({ ...STARTING_BRIEF, type: b.type, storeys: b.storeys, bedrooms: b.bedrooms, bathrooms: b.shared_bathrooms, ...kitchen(b.kitchen),
+    allEnsuite: b.toilet_every_bedroom, ensuite: b.ensuite_master, guestWc: b.guest_toilet, bq: b.boys_quarters, parking: b.parking });
+  if (n.bedrooms !== b.bedrooms && isHouse(n.type)) unsupported.push(`bedrooms ${b.bedrooms} (capped at ${n.bedrooms})`);
+  if (n.storeys !== b.storeys) unsupported.push(`storeys ${b.storeys} for ${b.type} (form allows ${n.storeys})`);
+  if (n.parking < b.parking) unsupported.push(`parking ${b.parking} (capped at ${n.parking})`);
+  for (const [k, key] of Object.entries(ROOM)) if (b[k]) n = normaliseBrief({ ...n, ...askFor(n, key, b[k]) });
+  if (b.lift) n = normaliseBrief({ ...n, features: [...n.features, 'lift'] });
+  if (b.parking_position !== 'let-kolenest-decide') unsupported.push('parking position');
+  if (b.placement !== 'let-kolenest-place-it') unsupported.push('region');
+  if (b.size_m2 !== 300) unsupported.push('floor-area range');
+  if (b.resize_after_pick_m2) unsupported.push('resize after picking');
+  return { plot, brief: n, prefs: { purpose: b.who_for, taste: LOOK[b.look] ?? null, priorities: [], plotUnknown }, unsupported };
+}
+
+// ---------------------------------------------------------------- scoring
+
+const BEDS = (d: Design) => d.rooms.filter((r) => (r.kind === 'bedroom' || r.kind === 'master') && r.block !== 'bq' && r.block !== 'garden');
+function problems(d: Design): string[] {
+  const out = d.checks.filter((c) => c.status === 'fail').map((c) => `check ${c.code}`);
+  if (isHouse(d.brief.type)) out.push(...walkThrough(d).findings.filter((f) => f.level === 'stop').map((f) => `walk ${f.room}: ${f.text}`));
+  else out.push(...institutionalProblems(d).map((p) => `prison: ${p.slice(0, 60)}`), ...accessProblems(d).map((p) => `access: ${p.slice(0, 60)}`));
+  return out;
+}
+
+interface Score { id: string; kind: string; type: string; options: number; families: number; distinct: number; failures: number; bedsOk: boolean; toiletsOk: boolean; ms: number; gemini: number; unsupported: string[]; note: string | null; failing: string[] }
+
+function score(id: string, kind: string, a: Asked, seed: number): Score {
+  const t0 = performance.now();
+  const page = remixGallery(a.plot, a.brief, a.prefs as Preferences, { patterns: LIBRARY_PATTERNS, seed, avoidIds: [], count: Number(process.env.PAGE ?? 6) });
+  const ms = Math.round(performance.now() - t0);
+  const ds = page.options.map((o) => o.design); const brief = normaliseBrief(a.brief);
+  const distinct: Design[] = []; for (const d of ds) if (distinct.every((x) => distinctDesigns(x, d))) distinct.push(d);
+  const failing = ds.flatMap((d) => problems(d).map((p) => `${d.id}: ${p}`));
+  const house = isHouse(brief.type) && brief.type !== 'terrace';
+  return {
+    id, kind, type: brief.type, options: ds.length, families: new Set(ds.map(layoutFamily)).size, distinct: distinct.length, failures: failing.length,
+    bedsOk: !house || ds.every((d) => BEDS(d).length === brief.bedrooms),
+    toiletsOk: !house || !brief.allEnsuite || ds.every((d) => BEDS(d).every((r) => d.rooms.some((e) => e.kind === 'ensuite' && doorBetween(d.openings, e, r)))),
+    ms, gemini: 0, unsupported: a.unsupported, note: page.note ?? null, failing: failing.slice(0, 5),
+  };
+}
+
+// ---------------------------------------------------------------- the run
+
+const scores: Score[] = [];
+if (sweep) {
+  const sample = Number(args[1] ?? 200), seeds = Number(args[2] ?? 3);
+  const lines = execFileSync('node', [join(here, 'gen-sweep.cjs'), '--sample', String(sample), '--seeds', String(seeds)], { maxBuffer: 1 << 28 }).toString().trim().split('\n');
+  for (const l of lines) { const x = JSON.parse(l); scores.push(score(x.id, x.kind, fromSweep(x.brief), x.seed)); }
+} else {
+  const count = args[0] ?? '300', seed = args[1] ?? new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const set = JSON.parse(execFileSync('node', [join(here, 'gen-briefs.cjs'), count, seed], { maxBuffer: 1 << 28 }).toString());
+  set.briefs.forEach((b: any, i: number) => scores.push(score(b.id, b.awkward ? `awkward:${b.awkward}` : `avatar:${b.avatar}`, fromAvatar(b), set.seed + i)));
+}
+
+const pct = (k: number) => `${Math.round((100 * k) / Math.max(1, scores.length))}%`;
+const at3 = scores.filter((s) => s.distinct >= 3 && s.failures === 0).length;
+const sorted = scores.map((s) => s.ms).sort((p, q) => p - q);
+const summary = {
+  briefs: scores.length,
+  'at least 3 genuinely different, no failures': `${at3} (${pct(at3)})`,
+  'no options': scores.filter((s) => !s.options).length,
+  'options shown (mean)': +(scores.reduce((t, s) => t + s.options, 0) / scores.length).toFixed(1),
+  'layout families shown (mean)': +(scores.reduce((t, s) => t + s.families, 0) / scores.length).toFixed(1),
+  'genuinely different (mean)': +(scores.reduce((t, s) => t + s.distinct, 0) / scores.length).toFixed(1),
+  'rule failures shown': scores.reduce((t, s) => t + s.failures, 0),
+  'bedroom count wrong': scores.filter((s) => !s.bedsOk).length,
+  'own toilets missing': scores.filter((s) => !s.toiletsOk).length,
+  'time per brief, median / 95th (ms)': `${sorted[Math.floor(sorted.length / 2)]} / ${sorted[Math.floor(sorted.length * 0.95)]}`,
+  'Gemini calls': 0,
+  'briefs asking for what the form cannot yet say': scores.filter((s) => s.unsupported.length).length,
+};
+// Gaps: briefs with fewer than three genuinely different options, grouped.
+const gaps = new Map<string, number>();
+for (const s of scores.filter((x) => x.distinct < 3 || x.failures)) { const k = `${s.kind.split(':')[0]}:${s.type}${s.options ? ` → ${s.distinct} different` : ' → nothing'}${s.failures ? ', failures shown' : ''}`; gaps.set(k, (gaps.get(k) ?? 0) + 1); }
+const out = join(here, 'out'); mkdirSync(out, { recursive: true });
+writeFileSync(join(out, sweep ? 'sweep.json' : 'avatars.json'), JSON.stringify({ summary, scores }, null, 1));
+console.log(JSON.stringify(summary, null, 2));
+console.log('\nGaps (fewer than 3 genuinely different, or failures shown):');
+for (const [k, v] of [...gaps].sort((p, q) => q[1] - p[1]).slice(0, 25)) console.log(`  ${v} × ${k}`);
+const unsup = new Map<string, number>(); for (const s of scores) for (const u of s.unsupported) { const k = u.replace(/\d+/g, '#'); unsup.set(k, (unsup.get(k) ?? 0) + 1); }
+console.log('\nAsked for but not in the engine yet:'); for (const [k, v] of [...unsup].sort((p, q) => q[1] - p[1])) console.log(`  ${v} × ${k}`);

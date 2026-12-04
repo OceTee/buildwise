@@ -84,7 +84,7 @@ export function registerAiDesign(app: FastifyInstance, s: Services) {
     const conceptSite = { plot, preliminary: preferences?.plotUnknown === true };
     reply.header('cache-control', 'private, no-store');
     const planningSources = await s.limiter.hit(`build-sources:${client.ip}`, 20)
-        ? { geometry: 'unverified' as const, scope: 'global' as const, sourceStatus: 'unavailable' as const }
+        ? { geometry: 'unverified' as const, scope: 'global' as const, region: 'west-africa' as const, sourceStatus: 'unavailable' as const }
         : await reviewPlanningSources(undefined, { type: brief.type, taste: preferences?.taste });
     const engine = (reason: 'not_connected' | 'busy' | 'unavailable' | 'unusable', problems?: string[]) => ({ source: 'engine' as const, reason, conceptSite, planningSources, ...(problems ? { problems: problems.slice(0, 8) } : {}) });
     if (!s.designer.live) return engine('not_connected');

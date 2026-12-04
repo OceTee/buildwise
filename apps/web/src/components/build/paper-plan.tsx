@@ -1,6 +1,6 @@
 'use client';
 import { isValidElement, memo, type ReactNode } from 'react';
-import { bends, courtsOfDesign, splitSteps, groundBox, trueArea, WET, loggiaColumns, type Design, type Furnishing, type Rect, type Room } from '@bw/domain';
+import { bends, courtsOfDesign, splitSteps, groundBox, trueArea, WET, loggiaColumns, mainBedrooms, type Design, type Furnishing, type Rect, type Room } from '@bw/domain';
 import { balconyRails, elPosts, elSides, elementsBy, elementsOnPlan } from './elements';
 import { Dim, StairLines, chain, doorLeaves, elementLabel, entranceDoor, entryArrow, extentOf, floorName, floorOf, lineOn, mm, near, outdoorSet, planFrame, rectAlong, rectOn, roomLabel, sideOf, slatLines, swingZones, thicknessAt, wallPieces } from './plan-parts';
 import { bentPlan } from './bend';
@@ -248,7 +248,7 @@ export const PaperSheet = memo(function PaperSheet({ design: d, title, project, 
   const bw = inner.w + inset.l + inset.r;
   const W = 2 * M + levels.length * bw + gap * (levels.length - 1); const H = 2 * M + inset.t + inner.h + inset.b + strip;
   const gross = Math.round(d.metrics.grossFloorM2);
-  const beds = d.rooms.filter((r) => r.kind === 'bedroom' || r.kind === 'master').length;
+  const beds = mainBedrooms(d).length;
   const baths = d.rooms.filter((r) => ['bathroom', 'ensuite', 'wc'].includes(r.kind)).length;
   return (
     <figure className={`paper-sheet${draw ? ' drawing' : ''}`}>
@@ -281,7 +281,7 @@ export const PaperSheet = memo(function PaperSheet({ design: d, title, project, 
         <line x1={M} x2={W - M} y1={H - M - strip} y2={H - M - strip} stroke={INK} strokeWidth={PEN.cut} />
         <TitleStrip x={M} y={H - M - strip} w={W - 2 * M} h={strip} cells={[
           ['DESIGNED BY', 'Kọ́léNest', 1], ['PROJECT', project, 1.9], ['DESIGN', title, 1.7],
-          ['FLOOR AREA', `${gross} m²`, 0.8], ['BEDS / TOILETS', `${beds} / ${baths}`, 1], ['SCALE', `1:${scale}`, 0.8], ['STATUS', 'Concept, not for construction', 1.3],
+          ['FLOOR AREA', `${gross} m²`, 0.8], ['BEDS / TOILETS', `${beds}${d.blocks.some((b) => b.id === 'bq') ? ' + BQ' : ''} / ${baths}`, 1], ['SCALE', `1:${scale}`, 0.8], ['STATUS', 'Concept, not for construction', 1.3],
         ]} />
       </svg>
     </figure>

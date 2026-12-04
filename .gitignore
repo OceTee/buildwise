@@ -17,3 +17,4 @@ apps/api/public/
 
 .vercel
 .env*
+packages/domain/bench/avatars/out/

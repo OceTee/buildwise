@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { discoverPlanningSources } from '../src/modules/build-sources.js';
 
 describe('global planning source discovery', () => {
-  it('searches worldwide architectural precedents with no location', async () => {
+  it('with no location (or Nigeria) looks for Nigerian and West African projects; elsewhere, worldwide', async () => {
     await discoverPlanningSources(undefined, 'test-token', async (_, init) => {
-      expect(JSON.parse(String(init?.body))).toMatchObject({
-        query: expect.stringMatching(/International.*tropical.*two-storey single-family house/i),
-        objective: expect.stringContaining('several countries'),
-      });
+      expect(JSON.parse(String(init?.body))).toMatchObject({ query: expect.stringMatching(/tropical two-storey single-family house projects in Nigeria and West Africa/i), objective: expect.stringContaining('Nigeria and West Africa') });
+      return Response.json({ results: [] });
+    }, { type: 'duplex', taste: 'tropical' });
+    await discoverPlanningSources({ city: '', state: '', country: 'Ghana' }, 'test-token', async (_, init) => {
+      expect(JSON.parse(String(init?.body))).toMatchObject({ query: expect.stringMatching(/International.*tropical.*two-storey single-family house/i), objective: expect.stringContaining('several countries') });
       return Response.json({ results: [] });
     }, { type: 'duplex', taste: 'tropical' });
   });

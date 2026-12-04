@@ -1,0 +1,1412 @@
+{
+  "_about": "Kọ́léNest test avatars. Every brief made from this file is TEST DATA: save it with is_test = true, keep it out of real usage stats, demand reports and anything shown to the public.",
+  "_fields_confirmed_from_screens": "Steps 1–4 for Homes (duplex) as seen on 2 Dec 2026. Step 3 fields for Commercial, Hospitality and Institutional types were not seen; those avatars only fill steps 1, 2 and 4 plus a description until the fields are confirmed.",
+  "form": {
+    "types": {
+      "homes": [
+        "bungalow",
+        "duplex",
+        "terrace",
+        "apartments"
+      ],
+      "commercial": [
+        "shops",
+        "office",
+        "mixed-use",
+        "warehouse"
+      ],
+      "hospitality": [
+        "hotel",
+        "event-hall"
+      ],
+      "institutional": [
+        "school",
+        "clinic",
+        "worship"
+      ]
+    },
+    "storeys": {
+      "bungalow": [
+        1,
+        1
+      ],
+      "duplex": [
+        2,
+        3
+      ],
+      "terrace": [
+        2,
+        3
+      ],
+      "apartments": [
+        2,
+        10
+      ],
+      "shops": [
+        1,
+        4
+      ],
+      "office": [
+        2,
+        10
+      ],
+      "mixed-use": [
+        2,
+        10
+      ],
+      "warehouse": [
+        1,
+        2
+      ],
+      "hotel": [
+        2,
+        10
+      ],
+      "event-hall": [
+        1,
+        2
+      ],
+      "school": [
+        1,
+        4
+      ],
+      "clinic": [
+        1,
+        5
+      ],
+      "worship": [
+        1,
+        2
+      ]
+    },
+    "who_for": [
+      "family",
+      "tenants",
+      "both",
+      "exploring"
+    ],
+    "plot_presets": [
+      {
+        "label": "50 × 100 ft (full plot)",
+        "w": 50,
+        "d": 100,
+        "unit": "ft"
+      },
+      {
+        "label": "60 × 120 ft",
+        "w": 60,
+        "d": 120,
+        "unit": "ft"
+      },
+      {
+        "label": "100 × 100 ft (two plots)",
+        "w": 100,
+        "d": 100,
+        "unit": "ft"
+      },
+      {
+        "label": "30 × 60 ft (half plot)",
+        "w": 30,
+        "d": 60,
+        "unit": "ft"
+      },
+      {
+        "label": "30 × 40 m",
+        "w": 30,
+        "d": 40,
+        "unit": "m"
+      }
+    ],
+    "kitchen": [
+      "open-to-living-dining",
+      "all-one-room",
+      "own-walls"
+    ],
+    "bathrooms_outside": [
+      "toilet_every_bedroom",
+      "ensuite_master",
+      "guest_toilet",
+      "boys_quarters"
+    ],
+    "room_counters": {
+      "work": [
+        "home_office",
+        "home_library",
+        "workshop"
+      ],
+      "family_leisure": [
+        "family_lounge",
+        "visitors_lounge",
+        "childrens_playroom",
+        "gaming_room",
+        "home_cinema",
+        "gym",
+        "prayer_room"
+      ],
+      "service": [
+        "store_room",
+        "pantry",
+        "laundry"
+      ]
+    },
+    "extras": [
+      "lift"
+    ],
+    "look": [
+      "simple-welcoming",
+      "modern-clean",
+      "tropical-open",
+      "grand-striking",
+      "choose-for-me"
+    ],
+    "priorities": [
+      "bigger_garden",
+      "more_privacy",
+      "room_to_host"
+    ],
+    "placement": [
+      "suggested-size",
+      "let-kolenest-place-it",
+      "custom"
+    ],
+    "_unconfirmed": "The 'Budget and finish' section was collapsed in the screenshot, so its fields are not known. The generator sends budget_naira only; rename it to match the real field.",
+    "large_plots": [
+      {
+        "label": "2 acres",
+        "w": 90,
+        "d": 90,
+        "unit": "m"
+      },
+      {
+        "label": "5 acres",
+        "w": 142,
+        "d": 142,
+        "unit": "m"
+      },
+      {
+        "label": "10 acres",
+        "w": 201,
+        "d": 201,
+        "unit": "m"
+      }
+    ],
+    "parking_positions": [
+      "front",
+      "side",
+      "back",
+      "under-building",
+      "parking-court",
+      "let-kolenest-decide"
+    ],
+    "size_range_m2": "customer gives a floor-area range, e.g. [250, 320]; a single number means about ±10%"
+  },
+  "places": [
+    {
+      "city": "Lekki",
+      "state": "Lagos"
+    },
+    {
+      "city": "Ikeja",
+      "state": "Lagos"
+    },
+    {
+      "city": "Ikorodu",
+      "state": "Lagos"
+    },
+    {
+      "city": "Ajah",
+      "state": "Lagos"
+    },
+    {
+      "city": "Gwarinpa",
+      "state": "FCT"
+    },
+    {
+      "city": "Lugbe",
+      "state": "FCT"
+    },
+    {
+      "city": "Ibadan",
+      "state": "Oyo"
+    },
+    {
+      "city": "Abeokuta",
+      "state": "Ogun"
+    },
+    {
+      "city": "Port Harcourt",
+      "state": "Rivers"
+    },
+    {
+      "city": "Enugu",
+      "state": "Enugu"
+    },
+    {
+      "city": "Benin City",
+      "state": "Edo"
+    },
+    {
+      "city": "Kano",
+      "state": "Kano"
+    },
+    {
+      "city": "Owerri",
+      "state": "Imo"
+    },
+    {
+      "city": "Uyo",
+      "state": "Akwa Ibom"
+    }
+  ],
+  "avatars": [
+    {
+      "id": "young-couple",
+      "about": "Newly married, first home, tight budget",
+      "types": [
+        "bungalow"
+      ],
+      "who_for": [
+        "family"
+      ],
+      "plots": [
+        "30 × 60 ft (half plot)",
+        "50 × 100 ft (full plot)"
+      ],
+      "bedrooms": [
+        2,
+        3
+      ],
+      "shared_bathrooms": [
+        1,
+        1
+      ],
+      "parking": [
+        1,
+        1
+      ],
+      "kitchen": [
+        "open-to-living-dining",
+        "all-one-room"
+      ],
+      "ticks": {
+        "ensuite_master": 0.9,
+        "guest_toilet": 0.4,
+        "toilet_every_bedroom": 0.3
+      },
+      "rooms": {
+        "store_room": [
+          0,
+          1
+        ],
+        "laundry": [
+          0,
+          1
+        ]
+      },
+      "look": [
+        "simple-welcoming",
+        "modern-clean",
+        "choose-for-me"
+      ],
+      "priorities": [
+        "bigger_garden"
+      ],
+      "budget_naira_m": [
+        25,
+        60
+      ],
+      "says": [
+        "2 bedroom bungalow on half plot, we want to start small and add later",
+        "small house for me and my wife, budget is tight"
+      ]
+    },
+    {
+      "id": "growing-family",
+      "about": "Family of five or six, wants space and a BQ",
+      "types": [
+        "duplex",
+        "bungalow"
+      ],
+      "who_for": [
+        "family"
+      ],
+      "plots": [
+        "50 × 100 ft (full plot)",
+        "60 × 120 ft"
+      ],
+      "bedrooms": [
+        4,
+        5
+      ],
+      "shared_bathrooms": [
+        1,
+        2
+      ],
+      "parking": [
+        2,
+        3
+      ],
+      "kitchen": [
+        "own-walls",
+        "open-to-living-dining"
+      ],
+      "ticks": {
+        "ensuite_master": 1,
+        "guest_toilet": 0.9,
+        "boys_quarters": 0.8,
+        "toilet_every_bedroom": 0.8
+      },
+      "rooms": {
+        "family_lounge": [
+          0,
+          1
+        ],
+        "childrens_playroom": [
+          0,
+          1
+        ],
+        "store_room": [
+          1,
+          1
+        ],
+        "pantry": [
+          0,
+          1
+        ],
+        "laundry": [
+          0,
+          1
+        ]
+      },
+      "look": [
+        "simple-welcoming",
+        "tropical-open",
+        "choose-for-me"
+      ],
+      "priorities": [
+        "more_privacy",
+        "bigger_garden"
+      ],
+      "budget_naira_m": [
+        120,
+        250
+      ],
+      "says": [
+        "5 bedroom duplex with bq for my family",
+        "i want my kitchen closed because of smell, 4 bed duplex full plot"
+      ]
+    },
+    {
+      "id": "diaspora-returnee",
+      "about": "Coming home from abroad, wants modern comfort",
+      "types": [
+        "duplex"
+      ],
+      "who_for": [
+        "family"
+      ],
+      "plots": [
+        "60 × 120 ft",
+        "100 × 100 ft (two plots)"
+      ],
+      "bedrooms": [
+        4,
+        5
+      ],
+      "shared_bathrooms": [
+        1,
+        2
+      ],
+      "parking": [
+        2,
+        4
+      ],
+      "kitchen": [
+        "open-to-living-dining"
+      ],
+      "ticks": {
+        "ensuite_master": 1,
+        "guest_toilet": 1,
+        "toilet_every_bedroom": 1,
+        "boys_quarters": 0.6
+      },
+      "rooms": {
+        "home_office": [
+          1,
+          2
+        ],
+        "family_lounge": [
+          1,
+          1
+        ],
+        "gym": [
+          0,
+          1
+        ],
+        "home_cinema": [
+          0,
+          1
+        ],
+        "laundry": [
+          1,
+          1
+        ]
+      },
+      "extras": {
+        "lift": 0.15
+      },
+      "look": [
+        "modern-clean",
+        "grand-striking"
+      ],
+      "priorities": [
+        "room_to_host",
+        "bigger_garden"
+      ],
+      "budget_naira_m": [
+        250,
+        600
+      ],
+      "says": [
+        "modern 5 bed with home office for remote work, all en suite",
+        "contemporary home with open kitchen like the ones in the UK"
+      ]
+    },
+    {
+      "id": "retiree",
+      "about": "Retired couple, no stairs, grandchildren visit",
+      "types": [
+        "bungalow"
+      ],
+      "who_for": [
+        "family"
+      ],
+      "plots": [
+        "50 × 100 ft (full plot)",
+        "60 × 120 ft"
+      ],
+      "bedrooms": [
+        3,
+        4
+      ],
+      "shared_bathrooms": [
+        1,
+        1
+      ],
+      "parking": [
+        1,
+        2
+      ],
+      "kitchen": [
+        "own-walls",
+        "open-to-living-dining"
+      ],
+      "ticks": {
+        "ensuite_master": 1,
+        "guest_toilet": 1,
+        "toilet_every_bedroom": 0.7,
+        "boys_quarters": 0.7
+      },
+      "rooms": {
+        "visitors_lounge": [
+          0,
+          1
+        ],
+        "prayer_room": [
+          0,
+          1
+        ],
+        "store_room": [
+          1,
+          1
+        ]
+      },
+      "look": [
+        "simple-welcoming",
+        "tropical-open"
+      ],
+      "priorities": [
+        "bigger_garden",
+        "room_to_host"
+      ],
+      "budget_naira_m": [
+        80,
+        180
+      ],
+      "says": [
+        "bungalow for retirement in my hometown, no staircase",
+        "3 bedroom with big sitting room for when the children visit"
+      ]
+    },
+    {
+      "id": "big-man",
+      "about": "Wealthy owner, wants a statement home and to host",
+      "types": [
+        "duplex"
+      ],
+      "who_for": [
+        "family"
+      ],
+      "plots": [
+        "100 × 100 ft (two plots)",
+        "30 × 40 m"
+      ],
+      "bedrooms": [
+        5,
+        7
+      ],
+      "shared_bathrooms": [
+        2,
+        3
+      ],
+      "parking": [
+        4,
+        6
+      ],
+      "kitchen": [
+        "own-walls"
+      ],
+      "ticks": {
+        "ensuite_master": 1,
+        "guest_toilet": 1,
+        "toilet_every_bedroom": 1,
+        "boys_quarters": 1
+      },
+      "rooms": {
+        "visitors_lounge": [
+          1,
+          1
+        ],
+        "family_lounge": [
+          1,
+          2
+        ],
+        "home_cinema": [
+          0,
+          1
+        ],
+        "gym": [
+          0,
+          1
+        ],
+        "home_library": [
+          0,
+          1
+        ],
+        "pantry": [
+          1,
+          1
+        ],
+        "laundry": [
+          1,
+          1
+        ]
+      },
+      "extras": {
+        "lift": 0.5
+      },
+      "look": [
+        "grand-striking"
+      ],
+      "priorities": [
+        "room_to_host",
+        "more_privacy"
+      ],
+      "budget_naira_m": [
+        500,
+        1500
+      ],
+      "says": [
+        "6 bedroom mansion with cinema and lift, two plots",
+        "grand house with separate visitors lounge and family lounge"
+      ]
+    },
+    {
+      "id": "faith-family",
+      "about": "Family that wants a prayer room and space for visitors",
+      "types": [
+        "bungalow",
+        "duplex"
+      ],
+      "who_for": [
+        "family"
+      ],
+      "plots": [
+        "50 × 100 ft (full plot)",
+        "60 × 120 ft"
+      ],
+      "bedrooms": [
+        3,
+        5
+      ],
+      "shared_bathrooms": [
+        1,
+        2
+      ],
+      "parking": [
+        1,
+        2
+      ],
+      "kitchen": [
+        "own-walls",
+        "open-to-living-dining"
+      ],
+      "ticks": {
+        "ensuite_master": 1,
+        "guest_toilet": 1,
+        "boys_quarters": 0.5
+      },
+      "rooms": {
+        "prayer_room": [
+          1,
+          1
+        ],
+        "visitors_lounge": [
+          0,
+          1
+        ],
+        "store_room": [
+          1,
+          1
+        ]
+      },
+      "look": [
+        "simple-welcoming",
+        "tropical-open"
+      ],
+      "priorities": [
+        "more_privacy",
+        "room_to_host"
+      ],
+      "budget_naira_m": [
+        70,
+        200
+      ],
+      "says": [
+        "4 bedroom with a prayer room and separate visitors lounge",
+        "house where men and women visitors can sit apart"
+      ]
+    },
+    {
+      "id": "landlord-flats",
+      "about": "Investor building flats to rent out",
+      "types": [
+        "apartments"
+      ],
+      "who_for": [
+        "tenants"
+      ],
+      "plots": [
+        "50 × 100 ft (full plot)",
+        "60 × 120 ft",
+        "100 × 100 ft (two plots)"
+      ],
+      "storeys": [
+        2,
+        4
+      ],
+      "parking": [
+        4,
+        8
+      ],
+      "look": [
+        "modern-clean",
+        "simple-welcoming",
+        "choose-for-me"
+      ],
+      "priorities": [
+        "more_privacy"
+      ],
+      "budget_naira_m": [
+        150,
+        400
+      ],
+      "says": [
+        "block of 6 flats, 2 bedroom each, to rent",
+        "4 flats of 3 bedrooms, tenants must not pass through each other"
+      ]
+    },
+    {
+      "id": "owner-plus-rentals",
+      "about": "Lives in one unit and rents the rest out (very common)",
+      "types": [
+        "apartments",
+        "duplex"
+      ],
+      "who_for": [
+        "both"
+      ],
+      "plots": [
+        "50 × 100 ft (full plot)",
+        "60 × 120 ft"
+      ],
+      "storeys": [
+        2,
+        3
+      ],
+      "bedrooms": [
+        3,
+        4
+      ],
+      "parking": [
+        3,
+        6
+      ],
+      "ticks": {
+        "ensuite_master": 1,
+        "guest_toilet": 0.6
+      },
+      "look": [
+        "modern-clean",
+        "simple-welcoming"
+      ],
+      "priorities": [
+        "more_privacy"
+      ],
+      "budget_naira_m": [
+        120,
+        300
+      ],
+      "says": [
+        "I live upstairs, two flats downstairs for rent with separate entrance",
+        "my flat on top floor, 2 mini flats below"
+      ]
+    },
+    {
+      "id": "terrace-developer",
+      "about": "Small developer building townhouses to sell",
+      "types": [
+        "terrace"
+      ],
+      "who_for": [
+        "tenants",
+        "exploring"
+      ],
+      "plots": [
+        "100 × 100 ft (two plots)",
+        "30 × 40 m",
+        "60 × 120 ft"
+      ],
+      "storeys": [
+        2,
+        3
+      ],
+      "bedrooms": [
+        3,
+        4
+      ],
+      "parking": [
+        1,
+        2
+      ],
+      "ticks": {
+        "ensuite_master": 1,
+        "guest_toilet": 1,
+        "toilet_every_bedroom": 0.9
+      },
+      "look": [
+        "modern-clean"
+      ],
+      "priorities": [
+        "more_privacy"
+      ],
+      "budget_naira_m": [
+        200,
+        600
+      ],
+      "says": [
+        "4 units of 4 bedroom terrace for sale in Lekki",
+        "row of townhouses, each with its own gate and parking"
+      ]
+    },
+    {
+      "id": "trader-plaza",
+      "about": "Trader building shops on a busy road",
+      "types": [
+        "shops",
+        "mixed-use"
+      ],
+      "who_for": [
+        "tenants",
+        "both"
+      ],
+      "plots": [
+        "50 × 100 ft (full plot)",
+        "100 × 100 ft (two plots)"
+      ],
+      "storeys": [
+        1,
+        3
+      ],
+      "parking": [
+        10,
+        60
+      ],
+      "look": [
+        "modern-clean",
+        "simple-welcoming"
+      ],
+      "budget_naira_m": [
+        80,
+        300
+      ],
+      "says": [
+        "plaza with 12 shops on the main road, toilets at the back",
+        "shops downstairs and my office upstairs"
+      ]
+    },
+    {
+      "id": "small-office",
+      "about": "Company building its own small office",
+      "types": [
+        "office"
+      ],
+      "who_for": [
+        "family",
+        "tenants"
+      ],
+      "plots": [
+        "50 × 100 ft (full plot)",
+        "60 × 120 ft"
+      ],
+      "storeys": [
+        2,
+        4
+      ],
+      "parking": [
+        8,
+        20
+      ],
+      "look": [
+        "modern-clean",
+        "grand-striking"
+      ],
+      "budget_naira_m": [
+        150,
+        500
+      ],
+      "says": [
+        "3 floor office for 40 staff with a conference room",
+        "office building, ground floor for rent, top floors ours"
+      ]
+    },
+    {
+      "id": "hotelier",
+      "about": "Owner building a small hotel or guest house",
+      "types": [
+        "hotel"
+      ],
+      "who_for": [
+        "tenants"
+      ],
+      "plots": [
+        "100 × 100 ft (two plots)",
+        "30 × 40 m",
+        "60 × 120 ft"
+      ],
+      "storeys": [
+        2,
+        5
+      ],
+      "parking": [
+        10,
+        60
+      ],
+      "look": [
+        "modern-clean",
+        "tropical-open",
+        "grand-striking"
+      ],
+      "budget_naira_m": [
+        300,
+        1200
+      ],
+      "says": [
+        "a 4-storey hotel with 40 rooms on a 100 by 120 ft plot",
+        "guest house of 15 rooms with a small bar and restaurant"
+      ]
+    },
+    {
+      "id": "event-centre",
+      "about": "Hall for weddings and parties",
+      "types": [
+        "event-hall"
+      ],
+      "who_for": [
+        "tenants"
+      ],
+      "plots": [
+        "100 × 100 ft (two plots)",
+        "30 × 40 m"
+      ],
+      "storeys": [
+        1,
+        2
+      ],
+      "parking": [
+        30,
+        150
+      ],
+      "look": [
+        "grand-striking",
+        "modern-clean"
+      ],
+      "budget_naira_m": [
+        200,
+        700
+      ],
+      "says": [
+        "event hall for 500 guests with big parking",
+        "hall for weddings, with a kitchen for caterers"
+      ]
+    },
+    {
+      "id": "school-owner",
+      "about": "Private nursery and primary school",
+      "types": [
+        "school"
+      ],
+      "who_for": [
+        "tenants",
+        "exploring"
+      ],
+      "plots": [
+        "100 × 100 ft (two plots)",
+        "30 × 40 m",
+        "60 × 120 ft"
+      ],
+      "storeys": [
+        1,
+        3
+      ],
+      "look": [
+        "simple-welcoming",
+        "modern-clean"
+      ],
+      "budget_naira_m": [
+        150,
+        500
+      ],
+      "says": [
+        "nursery and primary school, 12 classrooms and a playground",
+        "school with classrooms upstairs and admin office downstairs"
+      ]
+    },
+    {
+      "id": "clinic-owner",
+      "about": "Doctor building a clinic",
+      "types": [
+        "clinic"
+      ],
+      "who_for": [
+        "tenants"
+      ],
+      "plots": [
+        "50 × 100 ft (full plot)",
+        "60 × 120 ft"
+      ],
+      "storeys": [
+        1,
+        3
+      ],
+      "parking": [
+        5,
+        15
+      ],
+      "look": [
+        "modern-clean",
+        "simple-welcoming"
+      ],
+      "budget_naira_m": [
+        150,
+        500
+      ],
+      "says": [
+        "clinic with 10 beds, a lab and a pharmacy",
+        "small hospital, consulting rooms and a ward"
+      ]
+    },
+    {
+      "id": "worship-committee",
+      "about": "Church or mosque building committee",
+      "types": [
+        "worship"
+      ],
+      "who_for": [
+        "exploring",
+        "tenants"
+      ],
+      "plots": [
+        "100 × 100 ft (two plots)",
+        "30 × 40 m"
+      ],
+      "storeys": [
+        1,
+        2
+      ],
+      "parking": [
+        20,
+        150
+      ],
+      "look": [
+        "grand-striking",
+        "simple-welcoming"
+      ],
+      "budget_naira_m": [
+        100,
+        500
+      ],
+      "says": [
+        "church auditorium for 800 people with children church",
+        "mosque with ablution area for men and women separately"
+      ]
+    },
+    {
+      "id": "extended-family",
+      "about": "Extended family living together: parents, grown children with their own families, relatives and staff",
+      "types": [
+        "duplex"
+      ],
+      "who_for": [
+        "family"
+      ],
+      "plots": [
+        "100 × 100 ft (two plots)",
+        "30 × 40 m",
+        "60 × 120 ft"
+      ],
+      "large_plots": [
+        "2 acres"
+      ],
+      "storeys": [
+        2,
+        3
+      ],
+      "bedrooms": [
+        8,
+        14
+      ],
+      "shared_bathrooms": [
+        2,
+        4
+      ],
+      "parking": [
+        6,
+        15
+      ],
+      "kitchen": [
+        "own-walls",
+        "open-to-living-dining"
+      ],
+      "ticks": {
+        "ensuite_master": 1,
+        "guest_toilet": 1,
+        "toilet_every_bedroom": 1,
+        "boys_quarters": 0.9
+      },
+      "rooms": {
+        "family_lounge": [
+          1,
+          3
+        ],
+        "visitors_lounge": [
+          1,
+          2
+        ],
+        "childrens_playroom": [
+          0,
+          2
+        ],
+        "prayer_room": [
+          0,
+          1
+        ],
+        "home_office": [
+          0,
+          2
+        ],
+        "store_room": [
+          1,
+          2
+        ],
+        "pantry": [
+          1,
+          1
+        ],
+        "laundry": [
+          1,
+          2
+        ]
+      },
+      "extras": {
+        "lift": 0.3
+      },
+      "look": [
+        "grand-striking",
+        "simple-welcoming",
+        "tropical-open"
+      ],
+      "priorities": [
+        "more_privacy",
+        "room_to_host"
+      ],
+      "budget_naira_m": [
+        400,
+        1500
+      ],
+      "size_m2": [
+        600,
+        1400
+      ],
+      "says": [
+        "family house for my parents, my two brothers and their families, each family with their own lounge",
+        "12 bedroom compound house, everybody must have privacy but we eat together"
+      ]
+    },
+    {
+      "id": "estate-owner",
+      "about": "Owner of a very large plot who wants a big home placed exactly where they choose",
+      "types": [
+        "duplex",
+        "bungalow"
+      ],
+      "who_for": [
+        "family"
+      ],
+      "plots": [
+        "30 × 40 m"
+      ],
+      "large_plots": [
+        "2 acres",
+        "5 acres",
+        "10 acres"
+      ],
+      "storeys": [
+        1,
+        3
+      ],
+      "bedrooms": [
+        5,
+        10
+      ],
+      "shared_bathrooms": [
+        2,
+        3
+      ],
+      "parking": [
+        8,
+        40
+      ],
+      "kitchen": [
+        "own-walls",
+        "open-to-living-dining"
+      ],
+      "ticks": {
+        "ensuite_master": 1,
+        "guest_toilet": 1,
+        "toilet_every_bedroom": 1,
+        "boys_quarters": 1
+      },
+      "rooms": {
+        "family_lounge": [
+          1,
+          2
+        ],
+        "visitors_lounge": [
+          1,
+          1
+        ],
+        "home_cinema": [
+          0,
+          1
+        ],
+        "gym": [
+          0,
+          1
+        ],
+        "home_library": [
+          0,
+          1
+        ],
+        "pantry": [
+          1,
+          1
+        ],
+        "laundry": [
+          1,
+          1
+        ]
+      },
+      "extras": {
+        "lift": 0.4
+      },
+      "look": [
+        "grand-striking",
+        "modern-clean",
+        "tropical-open"
+      ],
+      "priorities": [
+        "bigger_garden",
+        "room_to_host",
+        "more_privacy"
+      ],
+      "budget_naira_m": [
+        800,
+        3000
+      ],
+      "size_m2": [
+        500,
+        1500
+      ],
+      "region": "part of the land the customer marks, often far from the plot edge",
+      "says": [
+        "10 acres in Epe, I want the house in the middle facing the lake with parking for 30 cars",
+        "big bungalow on my farm land, place it near the road side"
+      ]
+    }
+  ],
+  "awkward_cases": {
+    "_share": 0.12,
+    "cases": [
+      {
+        "id": "narrow-plot",
+        "change": {
+          "plot": {
+            "w": 25,
+            "d": 100,
+            "unit": "ft"
+          }
+        },
+        "says": "my land is narrow, 25 feet wide only"
+      },
+      {
+        "id": "odd-units",
+        "change": {
+          "plot": {
+            "w": 18,
+            "d": 36,
+            "unit": "m"
+          }
+        },
+        "says": "plot is 18 by 36 metres"
+      },
+      {
+        "id": "too-many-rooms",
+        "change": {
+          "type": "bungalow",
+          "bedrooms": 6,
+          "plot_label": "30 × 60 ft (half plot)"
+        },
+        "says": "6 bedroom bungalow on half plot"
+      },
+      {
+        "id": "budget-too-small",
+        "change": {
+          "budget_naira_m": 10,
+          "bedrooms": 5
+        },
+        "says": "5 bedroom duplex, my budget is 10 million"
+      },
+      {
+        "id": "no-plot-size",
+        "change": {
+          "plot": "unknown"
+        },
+        "says": "I don't know the size of my land yet"
+      },
+      {
+        "id": "no-location",
+        "change": {
+          "place": null
+        },
+        "says": ""
+      },
+      {
+        "id": "outside-nigeria",
+        "change": {
+          "place": {
+            "city": "Accra",
+            "state": "Greater Accra",
+            "country": "Ghana"
+          }
+        },
+        "says": "house in Accra"
+      },
+      {
+        "id": "pidgin",
+        "change": {},
+        "says": "abeg i wan build 3 bedroom flat wey go get bq, my land na full plot for Ikorodu"
+      },
+      {
+        "id": "contradiction",
+        "change": {
+          "kitchen": "own-walls"
+        },
+        "says": "I want the kitchen open to the sitting room"
+      },
+      {
+        "id": "sentence-only",
+        "change": {
+          "sentence_only": true
+        },
+        "says": "duplex for me and my wife and 4 kids in Gwarinpa, we like to host friends on weekends"
+      },
+      {
+        "id": "tall-on-small",
+        "change": {
+          "type": "apartments",
+          "storeys": 10,
+          "plot_label": "30 × 60 ft (half plot)"
+        },
+        "says": "10 storey flats on half plot"
+      },
+      {
+        "id": "awkward-placement",
+        "change": {
+          "placement": {
+            "w": 30,
+            "d": 8,
+            "left": 0,
+            "street": 3
+          }
+        },
+        "says": ""
+      },
+      {
+        "id": "huge-house-small-plot",
+        "change": {
+          "bedrooms": 14,
+          "plot_label": "30 × 60 ft (half plot)",
+          "storeys": 1
+        },
+        "says": "14 bedrooms, 1 storey, half plot"
+      },
+      {
+        "id": "many-cars-small-plot",
+        "change": {
+          "parking": 40,
+          "plot_label": "50 × 100 ft (full plot)"
+        },
+        "says": "parking for 40 cars on a full plot"
+      },
+      {
+        "id": "region-far-corner",
+        "change": {
+          "region": "small irregular area in one corner of a 10-acre plot"
+        },
+        "says": "put the house at the back corner near the stream"
+      },
+      {
+        "id": "resize-keep-layout",
+        "change": {
+          "size_m2": [
+            250,
+            250
+          ],
+          "then_resize_to": 300
+        },
+        "says": "I like the 250 layout but I want it at 300"
+      }
+    ]
+  }
+}

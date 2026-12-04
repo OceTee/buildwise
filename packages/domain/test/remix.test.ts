@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LIBRARY_PATTERNS, findDesign, ideaOf, normalisePattern, recipeFromKey, recipeIdea, recipeKey, remixGallery, remixRecipes, distinctDesigns, type PlanPattern } from '../src/index';
+import { LIBRARY_PATTERNS, layoutFamily, findDesign, ideaOf, normalisePattern, recipeFromKey, recipeIdea, recipeKey, remixGallery, remixRecipes, distinctDesigns, type PlanPattern } from '../src/index';
 
 const plot = { widthM: 15.24, depthM: 30.48 };
 const wide = { widthM: 18.29, depthM: 36.58 };
@@ -41,19 +41,22 @@ describe('plan patterns', () => {
 
 // Each gallery draws a few hundred houses: allow for a slow, busy machine.
 describe('the options gallery', { timeout: 60_000 }, () => {
-  it('gives a page of twelve different checked houses for a duplex, and a second page of new ones', () => {
+  it('gives a page of four to six checked houses for a duplex, one of each layout family, and a second page of new ones', () => {
     const prefs = { taste: 'modern' as const, priorities: ['garden' as const] };
     const p1 = remixGallery(plot, { type: 'duplex', bedrooms: 4 }, prefs, { seed: 42 });
-    expect(p1.options).toHaveLength(12);
+    expect(p1.options.length).toBeGreaterThanOrEqual(4); expect(p1.options.length).toBeLessThanOrEqual(6);
+    // One option per layout family; each says what makes it different, never a vague badge.
+    expect(new Set(p1.options.map((o) => layoutFamily(o.design))).size).toBe(p1.options.length);
+    for (const o of p1.options) expect(o.tag).not.toBe('A different take');
     for (const o of p1.options) {
       expect(o.design.checks.every((c) => c.status !== 'fail')).toBe(true);
       expect(o.title).toBeTruthy();
       expect(o.points.length).toBeGreaterThan(1);
     }
-    expect(new Set(p1.options.map((o) => o.title)).size).toBe(12); // never two names alike on a page
+    expect(new Set(p1.options.map((o) => o.title)).size).toBe(p1.options.length); // never two names alike on a page
     const ids = p1.options.map((o) => o.design.id);
     const p2 = remixGallery(plot, { type: 'duplex', bedrooms: 4 }, prefs, { seed: 42, avoidIds: ids });
-    expect(p2.options.length).toBeGreaterThan(5);
+    expect(p2.options.length).toBeGreaterThanOrEqual(3);
     for (const o of p2.options) {
       expect(ids).not.toContain(o.design.id);
       expect(p1.options.every((a) => distinctDesigns(a.design, o.design))).toBe(true);

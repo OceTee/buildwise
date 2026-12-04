@@ -48,7 +48,7 @@ function whenQuiet(f: () => void): () => void {
   return () => { if (ric) window.cancelIdleCallback(id); else window.clearTimeout(id); };
 }
 
-const Scene = dynamic(() => import('./Scene'), { ssr: false, loading: () => <div className="scene-loading">Preparing the 3D view…</div> });
+import Scene from './SafeScene';
 
 /**
  * The build flow. Three short choices (what, where, how big), then "Design it for me": BuildWise lays out and checks
@@ -163,7 +163,8 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     if (s.plot && validPlot(s.plot)) setPlot(s.plot);
     if (s.unit) setUnit(s.unit);
     // A brief from before the rule keeps shared bathrooms only where the person chose them or has a design.
-    if (s.brief) setBrief(normaliseBrief({ ...s.brief, ...(!s.designId && !s.project?.briefSource?.allEnsuite && !s.project?.briefSource?.bathrooms ? STARTING_BRIEF : {}) }));
+    // Every bedroom has its own toilet unless the person said otherwise: a brief saved before that rule takes it up.
+    if (s.brief) setBrief(normaliseBrief({ ...s.brief, ...(!s.project?.briefSource?.allEnsuite ? STARTING_BRIEF : {}) }));
     setPicked(!!s.picked || !!s.designId);
     if (s.designId) { autoPick.current = false; setDesignId(s.designId); }
     if (s.chat) setChat(s.chat.slice(-12));
@@ -302,7 +303,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       const key = JSON.stringify([plot, brief, project.preferences.taste, project.preferences.priorities, project.preferences.purpose, pg, use.map((x) => x.id), ideas.seen, shown.length, cfg === DEFAULT_DESIGN_CONFIG]);
       const page = pageCache.current.get(key);
       // Drawn in the worker; the pages before it stay on show meanwhile.
-      if (!page) { pending = { key, args: { plot, brief, prefs: project.preferences, opts: { cfg, seed: pg.seed, patterns: use, avoidIds: [...ideas.seen, ...shown], ...(pg.likeId ? { likeId: pg.likeId } : {}), ...(pg.lean ? { lean: pg.lean } : {}), count: 12 } } }; more = true; break; }
+      if (!page) { pending = { key, args: { plot, brief, prefs: project.preferences, opts: { cfg, seed: pg.seed, patterns: use, avoidIds: [...ideas.seen, ...shown], ...(pg.likeId ? { likeId: pg.likeId } : {}), ...(pg.lean ? { lean: pg.lean } : {}), count: 6 } } }; more = true; break; }
       // Copies: the names below are adjusted per gallery, never on the cached page.
       out.push(...page.options.map((o) => ({ ...o }))); shown.push(...page.options.map((o) => o.design.id)); more = page.more && page.options.length > 0;
     }
@@ -314,7 +315,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       named.add(o.title);
     }
     const n = out.length;
-    const note = pending ? null : n === 0 ? (generated.notes[0] ?? 'Nothing fits this plot with this brief.') : n < 6 && pages.length === 1 ? `Only ${n} genuinely different layout${n > 1 ? 's' : ''} fit this ${plot.widthM} × ${plot.depthM} m plot with this brief. A wider plot, fewer rooms or another storey would open up more.` : null;
+    const note = pending ? null : n === 0 ? (generated.notes[0] ?? 'Nothing fits this plot with this brief.') : n < 4 && pages.length === 1 ? `Only ${n} genuinely different layout${n > 1 ? 's' : ''} fit this ${plot.widthM} × ${plot.depthM} m plot with this brief. A wider plot, fewer rooms or another storey would open up more.` : null;
     return { options: out, more, note, pending };
   }, [plot, revealing, brief, project.preferences, cfg, aiDesigns, aiLayouts?.own, gallery, ideas, patterns, inspiration, generated.notes, pagesDrawn]);
   // More designs by AI: the model draws, the engine checks every one, corrections go back until they pass.
@@ -409,7 +410,8 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       const { bathrooms, ...rest } = b;
       return normaliseBrief({ ...(follow ? rest : { ...rest, bathrooms }), ...patch, ...(patch.ensuite === false ? { allEnsuite: false } : {}) });
     });
-    setProject((p) => ({ ...p, briefSource: { ...p.briefSource, ...Object.fromEntries(keys.map((k) => [k, 'you'])) } }));
+    // Unticking the master's ensuite unticks a toilet for every bedroom too: the person chose that.
+    setProject((p) => ({ ...p, briefSource: { ...p.briefSource, ...Object.fromEntries([...keys, ...(patch.ensuite === false ? ['allEnsuite'] : [])].map((k) => [k, 'you'])) } }));
   }, []);
   /** Choosing a type starts from that type's sensible defaults. */
   const pickType = useCallback((t: BuildingType, then: Step = 'where') => {

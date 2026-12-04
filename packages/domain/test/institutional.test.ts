@@ -29,7 +29,7 @@ describe('never a prison', () => {
 
 describe('what every home starts with', () => {
   const homes = ([['bungalow', 1, 3], ['bungalow', 1, 5], ['duplex', 2, 4], ['duplex', 2, 6]] as const).flatMap(([type, storeys, bedrooms]) => remixGallery({ widthM: 18.29, depthM: 36.58 }, normaliseBrief({ ...STARTING_BRIEF, type, storeys, bedrooms }), {}, { patterns: LIBRARY_PATTERNS, seed: 5, avoidIds: [], count: 12 }).options.map((o) => o.design));
-  it('has options for them', () => { expect(homes.length).toBeGreaterThanOrEqual(40); expect(homes.every(livable)).toBe(true); });
+  it('has options for them', () => { expect(homes.length).toBeGreaterThanOrEqual(16); expect(homes.every(livable)).toBe(true); });
   it('every bedroom has its own toilet and its own wardrobe', () => {
     for (const d of homes) for (const r of d.rooms.filter((x) => x.kind === 'bedroom' || x.kind === 'master')) {
       expect(d.rooms.some((e) => e.kind === 'ensuite' && doorBetween(d.openings, e, r)), `${d.id} ${r.name} toilet`).toBe(true);

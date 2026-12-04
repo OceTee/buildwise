@@ -7,6 +7,8 @@ import { badRequest, tooMany } from '../platform/platform.js';
 export const planningLocation = z.object({ city: z.string().trim().max(60).default(''), state: z.string().trim().max(60).default(''), country: z.string().trim().max(60).default('') });
 export const planningScope = (location?: z.infer<typeof planningLocation>) => location?.country && (location.city || location.state) ? 'local' as const : 'global' as const;
 type Focus = { type?: string; taste?: string | null };
+/** Design references come from Nigeria and West Africa unless the land is in another country. */
+export const referenceRegion = (location?: z.infer<typeof planningLocation>) => (!location?.country || /^(nigeria|ng)$/i.test(location.country.trim()) ? 'west-africa' as const : 'worldwide' as const);
 
 const webSearchResponse = z.object({
   results: z.array(z.object({
@@ -28,12 +30,14 @@ export async function discoverPlanningSources(location: z.infer<typeof planningL
   });
   const result = await exa.search(
     place ? `Prefer a specific primary or official answer page. Current planning, zoning, building code and permit documents for ${place}.`
-      : `International contemporary ${taste ? taste + ' ' : ''}${type} architectural case studies with floor plans, distinct footprints, arrival sequences and well-used outdoor space.`,
+      : referenceRegion(location) === 'west-africa'
+        ? `Contemporary ${taste ? taste + ' ' : ''}${type} projects in Nigeria and West Africa (Lagos, Abuja, Port Harcourt, Ibadan, Accra) with floor plans, distinct footprints, arrival sequences and well-used outdoor space.`
+        : `International contemporary ${taste ? taste + ' ' : ''}${type} architectural case studies with floor plans, distinct footprints, arrival sequences and well-used outdoor space.`,
     {
       contents: { highlights: true },
       objective: place
         ? 'Find the authority and applicable rules for evaluating a building concept. Rank current legislation and planning-authority documents first. Exclude general commentary and pull passages identifying the jurisdiction, applicable edition, zoning and permit requirements.'
-        : 'Find transferable planning ideas from completed projects across several countries. Prefer architects’ project pages and case studies with published drawings. Extract the layout, site relationship and circulation decisions. Exclude generic image galleries.',
+        : referenceRegion(location) === 'west-africa' ? 'Find completed projects by architects working in Nigeria and West Africa, with published drawings. Prefer architects’ project pages. Extract the layout, site relationship and circulation decisions. Exclude listings, sales pages and generic inspiration boards.' : 'Find transferable planning ideas from completed projects across several countries. Prefer architects’ project pages and case studies with published drawings. Extract the layout, site relationship and circulation decisions. Exclude generic image galleries.',
     },
   );
   const data = webSearchResponse.parse(result);
@@ -52,7 +56,7 @@ export async function discoverPlanningSources(location: z.infer<typeof planningL
 }
 
 export async function reviewPlanningSources(location?: z.infer<typeof planningLocation>, focus?: Focus) {
-  const status = { geometry: 'unverified' as const, scope: planningScope(location) };
+  const status = { geometry: 'unverified' as const, scope: planningScope(location), region: referenceRegion(location) };
   const token = process.env.EXA_API_KEY?.trim();
   if (!token) return { ...status, sourceStatus: 'not_configured' as const };
   try {
