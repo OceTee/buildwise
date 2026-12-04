@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { BUILDING_TYPES, isBuildingType } from '@bw/domain';
 import { clientOf, type Services } from '../http/route.js';
 import { badRequest, tooMany } from '../platform/platform.js';
+import { PLANNING_PLACES, planningKey, referenceKeys, stored } from './library-job.js';
 
 export const planningLocation = z.object({ city: z.string().trim().max(60).default(''), state: z.string().trim().max(60).default(''), country: z.string().trim().max(60).default('') });
 export const planningScope = (location?: z.infer<typeof planningLocation>) => location?.country && (location.city || location.state) ? 'local' as const : 'global' as const;
@@ -55,15 +56,16 @@ export async function discoverPlanningSources(location: z.infer<typeof planningL
   return [...links.values()].slice(0, 8);
 }
 
-export async function reviewPlanningSources(location?: z.infer<typeof planningLocation>, focus?: Focus) {
+/**
+ * Design references or planning sources for a building, from what the weekly library job stored (`library-job.ts`):
+ * a request never searches the web.
+ */
+export async function reviewPlanningSources(s: Services, location?: z.infer<typeof planningLocation>, focus?: Focus) {
   const status = { geometry: 'unverified' as const, scope: planningScope(location), region: referenceRegion(location) };
-  const token = process.env.EXA_API_KEY?.trim();
-  if (!token) return { ...status, sourceStatus: 'not_configured' as const };
-  try {
-    return { ...status, sourceStatus: 'discovered' as const, candidates: await discoverPlanningSources(location, token, fetch, focus) };
-  } catch {
-    return { ...status, sourceStatus: 'unavailable' as const };
-  }
+  const place = status.scope === 'local' && location ? PLANNING_PLACES.find((p) => p.city.toLowerCase() === location.city.toLowerCase() || p.state.toLowerCase() === location.state.toLowerCase()) : undefined;
+  const keys = place ? [planningKey(place.city)] : referenceKeys(focus?.type ?? 'bungalow', location?.country);
+  const candidates = await stored<Awaited<ReturnType<typeof discoverPlanningSources>>>(s, 'sources', keys);
+  return candidates ? { ...status, sourceStatus: 'discovered' as const, candidates } : { ...status, sourceStatus: 'not_stored' as const };
 }
 
 export function registerBuildSources(app: FastifyInstance, s: Services) {
@@ -75,6 +77,6 @@ export function registerBuildSources(app: FastifyInstance, s: Services) {
     if (!parsed.success) throw badRequest('VALIDATION_FAILED', 'Check the project location.');
 
     reply.header('cache-control', 'private, no-store');
-    return reviewPlanningSources(parsed.data, parsed.data);
+    return reviewPlanningSources(s, parsed.data, parsed.data);
   });
 }

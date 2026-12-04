@@ -488,7 +488,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     const web = webOk;
     setTasks([
       { label: 'Reading your plot and the local building rules', state: 'working' },
-      { label: web ? 'Finding plans like yours online' : 'Opening Kọ́léNest\'s library of plan ideas', state: 'waiting' },
+      { label: web ? 'Reading plans like yours from Kọ́léNest\'s library' : 'Opening Kọ́léNest\'s library of plan ideas', state: 'waiting' },
       { label: 'Reading the ideas inside each plan: how the rooms are arranged, the look', state: 'waiting' },
       { label: 'Remixing them into new houses on your plot and checking every one', state: 'waiting' },
       { label: 'Sizing cooling, water and power', state: 'waiting' },

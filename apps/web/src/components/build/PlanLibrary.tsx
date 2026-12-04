@@ -10,7 +10,7 @@ type PublishedPlan = {
   title: string; url: string; publisher: string; planPreview: string | null; exteriorPreview: string | null;
   licence: 'required' | 'check'; disclosedAi: boolean; excerpt: string | null;
 };
-type LibraryResult = { status: 'ready' | 'not_configured' | 'unavailable'; plans: PublishedPlan[] };
+type LibraryResult = { status: 'ready' | 'not_stored' | 'unavailable'; plans: PublishedPlan[] };
 
 export function PlanLibrary({ brief, plot, preferences, stepRef, onBack }: {
   brief: DesignBrief; plot: Plot | null; preferences: ProjectRecord['preferences']; stepRef: StepRef; onBack: () => void;
@@ -42,7 +42,7 @@ export function PlanLibrary({ brief, plot, preferences, stepRef, onBack }: {
     <p className="small muted">* A build licence is required. Where terms are unclear, check with the publisher.</p>
     {result === null ? <p role="status">Finding published plans…</p>
       : result.status !== 'ready' ? <div className="notice" role="status">
-        <p>{result.status === 'not_configured' ? 'Plan search needs the Exa key on the Kọ́léNest server.' : 'Plan search is temporarily unavailable.'}</p>
+        <p>{result.status === 'not_stored' ? 'Kọ́léNest is still gathering published plans like this one. Look again in a few days.' : 'Published plans are temporarily unavailable.'}</p>
         <button type="button" className="btn" onClick={() => { setResult(null); setRetry((value) => value + 1); }}>Try again</button>
       </div>
       : !result.plans.length ? <p role="status">{aiOnly ? 'No matching plans with published AI attribution and a preview were found.' : 'No matching public previews were found. Try adjusting your brief.'}</p>

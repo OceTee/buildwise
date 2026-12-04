@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { BUILDING_TYPES, BUILDING_TYPE_KEYS, FEATURES, isHouse, PRIORITIES, PURPOSES, TASTES } from '@bw/domain';
 import { clientOf, type Services } from '../http/route.js';
 import { badRequest, tooMany } from '../platform/platform.js';
+import { plansKey, stored } from './library-job.js';
 
 const input = z.object({
   type: z.enum(BUILDING_TYPE_KEYS),
@@ -95,6 +96,7 @@ export async function findPublishedPlans(query: Query, key: string, fetchSource:
   return plans.sort((a, b) => Number(!!b.planPreview) - Number(!!a.planPreview)).slice(0, 12);
 }
 
+/** Architects' published plans for a brief, from what the weekly library job stored: a request never searches the web. */
 export function registerPlanLibrary(app: FastifyInstance, s: Services) {
   app.post('/v1/build/library', async (req, reply) => {
     const client = clientOf(req, s);
@@ -103,12 +105,10 @@ export function registerPlanLibrary(app: FastifyInstance, s: Services) {
     const parsed = input.safeParse(req.body);
     if (!parsed.success) throw badRequest('VALIDATION_FAILED', 'Check the search choices.');
     reply.header('cache-control', 'private, no-store');
-    const key = process.env.EXA_API_KEY?.trim();
-    if (!key) return { status: 'not_configured' as const, plans: [] };
-    try {
-      return { status: 'ready' as const, plans: await findPublishedPlans(parsed.data, key) };
-    } catch {
-      return { status: 'unavailable' as const, plans: [] };
-    }
+    const q = parsed.data; const house = isHouse(q.type);
+    const beds = house ? [q.bedrooms, ...[2, 3, 4, 5, 6].filter((b) => b !== q.bedrooms).sort((a, b) => Math.abs(a - q.bedrooms) - Math.abs(b - q.bedrooms))] : [null];
+    const plans = await stored<Awaited<ReturnType<typeof findPublishedPlans>>>(s, 'plans', beds.map((b) => plansKey(q.type, q.taste, b)));
+    if (!plans) return { status: 'not_stored' as const, plans: [] };
+    return { status: 'ready' as const, plans: q.aiOnly ? plans.filter((p) => p.disclosedAi) : plans };
   });
 }

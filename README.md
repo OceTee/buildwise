@@ -53,7 +53,7 @@ Taste intake keeps the 3D plot empty until submission. Choose a building purpose
 
 For the Gemini/local setup, use `BUILDER_AI_PROVIDER=gemini`, optionally `ASSISTANT_PROVIDER=gemini`, and `PAID_AI=off`. Use a Gemini API key from an AI Studio Free Tier project. Kọ́léNest's guard rejects configured paid providers and does not control Google's project billing tier. The Gemini chat uses read-only tools and falls back to Kọ́léNest's local assistant on provider errors. The deterministic design reveal works with every external provider disabled.
 
-**Published plan library.** Set `EXA_API_KEY` on the API server. The library requests publisher image metadata and uses public publisher-hosted floor-plan or exterior previews when available. The AI filter requires explicit attribution in the source. The homepage search does not request design generation.
+**Published plan library.** Set `EXA_API_KEY` on the API server. Exa is used only by the weekly library job, never on a customer's request: the job refreshes a few stored searches every few hours (plan ideas, design references, planning sources for the main Nigerian cities, published plans), and pages read what it stored. The library requests publisher image metadata and uses public publisher-hosted floor-plan or exterior previews when available. The AI filter requires explicit attribution in the source. The homepage search does not request design generation.
 
 **Your plan in 3D.** Upload a floor-plan drawing (a PDF or a picture of it) at `/build/from-plan` and see its walls, doors and windows in 3D, measured from the drawing itself with no AI: a printed scale such as 1:100 gives true sizes, otherwise one known length does. The drawing stays in the browser.
 
