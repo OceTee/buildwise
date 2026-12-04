@@ -15,7 +15,7 @@ export default function Welcome() {
       <section className="hero welcome" aria-labelledby="hero-h">
         <p className="announce glass rise"><span className="tag">Builder AI</span> Homes, commercial, hospitality and institutional buildings</p>
         <h1 id="hero-h" className="rise rise-2">What would you like to <span className="accent">build</span> today?</h1>
-        <p className="lede rise rise-3">Pick a building type and a look you like. Browse published floor plans and exterior previews, then check build rights with the publisher.</p>
+        <p className="lede rise rise-3">Pick a building type and a look you like, and Kọ́léNest designs it for you. Or browse floor plans published by architects, and check build rights with the publisher.</p>
         <WelcomePrompt />
         <Link href="/build/from-plan" className="shop-link rise rise-4">
           <FileUp size={18} aria-hidden="true" />
