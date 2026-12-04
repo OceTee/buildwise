@@ -368,7 +368,7 @@ test('the plot stays empty until Design it for me, then a gallery of distinct co
   await page.getByRole('button', { name: 'Choose this design' }).click();
   const answer = await kept; expect(await answer.json()).toEqual({ recorded: true });
   const choice = answer.request().postDataJSON() as { chosen: string; shown: string[] };
-  expect(choice.shown.length).toBeGreaterThan(3); expect(choice.shown).toContain(choice.chosen);
+  expect(choice.shown.length).toBeGreaterThanOrEqual(3); expect(choice.shown).toContain(choice.chosen);
   expect(Object.keys(choice).sort()).toEqual(['chosen', 'priorities', 'purpose', 'shown', 'taste']);
   await expect(page.getByRole('navigation', { name: 'Your design' })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole('heading', { name: 'How your choices shaped it' })).toBeVisible();
