@@ -191,7 +191,7 @@ async function evaluate(sql: Sql, s: Services, l: Record<string, any>, user: Act
   const orgKind = (await one<{ kind: string }>(sql, `select kind from organizations where id = $1`, [l.seller_org_id]))!.kind;
   const allowance = (orgKind === 'business' ? cat.freeAllowance.business : cat.freeAllowance.individual) + (pkgExtra?.extra ?? 0);
   const used = await one<{ n: number }>(sql, `select count(*)::int as n from listings where seller_org_id = $1 and category_slug = $2 and (status = 'in_review' or (status = 'live' and expires_at > now())) and id <> $3`, [l.seller_org_id, l.category_slug, l.id]);
-  if ((used?.n ?? 0) >= allowance) throw unprocessable('ALLOWANCE_REACHED', `You have ${allowance} live listing(s) in ${cat.name}, the free allowance. Close one, or buy a visibility package to list more.`, { allowance });
+  if ((used?.n ?? 0) >= allowance) throw unprocessable('ALLOWANCE_REACHED', s.config.paymentsOn ? `You have ${allowance} live listing(s) in ${cat.name}, the free allowance. Close one, or buy a visibility package to list more.` : `You have ${allowance} live listing(s) in ${cat.name}, the most one seller can list in it. Close one to list another.`, { allowance });
 
   const u = await one<{ created_at: unknown }>(sql, `select created_at from users where id = $1`, [user.id]);
   const ageDays = Math.floor((Date.now() - new Date(String(u!.created_at)).getTime()) / 86_400_000);

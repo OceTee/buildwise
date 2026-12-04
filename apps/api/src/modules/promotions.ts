@@ -92,13 +92,15 @@ export async function applyCheckoutEvent(sql: Sql, s: Services, evt: CheckoutEve
 export function registerPromotions(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'GET', url: '/v1/promotions/products', auth: 'public',
-    handler: async () => ({ items: s.pack.promotionProducts.map((p) => priced(s, p)), illustrative: s.pack.illustrative }),
+    // With payments switched off (the public beta) nothing is for sale.
+    handler: async () => ({ items: s.config.paymentsOn ? s.pack.promotionProducts.map((p) => priced(s, p)) : [], paymentsOn: s.config.paymentsOn, illustrative: s.pack.illustrative }),
   });
 
   route(app, s, {
     method: 'POST', url: '/v1/promotions', auth: 'user',
     body: z.object({ listingId: z.uuid(), productCode: z.string().max(40) }),
     handler: async ({ sql, body, user }) => {
+      if (!s.config.paymentsOn) throw unprocessable('PAYMENTS_OFF', 'Paid promotions are switched off during the public beta. Listing stays free.');
       // A deployed environment without a real payment provider cannot take payment, so paid visibility is closed.
       if (s.payments.kind === 'dev' && !devCheckout(s)) throw unprocessable('PAYMENTS_UNAVAILABLE', 'Paid promotions are not open yet. Your ad is still listed for free.');
       const product = s.pack.promotionProducts.find((p) => p.code === body.productCode);

@@ -35,6 +35,11 @@ export interface Config {
    * `off` so the demo seed (which calls staff routes) runs, and `STAFF_MFA=required` turns it on there.
    */
   staffMfa: 'required' | 'off';
+  /**
+   * Whether anything can be bought (`PAYMENTS_ENABLED=on`). Off by default on deployed environments until the launch
+   * gate is passed (PROMPT.md 0b): no charging in the public beta. On in development and tests, for the local checkout.
+   */
+  paymentsOn: boolean;
   /** Development and tests only: the current authenticator code is shown on the staff two-step page, like sign-in codes. */
   exposeStaffCode: boolean;
   publicWebUrl: string;
@@ -257,6 +262,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     // Codes are shown on screen only while no SMS provider is connected (local development and staging).
     exposeOtp: (process.env.EXPOSE_OTP ?? (env === 'production' || providers.sms.kind !== 'none' ? 'false' : 'true')) === 'true',
     staffMfa: (process.env.STAFF_MFA as Config['staffMfa']) ?? (env === 'development' ? 'off' : 'required'),
+    paymentsOn: (process.env.PAYMENTS_ENABLED ?? (env === 'development' || env === 'test' ? 'on' : 'off')) === 'on',
     exposeStaffCode: env === 'development' || env === 'test',
     publicWebUrl: process.env.PUBLIC_WEB_URL ?? 'http://localhost:3000',
     publicApiUrl: process.env.PUBLIC_API_URL ?? `http://localhost:${process.env.PORT ?? 4000}`,
@@ -315,8 +321,9 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   }
   if (cfg.env === 'production') {
     if (cfg.providers.sms.kind === 'none') throw new Error('Production needs an SMS provider for sign-in codes (SMS_PROVIDER)');
-    if (cfg.providers.payments.kind !== 'paystack') throw new Error('Production needs a payment provider (PAYMENT_PROVIDER)');
-    if (cfg.providers.payments.secretKey.startsWith('sk_test_')) throw new Error('PAYSTACK_SECRET_KEY is a test key; production needs the live key');
+    // Taking payment needs the real provider; with payments switched off (the beta) none is needed.
+    if (cfg.paymentsOn && cfg.providers.payments.kind !== 'paystack') throw new Error('Production needs a payment provider (PAYMENT_PROVIDER) when payments are on');
+    if (cfg.providers.payments.kind === 'paystack' && cfg.providers.payments.secretKey.startsWith('sk_test_')) throw new Error('PAYSTACK_SECRET_KEY is a test key; production needs the live key');
   }
   if (deployed && cfg.malwareScanner === 'dev') {
     // TODO(security): connect a real scanner (a ClamAV daemon or a scanning API) as a new kind in createScanner().

@@ -93,9 +93,11 @@ describe('configuration guards', () => {
   };
   const termii = { SMS_PROVIDER: 'termii', TERMII_API_KEY: 'k', TERMII_SENDER_ID: 'BW' };
 
-  it('production refuses to start without SMS and payment providers, or with a test payment key', () => {
+  it('production refuses to start without SMS, without a payment provider when payments are on, or with a test payment key', () => {
     expect(env({})).toThrow(/SMS provider/);
-    expect(env(termii)).toThrow(/payment provider/);
+    // A payment provider is needed only when payments are switched on; in the beta they are off and none is needed.
+    expect(env({ ...termii, PAYMENTS_ENABLED: 'on' })).toThrow(/payment provider/);
+    expect(env(termii)).not.toThrow(/payment provider/);
     expect(env({ ...termii, PAYMENT_PROVIDER: 'paystack', PAYSTACK_SECRET_KEY: 'sk_test_1' })).toThrow(/live key/);
     // Until a real malware scanner is connected, production refuses to start at all.
     expect(env({ ...termii, PAYMENT_PROVIDER: 'paystack', PAYSTACK_SECRET_KEY: 'sk_live_1' })).toThrow(/MALWARE_SCANNER=dev/);
