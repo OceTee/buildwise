@@ -163,8 +163,10 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     if (s.plot && validPlot(s.plot)) setPlot(s.plot);
     if (s.unit) setUnit(s.unit);
     // A brief from before the rule keeps shared bathrooms only where the person chose them or has a design.
-    // Every bedroom has its own toilet unless the person said otherwise: a brief saved before that rule takes it up.
-    if (s.brief) setBrief(normaliseBrief({ ...s.brief, ...(!s.project?.briefSource?.allEnsuite ? STARTING_BRIEF : {}) }));
+    // Every bedroom has its own toilet unless the person said otherwise: a brief saved before that rule takes it up while
+    // the person is still choosing. A design already kept is left as it was (changing its brief would change the design).
+    const choosingStill = !s.designId || ['what', 'where', 'yours', 'place'].includes(String(s.step));
+    if (s.brief) setBrief(normaliseBrief({ ...s.brief, ...(choosingStill && !s.project?.briefSource?.allEnsuite ? STARTING_BRIEF : {}) }));
     setPicked(!!s.picked || !!s.designId);
     if (s.designId) { autoPick.current = false; setDesignId(s.designId); }
     if (s.chat) setChat(s.chat.slice(-12));
