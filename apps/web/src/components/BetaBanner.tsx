@@ -10,7 +10,8 @@ export const keepsBetaBanner = (path: string) => /^\/checkout(\/|$)/.test(path) 
 
 /**
  * Site-wide "Public beta" strip. Closing it hides it for this browser session (sessionStorage), except on checkout,
- * promotion and estimate pages, where the illustrative-figures warning always shows.
+ * promotion and estimate pages, where the sample-prices warning always shows. Staging says its test data may be reset;
+ * everywhere else the banner promises that sellers' listings and accounts are kept.
  */
 export function BetaBanner({ illustrative, resettable = false }: { illustrative: boolean; /** Test data on this deployment may be reset. */ resettable?: boolean }) {
   const path = usePathname() ?? '/';
@@ -23,10 +24,8 @@ export function BetaBanner({ illustrative, resettable = false }: { illustrative:
     <div role="region" aria-label="Public beta" className="beta-banner">
       <p>
         <strong>Public beta.</strong>{' '}
-        {illustrative
-          ? 'Prices, fees and tax figures shown here are illustrative while we use demo market data.'
-          : 'Some features are still being finished.'}{' '}
-        {resettable && 'Test data may be reset. '}
+        {illustrative ? 'Prices shown in designs are sample data.' : 'Some features are still being finished.'}{' '}
+        {resettable ? 'Test data may be reset. ' : 'Sellers\u2019 listings and your account are kept. '}
         <Link href={feedback}>Send feedback</Link>
       </p>
       {!fixed && (

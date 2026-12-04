@@ -42,10 +42,11 @@ test('the prohibited items page is built from the market pack', async ({ page })
   await expect(page.getByRole('rowheader', { name: 'Cement', exact: true })).toBeVisible();
 });
 
-test('the beta banner says figures are illustrative, closes for the session, but stays on checkout pages', async ({ page }) => {
+test('the beta banner says design prices are sample data and listings are kept, closes for the session, but stays on checkout pages', async ({ page }) => {
   await page.goto('/terms');
   const banner = page.getByRole('region', { name: 'Public beta' });
-  await expect(banner).toContainText('illustrative');
+  await expect(banner).toContainText('Prices shown in designs are sample data.');
+  await expect(banner).toContainText('listings and your account are kept');
   await banner.getByRole('button', { name: /Close the beta notice/ }).click();
   await expect(banner).toBeHidden();
   await page.goto('/privacy');
