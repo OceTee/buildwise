@@ -74,6 +74,7 @@ export default async function ListingPage({ params }: Props) {
             <div className="price-big">{priceText(l)}</div>
             {per && <div className="muted">{per} · compare across pack sizes</div>}
             <div className="inline small">
+              {l.foundingSeller && <span className="pill" title="Listed before Kọ́léNest opened to buyers">Founding seller</span>}
               {l.negotiable && <span className="pill">Negotiable</span>}
               {l.deliveryOffered && <span className="pill">Delivery offered</span>}
               <span className="muted">Price confirmed {dateText(l.priceConfirmedAt)}</span>

@@ -73,6 +73,8 @@ function cardView(l: Record<string, any>, photo: { urls: Record<PhotoSize, strin
     id: l.id, shortId: l.short_id, path: listingPath(l.title, l.id), title: l.title, categorySlug: l.category_slug, listingType: l.listing_type,
     ...priceView(l), area: area ? { code: area.code, label: area.label, region: area.region.label } : null, deliveryOffered: l.delivery_offered,
     photo, sellerName: l.seller_name ?? null, sellerKind: l.seller_kind ?? null, publishedAt: iso(l.published_at),
+    /** Posted by a real seller before launch. */
+    foundingSeller: l.prelaunch_seller === true,
   };
 }
 
@@ -271,13 +273,15 @@ export async function createListing(sql: Sql, s: Services, user: Actor, body: Li
   const id = uuidv7();
   const att = validateAttributes(n.cat, body.attributes as Record<string, unknown>);
   const attrs = att.ok ? att.clean : body.attributes;
+  // Test accounts make test listings; a real seller's listing before launch (payments still off) is a founding seller's.
+  const testData = (await one<{ t: boolean }>(sql, `select (coalesce((select is_test from organizations where id = $1), false) or coalesce((select is_test from users where id = $2), false)) as t`, [org.id, user.id]))?.t === true;
   await sql.query(
     `insert into listings (id, short_id, seller_org_id, created_by, category_slug, category_version, listing_type, status, title, description, attributes, price_minor, currency, unit, negotiable, quote_on_request,
-       pack_value, pack_unit, compare_key, per_base_minor, region_code, area_code, service_areas, lat, lng, delivery_offered, completeness)
-     values ($1, $2, $3, $4, $5, $6, $7, 'draft', $8, $9, $10::jsonb, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)`,
+       pack_value, pack_unit, compare_key, per_base_minor, region_code, area_code, service_areas, lat, lng, delivery_offered, completeness, is_test, prelaunch_seller)
+     values ($1, $2, $3, $4, $5, $6, $7, 'draft', $8, $9, $10::jsonb, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)`,
     [id, id.replace(/-/g, '').slice(-12), org.id, user.id, body.categorySlug, n.cat.version, n.cat.listingType, body.title, body.description, JSON.stringify(attrs),
       n.priceMinor == null ? null : String(n.priceMinor), s.pack.currency, body.unit, body.negotiable, body.quoteOnRequest, n.pack?.value ?? null, n.pack?.unit ?? null,
-      n.cmp?.key ?? null, n.cmp?.perBaseMinor ?? null, n.area.region.code, n.area.code, body.serviceAreas, n.area.lat, n.area.lng, attrs.delivery_offered === true, n.completeness]);
+      n.cmp?.key ?? null, n.cmp?.perBaseMinor ?? null, n.area.region.code, n.area.code, body.serviceAreas, n.area.lat, n.area.lng, attrs.delivery_offered === true, n.completeness, testData, !testData && !s.config.paymentsOn]);
   await attachPhotos(sql, id, org.id, body.photoIds, body.photoAlts);
   await recordVersion(sql, id, user.id, false);
   await audit(sql, { actorUserId: user.id, action: 'listing.created', targetType: 'Listing', targetId: id, ...(auditMetadata ? { metadata: auditMetadata } : {}) });
@@ -307,7 +311,7 @@ export interface SearchOptions { limit?: number; since?: Date }
 /** The columns a result needs for its card, its score and its placement: never the search vector or the description. */
 const SEARCH_COLUMNS = ['id', 'short_id', 'title', 'category_slug', 'listing_type', 'price_minor', 'currency', 'unit', 'negotiable', 'quote_on_request',
   'pack_value', 'pack_unit', 'compare_key', 'per_base_minor', 'price_confirmed_at', 'area_code', 'delivery_offered', 'published_at', 'lat', 'lng',
-  'completeness', 'seller_org_id', 'attributes'].map((c) => `l.${c}`).join(', ');
+  'completeness', 'seller_org_id', 'attributes', 'prelaunch_seller'].map((c) => `l.${c}`).join(', ');
 
 export async function searchListings(sql: Sql, s: Services, q: SearchQuery, opts: SearchOptions = {}) {
   return (await searchMany(sql, s, [{ q, ...opts }]))[0]!.result;

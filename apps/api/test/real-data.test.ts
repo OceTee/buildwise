@@ -5,8 +5,8 @@ import { harness } from './helpers.js';
 /**
  * Sellers are asked to list real products before launch, so nothing that runs in the background may lose them. This
  * runs every job that deletes or rewrites data (the worker cycle, expiries, the retention clean-up), a year on, and
- * checks the seller's account, listing and photo are all still there. The demo seed refuses to run outside development,
- * and there is no other reset in the code.
+ * checks the seller's account, listing and photo are all still there. The demo seed refuses to run outside development;
+ * the one reset (test data only) is proved in test-data-reset.test.ts.
  */
 describe('real sellers survive every background job', () => {
   it('keeps the account, the listing and its photo', async () => {

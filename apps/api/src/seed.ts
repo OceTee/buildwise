@@ -204,6 +204,13 @@ const { processRevision } = await import('./modules/documents.js');
 await processRevision(s, doc.revisionId);
 await call(buyer.token, 'POST', `/v1/projects/${project.id}/estimates/indicative`);
 
+// Everything above is demo data: mark it as test, so the test-data reset may remove it and nothing counts it as a founding seller's.
+await s.db.tx({ kind: 'system' }, async (sql) => {
+  await sql.query(`update users set is_test = true`);
+  await sql.query(`update organizations set is_test = true`);
+  await sql.query(`update listings set is_test = true, prelaunch_seller = false`);
+});
+
 await app.close();
 console.log(`Seeded ${created.length} live listings, 1 in review, 4 staff, 7 sellers, 1 buyer, ${catalog.length} catalog items and a demo project.`);
 console.log('Sign in with any seeded number; in development the code is shown on the sign-in page.');
