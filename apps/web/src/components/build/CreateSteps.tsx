@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useState } from 'react';
 import { Check, Crown, Home, LandPlot, Leaf, MapPin, Plus, Sparkles, Wand2 } from 'lucide-react';
 import {
@@ -72,6 +73,7 @@ export function WhatStep({ stepRef, kicker, type, purpose, onPurpose, onPick, on
           <button type="submit" className="btn" disabled={!text.trim()}><Wand2 size={16} aria-hidden="true" /> Use this</button>
         </form>
       </details>
+      <p className="small muted">Want to hear first when the full app opens in your area? <Link href="/waitlist">Join the waitlist</Link>.</p>
     </div>
   );
 }

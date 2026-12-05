@@ -32,6 +32,7 @@ export default async function ModerationLayout({ children }: { children: React.R
         {can('audit') && <Link className="btn btn-small" href="/moderation/audit">Audit log</Link>}
         {can('admin') && <Link className="btn btn-small" href="/moderation/categories">Categories</Link>}
         {can('admin') && <Link className="btn btn-small" href="/moderation/staff">Staff roles</Link>}
+        {can('launch') && <Link className="btn btn-small" href="/moderation/launch">Launch gate</Link>}
       </nav>
       {children}
     </div>

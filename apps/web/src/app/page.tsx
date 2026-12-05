@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { ArrowRight, FileUp, Store } from 'lucide-react';
 import { WelcomePrompt } from '@/components/build/WelcomePrompt';
+import { TrackEvent } from '@/components/TrackEvent';
 
 const HOW = [
   { n: '1', label: 'Pick what to build', blurb: 'A home, flats, a plaza, offices, a hotel, a school, a clinic, a church or mosque: up to ten storeys.' },
@@ -37,7 +38,9 @@ export default function Welcome() {
           ))}
         </ol>
         <p className="small muted how-note">Concept designs to prepare you for your architect, engineers and builders: never a substitute for stamped drawings or approvals.</p>
+        <p className="small muted how-note">Building or selling? <Link href="/waitlist">Join the waitlist</Link> to hear first when the full app opens in your area.</p>
       </section>
+      <TrackEvent name="visit" />
     </>
   );
 }

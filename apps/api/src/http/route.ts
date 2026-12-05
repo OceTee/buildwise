@@ -13,6 +13,7 @@ import type { RenderProvider } from '../platform/render.js';
 import type { DesignerProvider } from '../platform/designer.js';
 import type { CheckerProvider, DreamProvider } from '../platform/dream.js';
 import { currentContext, userHashOf, type ErrorTracker } from '../platform/observability.js';
+import type { WaitlistSheet } from '../platform/sheet.js';
 
 export interface Services {
   config: Config;
@@ -36,6 +37,8 @@ export interface Services {
   /** Dream renders (AI-painted impressions) and Claude checking them against the 3D model. */
   dream: DreamProvider;
   checker: CheckerProvider;
+  /** The waitlist's Google Sheet export (WAITLIST_SHEET_URL); `live: false` forwards nothing. */
+  waitlistSheet: WaitlistSheet;
   /** Called with the ids of the outbox events a request wrote, once its transaction has committed (dispatches them). */
   afterCommit?: (eventIds: string[]) => void;
 }
