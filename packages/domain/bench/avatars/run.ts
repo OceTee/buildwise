@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   COMMON_PLOTS, LIBRARY_PATTERNS, STARTING_BRIEF, accessProblems, askFor, buildingLines, distinctDesigns, doorBetween, ideaOf, institutionalProblems,
-  designPage, dnaDifferent, isHouse, layoutDna, layoutFamily, normaliseBrief, readBriefText, recipeFromKey, remixGallery, walkThrough, type Design, type DesignBrief, type HomeRoomKey, type Plot, type Preferences,
+  designPage, genuinelyDifferent, isHouse, layoutDna, layoutFamily, normaliseBrief, readBriefText, recipeFromKey, remixGallery, walkThrough, type Design, type DesignBrief, type HomeRoomKey, type Plot, type Preferences,
 } from '../../src/index';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -119,7 +119,8 @@ function score(id: string, kind: string, a: Asked, seed: number): Score {
   // Counted against the brief the page was drawn for: the ladder may have changed it, and says so.
   const ds = page.options.map((o) => o.design); const brief = normaliseBrief({ ...a.brief, ...(page.adjusted?.patch ?? {}) });
   // Genuinely different (brief 3.4, 5.3): a different house at a glance and at most two of the six DNA traits shared.
-  const distinct: Design[] = []; for (const d of ds) if (distinct.every((x) => distinctDesigns(x, d) && dnaDifferent(layoutDna(x), layoutDna(d)))) distinct.push(d);
+  // Genuinely different (dna.ts `genuinelyDifferent`): houses by the six-trait DNA rule, other buildings at a glance.
+  const distinct: Design[] = []; for (const d of ds) if (distinct.every((x) => distinctDesigns(x, d) && genuinelyDifferent(x, d))) distinct.push(d);
   const failing = ds.flatMap((d) => problems(d).map((p) => `${d.id}: ${p}`));
   const house = isHouse(brief.type) && brief.type !== 'terrace';
   return {

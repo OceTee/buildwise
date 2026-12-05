@@ -17,7 +17,7 @@ import { groundRects } from './shape';
 import { mainBedrooms } from './links';
 import { isHouse } from './building';
 
-export type FootprintShape = 'rectangle' | 'compact' | 'linear' | 'L' | 'T' | 'U' | 'courtyard' | 'two-wings' | 'stepped' | 'round' | 'triangle' | 'cluster';
+export type FootprintShape = 'rectangle' | 'compact' | 'linear' | 'L' | 'T' | 'U' | 'courtyard' | 'two-wings' | 'two-blocks' | 'stepped' | 'round' | 'triangle' | 'cluster';
 export type EntranceKind = 'front-centre' | 'front-side' | 'side' | 'court';
 export type CirculationKind = 'central-hall' | 'corridor' | 'open-plan' | 'courtyard';
 export type PrivateZone = 'back' | 'beside' | 'upstairs' | 'own-wing' | 'none';
@@ -29,7 +29,7 @@ export const DNA_TRAITS = ['footprint', 'entrance', 'circulation', 'private', 's
 export const DNA_MAX_SHARED = 2;
 
 export const DNA_WORDS: { [K in keyof LayoutDna]: Record<LayoutDna[K], string> } = {
-  footprint: { rectangle: 'one long block', compact: 'a compact square', linear: 'a long narrow block', L: 'an L', T: 'a T', U: 'a U round a garden', courtyard: 'round a courtyard', 'two-wings': 'two wings and a link', stepped: 'stepped blocks', round: 'round', triangle: 'triangular', cluster: 'a cluster of blocks' },
+  footprint: { rectangle: 'one long block', compact: 'a compact square', linear: 'a long narrow block', L: 'an L', T: 'a T', U: 'a U round a garden', courtyard: 'round a courtyard', 'two-wings': 'two wings and a link', 'two-blocks': 'two separate blocks', stepped: 'stepped blocks', round: 'round', triangle: 'triangular', cluster: 'a cluster of blocks' },
   entrance: { 'front-centre': 'front door in the middle', 'front-side': 'front door to one side', side: 'entered from the side', court: 'entered through a court' },
   circulation: { 'central-hall': 'rooms round a central hall', corridor: 'a gallery or corridor', 'open-plan': 'open plan', courtyard: 'a walk round the courtyard' },
   private: { back: 'bedrooms behind', beside: 'bedrooms beside the living rooms', upstairs: 'bedrooms upstairs', 'own-wing': 'bedrooms in their own wing', none: '' },
@@ -86,6 +86,11 @@ export function footprintShape(d: Design): FootprintShape {
   if (d.shape?.kind === 'triangle') return 'triangle';
   const rects = groundRects(d).filter((r) => r.kind === 'house');
   if (!rects.length) return 'rectangle';
+  // Separate buildings, nothing joining them: two (or more) blocks.
+  const houseBlocks = d.blocks.filter((b) => b.kind === 'house');
+  const groups: Rect[][] = [];
+  for (const b of houseBlocks) { const hit = groups.filter((g) => g.some((o) => touching(o, b))); const merged = [b, ...hit.flat()]; for (const h of hit) groups.splice(groups.indexOf(h), 1); groups.push(merged); }
+  if (groups.length >= 2 && d.shape?.kind !== 'split') return 'two-blocks';
   const g = close(raster(rects), 2);
   const area = (c: number) => c * CELL * CELL;
   const rs = regions(g).filter((r) => area(r.cells) >= (r.hole ? 4 : 3));
@@ -200,4 +205,17 @@ export const dnaKey = (x: LayoutDna) => DNA_TRAITS.map((t) => x[t]).join('|');
 /** In a few words, how `a` differs from `b` (for "why it differs" lines). */
 export function dnaDifference(a: LayoutDna, b: LayoutDna): string[] {
   return DNA_TRAITS.filter((t) => a[t] !== b[t]).map((t) => (DNA_WORDS[t] as Record<string, string>)[a[t]]!);
+}
+
+/**
+ * Genuinely different, as the page and the scores use it. Houses: the brief's DNA rule (at most two of the six traits
+ * shared, 5.3). Other buildings, whose rooms are set by their use (classrooms, wards, shops), are told apart the way the
+ * brief's difference check looks at them (5.7, "different at a glance"): at least two of outline, roof form, entrance
+ * and where the outdoor space is must differ. Either way the two must not be near twins (checked by the caller).
+ */
+export function genuinelyDifferent(a: Design, b: Design, da: LayoutDna = layoutDna(a), db: LayoutDna = layoutDna(b)): boolean {
+  if (isHouse(a.brief.type)) return dnaDifferent(da, db);
+  const flat = (d: Design) => (['flat', 'hidden'].includes(d.roof.kind) ? 'flat' : d.roof.kind);
+  const diffs = [da.footprint !== db.footprint, flat(a) !== flat(b), da.entrance !== db.entrance, da.outdoor !== db.outdoor].filter(Boolean).length;
+  return diffs >= 2;
 }

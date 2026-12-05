@@ -191,7 +191,9 @@ describe('more layouts', () => {
         expect(d.typology, d.name).toBe('hub');
         for (const c of d.rooms.filter((x) => x.kind === 'corridor')) {
           const narrow = Math.min(c.w, c.d) < 1.6;
-          expect(Math.max(c.w, c.d), `${d.name} ${c.name}`).toBeLessThanOrEqual(narrow ? 4.5 : 7);
+          // A hall beside a stair is its landing too, so it may run 0.8 m further (`stairHallExtraM`).
+          const byStair = /stair/i.test(c.name) ? 0.8 : 0;
+          expect(Math.max(c.w, c.d), `${d.name} ${c.name}`).toBeLessThanOrEqual((narrow ? 4.5 : 7) + byStair);
         }
         // The visitor arrives in a hall or the living room; every bedroom has its own door.
         const front = d.openings.find((o) => o.label === 'Front door')!;

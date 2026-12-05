@@ -20,7 +20,8 @@ import { ENGINE_CHOICE, leanWeight, type Leaning } from './choices';
 import { ideaOf } from './ideas';
 import { layoutGuide, readPolicy } from './layout-policy';
 import { r2 } from './num';
-import { DNA_TRAITS, DNA_WORDS, dnaDifferent, layoutDna, sharedTraits, type LayoutDna } from './dna';
+import { VARIANT_KNOBS, engineVariant } from './variants';
+import { DNA_WORDS, dnaDifferent, genuinelyDifferent, layoutDna, sharedTraits, type LayoutDna } from './dna';
 import { attemptSeed, findDesign, freeDesign, freeDesigns, seededRandom, wellPlanned } from './solver';
 
 export interface RemixOption {
@@ -131,6 +132,29 @@ function tagsFor(ms: ConceptMetrics[], ds: Design[]): string[] {
   });
 }
 
+/**
+ * The largest set (up to `max`) of items that are all pairwise compatible, best total worth among the largest: a
+ * branch-and-bound clique search, cut off after a fixed number of steps (the pool is a few dozen designs).
+ */
+export function pickClique(n: number, max: number, ok: (i: number, j: number) => boolean, worth: (i: number) => number): number[] {
+  const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => worth(b) - worth(a));
+  let best: number[] = []; let bestWorth = -Infinity; let steps = 0;
+  const total = (xs: number[]) => xs.reduce((t, i) => t + worth(i), 0);
+  const grow = (chosen: number[], cands: number[]) => {
+    if (++steps > 20_000 || best.length >= max) return;
+    if (chosen.length > best.length || (chosen.length === best.length && total(chosen) > bestWorth)) { best = [...chosen]; bestWorth = total(chosen); }
+    if (chosen.length >= max) return;
+    if (chosen.length + cands.length < best.length) return;
+    for (let k = 0; k < cands.length; k++) {
+      const c = cands[k]!;
+      if (chosen.length + (cands.length - k) < best.length) return;
+      grow([...chosen, c], cands.slice(k + 1).filter((d) => ok(c, d)));
+    }
+  };
+  grow([], order);
+  return best;
+}
+
 /** What sets one option apart on the page: its traits no other option shares, the most visible first (brief 5.7). */
 export function differsLine(mine: LayoutDna, others: LayoutDna[]): string {
   const order: (keyof LayoutDna)[] = ['footprint', 'outdoor', 'entrance', 'private', 'stairs', 'circulation'];
@@ -150,11 +174,17 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
     // Every passing design the engine can make for it (else what its own ladder fits), then picked by layout DNA as
     // for houses: the most different first, near twins left out.
     const pass = (d: Design) => d.checks.every((c) => c.status !== 'fail');
+    // Each with its variants (a front garden, a side entrance, a side garden: variants.ts), so options can differ in
+    // what a person sees even where the engine has few plans for the type.
     const all = candidateDesigns(plot, briefIn, cfg).filter(pass);
-    const pool = all.length ? all : generateDesigns(plot, briefIn, cfg).designs.filter(pass);
+    const base = all.length ? all : generateDesigns(plot, briefIn, cfg).designs.filter(pass);
+    // Variants are drawn a base at a time, knob by knob, until there are enough to choose a page from.
+    const pool: Design[] = [...base.slice(0, 8)];
+    for (const k of VARIANT_KNOBS) { if (pool.length >= count * 5) break; for (const d of base.slice(0, 4)) { if (pool.length >= count * 5) break; const v = engineVariant(d, k, cfg); if (v) pool.push(v); } }
     const dnaOf = new Map(pool.map((d) => [d, layoutDna(d)] as const));
-    const shown: Design[] = [];
-    for (const limit of [2, 3, 6]) for (const d of [...pool].sort((p, q) => q.review.score - p.review.score)) {
+    const sorted = [...pool].sort((p, q) => q.review.score - p.review.score).slice(0, 60);
+    const shown: Design[] = pickClique(sorted.length, count, (i, j) => distinctDesigns(sorted[i]!, sorted[j]!) && genuinelyDifferent(sorted[i]!, sorted[j]!, dnaOf.get(sorted[i]!)!, dnaOf.get(sorted[j]!)!), (i) => sorted[i]!.review.score).map((i) => sorted[i]!);
+    for (const limit of [3, 6]) for (const d of sorted) {
       if (shown.length >= count) break;
       if (shown.includes(d) || shown.some((o) => !distinctDesigns(o, d) || sharedTraits(dnaOf.get(o)!, dnaOf.get(d)!).length > limit)) continue;
       shown.push(d);
@@ -279,18 +309,13 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
     // The page (brief 5.3, 5.7): one option per layout family, and no two options sharing more than two of the six DNA
     // traits. Each next option is the one most different from those already chosen; families shown on earlier pages
     // come after new ones; ties go to the stronger design.
-    const ok = (d: Design) => livable(d) && !avoid.some((o) => near(o, d, true)) && chosen.every((c) => layoutFamily(c.d) !== layoutFamily(d) && dnaDifferent(dna(c.d), dna(d)) && !near(c.d, d, true));
-    const apart = (d: Design) => (chosen.length ? Math.min(...chosen.map((c) => DNA_TRAITS.length - sharedTraits(dna(c.d), dna(d)).length)) : 6);
-    while (chosen.length < count) {
-      let best: (typeof drawn)[number] | null = null; let bestKey = -Infinity;
-      for (const x of ranked) {
-        if (chosen.includes(x) || !ok(x.d)) continue;
-        const key = apart(x.d) * 100 + (seenFamilies.has(layoutFamily(x.d)) ? 0 : 50) + score(x);
-        if (key > bestKey) { bestKey = key; best = x; }
-      }
-      if (!best) break;
-      chosen.push(best);
-    }
+    // The largest set of options that are pairwise genuinely different (different family, DNA, not near twins), found
+    // exactly over the strongest candidates (a small clique search), ties to the stronger and newer families.
+    const pool = ranked.filter((x) => livable(x.d) && !avoid.some((o) => near(o, x.d, true))).slice(0, 70);
+    const fits = (a: Design, b: Design) => layoutFamily(a) !== layoutFamily(b) && dnaDifferent(dna(a), dna(b)) && !near(a, b, true);
+    const ok2 = pool.map((x) => pool.map((y) => x !== y && fits(x.d, y.d)));
+    const worth = pool.map((x) => score(x) + (seenFamilies.has(layoutFamily(x.d)) ? 0 : 5));
+    for (const x of pickClique(pool.length, count, (i, j) => ok2[i]![j]!, (i) => worth[i]!)) chosen.push(pool[x]!);
     // The rest of the page (brief 9: at least three of every four shown genuinely different): other layout families that
     // still differ visibly, sharing at most three traits, then any other family that is not a near twin.
     const strict = chosen.length;

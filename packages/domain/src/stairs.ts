@@ -84,7 +84,10 @@ export function stairRun(rooms: Like[], r: Like, riseM = 3): StairRun {
   const at = (low: boolean) => { const f = score(rooms, strip(r, axis, low, STAIR_LANDING_M), r.storey); const h = score(rooms, strip(r, axis, !low, STAIR_LANDING_M), r.storey + 1); return Math.min(f, h) * 10 + f + h + (low ? 0.01 : 0); };
   const low = at(true) >= at(false);
   // Up against the far end, leaving room to step off at the top.
-  const topM = Math.min(0.7, L * 0.16); const go = Math.min(0.28, (L - topM - 0.1) / (risers - 1));
+  // A landing at the foot (to step onto from a side door and turn) when the run is long enough to keep the goings
+  // comfortable (0.23 m or more); otherwise the flight starts just inside the foot as before.
+  const topM = Math.min(0.7, L * 0.16); const footM = (L - topM - 0.9) / (risers - 1) >= 0.23 ? 0.9 : (L - topM - 0.8) / (risers - 1) >= 0.21 ? 0.8 : 0.1;
+  const go = Math.min(0.28, (L - topM - footM) / (risers - 1));
   const first = L - topM - (risers - 1) * go;
   const steps = Array.from({ length: risers - 1 }, (_, i): StairStep => ({ ...place(first + i * go, first + (i + 1) * go, 0, W, low), up: (i + 1) / risers }));
   return { kind: 'straight', axis, low, steps, landing: null, foot: strip(r, axis, low, STAIR_LANDING_M), head: strip(r, axis, !low, Math.max(topM, STAIR_LANDING_M)), risers };

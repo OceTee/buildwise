@@ -24,6 +24,7 @@ import {
   type Block, type Design, type DesignBrief, type DesignConfig, type EngineFiller, type EngineItem, type EnginePlaced, type Plot, type Rect, type RoomKind,
 } from './design';
 import { rectInPolygon, sizedConfig } from './design';
+import { engineVariant, variantOf } from './variants';
 import { round } from './num';
 
 type Item = EngineItem;
@@ -819,6 +820,9 @@ export function findDesign(plot: Plot, briefIn: Partial<DesignBrief>, id: string
   // free-<seed>-<idea>-<storeys>s-<bedrooms>b…: the seed and the idea rebuild the very same house.
   const m = /^free-(\d+)-(.+?)-\d+s-\d+b/.exec(id); const g = /-gp(\d+)$/.exec(id); const brief = g ? { ...briefIn, garden: Number(g[1]) } : briefIn;
   if (m) { const d = freeDesign(plot, brief, Number(m[1]), cfg, { idea: m[2] }); return d && d.id === id ? d : null; }
+  // An engine variant (variants.ts): its base design, moved and opened as its knobs say.
+  const v = variantOf(id);
+  if (v) { const base = candidateDesigns(plot, brief, cfg).find((d) => d.id === v.base); const d = base ? engineVariant(base, v.knobs, cfg) : null; return d && d.id === id ? d : null; }
   return candidateDesigns(plot, brief, cfg).find((d) => d.id === id) ?? null;
 }
 

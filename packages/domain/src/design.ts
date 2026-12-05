@@ -1138,7 +1138,7 @@ function tryAll(plot: Plot, brief: DesignBrief, base: DesignConfig, max = MAX_DE
       narrowPlan(plot, brief, cfg, false), narrowPlan(plot, brief, cfg, true),
       lPlan(plot, brief, cfg),
     ]
-    : [...typeVariants(brief.type).map((v) => layout(plot, brief, cfg, v)), ...(['l', 'u'] as const).flatMap((f) => [courtPlan(plot, brief, cfg, f)])]);
+    : [...typeVariants(brief.type).map((v) => layout(plot, brief, cfg, v)), ...(['l', 'u'] as const).flatMap((f) => [courtPlan(plot, brief, cfg, f)]), twinPlan(plot, brief, cfg, 'depth'), twinPlan(plot, brief, cfg, 'width')]);
   const full = tooMuch(plot, brief, base);
   // On chosen ground: rooms sized to fill it, then a little smaller while that does not fit.
   const candidates = full ? [] : brief.site && isHouse(brief.type) ? [1, 0.85, 0.72, 0.6].flatMap((f) => at(sizedConfig(plot, brief, base, f))) : at(sizedConfig(plot, brief, base));
@@ -1269,6 +1269,47 @@ const breakRow = (cfg: DesignConfig, xs: Item[], pause: string, across = false):
   for (const x of xs) { same = x.kind === kind ? same + 1 : 1; kind = x.kind; if (same > INSTITUTIONAL.row && CELLS.has(x.kind)) { out.push(pauseItem(cfg, pause, across)); same = 1; } out.push(x); }
   return out;
 };
+
+/** Types that can be built as two blocks round a court: an estate's two blocks of flats, two rows of terraced houses
+ * facing a shared court, a school's two classroom blocks, a clinic's outpatients and wards, two office or hotel wings. */
+const TWIN_TYPES: ReadonlySet<BuildingType> = new Set(['terrace', 'apartments', 'office', 'hotel', 'school', 'clinic', 'shops', 'mixed-use']);
+
+/**
+ * Two blocks round a shared court (a plan of its own, not a variant): the units shared between two buildings, one
+ * behind the other (`depth`) or side by side (`width`), each laid out by the engine on its part of the land with its
+ * own entrance, stair and toilets, and the court between them at least 7 m wide.
+ */
+function twinPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, axis: 'depth' | 'width'): Design | null {
+  const info = BUILDING_TYPES[brief.type];
+  if (!TWIN_TYPES.has(brief.type) || !info.units || brief.site || brief.region) return null;
+  const u = info.units.perFloor ? Math.max(info.units.min, Math.ceil(brief.units / 2)) : Math.ceil(brief.units / 2);
+  const u2 = info.units.perFloor ? u : brief.units - u;
+  if (u < info.units.min || u2 < info.units.min) return null;
+  const { envelope: env, fy0 } = siteFrame(plot, brief, cfg);
+  const court = 8;
+  const depth = env.y + env.d - fy0;
+  const zones: Rect[] = axis === 'depth'
+    ? [{ x: env.x, y: fy0, w: env.w, d: round((depth - court) / 2, 2) }, { x: env.x, y: round(fy0 + (depth + court) / 2, 2), w: env.w, d: round((depth - court) / 2, 2) }]
+    : [{ x: env.x, y: fy0, w: round((env.w - court) / 2, 2), d: round(depth, 2) }, { x: round(env.x + (env.w + court) / 2, 2), y: fy0, w: round((env.w - court) / 2, 2), d: round(depth, 2) }];
+  if (zones.some((z) => z.w < 8 || z.d < 8)) return null;
+  const parts: Design[] = [];
+  for (const [i, z] of zones.entries()) {
+    const b = normaliseBrief({ ...brief, units: i ? u2 : u, site: z, parking: i ? 0 : brief.parking, features: i ? [] : brief.features });
+    const tries = [...typeVariants(brief.type).map((v) => layout(plot, b, cfg, v))].filter((d): d is Design => !!d && d.checks.every((c) => c.status !== 'fail'));
+    const best = tries.sort((p, q) => q.review.score - p.review.score)[0]; if (!best) return null;
+    parts.push(best);
+  }
+  const blocks: Block[] = []; const rooms: Room[] = [];
+  parts.forEach((d, i) => {
+    const tag = i ? 'b' : 'a';
+    for (const b of d.blocks.filter((x) => x.kind === 'house')) blocks.push({ ...b, id: `${tag}${b.id}`, name: `${i ? 'Back' : 'Front'} block` });
+    for (const r of d.rooms) rooms.push({ ...r, id: `${tag}${r.id}`, block: `${tag}${r.block}` });
+  });
+  const name = axis === 'depth' ? 'Two blocks round a court' : 'Two blocks side by side';
+  const blurb = axis === 'depth' ? 'Two buildings, one behind the other, round a shared court: each with its own entrance, stair and toilets.' : 'Two buildings side by side with a court between them, each with its own entrance, stair and toilets.';
+  const d = assemble(plot, brief, cfg, env, blocks, rooms, { id: `${brief.type}-twin-${axis}-${brief.storeys}s-${brief.units}u`, name, blurb, typology: 'core', edits: 0 });
+  return d.checks.some((c) => c.status === 'fail') ? null : d;
+}
 
 function layout(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Variant): Design | null {
   const { envelope, fy0 } = siteFrame(plot, brief, cfg);
@@ -1854,7 +1895,10 @@ const flipIn = (e: Rect) => <T extends Rect>(r: T): T => ({ ...r, x: round(e.x +
 function narrowPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, mirror: boolean): Design | null {
   // As narrow as the rooms allow: 9.6 m first, then wider where a bigger brief needs it and the plot has the width.
   // On a wide plot this is the side-garden house: one deep block along one boundary, the rest of the width left open.
-  for (const width of [9.6, 10.8, 12]) {
+  // A half plot (about 6 m between the side setbacks) gets a townhouse as wide as the land allows, 6 m at the least.
+  const env = siteFrame(plot, brief, cfg).envelope;
+  const widths = env.w < 9.6 && env.w >= 6 ? [Math.floor(env.w * 10) / 10] : [9.6, 10.8, 12];
+  for (const width of widths) {
     const d = narrowPlanAt(plot, brief, cfg, mirror, width);
     if (d && !d.checks.some((c) => c.status === 'fail')) return d;
   }
@@ -1873,13 +1917,13 @@ function clearOfStair(items: Item[], ground: boolean): Item[] {
   const wide = items.map((i) => i.kind).findLastIndex((k) => k === 'bedroom' || k === 'master' || k === 'study' || k === 'lounge');
   return wide < 0 ? items : [...items.slice(0, wide), ...items.slice(wide + 1), items[wide]!];
 }
-function narrowPlanAt(plot: Plot, brief: DesignBrief, cfg: DesignConfig, mirror: boolean, width: number): Design | null {
+function narrowPlanAt(plot: Plot, brief: DesignBrief, cfg: DesignConfig, mirror: boolean, width: number, runM = cfg.stair.minRunM): Design | null {
   if (!isHouse(brief.type) || brief.storeys < 2) return null;
   const { envelope: site, fy0 } = siteFrame(plot, brief, cfg);
   const envelope = cmInside(site);
   const floors = programme(cfg, brief);
   const S = floors.length;
-  const stairW = cfg.stair.widthM; const run = cfg.stair.minRunM;
+  const stairW = cfg.stair.widthM; const run = runM;
   const side = 2.4; // the circulation column: hall, then stair and stair hall
   const W = round(Math.min(envelope.w, width), 2);
   if (width > 9.6 && envelope.w < width - 1e-6) return null;
@@ -1943,9 +1987,11 @@ function narrowPlanAt(plot: Plot, brief: DesignBrief, cfg: DesignConfig, mirror:
     // Front: the main room across most of the width, the hall (or a bathroom upstairs) down the side.
     lay(u ? (u.z1.length ? u.z1 : [item(cfg, 'bedroom', 'Bedroom')]) : z1g, x0, wMain, y1, Z1, 'end', st, none);
     if (!u && wc.length) {
-      put('corridor', 'Entrance hall', 0, { x: xs, y: y1, w: side, d: Z1 - 1.8 });
-      put('wc', wc[0]!.name, 0, { x: xs + side - 1.2, y: y1 + Z1 - 1.8, w: 1.2, d: 1.8 });
-      put('corridor', 'Hall', 0, { x: xs, y: y1 + Z1 - 1.8, w: side - 1.2, d: 1.8 });
+      // The guest WC takes the street corner of the column (its window on two outside walls); the hall beside it runs
+      // down to the stair's foot, so the stair is entered from its end, never from its side onto the steps.
+      put('corridor', 'Entrance hall', 0, { x: xs, y: y1, w: side - 1.2, d: 1.8 });
+      put('wc', wc[0]!.name, 0, { x: xs + side - 1.2, y: y1, w: 1.2, d: 1.8 });
+      put('corridor', 'Hall', 0, { x: xs, y: y1 + 1.8, w: side, d: Z1 - 1.8 });
     } else if (!u) {
       put('corridor', 'Entrance hall', 0, { x: xs, y: y1, w: side, d: Z1 });
     } else if (u.z1side.length) {
@@ -2811,13 +2857,20 @@ function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], brief: Des
   connect(rooms, out, add, cfg, brief);
   if (house) ownDoors(rooms, out, add, cfg);
   // Larger buildings: a main entrance into the lobby, else into the ground-floor corridor.
-  if (!house && !out.some((o) => o.label === 'Front door' || o.label === 'Main entrance')) {
-    const lobby = rooms.find((r) => r.storey === 0 && r.kind === 'lobby');
-    const hall = rooms.find((r) => r.storey === 0 && r.kind === 'corridor');
+  // Every separate building (two blocks round a court) gets its own main entrance.
+  const groupOf = (b: string) => (/^[ab]b\d+$/.test(b) ? b[0]! : 'main');
+  const groups = [...new Set(rooms.filter((r) => r.storey === 0).map((r) => groupOf(r.block)))];
+  for (const g of house ? [] : groups) {
+    const mine = (r: Room) => groupOf(r.block) === g;
+    if (out.some((o) => (o.label === 'Front door' || o.label === 'Main entrance') && rooms.some((r) => r.id === o.roomId && mine(r)))) continue;
+    const lobby = rooms.find((r) => r.storey === 0 && r.kind === 'lobby' && mine(r));
+    const hall = rooms.find((r) => r.storey === 0 && r.kind === 'corridor' && mine(r));
     for (const r of [lobby, hall]) {
       if (!r) continue;
       const outside = outsideOf.get(r.id)!;
-      const e = streetward(outside) ?? longest(outside);
+      // A side entrance where asked for (a variant knob, `variants.ts`) and the lobby or corridor reaches a side wall.
+      const side = cfg.entrySide ? outside.filter((x) => x.dir === 'v' && x.to - x.from >= 1.4).sort((p, q) => (q.to - q.from) - (p.to - p.from))[0] : undefined;
+      const e = side ?? streetward(outside) ?? longest(outside);
       if (e && e.to - e.from >= 1.2) { door(r, e, Math.min(1.8, e.to - e.from - 0.2), true, 'Main entrance'); break; }
     }
   }
@@ -2998,7 +3051,7 @@ export function checkDesign(d: Design, base: DesignConfig = DEFAULT_DESIGN_CONFI
     const withStair = (c: Room) => stairs.some((s) => s.storey === c.storey && !!shared(c, s));
     // A gallery is its own wing, glazed to the garden or a court: a garden walk, not a corridor.
     const gallery = (c: Room) => wide(c) && (bends(d.shape) && c.glazing === 'full-height' || d.rooms.every((r) => r.block !== c.block || r.kind === 'corridor'));
-    const tooLong = corridors.filter((c) => len(c) > (gallery(c) ? (d.shape?.kind === 'round' ? 60 : /\.(clusters|comb)\./.test(d.id) ? 26 : cfg.maxGalleryM) : wide(c) ? cfg.maxHouseHallM + (withStair(c) ? cfg.stairHallExtraM : 0) : cfg.maxHousePassageM) + 1e-6).sort((p, q) => len(q) - len(p));
+    const tooLong = corridors.filter((c) => len(c) > (gallery(c) ? (d.shape?.kind === 'round' ? 60 : /\.(clusters|comb)\./.test(d.id) ? 26 : cfg.maxGalleryM) : wide(c) ? cfg.maxHouseHallM + (withStair(c) ? cfg.stairHallExtraM : 0) : cfg.maxHousePassageM + (withStair(c) ? cfg.stairHallExtraM : 0)) + 1e-6).sort((p, q) => len(q) - len(p));
     const longestHall = Math.max(0, ...corridors.map(len));
     push('circulation', 'No long corridors', !tooLong.length, !tooLong.length
       ? `Rooms open off halls, lobbies and living spaces; the longest is ${round(longestHall, 1)} m.`

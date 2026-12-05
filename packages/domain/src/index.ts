@@ -70,3 +70,4 @@ export * from './launch';
 export * from './price-book';
 export * from './seller-match';
 export * from './monetisation';
+export * from './variants';

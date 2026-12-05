@@ -16,6 +16,7 @@ import { bval } from './buildability';
 import type { Design, DesignCheck, Room } from './design';
 import { isHouse } from './building';
 import { doorBetween } from './links';
+import { risingStairs, stairOpenings, stairRun } from './stairs';
 
 const WET = new Set(['bathroom', 'ensuite', 'wc', 'laundry']);
 const BEDS = new Set(['bedroom', 'master']);
@@ -80,6 +81,18 @@ export function buildabilityChecks(d: Design): DesignCheck[] {
     const share = upWet.length ? over.length / upWet.length : 1;
     push('build-stack', 'Wet rooms stacked', share >= 0.5 || !lowerWet.length ? 'pass' : 'warn', upWet.length ? `${over.length} of ${upWet.length} upstairs toilets and bathrooms stand over a wet room or the kitchen below${share < 0.5 ? ': the others need longer pipe runs' : ''}.` : 'No wet rooms upstairs.');
   }
+
+  // A stair entered from its side needs a clear landing at its foot to step onto and turn (no doorway onto the steps).
+  const minLanding = 0.8;
+  // The ground-floor stair, where people come in from the hall (proved by the walking test in physics.test.ts).
+  const cramped = risingStairs(d.rooms).filter((st) => st.storey === 0).filter((st) => {
+    const run = stairRun(d.rooms, st, d.storeyHeightM); if (run.kind !== 'straight' || !run.steps.length) return false;
+    const first = run.steps[0]!; const along = run.axis === 'y' ? 'y' : 'x';
+    const landing = run.low ? (along === 'y' ? first.y - st.y : first.x - st.x) : (along === 'y' ? st.y + st.d - (first.y + first.d) : st.x + st.w - (first.x + first.w));
+    const side = stairOpenings(d.rooms, st, d.storeyHeightM).filter((o) => o.storey === st.storey && o.dir === (along === 'y' ? 'v' : 'h'));
+    return side.length > 0 && landing < minLanding - 1e-6;
+  });
+  push('build-stair-entry', 'Stairs entered from a landing', cramped.length ? 'fail' : 'pass', cramped.length ? `The stair is entered from its side straight onto its first steps: it needs a landing of at least ${minLanding} m at its foot.` : 'Every stair is entered from its end or from a landing at its foot.');
 
   // No bedroom reached only through a kitchen.
   const kitchens = d.rooms.filter((r) => r.kind === 'kitchen');
