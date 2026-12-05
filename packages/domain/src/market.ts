@@ -83,6 +83,8 @@ export interface MarketPack {
     chatsPerNewAccountPerDay: number; listingsPerNewAccountPerDay: number;
     /** Public-beta feedback and bug reports from one IP address or one device. */
     feedbackPerIpPerHour: number; feedbackPerDevicePerHour: number;
+    /** Waitlist sign-ups per IP and per device per hour (a shared connection or a phone adding family members). */
+    waitlistPerIpPerHour: number; waitlistPerDevicePerHour: number;
   };
   /**
    * SMS spend control (§16, §21.1): the most text messages (sign-in codes and notification copies) sent in a day, in
@@ -176,7 +178,7 @@ export const DEMO_MARKET: MarketPack = {
     ] },
   ],
   tax: { code: 'VAT', label: 'VAT (demo rate)', ratePercent: 7.5 },
-  limits: { revealsPerUserPerDay: 20, revealsPerDevicePerHour: 3, otpPerNumberPerHour: 3, otpPerIpPerHour: 10, chatsPerNewAccountPerDay: 20, listingsPerNewAccountPerDay: 5, feedbackPerIpPerHour: 10, feedbackPerDevicePerHour: 5 },
+  limits: { revealsPerUserPerDay: 20, revealsPerDevicePerHour: 3, otpPerNumberPerHour: 3, otpPerIpPerHour: 10, chatsPerNewAccountPerDay: 20, listingsPerNewAccountPerDay: 5, feedbackPerIpPerHour: 10, feedbackPerDevicePerHour: 5, waitlistPerIpPerHour: 30, waitlistPerDevicePerHour: 10 },
   messaging: { smsDailyCap: 3000, smsDailyCapByCallingCode: { '+234': 2500 }, smsWarnAtPct: 80 },
   moderation: { materialPriceChangePct: 20, outlierMinObservations: 20, outlierFactor: 3, reportThreshold: 3, establishedSellerMinLiveDays: 30, qaSamplePct: 5 },
   policy: {

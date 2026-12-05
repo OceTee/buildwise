@@ -15,6 +15,7 @@ import { sendSms } from './platform/sms.js';
 import { inBackground } from './platform/background.js';
 import { runWithContext, scrubText } from './platform/observability.js';
 import { heartbeat } from './modules/ops.js';
+import { forwardWaitlistRow } from './modules/launch.js';
 
 /**
  * Background work (spec §3.14): dispatch outbox events to SMS/email mirrors, run time-based transitions and
@@ -82,6 +83,10 @@ async function deliver(s: Services, e: OutboxRow) {
         const r = await sendSms(sql, s.pack, s.sms, payload.phone, `You have been invited to the project "${String(payload.projectName).slice(0, 80)}" on KoleNest. Sign in with this number to accept.`, 'notification');
         if (r.sent) delivered += 1; else errors.push(`sms cap (${r.scope})`);
       } catch (err) { errors.push(String(err).slice(0, 200)); }
+    }
+    // A waitlist sign-up is copied to the owner's Google Sheet when one is set (WAITLIST_SHEET_URL).
+    if (e.event_type === 'WaitlistJoined' && payload.waitlistId) {
+      try { if (await forwardWaitlistRow(s, sql, String(payload.waitlistId))) delivered += 1; } catch (err) { errors.push(String(err).slice(0, 200)); }
     }
     if (m && text) {
       for (const p of await recipientsOf(sql, payload)) {
@@ -207,6 +212,9 @@ export async function runRetention(s: Services): Promise<Record<string, number>>
     out.sessionsDeleted = (await sql.query(`delete from sessions where coalesce(revoked_at, created_at + interval '30 days') < now() - make_interval(days => $1) returning 1`, [r.sessionDays])).rows.length;
     out.revealsDeleted = (await sql.query(`delete from contact_reveals where created_at < now() - make_interval(days => $1) returning 1`, [r.contactRevealDays])).rows.length;
     out.choicesDeleted = (await sql.query(`delete from concept_choices where created_at < now() - interval '120 days' returning 1`)).rows.length;
+    // Waitlist IP and device hashes serve the hourly sign-up limits only; journey counts are kept for about a year.
+    out.waitlistHashesCleared = (await sql.query(`update waitlist set ip_hash = '', device_hash = null where ip_hash <> '' and created_at < now() - interval '2 days' returning 1`)).rows.length;
+    out.journeyEventsDeleted = (await sql.query(`delete from journey_events where day < current_date - 400 returning 1`)).rows.length;
     out.revealsPseudonymised = (await sql.query(`update contact_reveals set device_id = null where device_id is not null and created_at < now() - make_interval(days => $1) returning 1`, [r.contactRevealPseudonymiseDays])).rows.length;
 
     // Website chats where one side deleted their account, quiet for the retention window and not held by an open report.

@@ -23,6 +23,8 @@ import { registerOrderFiles } from './modules/order-files.js';
 import { registerTransactionReviews } from './modules/transaction-reviews.js';
 import { registerLiquidity } from './modules/liquidity.js';
 import { registerFeedback } from './modules/feedback.js';
+import { registerLaunch } from './modules/launch.js';
+import { createWaitlistSheet } from './platform/sheet.js';
 import { registerPolicies } from './modules/policies.js';
 import { registerIdentity } from './modules/identity.js';
 import { registerListings } from './modules/listings.js';
@@ -93,6 +95,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: 
     designer: withCritique(await designerFor(config.providers.designer), config.providers.critique),
     dream: config.providers.dream?.kind === 'gemini' ? createGeminiDream(config.providers.dream) : config.providers.dream?.kind === 'openai' ? createOpenAiDream(config.providers.dream) : noDream,
     // Claude checks dream renders only when both are connected (it reuses the AI architect's key and model).
+    waitlistSheet: createWaitlistSheet(config.waitlistSheetUrl),
     checker: (config.providers.dream?.kind ?? 'none') !== 'none' && config.providers.architect.kind === 'anthropic' ? await createClaudeChecker({ apiKey: config.providers.architect.apiKey, model: config.providers.architect.model }) : noChecker,
   };
   await syncCategories(db, services);
@@ -220,6 +223,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: 
   registerTransactionReviews(app, services);
   registerLiquidity(app, services);
   registerFeedback(app, services);
+  registerLaunch(app, services);
   registerPolicies(app, services);
   registerBuild(app, services);
   registerRender(app, services);

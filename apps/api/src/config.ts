@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { getMarket } from '@bw/domain';
+import { getMarket, parseUnitCosts } from '@bw/domain';
 
 /** Gemini's free-tier text models, fastest capable first (the Builder AI chat and the live brain). */
 // The free tier's flash models are often busy (503 "high demand"); the lighter models behind them usually answer.
@@ -92,6 +92,18 @@ export interface Config {
   alerts: { outboxMinutes: number; workerHours: number };
   /** Daily encrypted backups of the database and listing photos (`modules/backups.ts`). `secret` is BACKUP_KEY, else AUTH_SECRET when deployed (the key is derived from it for backups only). */
   backups: { on: boolean; secret: string | null; keySource: 'BACKUP_KEY' | 'AUTH_SECRET' | 'development'; keepDays: number; alertHours: number };
+  /**
+   * The waitlist's Google Sheet export (WAITLIST_SHEET_URL, the Apps Script web app URL ending in /exec): each new
+   * sign-up is forwarded there by the outbox dispatcher. Never set in tests unless a test passes it.
+   */
+  waitlistSheetUrl: string | null;
+  /** Journey events (`POST /v1/events`) per IP per minute (EVENTS_PER_MINUTE). */
+  eventsPerMinute: number;
+  /**
+   * Estimates for the launch page's running cost per design, in US dollars: per-call AI costs by `ai_usage` kind
+   * (AI_UNIT_COSTS_USD, "designer=0.9,critique=0.2") and the monthly hosting bill (HOSTING_MONTHLY_USD). Unset = not counted.
+   */
+  launchCosts: { aiUnitCostsUsd: Record<string, number>; hostingMonthlyUsd: number | null };
   /** Error tracking (Sentry when SENTRY_DSN is set). `none` loads nothing and sends nothing. */
   errorTracking: { kind: 'none' } | { kind: 'sentry'; dsn: string; environment: string; release?: string; sampleRate: number };
   /** Where per-IP request counts live: `memory` (one process) or `postgres` (shared by every serverless instance). */
@@ -309,6 +321,13 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       ? { kind: 'sentry', dsn: process.env.SENTRY_DSN, environment: process.env.SENTRY_ENVIRONMENT || env, release: process.env.SENTRY_RELEASE || process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || undefined, sampleRate: Math.min(1, Math.max(0, Number(process.env.SENTRY_SAMPLE_RATE ?? 1))) }
       : { kind: 'none' },
     rateLimitStore: (process.env.RATE_LIMIT_STORE as Config['rateLimitStore']) ?? (deployed ? 'postgres' : 'memory'),
+    // Tests never forward to the Sheet: a test that wants it passes the URL (and a fake fetch) itself.
+    waitlistSheetUrl: env === 'test' ? null : process.env.WAITLIST_SHEET_URL?.trim() || null,
+    eventsPerMinute: Number(process.env.EVENTS_PER_MINUTE ?? 60),
+    launchCosts: {
+      aiUnitCostsUsd: parseUnitCosts(process.env.AI_UNIT_COSTS_USD),
+      hostingMonthlyUsd: process.env.HOSTING_MONTHLY_USD && Number.isFinite(Number(process.env.HOSTING_MONTHLY_USD)) ? Number(process.env.HOSTING_MONTHLY_USD) : null,
+    },
     providers,
     ...overrides,
   };
@@ -329,6 +348,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     if (cfg.staffMfa !== 'required') throw new Error('STAFF_MFA must be required when deployed: staff sessions need a second factor');
     if (cfg.exposeStaffCode) throw new Error('Staff authenticator codes are shown only in development and tests');
     if (cfg.rateLimitStore !== 'postgres') throw new Error('RATE_LIMIT_STORE must be postgres when deployed: serverless instances do not share memory');
+    if (cfg.waitlistSheetUrl && !cfg.waitlistSheetUrl.startsWith('https://')) throw new Error('WAITLIST_SHEET_URL must be an https:// address (the Apps Script web app URL)');
   }
   if (cfg.env === 'production') {
     if (cfg.providers.sms.kind === 'none') throw new Error('Production needs an SMS provider for sign-in codes (SMS_PROVIDER)');
