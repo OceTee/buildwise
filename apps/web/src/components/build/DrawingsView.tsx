@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Printer } from 'lucide-react';
 import {
-  DEFAULT_DESIGN_CONFIG, applyEdits, bends, conceptTitle, designFromLayout, designKey, findDesign, generateDesigns, normaliseBrief, normaliseLandscape, planLandscape, validPlot,
+  CONCEPT_NOTICE, DEFAULT_DESIGN_CONFIG, applyEdits, bends, conceptTitle, designFromLayout, designKey, findDesign, generateDesigns, normaliseBrief, normaliseLandscape, planLandscape, validPlot,
   type AiLayout, type DesignBrief, type DesignConfig, type DesignEdit, type LandscapeOptions, type Plot, type ProjectRecord,
 } from '@bw/domain';
 import { call } from '@/lib/client';
@@ -57,6 +57,7 @@ export function DrawingsView() {
         {saved && saved !== 'none' && saved.plotUnknown && <p className="notice">Preliminary concept on an example plot. Fit on your land is unverified.</p>}
         <p><Link href="/build"><ArrowLeft size={16} aria-hidden="true" /> Back to your design</Link></p>
         <h1>Concept drawings: {name}</h1>
+        <p className="notice">{CONCEPT_NOTICE}</p>
         <p className="muted">{project}, {design.metrics.grossFloorM2} m² on a {design.plot.widthM.toFixed(2)} × {design.plot.depthM.toFixed(2)} m plot. Print on A3 landscape, or choose “Save as PDF” in the print dialog.</p>
         <p className="notice notice-warn small">Concept drawings to discuss with your family, an architect and builders. They are not construction or permit drawings: a registered architect must prepare and stamp those, and a structural engineer must design the structure.</p>
         <p><button type="button" className="btn btn-primary" onClick={() => window.print()}><Printer size={16} aria-hidden="true" /> Print or save as PDF</button></p>
