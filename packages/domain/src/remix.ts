@@ -66,6 +66,8 @@ export interface RemixOptions {
   guide?: boolean;
   /** False keeps the brief exactly as asked: no fallback ladder (`designPage`), e.g. after the person undid it. */
   ladder?: boolean;
+  /** Design ids pre-solved for this plot and brief (the engine's catalogue): rebuilt and offered with the rest. */
+  hints?: string[];
 }
 
 const r0 = (n: number) => Math.round(n);
@@ -257,6 +259,8 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
     for (const p of plans) { if (tries >= end || drawn.length >= count * 2) break; drawRecipe({ ...p, weight: p.weight * 0.85, attempts: Math.min(p.attempts, 10) }, g); }
     if (drawn.length - was >= count) break;
   }
+  // Pre-solved designs from the catalogue, rebuilt by id, join at full weight (they passed every check when solved).
+  for (const id of (opts.hints ?? []).slice(0, 12)) { if (drawn.some((x) => x.d.id === id)) continue; const d = id.startsWith('free-') ? findDesign(plot, briefIn, id, cfg) : null; if (d && d.checks.every((c) => c.status !== 'fail') && wellPlanned(d)) drawn.push({ d, weight: 1, parents: [] }); }
   // The engine's own well-planned houses can join, behind the remixes.
   for (const d of engine) if (d.checks.every((c) => c.status !== 'fail') && wellPlanned(d)) drawn.push({ d, weight: 0.5 * leanWeight(ENGINE_CHOICE, opts.lean), parents: [] });
 

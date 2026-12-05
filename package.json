@@ -18,7 +18,8 @@
     "train:layouts": "pnpm --filter @bw/api exec tsx ../../packages/domain/bench/policy-train.ts",
     "check:boundaries": "node scripts/check-module-boundaries.mjs",
     "e2e": "pnpm --filter @bw/e2e e2e",
-    "avatars": "pnpm --filter @bw/api exec tsx ../../packages/domain/bench/avatars/run.ts"
+    "avatars": "pnpm --filter @bw/api exec tsx ../../packages/domain/bench/avatars/run.ts",
+    "selftest": "pnpm --filter @bw/api exec tsx ../../packages/domain/bench/avatars/run.ts 30 20261205 --self-test"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

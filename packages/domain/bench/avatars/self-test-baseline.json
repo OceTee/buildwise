@@ -1,0 +1,12 @@
+{
+  "briefs": 30,
+  "args": [
+    "30",
+    "20261205"
+  ],
+  "passes": 10,
+  "noOptions": 7,
+  "distinctMean": 1.27,
+  "failures": 0,
+  "wrongCounts": 0
+}

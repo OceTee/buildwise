@@ -18,6 +18,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm check:boundaries
       - run: pnpm test
+      # The engine's self-test on 30 fixed briefs: fails if the engine got worse than its baseline.
+      - run: pnpm selftest
       - run: pnpm --filter @bw/web build
 
   e2e:

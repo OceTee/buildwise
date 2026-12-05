@@ -2,10 +2,12 @@ import type { FastifyInstance } from 'fastify';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
+  isBuildingType,
   JOURNEY_EVENTS, JOURNEY_EVENT_LABELS, LAUNCH_METRICS, LAUNCH_METRIC_LABELS, STAFF_ACCESS, againstTargets, configRegister, findArea, readWaitlistSignup,
   runningCost, targetPlace, toCsv, townKey, uuidv7, waitlistPhone, type JourneyEvent, type LaunchCount, type LaunchMetric, type WaitlistTab,
 } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
+import { recordBriefShape } from './engine-jobs.js';
 import { route, type Client, type Services } from '../http/route.js';
 import { audit, badRequest, publish, sha256, tooMany } from '../platform/platform.js';
 import { type Row } from './rows.js';
@@ -195,10 +197,12 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'POST', url: '/v1/events', auth: 'public', systemContext: true, successStatus: 204,
     rateLimit: { bucket: 'events', perMinute: (c) => c.eventsPerMinute },
-    body: z.object({ name: z.enum(JOURNEY_EVENTS) }),
+    // A design start may carry its brief's shape (numbers and building type only) for the engine's catalogue top-up.
+    body: z.object({ name: z.enum(JOURNEY_EVENTS), shape: z.object({ type: z.string().regex(/^[a-z-]{3,20}$/), storeys: z.number().int().min(1).max(10), bedrooms: z.number().int().min(0).max(14), plotW: z.number().positive().max(500), plotD: z.number().positive().max(500) }).optional() }),
     handler: async ({ sql, body, user, client }) => {
       // Staff using the site are not customers.
       if (user && (user.isStaff || user.staffPending)) return null;
+      if (body.name === 'design_started' && body.shape && isBuildingType(body.shape.type)) await recordBriefShape(sql, body.shape);
       const day = new Date().toISOString().slice(0, 10);
       await sql.query(`insert into journey_events (day, name, session) values ($1, $2, $3) on conflict do nothing`, [day, body.name, journeySession(s, client, day)]);
       return null;

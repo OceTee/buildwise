@@ -283,6 +283,19 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   }, [step, webOk, refsKey, refs, fetchRefs]);
   const patterns = useMemo(() => [...inspiration, ...(refs && refs.key === refsKey ? refs.patterns : [])], [inspiration, refs, refsKey]);
   const [pagesDrawn, setPagesDrawn] = useState(0);
+  // Designs pre-solved overnight for this plot and brief (the engine's catalogue): offered on the first page with the rest.
+  const [hints, setHints] = useState<{ key: string; ids: string[] } | null>(null);
+  const hintKey = plot ? `${brief.type}|${brief.storeys}|${brief.bedrooms}|${plot.widthM.toFixed(1)}x${plot.depthM.toFixed(1)}` : '';
+  useEffect(() => {
+    if (!plot || !['yours', 'place', 'reveal'].includes(step) || hints?.key === hintKey) return;
+    let live = true;
+    const q = new URLSearchParams({ type: brief.type, storeys: String(brief.storeys), bedrooms: String(brief.bedrooms), plotW: plot.widthM.toFixed(1), plotD: plot.depthM.toFixed(1) });
+    void call<{ ids: string[] }>(`/v1/build/catalogue?${q}`).then((r) => { if (live) setHints({ key: hintKey, ids: (r.ids ?? []).slice(0, 12) }); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [hintKey, step]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hinted = hints?.key === hintKey ? hints.ids : [];
+  // Taken when a run starts, so hints arriving later never swap a page already shown.
+  const runHints = useRef<string[]>([]);
   // The fallback ladder (brief 5.5.3): what it changed so the brief fits, and the brief as it was, to undo it.
   const [ladder, setLadder] = useState<{ line: string; before: Partial<DesignBrief> } | null>(null);
   const [ladderOff, setLadderOff] = useState(false);
@@ -300,10 +313,11 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       // Pages already drawn are kept: "Show me more" only draws the new one.
       // A page keeps the patterns it was drawn with: web plans that arrive later never change a page already shown.
       const use = pg.web ? patterns : inspiration;
-      const key = JSON.stringify([plot, brief, project.preferences.taste, project.preferences.priorities, project.preferences.purpose, pg, use.map((x) => x.id), ideas.seen, shown.length, cfg === DEFAULT_DESIGN_CONFIG]);
+      const hintIds = pg === pages[0] ? runHints.current : [];
+      const key = JSON.stringify([plot, brief, project.preferences.taste, project.preferences.priorities, project.preferences.purpose, pg, use.map((x) => x.id), ideas.seen, shown.length, cfg === DEFAULT_DESIGN_CONFIG, hintIds.length]);
       const page = pageCache.current.get(key);
       // Drawn in the worker; the pages before it stay on show meanwhile.
-      if (!page) { pending = { key, args: { plot, brief, prefs: project.preferences, opts: { cfg, seed: pg.seed, patterns: use, avoidIds: [...ideas.seen, ...shown], ...(pg.likeId ? { likeId: pg.likeId } : {}), ...(pg.lean ? { lean: pg.lean } : {}), count: 6, ...(ladderOff ? { ladder: false } : {}) } } }; more = true; break; }
+      if (!page) { pending = { key, args: { plot, brief, prefs: project.preferences, opts: { cfg, seed: pg.seed, patterns: use, avoidIds: [...ideas.seen, ...shown], ...(pg.likeId ? { likeId: pg.likeId } : {}), ...(pg.lean ? { lean: pg.lean } : {}), count: 6, ...(ladderOff ? { ladder: false } : {}), ...(hintIds.length ? { hints: hintIds } : {}) } } }; more = true; break; }
       if (pg === pages[0]) { if (page.adjusted) adjusted = page.adjusted; if (page.wouldFit) wouldFit = page.wouldFit; if (page.note) pageNote = page.note; if (page.roomScale) sizedTo = page.roomScale; }
       // Copies: the names below are adjusted per gallery, never on the cached page.
       out.push(...page.options.map((o) => ({ ...o }))); shown.push(...page.options.map((o) => o.design.id)); more = page.more && page.options.length > 0;
@@ -495,9 +509,9 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   useEffect(() => { if (!starting) return; setStarting(false); void designForMe(); }, [starting, brief]); // eslint-disable-line react-hooks/exhaustive-deps
   const designForMe = async () => {
     const me = ++run.current;
-    track('design_started');
-    // A new run may climb the fallback ladder again.
-    setLadder(null); setLadderOff(false);
+    track('design_started', plot ? { type: brief.type, storeys: brief.storeys, bedrooms: brief.bedrooms, plotW: Math.round(plot.widthM * 10) / 10, plotD: Math.round(plot.depthM * 10) / 10 } : undefined);
+    // A new run may climb the fallback ladder again, and starts from the catalogue's designs known so far.
+    setLadder(null); setLadderOff(false); runHints.current = hinted;
     // Every run is a new gallery: a new seed, and the options shown before are not offered again.
     const runSeed = newSeed();
     setIdeas((x) => ({ seed: runSeed, seen: [...x.seen, ...(options?.options.map((o) => o.design.id) ?? [])].slice(-80) }));

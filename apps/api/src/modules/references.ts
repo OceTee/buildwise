@@ -279,7 +279,7 @@ export async function storedPatterns(s: Services, b: ReferenceBrief): Promise<Pl
   const keys = [queryKeyOf(b), `${b.type}|${b.storeys}|${b.bedrooms}|%`, `${b.type}|${b.storeys}|%`];
   for (const k of keys) {
     const rows = await s.db.tx({ kind: 'system' }, (sql) => many<{ pattern: PlanPattern }>(sql,
-      `select pattern from plan_patterns where query_key like $1 and created_at > now() - make_interval(days => $2) order by created_at desc limit 60`, [k, CACHE_DAYS]));
+      `select pattern from plan_patterns where query_key like $1 and not held and created_at > now() - make_interval(days => $2) order by created_at desc limit 60`, [k, CACHE_DAYS]));
     const found = [...new Map(rows.map((r) => [r.pattern.id, r.pattern])).values()];
     if (found.length) return found.slice(0, MAX_RETURNED);
   }
@@ -316,7 +316,8 @@ export async function learnReferences(s: Services, b: ReferenceBrief): Promise<{
   await s.db.tx({ kind: 'system' }, async (sql) => {
     for (const p of patterns) {
       await sql.query(
-        `insert into plan_patterns (id, source_kind, url, title, pattern, query_key) values ($1, $2, $3, $4, $5::jsonb, $6)
+        // New ideas wait in a holding area until the engine jobs see them draw a checked house (engine-jobs.ts).
+        `insert into plan_patterns (id, source_kind, url, title, pattern, query_key, held) values ($1, $2, $3, $4, $5::jsonb, $6, true)
          on conflict (id) do update set pattern = excluded.pattern, title = excluded.title, created_at = now()`,
         [sha256(`${queryKey}|${p.id}`).slice(0, 40), p.source.kind, p.source.url ?? null, p.source.title ?? null, JSON.stringify(p), queryKey]);
     }

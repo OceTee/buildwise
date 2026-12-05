@@ -6,6 +6,7 @@ import {
   type PriceBookEntry, type RawPrice, type RankedSeller, type SellerOffer,
 } from '@bw/domain';
 import { iso, many, type Sql } from '../db/database.js';
+import { recordSourcingDemand } from './engine-jobs.js';
 import { route, type Actor, type Services } from '../http/route.js';
 import { badRequest, notFound, unprocessable } from '../platform/platform.js';
 import { createQuoteRequest } from './contact.js';
@@ -229,6 +230,8 @@ export function registerPriceBook(app: FastifyInstance, s: Services) {
     body: sourcingBody,
     handler: async ({ sql, body, user }) => {
       if (body.area && !findArea(s.pack, body.area)) body = { ...body, area: undefined };
+      // What the list needed, by area and category, for the weekly seller demand report (no customer data).
+      if (body.area) await recordSourcingDemand(sql, body.area, body.items.map((i) => i.shop.category).filter((c): c is string => !!c));
       return sourcing(sql, s, body, user);
     },
   });

@@ -1,4 +1,5 @@
 import { runBackup } from './modules/backups.js';
+import { runEngineJobs } from './modules/engine-jobs.js';
 import { runLibraryJob } from './modules/library-job.js';
 import { mirrorChannel, notificationPrefs, uuidv7, type NotificationTopic } from '@bw/domain';
 import { many, one, type Sql } from './db/database.js';
@@ -276,6 +277,8 @@ export async function runWorkerCycle(s: Services, log: WorkerLog = silent) {
       // The weekly library (the only web search): a few keys at a time, at most every few hours.
       const library = await runLibraryJob(s).catch((e) => { s.errors.capture(e, { tags: { job: 'library' } }); return { failed: 1 }; });
       // The daily backup of the database and listing photos (gates itself to once a day; photo copies every run).
+      // The design engine's jobs: catalogue, held plan ideas, price check, seller demand, morning summary (each gates itself).
+      const engineJobs = await runEngineJobs(s);
       const backup = await runBackup(s).catch((e) => { s.errors.capture(e, { tags: { job: 'backup' } }); log.error({ err: e, correlationId: cycleId }, 'backup failed'); return { failed: 1 }; });
       const alerts = await runSavedSearches(s);
       const dispatched = await dispatchOutbox(s);
@@ -283,7 +286,7 @@ export async function runWorkerCycle(s: Services, log: WorkerLog = silent) {
       await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'worker_cycle', { cycleId, ok: true, durationMs, dispatched, alerts }));
       // An idle cycle (every 15–30 s on a long-running worker) stays out of the logs.
       if (dispatched || alerts || durationMs > 5_000) log.info({ correlationId: cycleId, durationMs, dispatched, alerts, expiries, retention }, 'worker cycle');
-      return { cycleId, expiries, retention, alerts, dispatched, assistant, library, backup };
+      return { cycleId, expiries, retention, alerts, dispatched, assistant, library, backup, engineJobs };
     } catch (e) {
       const durationMs = Date.now() - started;
       await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'worker_cycle', { cycleId, ok: false, durationMs, error: scrubText(String(e)).slice(0, 300) })).catch(() => undefined);

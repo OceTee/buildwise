@@ -9,7 +9,7 @@
  * `bench/avatars/out/` (not committed) and a summary to standard output.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -18,7 +18,8 @@ import {
 } from '../../src/index';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const args = process.argv.slice(2); const sweep = args[0] === '--sweep';
+const argv = process.argv.slice(2); const selfTest = argv.includes('--self-test'); const updateBaseline = argv.includes('--update-baseline');
+const args = argv.filter((a) => !a.startsWith('--') || a === '--sweep'); const sweep = args[0] === '--sweep';
 
 // ---------------------------------------------------------------- briefs into the engine's terms
 
@@ -177,3 +178,31 @@ for (const [k, v] of [...gaps].sort((p, q) => q[1] - p[1]).slice(0, 25)) console
 writeFileSync(join(out, sweep ? 'sweep-gaps.md' : 'avatar-gaps.md'), `# Gaps (${new Date().toISOString().slice(0, 10)})\n\nBriefs with fewer than 3 genuinely different options, or with failures shown.\n\n| Runs | Brief | Example |\n| --- | --- | --- |\n${[...gaps].sort((p, q) => q[1] - p[1]).map(([k, v]) => `| ${v} | ${k} | ${example.get(k)} |`).join('\n')}\n`);
 const unsup = new Map<string, number>(); for (const s of scores) for (const u of s.unsupported) { const k = u.replace(/\d+/g, '#'); unsup.set(k, (unsup.get(k) ?? 0) + 1); }
 console.log('\nAsked for but not in the engine yet:'); for (const [k, v] of [...unsup].sort((p, q) => q[1] - p[1])) console.log(`  ${v} × ${k}`);
+
+// ---------------------------------------------------------------- the self-test (brief section 7: nightly, and on every change)
+// The same fixed briefs every time, scored against a stored baseline: if the engine gets worse, this run fails, the old
+// version stays live (nothing is deployed from a failing run) and GitHub tells the owner.
+if (selfTest || updateBaseline) {
+  const base = join(here, 'self-test-baseline.json');
+  const mine = {
+    passes: scores.filter((s) => s.failures === 0 && (s.distinct >= 3 || (s.ladder && s.options > 0))).length,
+    noOptions: scores.filter((s) => !s.options).length,
+    distinctMean: +(scores.reduce((t, s) => t + s.distinct, 0) / scores.length).toFixed(2),
+    failures: scores.reduce((t, s) => t + s.failures, 0),
+    wrongCounts: scores.filter((s) => !s.bedsOk || !s.toiletsOk).length,
+  };
+  if (updateBaseline) { writeFileSync(base, JSON.stringify({ briefs: scores.length, args, ...mine }, null, 2) + '\n'); console.log('\nBaseline written:', mine); }
+  else {
+    const was = JSON.parse(readFileSync(base, 'utf8'));
+    const worse = [
+      mine.failures > 0 ? `rule failures shown: ${mine.failures}` : '',
+      mine.wrongCounts > 0 ? `bedroom or toilet counts wrong: ${mine.wrongCounts}` : '',
+      mine.passes < was.passes - 1 ? `passing briefs ${mine.passes} (was ${was.passes})` : '',
+      mine.noOptions > was.noOptions + 1 ? `briefs with no options ${mine.noOptions} (was ${was.noOptions})` : '',
+      mine.distinctMean < was.distinctMean - 0.2 ? `genuinely different per brief ${mine.distinctMean} (was ${was.distinctMean})` : '',
+    ].filter(Boolean);
+    console.log('\nSelf-test against the baseline:', { now: mine, was });
+    if (worse.length) { console.error(`\nSELF-TEST FAILED, the engine got worse: ${worse.join('; ')}. Keep the live version; fix before deploying.`); process.exitCode = 1; }
+    else console.log('Self-test passed.');
+  }
+}
