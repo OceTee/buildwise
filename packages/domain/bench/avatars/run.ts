@@ -19,7 +19,7 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2); const selfTest = argv.includes('--self-test'); const updateBaseline = argv.includes('--update-baseline');
-const only = argv.find((a) => a.startsWith('--only='))?.slice(7);
+const onlyArg = argv.find((a) => a.startsWith('--only='))?.slice(7); const only = onlyArg ? new Set(onlyArg.split(',')) : null;
 const args = argv.filter((a) => !a.startsWith('--') || a === '--sweep'); const sweep = args[0] === '--sweep';
 
 // ---------------------------------------------------------------- briefs into the engine's terms
@@ -128,7 +128,7 @@ function score(id: string, kind: string, a: Asked, seed: number): Score {
     id, kind, type: brief.type, label: labelOf(a, brief), options: ds.length, families: new Set(ds.map(layoutFamily)).size, distinct: distinct.length, failures: failing.length,
     bedsOk: !house || ds.every((d) => BEDS(d).length === brief.bedrooms),
     toiletsOk: !house || !brief.allEnsuite || ds.every((d) => BEDS(d).every((r) => d.rooms.some((e) => e.kind === 'ensuite' && doorBetween(d.openings, e, r)))),
-    ms, gemini: 0, unsupported: a.unsupported, note: page.note ?? null, failing: failing.slice(0, 5), ladder: page.adjusted?.steps.map((x) => x.key).join('+') ?? null,
+    ms, gemini: 0, unsupported: a.unsupported, note: page.note ?? null, failing: failing.slice(0, 5), ladder: page.adjusted?.steps.map((x) => x.key).join('+') ?? (page.alternatives ? `more-choice:${page.alternatives.steps.map((x) => x.key).join('+')}` : null),
   };
 }
 
@@ -143,11 +143,11 @@ if (sweep) {
   const count = args[0] ?? '300', seed = args[1] ?? new Date().toISOString().slice(0, 10).replace(/-/g, '');
   const set = JSON.parse(execFileSync('node', [join(here, 'gen-briefs.cjs'), count, seed], { maxBuffer: 1 << 28 }).toString());
   set.briefs.forEach((b: any, i: number) => {
-    if (only && b.id !== only) return;
+    if (only && !only.has(b.id)) return;
     const asked = fromAvatar(b);
-    if (only) console.log('brief', JSON.stringify(b.step3_make_it_yours), JSON.stringify(b.step4_place_it), '\nengine brief', JSON.stringify(asked.brief), 'plot', JSON.stringify(asked.plot));
+    if (only && only.size === 1) console.log('brief', JSON.stringify(b.step3_make_it_yours), JSON.stringify(b.step4_place_it), '\nengine brief', JSON.stringify(asked.brief), 'plot', JSON.stringify(asked.plot));
     scores.push(score(b.id, b.awkward ? `awkward:${b.awkward}` : `avatar:${b.avatar}`, asked, set.seed + i));
-    if (only) console.log('score', JSON.stringify(scores.at(-1)));
+    if (only && only.size === 1) console.log('score', JSON.stringify(scores.at(-1)));
   });
 }
 
@@ -157,7 +157,8 @@ const sorted = scores.map((s) => s.ms).sort((p, q) => p - q);
 const summary = {
   briefs: scores.length,
   'at least 3 genuinely different, no failures': `${at3} (${pct(at3)})`,
-  'fallback ladder used (an explained change)': scores.filter((s) => s.ladder).length,
+  'fallback ladder used (an explained change)': scores.filter((s) => s.ladder && !s.ladder.startsWith('more-choice')).length,
+  'more choice offered with one change (own brief kept)': scores.filter((s) => s.ladder?.startsWith('more-choice')).length,
   'passes (3 genuinely different, or an explained fallback with options)': (() => { const k = scores.filter((s) => s.failures === 0 && (s.distinct >= 3 || (s.ladder && s.options > 0))).length; return `${k} (${pct(k)})`; })(),
   'no options': scores.filter((s) => !s.options).length,
   'options shown (mean)': +(scores.reduce((t, s) => t + s.options, 0) / scores.length).toFixed(1),

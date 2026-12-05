@@ -43,6 +43,8 @@ export interface RemixPage {
   options: RemixOption[];
   /** Said when fewer than four genuinely different layouts fit (brief 5.11: show what there is and say why). */
   note?: string;
+  /** How many options on the page are genuinely different from one another (the strict set, before any fill). */
+  distinct?: number;
   /** True when asking again would bring more different options. */
   more: boolean;
   /** How many checked designs were drawn to choose this page from. */
@@ -198,6 +200,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
     const dnaOf = new Map(pool.map((d) => [d, layoutDna(d)] as const));
     const sorted = [...pool].sort((p, q) => q.review.score - p.review.score).slice(0, 60);
     const shown: Design[] = pickClique(sorted.length, count, (i, j) => distinctDesigns(sorted[i]!, sorted[j]!) && genuinelyDifferent(sorted[i]!, sorted[j]!, dnaOf.get(sorted[i]!)!, dnaOf.get(sorted[j]!)!), (i) => sorted[i]!.review.score + gardenBonus(sorted[i]!, prefs.gardenSide)).map((i) => sorted[i]!);
+    const strictShown = shown.length;
     for (const limit of [3, 6]) for (const d of sorted) {
       if (shown.length >= count) break;
       if (shown.includes(d) || shown.some((o) => !distinctDesigns(o, d) || sharedTraits(dnaOf.get(o)!, dnaOf.get(d)!).length > limit)) continue;
@@ -205,7 +208,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
     }
     const ms = shown.map(conceptMetrics); const tags = tagsFor(ms, shown); const designs = pool;
     const dn = shown.map((d) => dnaOf.get(d)!);
-    return { options: shown.map((d, i) => ({ design: d, title: conceptTitle(d), story: d.blurb, moves: [], inspiredBy: [], tag: tags[i]!, points: pointsFor(d, ms[i]!), metrics: ms[i]!, dna: dn[i]!, differs: differsLine(dn[i]!, dn.filter((_, j) => j !== i)) })), more: false, considered: designs.length };
+    return { options: shown.map((d, i) => ({ design: d, title: conceptTitle(d), story: d.blurb, moves: [], inspiredBy: [], tag: tags[i]!, points: pointsFor(d, ms[i]!), metrics: ms[i]!, dna: dn[i]!, differs: differsLine(dn[i]!, dn.filter((_, j) => j !== i)) })), distinct: strictShown, more: false, considered: designs.length };
   }
   // Three-storey houses use the two-storey recipes; the solver stacks the family floor on top.
   const storeys = brief.storeys >= 2 ? 2 : 1;
@@ -308,8 +311,26 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   // Pre-solved designs from the catalogue, rebuilt by id, join at full weight (they passed every check when solved).
   for (const id of (opts.hints ?? []).slice(0, 12)) { if (drawn.some((x) => x.d.id === id)) continue; const d = id.startsWith('free-') ? findDesign(plot, briefIn, id, cfg) : null; if (d && d.checks.every((c) => c.status !== 'fail') && wellPlanned(d)) drawn.push({ d, weight: 1, parents: [] }); }
   // The engine's own well-planned houses can join, behind the remixes.
-  for (const d of engine) if (d.checks.every((c) => c.status !== 'fail') && wellPlanned(d)) drawn.push({ d, weight: 0.5 * leanWeight(ENGINE_CHOICE, opts.lean), parents: [] });
+  // ...with their variants (a front garden, a side entrance, a side garden: variants.ts), which differ in what is seen.
+  for (const d of engine) if (d.checks.every((c) => c.status !== 'fail') && wellPlanned(d)) {
+    drawn.push({ d, weight: 0.5 * leanWeight(ENGINE_CHOICE, opts.lean), parents: [] });
+    for (const k of ['f', 's', 'g', 'fs', 'gs'] as const) { const v = engineVariant(d, k, cfg); if (v && wellPlanned(v)) drawn.push({ d: v, weight: 0.45 * leanWeight(ENGINE_CHOICE, opts.lean), parents: [] }); }
+  }
 
+  // Too few genuinely different houses drawn: a second, wider round, every arrangement with every knob, a few seeds each.
+  if (!likedRecipe) {
+    const dnaQ = new Map<Design, LayoutDna>(); const q = (d: Design) => { let v = dnaQ.get(d); if (!v) { v = layoutDna(d); dnaQ.set(d, v); } return v; };
+    const enough = () => { const pool = drawn.slice(0, 80); return pickClique(pool.length, 3, (i, j) => layoutFamily(pool[i]!.d) !== layoutFamily(pool[j]!.d) && dnaDifferent(q(pool[i]!.d), q(pool[j]!.d)), () => 1).length >= 3; };
+    if (!enough()) {
+      const end = tries + budget;
+      outer: for (const [ki, k] of allRecipeKeys(storeys).entries()) for (const [ni, knobs] of (['', 'f', 's', 'g', 'fs', 'gs'] as const).entries()) {
+        if (tries >= end) break outer;
+        const base = recipeFromKey(k)!; const key = knobs ? recipeKey({ ...base, knobs }) : k;
+        drawRecipe({ r: { recipe: { ...base, ...(knobs ? { knobs } : {}) }, key, weight: 0.75, parents: [] }, i: 3000 + ki * 7 + ni, weight: 0.75, attempts: 3 });
+        if (ni === 5 && ki % 6 === 5 && enough()) break outer;
+      }
+    }
+  }
   opts.onProgress?.({ drawn: Math.min(count, families.size), of: count, stage: 'checking' });
   const score = (x: (typeof drawn)[number]) => x.weight * 20 + x.d.review.score * 0.2;
   const ranked = [...drawn].sort((a, b) => score(b) - score(a));
@@ -318,7 +339,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   // Never close to anything shown before; on the page, a fill-in may be a looser match than a first choice, never a twin.
   const near = (o: Design, d: Design, strict: boolean) => o.id === d.id || (strict ? !distinctDesigns(o, d) : massingDistance(o, d) < 0.06 && planDistance(o, d) < 0.2);
   const seenFamilies = new Set(avoid.map(layoutFamily));
-  let note: string | undefined;
+  let note: string | undefined; let strictCount = 0;
   if (likedRecipe) {
     // "More like this": variants of the liked arrangement, each a different house, never a twin.
     for (const x of ranked) { if (chosen.length >= count) break; if (!avoid.some((o) => near(o, x.d, true)) && !chosen.some((c) => near(c.d, x.d, true)) && livable(x.d)) chosen.push(x); }
@@ -335,7 +356,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
     for (const x of pickClique(pool.length, count, (i, j) => ok2[i]![j]!, (i) => worth[i]!)) chosen.push(pool[x]!);
     // The rest of the page (brief 9: at least three of every four shown genuinely different): other layout families that
     // still differ visibly, sharing at most three traits, then any other family that is not a near twin.
-    const strict = chosen.length;
+    const strict = chosen.length; strictCount = strict;
     for (const limit of [3, 6]) {
       for (const x of ranked) {
         if (chosen.length >= count) break;
@@ -363,7 +384,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   }));
   // Two options on a page never share a name: a repeat carries its floor area.
   options.forEach((o, i) => { if (options.findIndex((x) => x.title === o.title) < i) o.title = `${o.title}, ${r0(o.metrics.grossFloorM2)} m²`; });
-  return { options, ...(note ? { note } : {}), more: ranked.length > chosen.length || recipes.length * 12 > tries, considered: drawn.length };
+  return { options, ...(note ? { note } : {}), distinct: likedRecipe ? chosen.length : strictCount, more: ranked.length > chosen.length || recipes.length * 12 > tries, considered: drawn.length };
 }
 
 /**
@@ -393,6 +414,11 @@ export interface FittedPage extends RemixPage {
   wouldFit?: string;
   /** The room scale a floor-area range was turned into: keep it in the brief so the designs rebuild as drawn. */
   roomScale?: number;
+  /**
+   * The brief fits but allows fewer than three genuinely different layouts: the smallest change that would give three or
+   * more, offered beside the person's own options (they keep their brief unless they choose it).
+   */
+  alternatives?: { steps: LadderStep[]; patch: Partial<DesignBrief>; line: string; distinct: number };
 }
 
 /**
@@ -437,6 +463,25 @@ export function designPage(plot: Plot, briefIn: Partial<DesignBrief>, prefs: Pat
     if (what.length && first.options.length < 3) {
       const line = `To fit your plot, these have ${what.join(', ')}. Keep your own brief to undo it.`;
       return { ...first, adjusted: { steps: [{ key: 'units', label: what.join(', ') }], patch: { units: d0.units, features: d0.features, parking: d0.parking }, line } };
+    }
+  }
+  if (first.options.length >= 3 && (first.distinct ?? 3) < 3 && !opts.likeId && !opts.avoidIds?.length && opts.ladder !== false) {
+    // The brief fits, but too few layouts differ: the smallest change that gives three or more, offered alongside.
+    const tries: { step: LadderStep; patch: Partial<DesignBrief> }[] = [
+      ...(brief.parking > 2 ? [{ step: { key: 'parking' as const, label: `parking for 2 cars instead of ${brief.parking}` }, patch: { parking: 2 } }] : []),
+      ...(brief.site || brief.region ? [{ step: { key: 'region' as const, label: 'the whole buildable area' }, patch: { site: undefined, region: undefined } }] : []),
+      ...(home && brief.storeys < 3 && brief.type === 'duplex' ? [{ step: { key: 'storey' as const, label: 'three storeys' }, patch: { storeys: 3 } }] : []),
+      ...(home && brief.storeys > 1 && brief.type === 'duplex' && brief.storeys === 3 ? [{ step: { key: 'storey' as const, label: 'two storeys' }, patch: { storeys: 2 } }] : []),
+      ...(home && brief.type === 'bungalow' ? [{ step: { key: 'storey' as const, label: 'two storeys' }, patch: { type: 'duplex' as const, storeys: 2 } }] : []),
+      ...(home && brief.allEnsuite && brief.bedrooms > 2 ? [{ step: { key: 'shared-bath' as const, label: 'two bedrooms sharing a bathroom' }, patch: { allEnsuite: false } }] : []),
+      ...(home && (brief.roomScale ?? 1) > 0.85 ? [{ step: { key: 'smaller-rooms' as const, label: 'rooms a little smaller' }, patch: { roomScale: 0.85 } }] : []),
+    ];
+    for (const t of tries) {
+      const b = normaliseBrief({ ...brief, ...t.patch });
+      const page = inRange(remixGallery(plot, b, prefs, { ...opts, count: opts.count ?? 6 }), b);
+      if ((page.distinct ?? 0) >= 3) {
+        return { ...first, alternatives: { steps: [t.step], patch: t.patch, line: `For more choice: with ${t.step.label}, ${page.distinct} genuinely different layouts fit. Your own brief stays unless you choose this.`, distinct: page.distinct ?? 0 } };
+      }
     }
   }
   if (first.options.length >= 3 || opts.likeId || opts.avoidIds?.length || opts.ladder === false) return first;

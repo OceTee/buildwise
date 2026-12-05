@@ -305,7 +305,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     if (!plot || !revealing) return null;
     let pending: { key: string; args: Parameters<typeof engine<'gallery'>>[1] } | null = null;
     const pages = gallery.length ? gallery : [{ seed: ideas.seed }];
-    let adjusted: { line: string; patch: Partial<DesignBrief> } | null = null; let wouldFit: string | null = null; let pageNote: string | null = null; let sizedTo: number | null = null;
+    let adjusted: { line: string; patch: Partial<DesignBrief> } | null = null; let wouldFit: string | null = null; let pageNote: string | null = null; let sizedTo: number | null = null; let moreChoice: { line: string; patch: Partial<DesignBrief> } | null = null;
     const shown: string[] = [];
     const out: RemixOption[] = [];
     let more = false;
@@ -320,7 +320,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       const page = pageCache.current.get(key);
       // Drawn in the worker; the pages before it stay on show meanwhile.
       if (!page) { pending = { key, args: { plot, brief, prefs: project.preferences, opts: { cfg, seed: pg.seed, patterns: use, avoidIds: [...ideas.seen, ...shown], ...(pg.likeId ? { likeId: pg.likeId } : {}), ...(pg.lean ? { lean: pg.lean } : {}), count: 6, ...(ladderOff ? { ladder: false } : {}), ...(hintIds.length ? { hints: hintIds } : {}) } } }; more = true; break; }
-      if (pg === pages[0]) { if (page.adjusted) adjusted = page.adjusted; if (page.wouldFit) wouldFit = page.wouldFit; if (page.note) pageNote = page.note; if (page.roomScale) sizedTo = page.roomScale; }
+      if (pg === pages[0]) { if (page.adjusted) adjusted = page.adjusted; if (page.wouldFit) wouldFit = page.wouldFit; if (page.note) pageNote = page.note; if (page.roomScale) sizedTo = page.roomScale; if (page.alternatives) moreChoice = page.alternatives; }
       // Copies: the names below are adjusted per gallery, never on the cached page.
       out.push(...page.options.map((o) => ({ ...o }))); shown.push(...page.options.map((o) => o.design.id)); more = page.more && page.options.length > 0;
     }
@@ -333,7 +333,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     }
     const n = out.length;
     const note = pending ? null : n === 0 ? (wouldFit ?? generated.notes[0] ?? 'Nothing fits this plot with this brief.') : pageNote ? pageNote : n < 4 && pages.length === 1 ? `Only ${n} genuinely different layout${n > 1 ? 's' : ''} fit this ${plot.widthM} × ${plot.depthM} m plot with this brief. A wider plot, fewer rooms or another storey would open up more.` : null;
-    return { options: out, more, note, pending, adjusted, sizedTo };
+    return { options: out, more, note, pending, adjusted, sizedTo, moreChoice };
   }, [plot, revealing, brief, project.preferences, cfg, aiDesigns, aiLayouts?.own, gallery, ideas, patterns, inspiration, generated.notes, pagesDrawn, ladderOff]);
   // The explainer (brief 5.2): one call per page; Gemini names each option and says how it differs, from the measured
   // facts only. Without it the engine's own names and lines stay (the backup mode).
@@ -799,6 +799,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       {webLate && <p className="notice" role="status">{webNow} plan ideas like yours just arrived from the web. Press &ldquo;Show houses from plans found online&rdquo; below to see new houses remixed from them.</p>}
       {ladder && <p className="notice" role="status">{ladder.line} <button type="button" className="btn btn-small" onClick={() => { touchBrief(ladder.before); setLadder(null); setLadderOff(true); }}>Keep my own brief</button></p>}
       {options.note && <p className="notice">{options.note}</p>}
+      {options.moreChoice && <p className="notice" role="status">{options.moreChoice.line} <button type="button" className="btn btn-small" onClick={() => { const before = Object.fromEntries(Object.keys(options.moreChoice!.patch).map((k) => [k, brief[k as keyof DesignBrief]])) as Partial<DesignBrief>; setLadder({ line: `Changed for more choice: ${options.moreChoice!.line.replace(/^For more choice: with /, '').replace(/, \d+ genuinely.*$/, '')}.`, before }); touchBrief(options.moreChoice!.patch); }}>Try this change</button></p>}
       {selected && <section className="card concept-feature" aria-labelledby="sel-h">
         <div className="concept-show">
           <div className="segs" role="group" aria-label="How to see it">
