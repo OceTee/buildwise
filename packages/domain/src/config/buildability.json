@@ -1,0 +1,61 @@
+{
+  "about": "Starting values for Kọ́léNest's buildability and MEP checks and quantity formulas (brief section 5.6, 5.9, 5.10). Cautious, widely used values for reinforced-concrete frame and sandcrete block buildings in Nigeria. NONE is engineer-approved: every value stays \"verified\": false until a structural engineer (structure, roof, escape, parking) or an MEP engineer (mep) reviews it and their name and date are written into reviewedBy / reviewedAt.",
+  "sections": {
+    "structure": {
+      "maxSlabSpanM": { "value": 4.5, "unit": "m", "verified": false, "source": "Typical two-way 150 mm solid slab span in residential RC frames; kept short so beams carry longer rooms." },
+      "maxBeamSpanM": { "value": 6.0, "unit": "m", "verified": false, "source": "Common 225 x 450 mm RC beam span limit for houses without a design check." },
+      "maxColumnSpacingM": { "value": 6.0, "unit": "m", "verified": false, "source": "Same as the beam span: a column at least every 6 m along a frame line." },
+      "maxCantileverM": { "value": 1.5, "unit": "m", "verified": false, "source": "Balconies and overhangs; longer cantilevers need an engineer's design." },
+      "minColumnMm": { "value": 225, "unit": "mm", "verified": false, "source": "225 x 225 mm columns are the smallest commonly built (one block width)." },
+      "upperWallsOverSupport": { "value": true, "verified": false, "source": "Upper-floor walls sit over lower walls or beams; no wall on a slab alone." },
+      "maxUnsupportedUpperOverhangM": { "value": 0.3, "unit": "m", "verified": false, "source": "An upper floor may step out at most this far past the floor below without a cantilever design." }
+    },
+    "circulation": {
+      "minCorridorM": { "value": 0.9, "unit": "m", "verified": false, "source": "Clear corridor width in a home; 1.2 m preferred." },
+      "minStairWidthM": { "value": 0.9, "unit": "m", "verified": false, "source": "Private stair clear width." },
+      "maxRiserMm": { "value": 180, "unit": "mm", "verified": false, "source": "Comfortable riser for a home stair." },
+      "minGoingMm": { "value": 250, "unit": "mm", "verified": false, "source": "Comfortable tread (going) for a home stair." },
+      "minHeadroomM": { "value": 2.0, "unit": "m", "verified": false, "source": "Clear headroom over a stair." },
+      "minDoorM": { "value": 0.8, "unit": "m", "verified": false, "source": "Room door leaf; 0.9 m for entrances." }
+    },
+    "light": {
+      "minWindowPctOfFloor": { "value": 10, "unit": "%", "verified": false, "source": "Glazed area of a habitable room as a share of its floor area." },
+      "minOpenablePctOfFloor": { "value": 5, "unit": "%", "verified": false, "source": "Openable window area for natural ventilation." }
+    },
+    "wet": {
+      "maxDrainRunToStackM": { "value": 6, "unit": "m", "verified": false, "source": "Longest WC drain run to a soil stack or manhole before falls get awkward." },
+      "stackUpperWetRooms": { "value": true, "verified": false, "source": "Upper-floor toilets over lower wet rooms where the plan allows." }
+    },
+    "roof": {
+      "maxTrussSpanM": { "value": 12, "unit": "m", "verified": false, "source": "Timber trusses for long-span aluminium roofing; longer needs steel." },
+      "minPitchDeg": { "value": 15, "unit": "deg", "verified": false, "source": "Lowest pitch for long-span aluminium sheets in heavy rain." },
+      "maxPitchDeg": { "value": 45, "unit": "deg", "verified": false, "source": "Steepest common pitch for tiles and sheets." }
+    },
+    "escape": {
+      "secondExitFromStoreys": { "value": 3, "unit": "storeys", "verified": false, "source": "A second stair from this many storeys up (homes); other buildings follow the market pack's rules." },
+      "maxTravelToExitM": { "value": 18, "unit": "m", "verified": false, "source": "Longest walk in one direction to a stair or outside door." },
+      "noBedroomOnlyThroughKitchen": { "value": true, "verified": false, "source": "A bedroom must not be reached only through a kitchen." }
+    },
+    "parking": {
+      "bayWidthM": { "value": 2.5, "unit": "m", "verified": false, "source": "Standard car bay width." },
+      "bayLengthM": { "value": 5.0, "unit": "m", "verified": false, "source": "Standard car bay length." },
+      "accessibleBayWidthM": { "value": 3.6, "unit": "m", "verified": false, "source": "Bay with a side transfer zone." },
+      "aisleWidthM": { "value": 6.0, "unit": "m", "verified": false, "source": "Two-way aisle for 90-degree bays." },
+      "drivewayWidthM": { "value": 3.0, "unit": "m", "verified": false, "source": "One car wide entrance from the gate." },
+      "twoWayEntranceWidthM": { "value": 6.0, "unit": "m", "verified": false, "source": "Entrance and exit side by side for larger car parks." },
+      "accessibleBayPer": { "value": 25, "unit": "bays", "verified": false, "source": "One accessible bay for every this many bays (at least one when there are 10 or more)." }
+    },
+    "mep": {
+      "socketsPerBedroom": { "value": 4, "unit": "points", "verified": false, "source": "Double sockets: bedside x2, desk, wardrobe side." },
+      "socketsPerLivingRoom": { "value": 6, "unit": "points", "verified": false, "source": "TV wall, corners and sofa sides." },
+      "socketsPerKitchen": { "value": 6, "unit": "points", "verified": false, "source": "Worktop sockets plus fridge and cooker points." },
+      "socketsPerOtherRoom": { "value": 2, "unit": "points", "verified": false, "source": "Study, lounge, store, laundry and similar." },
+      "lightM2PerPoint": { "value": 9, "unit": "m2", "verified": false, "source": "One ceiling light point for every this many m2 of room, at least one per room." },
+      "cableMPerPoint": { "value": 8, "unit": "m", "verified": false, "source": "Average 2.5 mm2 (sockets) or 1.5 mm2 (lights) cable run per point including drops." },
+      "pipeMPerWetRoom": { "value": 12, "unit": "m", "verified": false, "source": "Cold and hot supply plus waste pipe per toilet or bathroom." },
+      "pipeMPerKitchen": { "value": 10, "unit": "m", "verified": false, "source": "Supply and waste to a sink and a washing-machine point." },
+      "acOnOutsideWall": { "value": true, "verified": false, "source": "Split AC indoor units on an outside wall so the outdoor unit and drain are short." },
+      "distributionBoardNearEntrance": { "value": true, "verified": false, "source": "Distribution board near the main entrance or kitchen, never in a bathroom." }
+    }
+  }
+}
