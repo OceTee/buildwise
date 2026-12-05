@@ -9,6 +9,9 @@
     "worker": "tsx --env-file-if-exists=../../.env src/worker-main.ts",
     "seed": "tsx --env-file-if-exists=../../.env src/seed.ts",
     "staff:grant": "tsx --env-file-if-exists=../../.env src/scripts/grant-staff.ts",
+    "test-data:reset": "tsx --env-file-if-exists=../../.env src/scripts/reset-test-data.ts",
+    "backup:run": "tsx --env-file-if-exists=../../.env src/scripts/backup.ts run",
+    "backup:restore": "tsx --env-file-if-exists=../../.env src/scripts/backup.ts restore",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json"
   },

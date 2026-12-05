@@ -1,6 +1,9 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { getMarket } from '@bw/domain';
+import { PAID_PRODUCT_CODES, getMarket, isPaidProductCode, parseUnitCosts } from '@bw/domain';
+
+/** A comma-separated variable as a list (blank entries dropped). */
+const list = (v: string | undefined) => (v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 
 /** Gemini's free-tier text models, fastest capable first (the Builder AI chat and the live brain). */
 // The free tier's flash models are often busy (503 "high demand"); the lighter models behind them usually answer.
@@ -35,6 +38,18 @@ export interface Config {
    * `off` so the demo seed (which calls staff routes) runs, and `STAFF_MFA=required` turns it on there.
    */
   staffMfa: 'required' | 'off';
+  /**
+   * Whether anything can be bought (`PAYMENTS_ENABLED=on`). Off by default on deployed environments until the launch
+   * gate is passed (PROMPT.md 0b): no charging in the public beta. On in development and tests, for the local checkout.
+   */
+  paymentsOn: boolean;
+  /**
+   * Kọ́léNest's own paid products switched on (`PAID_PRODUCTS`, a comma list of `PaidProductCode`s; empty by default
+   * everywhere). A product is for sale only with payments on, its flag on here and its price approved in the pack.
+   */
+  paidProducts: string[];
+  /** Development and tests only (`TEST_APPROVED_PRICES`): treat these products' working prices as approved, to exercise checkout. */
+  testApprovedPrices: string[];
   /** Development and tests only: the current authenticator code is shown on the staff two-step page, like sign-in codes. */
   exposeStaffCode: boolean;
   publicWebUrl: string;
@@ -85,6 +100,20 @@ export interface Config {
   degradedMessage: string | null;
   /** /health/details alert thresholds: outbox oldest pending (OUTBOX_ALERT_MINUTES, 10) and worker age (WORKER_ALERT_HOURS, 26). */
   alerts: { outboxMinutes: number; workerHours: number };
+  /** Daily encrypted backups of the database and listing photos (`modules/backups.ts`). `secret` is BACKUP_KEY, else AUTH_SECRET when deployed (the key is derived from it for backups only). */
+  backups: { on: boolean; secret: string | null; keySource: 'BACKUP_KEY' | 'AUTH_SECRET' | 'development'; keepDays: number; alertHours: number };
+  /**
+   * The waitlist's Google Sheet export (WAITLIST_SHEET_URL, the Apps Script web app URL ending in /exec): each new
+   * sign-up is forwarded there by the outbox dispatcher. Never set in tests unless a test passes it.
+   */
+  waitlistSheetUrl: string | null;
+  /** Journey events (`POST /v1/events`) per IP per minute (EVENTS_PER_MINUTE). */
+  eventsPerMinute: number;
+  /**
+   * Estimates for the launch page's running cost per design, in US dollars: per-call AI costs by `ai_usage` kind
+   * (AI_UNIT_COSTS_USD, "designer=0.9,critique=0.2") and the monthly hosting bill (HOSTING_MONTHLY_USD). Unset = not counted.
+   */
+  launchCosts: { aiUnitCostsUsd: Record<string, number>; hostingMonthlyUsd: number | null };
   /** Error tracking (Sentry when SENTRY_DSN is set). `none` loads nothing and sends nothing. */
   errorTracking: { kind: 'none' } | { kind: 'sentry'; dsn: string; environment: string; release?: string; sampleRate: number };
   /** Where per-IP request counts live: `memory` (one process) or `postgres` (shared by every serverless instance). */
@@ -257,7 +286,10 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     // Codes are shown on screen only while no SMS provider is connected (local development and staging).
     exposeOtp: (process.env.EXPOSE_OTP ?? (env === 'production' || providers.sms.kind !== 'none' ? 'false' : 'true')) === 'true',
     staffMfa: (process.env.STAFF_MFA as Config['staffMfa']) ?? (env === 'development' ? 'off' : 'required'),
+    paymentsOn: (process.env.PAYMENTS_ENABLED ?? (env === 'development' || env === 'test' ? 'on' : 'off')) === 'on',
     exposeStaffCode: env === 'development' || env === 'test',
+    paidProducts: list(process.env.PAID_PRODUCTS),
+    testApprovedPrices: list(process.env.TEST_APPROVED_PRICES),
     publicWebUrl: process.env.PUBLIC_WEB_URL ?? 'http://localhost:3000',
     publicApiUrl: process.env.PUBLIC_API_URL ?? `http://localhost:${process.env.PORT ?? 4000}`,
     storageDir: process.env.STORAGE_DIR ? resolve(ROOT, process.env.STORAGE_DIR) : join(DATA_DIR, 'objects'),
@@ -289,22 +321,40 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     maintenance: { on: /^(on|true|1)$/i.test(process.env.MAINTENANCE_MODE ?? ''), message: (process.env.MAINTENANCE_MESSAGE || DEFAULT_MAINTENANCE_MESSAGE).slice(0, 300) },
     degradedMessage: process.env.DEGRADED_MESSAGE ? process.env.DEGRADED_MESSAGE.slice(0, 300) : null,
     alerts: { outboxMinutes: Number(process.env.OUTBOX_ALERT_MINUTES ?? 10), workerHours: Number(process.env.WORKER_ALERT_HOURS ?? 26) },
+    backups: {
+      on: (process.env.BACKUPS ?? (deployed ? 'on' : 'off')) === 'on',
+      // No setup needed: without BACKUP_KEY the key comes from AUTH_SECRET (derived separately, see backups.ts).
+      secret: process.env.BACKUP_KEY || (deployed ? process.env.AUTH_SECRET || null : 'dev-only-backup-key'),
+      keySource: process.env.BACKUP_KEY ? 'BACKUP_KEY' : deployed ? 'AUTH_SECRET' : 'development',
+      keepDays: Math.max(1, Number(process.env.BACKUP_KEEP_DAYS ?? 14)),
+      alertHours: Number(process.env.BACKUP_ALERT_HOURS ?? 26),
+    },
     errorTracking: process.env.SENTRY_DSN
       ? { kind: 'sentry', dsn: process.env.SENTRY_DSN, environment: process.env.SENTRY_ENVIRONMENT || env, release: process.env.SENTRY_RELEASE || process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || undefined, sampleRate: Math.min(1, Math.max(0, Number(process.env.SENTRY_SAMPLE_RATE ?? 1))) }
       : { kind: 'none' },
     rateLimitStore: (process.env.RATE_LIMIT_STORE as Config['rateLimitStore']) ?? (deployed ? 'postgres' : 'memory'),
+    // Tests never forward to the Sheet: a test that wants it passes the URL (and a fake fetch) itself.
+    waitlistSheetUrl: env === 'test' ? null : process.env.WAITLIST_SHEET_URL?.trim() || null,
+    eventsPerMinute: Number(process.env.EVENTS_PER_MINUTE ?? 60),
+    launchCosts: {
+      aiUnitCostsUsd: parseUnitCosts(process.env.AI_UNIT_COSTS_USD),
+      hostingMonthlyUsd: process.env.HOSTING_MONTHLY_USD && Number.isFinite(Number(process.env.HOSTING_MONTHLY_USD)) ? Number(process.env.HOSTING_MONTHLY_USD) : null,
+    },
     providers,
     ...overrides,
   };
   getMarket(cfg.marketId); // fail fast on an unknown pack
+  for (const code of [...cfg.paidProducts, ...cfg.testApprovedPrices]) if (!isPaidProductCode(code)) throw new Error(`Unknown paid product "${code}" (PAID_PRODUCTS / TEST_APPROVED_PRICES): ${PAID_PRODUCT_CODES.join(', ')}`);
   if (deployed) {
     for (const [k, v] of Object.entries({ AUTH_SECRET: cfg.authSecret, INTERNAL_API_SECRET: cfg.internalSecret, CHECKOUT_WEBHOOK_SECRET: cfg.checkoutWebhookSecret })) {
       if (v.includes('dev-only')) throw new Error(`Set ${k} in production`);
     }
     if (!cfg.databaseUrl) throw new Error('DATABASE_URL is required in production');
+    if (cfg.backups.secret?.includes('dev-only')) throw new Error('Set BACKUP_KEY (or AUTH_SECRET) to a real secret for backups when deployed');
     if (cfg.env === 'production' && cfg.exposeOtp) throw new Error('EXPOSE_OTP must be false in production');
     if (cfg.otpLimitPerHour !== undefined) throw new Error('OTP_LIMIT_PER_HOUR is for development and tests only');
     if (cfg.minResponseMinutes !== undefined) throw new Error('MIN_RESPONSE_MINUTES is for development and tests only');
+    if (cfg.testApprovedPrices.length) throw new Error('TEST_APPROVED_PRICES is for development and tests only: approve prices in the market pack');
     if (!cfg.cronSecret) throw new Error('Set CRON_SECRET when deployed: scheduled work and the detailed health view need it');
     for (const [k, v] of Object.entries({ CRON_SECRET: cfg.cronSecret, INTERNAL_API_SECRET: cfg.internalSecret })) {
       if (v.length < 32) console.warn(`[buildwise] ${k} is shorter than 32 characters; use a long random value (openssl rand -hex 32).`);
@@ -312,11 +362,13 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     if (cfg.staffMfa !== 'required') throw new Error('STAFF_MFA must be required when deployed: staff sessions need a second factor');
     if (cfg.exposeStaffCode) throw new Error('Staff authenticator codes are shown only in development and tests');
     if (cfg.rateLimitStore !== 'postgres') throw new Error('RATE_LIMIT_STORE must be postgres when deployed: serverless instances do not share memory');
+    if (cfg.waitlistSheetUrl && !cfg.waitlistSheetUrl.startsWith('https://')) throw new Error('WAITLIST_SHEET_URL must be an https:// address (the Apps Script web app URL)');
   }
   if (cfg.env === 'production') {
     if (cfg.providers.sms.kind === 'none') throw new Error('Production needs an SMS provider for sign-in codes (SMS_PROVIDER)');
-    if (cfg.providers.payments.kind !== 'paystack') throw new Error('Production needs a payment provider (PAYMENT_PROVIDER)');
-    if (cfg.providers.payments.secretKey.startsWith('sk_test_')) throw new Error('PAYSTACK_SECRET_KEY is a test key; production needs the live key');
+    // Taking payment needs the real provider; with payments switched off (the beta) none is needed.
+    if (cfg.paymentsOn && cfg.providers.payments.kind !== 'paystack') throw new Error('Production needs a payment provider (PAYMENT_PROVIDER) when payments are on');
+    if (cfg.providers.payments.kind === 'paystack' && cfg.providers.payments.secretKey.startsWith('sk_test_')) throw new Error('PAYSTACK_SECRET_KEY is a test key; production needs the live key');
   }
   if (deployed && cfg.malwareScanner === 'dev') {
     // TODO(security): connect a real scanner (a ClamAV daemon or a scanning API) as a new kind in createScanner().

@@ -12,6 +12,15 @@ export function sharedEdge(a: Room, b: Room): { dir: 'h' | 'v'; at: number; from
   if (Math.abs(y1 - y0) < 0.02 && x1 - x0 > 0.3) return { dir: 'h', at: (y0 + y1) / 2, from: x0, to: x1 };
   return null;
 }
+/** The house's own bedrooms: the boys' quarters and a garden building are not counted. */
+export const mainBedrooms = (d: Pick<Design, 'rooms'>): Room[] => d.rooms.filter((r) => (r.kind === 'bedroom' || r.kind === 'master') && r.block !== 'bq' && r.block !== 'garden');
+/** "4 bedrooms + BQ, all with their own bathroom": the house's bedrooms, with the boys' quarters named apart. */
+export function bedroomLine(d: Pick<Design, 'rooms' | 'openings' | 'blocks'>): string {
+  const beds = mainBedrooms(d); if (!beds.length) return '';
+  const own = beds.filter((r) => d.rooms.some((e) => e.kind === 'ensuite' && doorBetween(d.openings, e, r))).length;
+  const bq = d.blocks.some((b) => b.id === 'bq') ? ' + BQ' : '';
+  return `${beds.length} bedroom${beds.length === 1 ? '' : 's'}${bq}, ${own >= beds.length ? (beds.length === 1 ? 'with its own bathroom' : 'all with their own bathroom') : `${own} with their own bathroom`}`;
+}
 /** Whether a door (or opening) stands in the wall two rooms share. */
 export function doorBetween(openings: Opening[], a: Room, b: Room): boolean {
   const e = sharedEdge(a, b);

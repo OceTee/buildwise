@@ -36,6 +36,8 @@ export const STAFF_ACCESS = {
   audit: ['moderator', 'ops_admin', 'qs_reviewer', 'support'],
   /** Categories, catalog, reviewer qualifications and staff roles. */
   admin: ['ops_admin'],
+  /** The launch gate: waitlist counts against the owner's targets, unverified config, the QS check, journey analytics and costs. Owner-only. */
+  launch: ['ops_admin'],
 } as const satisfies Record<string, readonly StaffRole[]>;
 export type StaffArea = keyof typeof STAFF_ACCESS;
 

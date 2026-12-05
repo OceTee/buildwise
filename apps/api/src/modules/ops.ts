@@ -142,9 +142,11 @@ export function registerOps(app: FastifyInstance, s: Services) {
         `select event_type, attempts, last_error, correlation_id, occurred_at from outbox where dispatched_at is null and last_error is not null order by occurred_at limit 5`);
       const [worker] = await many<Beat>(sql, `select name, at, detail from ops_heartbeats where name = 'worker_cycle'`);
       const [catchUp] = await many<Beat>(sql, `select name, at, detail from ops_heartbeats where name = 'timed_work'`);
+      const [backup] = await many<Beat>(sql, `select name, at, detail from ops_heartbeats where name = 'backup'`);
+      const [lastBackup] = await many<{ at: unknown }>(sql, `select finished_at as at from backups where ok order by started_at desc limit 1`);
       const ai = await aiState(s, sql);
       const architectToday = await many<{ n: number }>(sql, `select count(*)::int as n from architect_reviews where created_at > now() - interval '1 day'`);
-      return { pending: pending!, errors, worker, catchUp, ai, architectToday: architectToday[0]?.n ?? 0 };
+      return { pending: pending!, errors, worker, catchUp, backup, lastBackupAt: lastBackup?.at ?? null, ai, architectToday: architectToday[0]?.n ?? 0 };
     }).catch(() => null);
     if (!body) return reply.code(503).send({ ok: false, ready });
     const oldestAge = ageSeconds(body.pending.oldest);
@@ -157,6 +159,13 @@ export function registerOps(app: FastifyInstance, s: Services) {
     if (workerAge == null || workerAge > config.alerts.workerHours * 3600) alerts.push(workerAge == null ? 'no worker cycle recorded yet' : `last worker cycle ${Math.round(workerAge / 3600)} h ago`);
     if (body.worker?.detail?.ok === false) alerts.push('last worker cycle failed');
     for (const a of body.ai.filter((x) => x.degraded)) alerts.push(`${a.label} ${a.ceilingReached ? 'reached its daily ceiling' : 'is failing'}`);
+    // Backups (BACKUP_ALERT_HOURS, 26): a good database copy within the day, and a key to make one with.
+    const backupAge = ageSeconds(body.lastBackupAt);
+    if (config.backups.on) {
+      if (!config.backups.secret) alerts.push('backups have no key: set BACKUP_KEY');
+      else if (backupAge == null || backupAge > config.backups.alertHours * 3600) alerts.push(backupAge == null ? 'no backup made yet' : `last backup ${Math.round(backupAge / 3600)} h ago`);
+      if (body.backup?.detail?.ok === false) alerts.push('last backup failed');
+    }
     const out = {
       ok: alerts.length === 0, alerts, env: config.env, release: config.errorTracking.kind === 'sentry' ? config.errorTracking.release ?? null : null,
       ready,
@@ -166,6 +175,7 @@ export function registerOps(app: FastifyInstance, s: Services) {
       // The timed work that ordinary requests start in the background between cron runs (serverless catch-up).
       catchUp: { lastRunAt: iso(body.catchUp?.at), lastRunSeconds: ageSeconds(body.catchUp?.at), ...(body.catchUp?.detail ?? {}) },
       ai: { jobs: body.ai, architectReviewsToday: body.architectToday, architectDailyLimit: config.architectLimits.perDay, paidAi: paidAiJobs(config.providers) },
+      backup: { on: config.backups.on, keySource: config.backups.keySource, lastAt: iso(body.lastBackupAt), lastSeconds: backupAge, ...(body.backup?.detail ?? {}) },
       maintenance: config.maintenance.on, errorTracking: config.errorTracking.kind,
     };
     // `?strict=1` turns alerts into a 503, for monitors that only look at the status code.

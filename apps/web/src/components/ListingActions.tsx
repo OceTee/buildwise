@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Flag, Heart, MessageCircle, Phone, ReceiptText } from 'lucide-react';
 import { REPORT_REASONS } from '@bw/domain';
 import { call, errorText, newKey } from '@/lib/client';
+import { track } from '@/lib/track';
 
 interface Props {
   listingId: string; sellerOrgId: string; signedIn: boolean; isOwner: boolean; chatOnly: boolean; favourite: boolean;
@@ -71,6 +72,7 @@ export function ListingActions(p: Props) {
       {panel === 'quote' && (
         <form className="stack-sm" onSubmit={(e) => { const f = form(e); void run(async () => {
           const r = await call(`/v1/listings/${p.listingId}/quote-requests`, { body: { quantity: f.quantity, unit: f.unit, deliveryArea: f.deliveryArea, neededBy: f.neededBy || undefined, notes: f.notes || undefined }, idempotencyKey: newKey() });
+          track('quote_requested');
           router.push(`/messages/${r.threadId}`);
         }); }}>
           <div className="row">

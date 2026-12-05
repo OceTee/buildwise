@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { DESIGN_ENGINE_VERSION, choiceKey, designDigest, generateDesigns, learnLeanings, normaliseBrief, redact, respond, unitsNeeded, uuidv7, validPlot, type AiArchitectReview, type DesignBrief, type GalleryChoice, type LearnedLeanings } from '@bw/domain';
+import { DESIGN_ENGINE_VERSION, choiceKey, designDigest, generateDesigns, learnLeanings, normaliseBrief, redact, respond, uuidv7, validPlot, type AiArchitectReview, type DesignBrief, type GalleryChoice, type LearnedLeanings } from '@bw/domain';
 import { many, one } from '../db/database.js';
 import { clientOf, route, type Services } from '../http/route.js';
 import { badRequest, sha256, tooMany } from '../platform/platform.js';
@@ -8,7 +8,8 @@ import { brainInfo, getBrain, registerAssistantAdmin, sessionOf } from './assist
 import { registerBuilderAi } from './builder-ai.js';
 import { registerBuildSources } from './build-sources.js';
 import { registerPlanLibrary } from './plan-library.js';
-import { cardsFor, searchMany } from './listings.js';
+import { registerPriceBook } from './price-book.js';
+import { cardsFor } from './listings.js';
 import { recordAiOutcome } from './ops.js';
 import { aiBody, aiClient, overCeiling } from './ai-route.js';
 
@@ -17,7 +18,7 @@ import { aiBody, aiClient, overCeiling } from './ai-route.js';
  *  - /v1/build/config      the market's design rules, so the browser designs with the same values;
  *  - /v1/build/interpret   the BuildWise assistant: reads the plot and brief, answers building questions, stays in scope;
  *  - /v1/build/feedback    what happened next (continued, shopped, corrected the brief, helpful or not): learning signals;
- *  - /v1/build/sourcing    prices each material line from live marketplace listings;
+ *  - /v1/build/sourcing    the typical price of each material line (price book) and the sellers who stock it (price-book.ts);
  *  - /v1/build/architect   an AI architect's review and ranking of the generated designs, when one is connected;
  *  - /v1/build/plans       ready-made plans that architects list in the marketplace, that fit the plot.
  */
@@ -48,7 +49,7 @@ export function registerBuild(app: FastifyInstance, s: Services) {
 
   route(app, s, {
     method: 'GET', url: '/v1/build/config', auth: 'public', systemContext: true,
-    handler: async ({ sql }) => { await getBrain(s, sql); return { leanings: await leanings(sql), design: s.pack.design, planning: s.pack.planning, currency: s.pack.currency, assistant: brainInfo(), liveBrain: { connected: s.brain.live, model: s.brain.live ? s.brain.model : null }, architect: { connected: s.architect.live }, builderAi: { connected: s.builder.live }, render: { connected: s.render.kind !== 'none' }, designer: { connected: s.designer.live, model: s.designer.model, critique: !!s.designer.critique, ...(s.designer.engineGeometry ? { engineGeometry: true } : {}) }, dream: { connected: s.dream.kind !== 'none', checked: s.dream.kind !== 'none' && s.checker.live }, references: { connected: s.config.providers.references?.kind === 'gemini', search: s.config.providers.references?.kind === 'gemini' && !!s.config.providers.references.exaApiKey } }; },
+    handler: async ({ sql }) => { await getBrain(s, sql); return { leanings: await leanings(sql), design: s.pack.design, planning: s.pack.planning, currency: s.pack.currency, assistant: brainInfo(), liveBrain: { connected: s.brain.live, model: s.brain.live ? s.brain.model : null }, architect: { connected: s.architect.live }, builderAi: { connected: s.builder.live }, render: { connected: s.render.kind !== 'none' }, designer: { connected: s.designer.live, model: s.designer.model, critique: !!s.designer.critique, ...(s.designer.engineGeometry ? { engineGeometry: true } : {}) }, dream: { connected: s.dream.kind !== 'none', checked: s.dream.kind !== 'none' && s.checker.live }, references: { connected: s.config.providers.references?.kind === 'gemini', search: true /* plans read from the library the weekly job keeps: fast, never a web search */ } }; },
   });
 
   // The assistant: BuildWise's own small model reads every message at once (it is also the fallback); when the live
@@ -163,8 +164,8 @@ export function registerBuild(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'GET', url: '/v1/build/plans', auth: 'public',
     query: z.object({
-      widthM: z.coerce.number().min(6).max(200),
-      depthM: z.coerce.number().min(6).max(400),
+      widthM: z.coerce.number().min(6).max(500),
+      depthM: z.coerce.number().min(6).max(500),
       bedrooms: z.coerce.number().int().min(1).max(12).optional(),
       storeys: z.coerce.number().int().min(1).max(3).optional(),
     }),
@@ -190,73 +191,8 @@ export function registerBuild(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/build/sourcing', auth: 'public', successStatus: 200,
-    body: z.object({
-      area: z.string().max(40).optional(),
-      items: z.array(z.object({
-        key: z.string().max(40),
-        name: z.string().max(120),
-        unit: z.string().max(20),
-        quantity: z.number().nonnegative().max(1e7),
-        shop: z.object({
-          category: z.string().max(60).optional(), q: z.string().max(80),
-          pack: z.object({ value: z.number().positive().max(1e6), unit: z.string().max(20) }).optional(),
-          attrs: z.record(z.string().max(40), z.string().max(60)).optional(),
-        }),
-      })).min(1).max(80),
-    }),
-    handler: async ({ sql, body }) => {
-      const known = new Set(s.pack.categories.map((c) => c.slug));
-      const area = body.area && s.pack.regions.some((r) => r.areas.some((a) => a.code === body.area)) ? body.area : undefined;
-      const lines = [];
-      let totalMinor = 0n;
-      let pricedLines = 0;
-      // Every line's search in one go (lines asking for the same thing share one), instead of a round of queries per line.
-      const categoryOf = (it: (typeof body.items)[number]) => (it.shop.category && known.has(it.shop.category) ? it.shop.category : undefined);
-      const searchKey = (it: (typeof body.items)[number]) => JSON.stringify([it.shop.q, categoryOf(it) ?? null]);
-      const keys = [...new Set(body.items.map(searchKey))];
-      const searched = await searchMany(sql, s, keys.map((k) => {
-        const [q, category] = JSON.parse(k) as [string, string | null];
-        return { q: { q, category: category ?? undefined, area, sort: 'relevance' as const, page: 1 }, limit: 12 };
-      }));
-      const resultOf = new Map(keys.map((k, i) => [k, searched[i]!]));
-      for (const it of body.items) {
-        const category = categoryOf(it);
-        const { result: res, attributes: attrs } = resultOf.get(searchKey(it))!;
-        let cards = res.groups.flatMap((g) => g.items.map((x) => ({ ...x.listing, promoted: x.slot !== 'organic' })));
-        // A listing that states a different size or material than the line asks for (a 9 inch block for 6 inch blocks,
-        // granite for sharp sand) is a different product, however well its words match.
-        const wanted = Object.entries(it.shop.attrs ?? {});
-        if (wanted.length && cards.length) {
-          cards = cards.filter((c) => wanted.every(([k, v]) => { const got = attrs.get(c.id)?.[k]; return got == null || got === '' || String(got) === v; }));
-        }
-        // Compare by what each unit holds: a 25 kg bag against 50 kg bags, a 20 tonne trip against tonnes. Cheapest
-        // whole-line cost first among comparable offers; the rest follow as "ask for a quote".
-        const priced = cards.map((c) => {
-          const need = c.price ? unitsNeeded({ unit: it.unit, quantity: it.quantity, pack: it.shop.pack }, { unit: c.unit, pack: c.packSize }) : null;
-          const lineMinor = need ? BigInt(Math.round(Number(c.price!.amountMinor) * need.count)) : null;
-          return { c, need, lineMinor };
-        });
-        const comparable = priced.filter((x) => x.lineMinor !== null).sort((a, b) => (a.lineMinor! < b.lineMinor! ? -1 : a.lineMinor! > b.lineMinor! ? 1 : 0));
-        const others = priced.filter((x) => x.lineMinor === null);
-        const offers = [...comparable, ...others].slice(0, 3).map(({ c, need, lineMinor }) => ({
-          listingId: c.id, path: c.path, title: c.title, sellerName: c.sellerName, area: c.area?.label ?? null,
-          price: c.price, unitLabel: c.unitLabel, deliveryOffered: c.deliveryOffered, promoted: c.promoted,
-          packSize: c.packSize ?? null,
-          need: need ? { count: need.count, unit: need.unit } : null,
-          lineTotal: lineMinor === null ? null : { amountMinor: lineMinor.toString(), currency: c.price!.currency },
-        }));
-        const best = offers.find((o) => o.lineTotal);
-        if (best) { totalMinor += BigInt(best.lineTotal!.amountMinor); pricedLines++; }
-        lines.push({
-          key: it.key, name: it.name, unit: it.unit, quantity: it.quantity, offers,
-          searchPath: `/search?${new URLSearchParams({ q: it.shop.q, ...(category ? { category } : {}) }).toString()}`,
-        });
-      }
-      return { currency: s.pack.currency, lines, pricedLines, total: { amountMinor: totalMinor.toString(), currency: s.pack.currency } };
-    },
-  });
+  // /v1/build/sourcing (price book, seller matcher) and /v1/build/quotes ("Get quotes"): modules/price-book.ts.
+  registerPriceBook(app, s);
 }
 
 const ARCHITECT_CACHE_DAYS = 30;

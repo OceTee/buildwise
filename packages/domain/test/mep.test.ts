@@ -10,7 +10,7 @@ const cache = new Map<string, Design>();
 export function design(type: BuildingType, storeys?: number, over: Partial<DesignBrief> = {}): Design {
   const key = JSON.stringify([type, storeys, over]);
   const i = BUILDING_TYPES[type];
-  if (!cache.has(key)) cache.set(key, generateDesigns(type === 'bungalow' || type === 'duplex' ? HOUSE_PLOT : BIG_PLOT, { type, storeys: storeys ?? i.storeys.default, units: i.units?.default ?? 0, features: i.defaultFeatures ?? [], bedrooms: i.bedrooms?.default ?? 3, parking: 2, ...over }).designs[0]!);
+  if (!cache.has(key)) cache.set(key, generateDesigns(type === 'bungalow' || type === 'duplex' ? HOUSE_PLOT : BIG_PLOT, { type, storeys: storeys ?? i.storeys.default, units: i.units?.default ?? 0, features: i.defaultFeatures ?? [], bedrooms: i.bedrooms?.default ?? 3, parking: 2, ...over }).designs.sort((p, q) => Number(p.id.includes('-twin-')) - Number(q.id.includes('-twin-')))[0]!); // one building (two blocks round a court have a stair each)
   return cache.get(key)!;
 }
 

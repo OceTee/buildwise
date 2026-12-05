@@ -23,11 +23,16 @@ import { registerOrderFiles } from './modules/order-files.js';
 import { registerTransactionReviews } from './modules/transaction-reviews.js';
 import { registerLiquidity } from './modules/liquidity.js';
 import { registerFeedback } from './modules/feedback.js';
+import { registerLaunch } from './modules/launch.js';
+import { registerEngineJobs } from './modules/engine-jobs.js';
+import { registerExplain } from './modules/explain.js';
+import { createWaitlistSheet } from './platform/sheet.js';
 import { registerPolicies } from './modules/policies.js';
 import { registerIdentity } from './modules/identity.js';
 import { registerListings } from './modules/listings.js';
 import { registerModeration } from './modules/moderation.js';
 import { registerPromotions } from './modules/promotions.js';
+import { registerMonetisation } from './modules/monetisation.js';
 import { registerStudio } from './modules/studio.js';
 import { ApiError, MAX_PHOTO_BYTES, createBlobStorage, createFileChannel, createLocalStorage, createLogChannel } from './platform/platform.js';
 import { createClaudeArchitect, createClaudeBuilder, createDevPayments, createScanner, noBuilder, createMemoryLimiter, noArchitect, createPaystack, createPostgresLimiter, createResendEmail, createTermiiSms, createTwilioSms } from './platform/providers.js';
@@ -93,6 +98,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: 
     designer: withCritique(await designerFor(config.providers.designer), config.providers.critique),
     dream: config.providers.dream?.kind === 'gemini' ? createGeminiDream(config.providers.dream) : config.providers.dream?.kind === 'openai' ? createOpenAiDream(config.providers.dream) : noDream,
     // Claude checks dream renders only when both are connected (it reuses the AI architect's key and model).
+    waitlistSheet: createWaitlistSheet(config.waitlistSheetUrl),
     checker: (config.providers.dream?.kind ?? 'none') !== 'none' && config.providers.architect.kind === 'anthropic' ? await createClaudeChecker({ apiKey: config.providers.architect.apiKey, model: config.providers.architect.model }) : noChecker,
   };
   await syncCategories(db, services);
@@ -206,6 +212,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: 
   registerNotifications(app, services);
   registerModeration(app, services);
   registerPromotions(app, services);
+  registerMonetisation(app, services);
   registerStudio(app, services);
   registerProjects(app, services);
   registerDocuments(app, services);
@@ -220,9 +227,12 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: 
   registerTransactionReviews(app, services);
   registerLiquidity(app, services);
   registerFeedback(app, services);
+  registerLaunch(app, services);
+  registerEngineJobs(app, services);
   registerPolicies(app, services);
   registerBuild(app, services);
   registerRender(app, services);
+  registerExplain(app, services);
   registerDream(app, services);
   registerAiDesign(app, services);
   registerCritique(app, services);

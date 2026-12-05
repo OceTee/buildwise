@@ -457,11 +457,15 @@ const CHECK_LABELS: Record<CheckType, string> = {
 };
 export const checkLabel = (t: CheckType) => CHECK_LABELS[t] ?? t;
 
+function latestCheck(checks: CheckRecord[], type: CheckType): CheckRecord | undefined {
+  return checks.filter((c) => c.type === type).sort((a, b) => b.checkedAt.localeCompare(a.checkedAt))[0];
+}
+
 /** The newest passed check of a type that is still valid at `at`. */
 export function checkValidAt(checks: CheckRecord[], type: CheckType, at: Date): CheckRecord | null {
   const ok = checks.filter((c) => c.type === type && c.state === 'passed' && new Date(c.checkedAt) <= at && (!c.expiresAt || new Date(c.expiresAt) >= at));
   // A later failed or revoked check of the same type overrides an earlier pass.
-  const latest = checks.filter((c) => c.type === type).sort((a, b) => b.checkedAt.localeCompare(a.checkedAt))[0];
+  const latest = latestCheck(checks, type);
   if (latest && latest.state !== 'passed') return null;
   return ok.sort((a, b) => b.checkedAt.localeCompare(a.checkedAt))[0] ?? null;
 }
@@ -479,8 +483,10 @@ export function checkReasons(c: Pick<ProviderCandidate, 'checks'>, req: MatchReq
   const at = new Date(req.deadline);
   for (const t of [...new Set([...cfg.requiredChecks[req.rfqType], ...extraChecks])]) {
     if (checkValidAt(c.checks, t, at)) continue;
-    const now = checkValidAt(c.checks, t, new Date(Math.min(Date.now(), at.getTime())));
-    reasons.push(now ? `${checkLabel(t)} check expires before the deadline.` : `${checkLabel(t)} check not passed.`);
+    // Said from the record, not the clock: the latest check passed and lapses before the deadline.
+    const latest = latestCheck(c.checks, t);
+    const expiresBeforeDeadline = latest?.state === 'passed' && !!latest.expiresAt && new Date(latest.checkedAt) <= new Date(latest.expiresAt) && new Date(latest.expiresAt) < at;
+    reasons.push(expiresBeforeDeadline ? `${checkLabel(t)} check expires before the deadline.` : `${checkLabel(t)} check not passed.`);
   }
   return reasons;
 }

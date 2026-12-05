@@ -16,8 +16,9 @@ import { aiBody, aiClient, overCeiling } from './ai-route.js';
  * patterns: how a house is organised in BuildWise's own vocabulary (`PlanPattern` in @bw/domain), with no
  * coordinates, no copied geometry and no copied text. The solver remixes patterns into original houses.
  *
- *  - references: Exa finds published plans for the brief; Gemini reads the excerpts (delimited as untrusted data)
- *    into one pattern per reference; every pattern is checked by `normalisePattern` and cached per brief for 30 days.
+ *  - references: the weekly library job (`library-job.ts`, `learnReferences`) has Exa find published plans for common
+ *    briefs and Gemini read the excerpts (delimited as untrusted data) into one pattern per reference; every pattern
+ *    is checked by `normalisePattern` and stored per brief for 30 days. A request only reads them (`storedPatterns`).
  *  - upload: a plan or a house a person loves. The picture is re-encoded (JPEG, at most 1600 px, metadata dropped),
  *    shown to Gemini once and forgotten: neither the picture nor its pattern is stored.
  *
@@ -43,8 +44,6 @@ export const referencesBody = z.object({
 export type ReferenceBrief = z.infer<typeof referencesBody>;
 
 const CACHE_DAYS = 30;
-/** Enough cached patterns for a brief to skip a fresh search. */
-const CACHE_ENOUGH = 4;
 const MAX_RETURNED = 16;
 const MAX_REFERENCES = 12;
 
@@ -273,9 +272,62 @@ async function reencode(input: Buffer): Promise<Buffer> {
 
 const uploadBody = z.object({ image: z.string().max(MAX_DATA_URL) });
 
+// ---------------------------------------------------------------- the library job's part, and what requests read
+
+/** The patterns stored for a brief: its own key, else the same kind of house in any look, else any number of bedrooms. */
+export async function storedPatterns(s: Services, b: ReferenceBrief): Promise<PlanPattern[]> {
+  const keys = [queryKeyOf(b), `${b.type}|${b.storeys}|${b.bedrooms}|%`, `${b.type}|${b.storeys}|%`];
+  for (const k of keys) {
+    const rows = await s.db.tx({ kind: 'system' }, (sql) => many<{ pattern: PlanPattern }>(sql,
+      `select pattern from plan_patterns where query_key like $1 and not held and created_at > now() - make_interval(days => $2) order by created_at desc limit 60`, [k, CACHE_DAYS]));
+    const found = [...new Map(rows.map((r) => [r.pattern.id, r.pattern])).values()];
+    if (found.length) return found.slice(0, MAX_RETURNED);
+  }
+  return [];
+}
+
+/**
+ * The weekly library job's search for one brief: Exa finds published plans, Gemini reads them into patterns, and
+ * they are stored for requests to read. Returns how many were stored, or why none.
+ */
+export async function learnReferences(s: Services, b: ReferenceBrief): Promise<{ stored: number } | { reason: Reason }> {
+  const deps = depsOf(s);
+  if (!deps.gemini || !deps.exaApiKey) return { reason: 'not_connected' };
+  let refs: Reference[];
+  try { refs = await findReferences(b, deps.exaApiKey, deps.exaFetch ?? fetch); } catch (err) {
+    const status = (err as { statusCode?: number })?.statusCode;
+    await recordAiOutcome(s, 'references', false, `search ${status ?? 'failed'}`);
+    return { reason: status === 429 ? 'busy' : 'unavailable' };
+  }
+  if (!refs.length) return { reason: 'unavailable' };
+  const seen = { busy: false };
+  const cfg = { ...deps.gemini, warn: (m: string) => { if (/HTTP (429|503)\b/.test(m)) seen.busy = true; deps.gemini?.warn?.(m); } };
+  const res = await interact(cfg, 'references', {
+    system_instruction: `${PERSONA}\n\n${REFERENCES_SYSTEM}`,
+    input: referencesPrompt(b, refs),
+    generation_config: { thinking_level: 'low', max_output_tokens: 8000 },
+    response_format: { type: 'text', mime_type: 'application/json', schema: REFERENCES_SCHEMA },
+  }).catch(() => null);
+  const answer = res ? jsonOf(interactionText(res.body)) : null;
+  await recordAiOutcome(s, 'references', !!answer, answer ? undefined : seen.busy ? 'busy' : 'no answer');
+  if (!answer) return { reason: seen.busy ? 'busy' : 'unavailable' };
+  const patterns = patternsFromAnswer(answer, refs);
+  const queryKey = queryKeyOf(b);
+  await s.db.tx({ kind: 'system' }, async (sql) => {
+    for (const p of patterns) {
+      await sql.query(
+        // New ideas wait in a holding area until the engine jobs see them draw a checked house (engine-jobs.ts).
+        `insert into plan_patterns (id, source_kind, url, title, pattern, query_key, held) values ($1, $2, $3, $4, $5::jsonb, $6, true)
+         on conflict (id) do update set pattern = excluded.pattern, title = excluded.title, created_at = now()`,
+        [sha256(`${queryKey}|${p.id}`).slice(0, 40), p.source.kind, p.source.url ?? null, p.source.title ?? null, JSON.stringify(p), queryKey]);
+    }
+  });
+  return patterns.length ? { stored: patterns.length } : { reason: 'unavailable' };
+}
+
 // ---------------------------------------------------------------- routes
 
-type Reason = 'not_connected' | 'busy' | 'unavailable';
+type Reason = 'not_connected' | 'busy' | 'unavailable' | 'not_stored';
 
 /** Gemini settings whose warnings go to the request log and note whether a model said it was busy or over quota. */
 function watched(req: FastifyRequest, g: GeminiSettings) {
@@ -286,57 +338,14 @@ function watched(req: FastifyRequest, g: GeminiSettings) {
 
 export function registerReferences(app: FastifyInstance, s: Services) {
   app.post('/v1/build/references', async (req, reply) => {
-    const client = await aiClient(req, reply, s);
+    // Read from what the weekly library job stored (`library-job.ts`): a customer request never searches the web.
+    await aiClient(req, reply, s);
     const b = aiBody(req, referencesBody, 'Check the brief.');
     reply.header('cache-control', 'private, no-store');
-    const none = (reason: Reason) => ({ source: 'none' as const, reason, patterns: [] as PlanPattern[] });
-    const deps = depsOf(s);
-    if (!deps.gemini || !deps.exaApiKey) return none('not_connected');
-
-    const queryKey = queryKeyOf(b);
-    const cached = await s.db.tx({ kind: 'system' }, (sql) => many<{ pattern: PlanPattern }>(sql,
-      `select pattern from plan_patterns where query_key = $1 and created_at > now() - make_interval(days => $2) order by created_at desc limit 60`, [queryKey, CACHE_DAYS]));
-    const fromCache = [...new Map(cached.map((r) => [r.pattern.id, r.pattern])).values()];
-    if (fromCache.length >= CACHE_ENOUGH) return { source: 'cache' as const, patterns: fromCache.slice(0, MAX_RETURNED) };
-
-    if (await s.limiter.hit(`references:${client.ip}`, s.config.referencesLimits.perMinute)) return none('busy');
-    if (await overCeiling(s, 'references', s.config.referencesLimits.perDay)) return none('busy');
-
-    let refs: Reference[];
-    try {
-      refs = await findReferences(b, deps.exaApiKey, deps.exaFetch ?? fetch);
-    } catch (err) {
-      const status = (err as { statusCode?: number })?.statusCode;
-      req.log.warn({ err: (err as Error)?.name ?? 'error', status }, 'Plan reference search failed');
-      await recordAiOutcome(s, 'references', false, `search ${status ?? 'failed'}`);
-      return none(status === 429 ? 'busy' : 'unavailable');
-    }
-    if (!refs.length) return none('unavailable');
-
-    const { cfg, seen } = watched(req, deps.gemini);
-    const res = await interact(cfg, 'references', {
-      system_instruction: `${PERSONA}\n\n${REFERENCES_SYSTEM}`,
-      input: referencesPrompt(b, refs),
-      generation_config: { thinking_level: 'low', max_output_tokens: 8000 },
-      response_format: { type: 'text', mime_type: 'application/json', schema: REFERENCES_SCHEMA },
-    }).catch(() => null);
-    const answer = res ? jsonOf(interactionText(res.body)) : null;
-    await recordAiOutcome(s, 'references', !!answer, answer ? undefined : seen.busy ? 'busy' : 'no answer');
-    if (!answer) return none(seen.busy ? 'busy' : 'unavailable');
-    const patterns = patternsFromAnswer(answer, refs);
-    if (!patterns.length) return none('unavailable');
-
-    await s.db.tx({ kind: 'system' }, async (sql) => {
-      for (const p of patterns) {
-        await sql.query(
-          `insert into plan_patterns (id, source_kind, url, title, pattern, query_key) values ($1, $2, $3, $4, $5::jsonb, $6)
-           on conflict (id) do update set pattern = excluded.pattern, title = excluded.title, created_at = now()`,
-          [sha256(`${queryKey}|${p.id}`).slice(0, 40), p.source.kind, p.source.url ?? null, p.source.title ?? null, JSON.stringify(p), queryKey]);
-      }
-    });
-    const ids = new Set(patterns.map((p) => p.id));
-    return { source: 'web' as const, patterns: [...patterns, ...fromCache.filter((p) => !ids.has(p.id))].slice(0, MAX_RETURNED) };
+    const patterns = await storedPatterns(s, b);
+    return patterns.length ? { source: 'cache' as const, patterns } : { source: 'none' as const, reason: 'not_stored' as const, patterns: [] as PlanPattern[] };
   });
+
 
   app.post('/v1/build/references/upload', { bodyLimit: MAX_DATA_URL + 64 * 1024 }, async (req, reply) => {
     const client = await aiClient(req, reply, s);

@@ -1,5 +1,4 @@
 'use client';
-import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -16,7 +15,7 @@ import { ApiFailure, call } from '@/lib/client';
 import { softwareGl } from '@/lib/gpu';
 import { useDark } from '@/lib/use-dark';
 
-const Scene = dynamic(() => import('../build/Scene'), { ssr: false, loading: () => <div className="scene-loading">Preparing the 3D view…</div> });
+import Scene from '../build/SafeScene';
 
 /**
  * The Design Studio: a free editor for a whole building, in the spirit of home-design apps. A catalogue of rooms,

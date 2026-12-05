@@ -659,7 +659,8 @@ input.num { width: 5.5rem; }
 .describe form { margin-top: .5rem; align-items: end; }
 .swatches { display: flex; gap: 0; height: 30px; border-radius: 8px; overflow: hidden; border: 1px solid var(--hairline); }
 .swatches span { flex: 1; }
-.generate-bar { display: grid; gap: .6rem; position: sticky; bottom: .6rem; background: color-mix(in oklab, var(--surface) 92%, transparent); backdrop-filter: blur(8px); z-index: 2; }
+/* Not sticky: a bar held over the page hides the room choices beneath it on small screens. */
+.generate-bar { display: grid; gap: .6rem; }
 .generate-bar .build-nav { border-top: 0; padding-top: 0; align-items: center; }
 .btn-big { min-height: 50px; padding-inline: 1.4rem; font-size: 1.05rem; }
 .ask-drawer > summary { cursor: pointer; color: var(--text-2); padding: .3rem 0; }
@@ -1014,3 +1015,6 @@ input.num { width: 5.5rem; }
 .key-wall { background: color-mix(in oklab, var(--accent) 60%, white); } .key-door { background: #e08a00; } .key-window { background: #1f78c8; }
 .plan3d-pick { display: inline-flex; align-items: center; gap: .5rem; }
 .plan3d-sheet { display: grid; gap: .5rem; justify-items: start; }
+.scene-flat { width: 100%; height: 100%; display: grid; place-items: center; background: var(--surface); overflow: auto; }
+.scene-flat svg { width: 100%; height: 100%; max-height: 70vh; }
+.scene-flat-note { margin: .4rem .6rem; }

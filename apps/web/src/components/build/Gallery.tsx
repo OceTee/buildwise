@@ -1,5 +1,4 @@
 'use client';
-import dynamic from 'next/dynamic';
 import { useMemo, useState } from 'react';
 import {
   BUILDING_TYPES, BUILDING_TYPE_KEYS, DEFAULT_DESIGN_CONFIG, FT, candidateDesigns, planningAnalysis,
@@ -9,7 +8,7 @@ import { PaperPlan } from './paper-plan';
 import type { View } from './Scene';
 import { useDark } from '@/lib/use-dark';
 
-const Scene = dynamic(() => import('./Scene'), { ssr: false, loading: () => <div className="scene-loading">Preparing the 3D view…</div> });
+import Scene from './SafeScene';
 
 const PLOTS: { label: string; w: number; d: number }[] = [
   { label: '50 × 100 ft', w: 50 * FT, d: 100 * FT },

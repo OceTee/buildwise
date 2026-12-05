@@ -10,6 +10,8 @@ export const SENSITIVE_BODY_ROUTES = [
   /^\/v1\/auth\//, /^\/v1\/build\/(chat|interpret|feedback)/, /^\/v1\/threads/, /^\/v1\/messages/, /^\/v1\/account/, /^\/v1\/me/,
   // Staff MFA codes and recovery codes, staff grants, what people write as feedback (incl. staff triage notes).
   /^\/v1\/staff\//, /^\/v1\/moderation\/staff/, /^\/v1\/feedback/, /^\/v1\/moderation\/feedback/,
+  // Waitlist sign-ups (names, WhatsApp numbers, emails) and the owner's removal requests.
+  /^\/v1\/waitlist/, /^\/v1\/moderation\/launch/,
 ];
 const SENSITIVE_HEADERS = /^(authorization|cookie|set-cookie|x-internal-secret|x-client-ip|x-forwarded-for|x-real-ip|x-device-id|idempotency-key|proxy-authorization)$/i;
 const SENSITIVE_KEYS = /^(phone|phone_e164|phoneE164|email|code|otp|devCode|token|password|secret|authorization|cookie|displayName|display_name|message|text|body|ip|deviceId)$/i;

@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { Check, CircleAlert, Download, FileText, Layers, Loader2, PencilRuler, RefreshCw, TriangleAlert } from 'lucide-react';
-import { BUILDING_TYPES, bends, designConcept, flatsOf, isHouse, roomArea, shapeOf, walkThrough, type Design, type DesignConcept, type ProjectPlans } from '@bw/domain';
+import { BUILDING_TYPES, CONCEPT_NOTICE, bends, designConcept, flatsOf, isHouse, roomArea, shapeOf, walkThrough, type Design, type DesignConcept, type ProjectPlans } from '@bw/domain';
 import { money } from '@/lib/format';
 import { fmtCompact } from './planning-ui';
 import { RenderButton } from './RenderButton';
@@ -83,7 +83,7 @@ export function ConceptCard({ design, location, plans, currency, aiPending, capt
       </div>
       {saved && <p className="small muted" role="status">{saved}</p>}
       <RenderButton connected={renderConnected} capture={capture} type={info.label} style={design.brief.style} storeys={design.storeys} summary={design.summary.slice(0, 300)} />
-      <p className="small muted"><CircleAlert size={13} aria-hidden="true" /> A concept design: a registered architect and engineers prepare the drawings you build from and get the permit.</p>
+      <p className="small muted"><CircleAlert size={13} aria-hidden="true" /> <strong>{CONCEPT_NOTICE}</strong> A registered architect and engineers prepare the drawings you build from and get the permit.</p>
     </section>
   );
 }

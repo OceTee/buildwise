@@ -18,7 +18,9 @@
 - no worker cycle for **26 h** (the Vercel cron runs once a day at 05:00 UTC), or the last cycle failed;
 - an AI job that is connected but failing (latest failure in the last 15 min with no success since) or at its daily ceiling.
 
-Both thresholds are settings: `OUTBOX_ALERT_MINUTES` (default 10) and `WORKER_ALERT_HOURS` (default 26).
+- backups on but no `BACKUP_KEY`, no good backup for **26 h**, or the last backup failed ([daily-backup.md](daily-backup.md)).
+
+The thresholds are settings: `OUTBOX_ALERT_MINUTES` (default 10), `WORKER_ALERT_HOURS` (default 26) and `BACKUP_ALERT_HOURS` (default 26).
 
 A request's outbox events are dispatched right after its transaction commits; anything left over is picked up by the
 timed work that ordinary requests start in the background (at most once a minute per instance; `catchUp` in

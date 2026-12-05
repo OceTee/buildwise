@@ -15,6 +15,7 @@
  * Everything is deterministic and uses the same generator and checks as the rest of the engine.
  */
 import { livable } from './design-walk';
+import { bedroomLine, doorBetween, mainBedrooms } from './links';
 import { planningAnalysis } from './adjacency';
 import { BUILDING_TYPES, FEATURES, isHouse, type FeatureKey } from './building';
 import { DEFAULT_DESIGN_CONFIG, candidateDesigns, conceptFor, generateDesigns, normaliseBrief, type Design, type DesignBrief, type DesignConcept, type DesignConfig, type Plot, type Room, type RoomKind } from './design';
@@ -88,7 +89,7 @@ export function conceptMetrics(d: Design): ConceptMetrics {
   const floor = d.rooms.reduce((s, r) => s + roomArea(d, r), 0);
   const circ = d.rooms.filter((r) => CIRC.has(r.kind)).reduce((s, r) => s + roomArea(d, r), 0);
   const ground = d.rooms.filter((r) => r.storey === 0 && house.some((b) => b.id === r.block));
-  const beds = d.rooms.filter((r) => r.kind === 'bedroom' || r.kind === 'master');
+  const beds = mainBedrooms(d);
   const outdoor = d.elements.filter((e) => ['veranda', 'pergola', 'porch', 'balcony'].includes(e.kind));
   const outdoorRear = outdoor.filter((e) => e.storey === 0 && e.y + e.d / 2 > frontY + depth * 0.6);
   // Privacy: bedrooms set back from the street front, far down the plot, in a wing of their own.
@@ -272,8 +273,7 @@ function pointsOf(d: Design, m: ConceptMetrics): string[] {
   if (terrace) out.push(`${terrace.label ?? 'Garden terrace'}: ${r1(terrace.w)} × ${r1(terrace.d)} m of shaded outdoor room.`);
   if (d.elements.some((e) => e.label === 'Loggia')) out.push('A covered loggia upstairs, in front of a bedroom.');
   if (house) {
-    const suites = d.rooms.filter((r) => r.kind === 'ensuite').length; const beds = d.rooms.filter((r) => r.kind === 'bedroom' || r.kind === 'master').length;
-    if (beds) out.push(suites >= beds ? `All ${beds} bedrooms have their own bathroom.` : `${beds} bedrooms, ${suites} with their own bathroom.`);
+    const line = bedroomLine(d); if (line) out.push(`${line[0]!.toUpperCase()}${line.slice(1)}.`);
   }
   out.push(`${m.openPct}% of the plot stays open; ${m.circulationPct}% of the floor is hall and stair.`);
   return out.slice(0, 4);
@@ -421,7 +421,7 @@ export function shapedBy(d: Design, prefs: Preferences, m: ConceptMetrics = conc
   for (const p of prefs.priorities) {
     if (p === 'garden') out.push({ choice: `You asked for a ${PRIORITIES.garden.label.toLowerCase()}`, effect: `${m.openPct}% of your plot (${Math.round(m.openM2)} m²) stays open, ${Math.round(m.gardenM2)} m² of it behind the house.` });
     if (p === 'privacy') {
-      const beds = d.rooms.filter((r) => r.kind === 'bedroom' || r.kind === 'master');
+      const beds = mainBedrooms(d);
       const front = Math.min(...d.blocks.filter((b) => b.kind === 'house').map((b) => b.y));
       const away = beds.filter((r) => r.y >= front + 3).length;
       out.push({ choice: 'You asked for more privacy', effect: `${away} of ${beds.length} bedrooms sit behind the front rooms, away from the street${m.form === 'L' || m.form === 'T' ? ', in their own wing' : ''}.` });
@@ -429,7 +429,7 @@ export function shapedBy(d: Design, prefs: Preferences, m: ConceptMetrics = conc
     if (p === 'host') out.push({ choice: 'You wanted room to host', effect: `Living and dining together are ${Math.round(m.livingM2)} m²${m.outdoorRoomM2 ? `, opening to ${m.outdoorRoomM2} m² of covered terrace` : ''}.` });
   }
   if (prefs.purpose && out.length < 3) {
-    const beds = d.rooms.filter((r) => r.kind === 'bedroom' || r.kind === 'master').length; const suites = d.rooms.filter((r) => r.kind === 'ensuite').length;
+    const beds = mainBedrooms(d).length; const suites = mainBedrooms(d).filter((r) => d.rooms.some((e) => e.kind === 'ensuite' && doorBetween(d.openings, e, r))).length;
     if (prefs.purpose === 'family' && beds) out.push({ choice: 'A home for your family', effect: `${suites >= beds ? `Every one of the ${beds} bedrooms has its own bathroom` : `${beds} bedrooms, ${suites} ensuite`}${d.rooms.some((r) => r.kind === 'lounge' && r.storey > 0) ? ', with a family lounge upstairs' : ''}.` });
     if (prefs.purpose === 'tenants' || prefs.purpose === 'both') out.push({ choice: prefs.purpose === 'both' ? 'For your family and tenants' : 'A building for tenants', effect: `${Math.round(m.grossFloorM2)} m² of floor with ${m.circulationPct}% in halls and stairs, so most of what you build is lettable.` });
     if (prefs.purpose === 'own' || prefs.purpose === 'community') out.push({ choice: prefs.purpose === 'own' ? 'For your own use' : 'For a community', effect: `${BUILDING_TYPES[d.brief.type].label} on ${d.storeys} floor${d.storeys > 1 ? 's' : ''}, ${Math.round(m.grossFloorM2)} m², with ${m.openPct}% of the plot left open.` });

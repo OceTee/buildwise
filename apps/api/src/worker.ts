@@ -1,3 +1,6 @@
+import { runBackup } from './modules/backups.js';
+import { runEngineJobs } from './modules/engine-jobs.js';
+import { runLibraryJob } from './modules/library-job.js';
 import { mirrorChannel, notificationPrefs, uuidv7, type NotificationTopic } from '@bw/domain';
 import { many, one, type Sql } from './db/database.js';
 import type { Services } from './http/route.js';
@@ -13,6 +16,7 @@ import { sendSms } from './platform/sms.js';
 import { inBackground } from './platform/background.js';
 import { runWithContext, scrubText } from './platform/observability.js';
 import { heartbeat } from './modules/ops.js';
+import { forwardWaitlistRow } from './modules/launch.js';
 
 /**
  * Background work (spec §3.14): dispatch outbox events to SMS/email mirrors, run time-based transitions and
@@ -80,6 +84,10 @@ async function deliver(s: Services, e: OutboxRow) {
         const r = await sendSms(sql, s.pack, s.sms, payload.phone, `You have been invited to the project "${String(payload.projectName).slice(0, 80)}" on KoleNest. Sign in with this number to accept.`, 'notification');
         if (r.sent) delivered += 1; else errors.push(`sms cap (${r.scope})`);
       } catch (err) { errors.push(String(err).slice(0, 200)); }
+    }
+    // A waitlist sign-up is copied to the owner's Google Sheet when one is set (WAITLIST_SHEET_URL).
+    if (e.event_type === 'WaitlistJoined' && payload.waitlistId) {
+      try { if (await forwardWaitlistRow(s, sql, String(payload.waitlistId))) delivered += 1; } catch (err) { errors.push(String(err).slice(0, 200)); }
     }
     if (m && text) {
       for (const p of await recipientsOf(sql, payload)) {
@@ -205,6 +213,9 @@ export async function runRetention(s: Services): Promise<Record<string, number>>
     out.sessionsDeleted = (await sql.query(`delete from sessions where coalesce(revoked_at, created_at + interval '30 days') < now() - make_interval(days => $1) returning 1`, [r.sessionDays])).rows.length;
     out.revealsDeleted = (await sql.query(`delete from contact_reveals where created_at < now() - make_interval(days => $1) returning 1`, [r.contactRevealDays])).rows.length;
     out.choicesDeleted = (await sql.query(`delete from concept_choices where created_at < now() - interval '120 days' returning 1`)).rows.length;
+    // Waitlist IP and device hashes serve the hourly sign-up limits only; journey counts are kept for about a year.
+    out.waitlistHashesCleared = (await sql.query(`update waitlist set ip_hash = '', device_hash = null where ip_hash <> '' and created_at < now() - interval '2 days' returning 1`)).rows.length;
+    out.journeyEventsDeleted = (await sql.query(`delete from journey_events where day < current_date - 400 returning 1`)).rows.length;
     out.revealsPseudonymised = (await sql.query(`update contact_reveals set device_id = null where device_id is not null and created_at < now() - make_interval(days => $1) returning 1`, [r.contactRevealPseudonymiseDays])).rows.length;
 
     // Website chats where one side deleted their account, quiet for the retention window and not held by an open report.
@@ -263,13 +274,19 @@ export async function runWorkerCycle(s: Services, log: WorkerLog = silent) {
       const assistant = await trainAssistant(s).catch((e) => { s.errors.capture(e, { tags: { job: 'train-assistant' } }); log.error({ err: e, correlationId: cycleId }, 'assistant training failed'); return null; });
       const expiries = await runExpiries(s);
       const retention = await runRetention(s);
+      // The weekly library (the only web search): a few keys at a time, at most every few hours.
+      const library = await runLibraryJob(s).catch((e) => { s.errors.capture(e, { tags: { job: 'library' } }); return { failed: 1 }; });
+      // The daily backup of the database and listing photos (gates itself to once a day; photo copies every run).
+      // The design engine's jobs: catalogue, held plan ideas, price check, seller demand, morning summary (each gates itself).
+      const engineJobs = await runEngineJobs(s);
+      const backup = await runBackup(s).catch((e) => { s.errors.capture(e, { tags: { job: 'backup' } }); log.error({ err: e, correlationId: cycleId }, 'backup failed'); return { failed: 1 }; });
       const alerts = await runSavedSearches(s);
       const dispatched = await dispatchOutbox(s);
       const durationMs = Date.now() - started;
       await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'worker_cycle', { cycleId, ok: true, durationMs, dispatched, alerts }));
       // An idle cycle (every 15–30 s on a long-running worker) stays out of the logs.
       if (dispatched || alerts || durationMs > 5_000) log.info({ correlationId: cycleId, durationMs, dispatched, alerts, expiries, retention }, 'worker cycle');
-      return { cycleId, expiries, retention, alerts, dispatched, assistant };
+      return { cycleId, expiries, retention, alerts, dispatched, assistant, library, backup, engineJobs };
     } catch (e) {
       const durationMs = Date.now() - started;
       await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'worker_cycle', { cycleId, ok: false, durationMs, error: scrubText(String(e)).slice(0, 300) })).catch(() => undefined);
@@ -288,6 +305,9 @@ export async function runTimedWork(s: Services) {
   const expiries = await runExpiries(s);
   const alerts = await runSavedSearches(s);
   const dispatched = await dispatchOutbox(s);
+  // On a serverless host the library job also rides on ordinary requests (it gates itself to every few hours).
+  await runLibraryJob(s).catch((e) => s.errors.capture(e, { tags: { job: 'library' } }));
+  await runBackup(s).catch((e) => s.errors.capture(e, { tags: { job: 'backup' } }));
   return { expiries, alerts, dispatched };
 }
 

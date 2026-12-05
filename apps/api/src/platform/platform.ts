@@ -54,7 +54,7 @@ export type EventType =
   | 'PaymentAcknowledged'
   | 'CaseOpened' | 'CaseSafetyPaged' | 'CaseUpdated' | 'CaseDecided' | 'CaseAppealed' | 'CaseFinal' | 'TransactionReviewSubmitted' | 'TransactionReviewPublished' | 'TransactionReviewRemoved'
   | 'TenderCreated' | 'TenderOpened' | 'TenderQuestionAsked' | 'TenderClarificationPublished' | 'MilestonesSet' | 'MilestoneChanged' | 'VariationSubmitted' | 'VariationApproved'
-  | 'QuoteExpired' | 'SmsCapReached' | 'ProjectInvitationSent';
+  | 'QuoteExpired' | 'SmsCapReached' | 'ProjectInvitationSent' | 'WaitlistJoined' | 'ProductPurchased';
 
 /**
  * Writes an event in the business transaction, tagged with the correlation id of the request or worker cycle that wrote

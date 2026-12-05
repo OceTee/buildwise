@@ -26,26 +26,49 @@ function matches(text:string,c:Case) {
 function roomText(c:Case) {
   const base=generateDesigns(c.plot??{widthM:30,depthM:45},c.brief??{type:'bungalow',bedrooms:3}).designs[0];
   if(!base) return '';
-  let design=base, edits:DesignEdit[]=[], previous:RoomRequest|undefined, result='';
-  const history:{design:typeof base;edits:DesignEdit[];previous?:RoomRequest}[]=[];
-  for(const text of c.turns) {
-    const follow=readFollowUp(text);
-    if(follow==='undo') {
-      const old=history.pop();
-      if(!old) return '';
-      design=old.design; edits=old.edits; previous=old.previous;
-      result='Undid the last room change.';
+  let design = base;
+  let edits: DesignEdit[] = [];
+  let last: { before: typeof design; edits: DesignEdit[]; requests: RoomRequest[]; name: string } | undefined;
+  let result = '';
+  for (const text of c.turns) {
+    const follow = last ? readFollowUp(text) : null;
+    if (last && follow === 'undo') {
+      design = last.before;
+      edits = last.edits;
+      result = last.name + ' is back as it was.';
+      last = undefined;
       continue;
     }
-    const reading=readRoomRequests(text,design,previous?.rooms[0]);
-    if(reading.kind==='which') { result='Which room? '+reading.options.map(o=>o.name).join(', ');continue; }
-    const requests=follow && previous?[nudge(previous,follow==='more')]:reading.kind==='change'?reading.requests:[];
-    result='';
-    for(const q of requests) {
-      const change=tryRoomRequest(base,edits,q);
-      result+=' '+change.message;
-      if(change.ok) {history.push({design,edits,previous});design=change.design; edits=change.edits;previous=q;}
+    let requests: RoomRequest[];
+    if (last && follow) {
+      requests = last.requests.map(q => nudge(q, follow === 'more'));
+    } else {
+      const reading = readRoomRequests(text, design, last?.requests.at(-1)?.rooms[0]);
+      if (reading.kind === 'which') {
+        result = 'Which room do you mean? ' + reading.options.map(o => o.name).join(', ');
+        continue;
+      }
+      // Nothing to change, or a whole-house request (the house tools answer that, not a room change).
+      if (reading.kind !== 'change') {
+        result = '';
+        continue;
+      }
+      requests = reading.requests;
     }
+    // BuildWizard undoes a complete message, including all its successful wall moves.
+    const before = design;
+    const previousEdits = edits;
+    const messages: string[] = [];
+    for (const request of requests.slice(0, 6)) {
+      const change = tryRoomRequest(base, edits, request);
+      messages.push(change.message);
+      if (change.ok) {
+        edits = [...edits, ...change.edits];
+        design = change.design;
+        last = { before, edits: previousEdits, requests, name: change.name };
+      }
+    }
+    result = messages.join(' ');
   }
   return result;
 }

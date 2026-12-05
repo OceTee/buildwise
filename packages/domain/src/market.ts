@@ -66,6 +66,9 @@ import { DEFAULT_TENDER_CONFIG, type TenderConfig } from './tenders';
 import { DEFAULT_CONTRACTS_CONFIG, type ContractsConfig } from './contracts';
 import { DEFAULT_SOURCING_CONFIG, type SourcingConfig } from './sourcing';
 import { DEFAULT_PRIVACY_CONFIG, type PrivacyConfig } from './data-rights';
+import { DEFAULT_PRICE_BOOK_CONFIG, type PriceBookConfig } from './price-book';
+import { DEFAULT_SELLER_MATCH_CONFIG, type SellerMatchConfig } from './seller-match';
+import { DEFAULT_MONETISATION_CONFIG, type MonetisationConfig } from './monetisation';
 
 export interface MarketPack {
   id: string;
@@ -83,6 +86,8 @@ export interface MarketPack {
     chatsPerNewAccountPerDay: number; listingsPerNewAccountPerDay: number;
     /** Public-beta feedback and bug reports from one IP address or one device. */
     feedbackPerIpPerHour: number; feedbackPerDevicePerHour: number;
+    /** Waitlist sign-ups per IP and per device per hour (a shared connection or a phone adding family members). */
+    waitlistPerIpPerHour: number; waitlistPerDevicePerHour: number;
   };
   /**
    * SMS spend control (§16, §21.1): the most text messages (sign-in codes and notification copies) sent in a day, in
@@ -140,6 +145,12 @@ export interface MarketPack {
   sourcing: SourcingConfig;
   /** Data exports, retention windows (§20.3) and staff second-factor timing ([Proposed]; counsel confirms per D-07). */
   privacy: PrivacyConfig;
+  /** Phase 5 price book: when a price is stale, the smallest sample, which price checks price which lines ([Proposed]). */
+  priceBook: PriceBookConfig;
+  /** Phase 5 seller matcher: ranking weights, distances, sponsored slots, how many sellers "Get quotes" asks ([Proposed]). */
+  sellerMatch: SellerMatchConfig;
+  /** Phase 5 payment hooks: Kọ́léNest's own products, the owner's working numbers, all `approved: false`. */
+  monetisation: MonetisationConfig;
 }
 
 const brand = (opts?: string[]): CategoryAttribute => ({ key: 'brand', label: 'Brand', type: 'text', required: true, filterable: true, max: 60, ...(opts ? { type: 'enum' as const, options: opts.map((o) => ({ value: o.toLowerCase(), label: o })) } : {}) });
@@ -176,7 +187,7 @@ export const DEMO_MARKET: MarketPack = {
     ] },
   ],
   tax: { code: 'VAT', label: 'VAT (demo rate)', ratePercent: 7.5 },
-  limits: { revealsPerUserPerDay: 20, revealsPerDevicePerHour: 3, otpPerNumberPerHour: 3, otpPerIpPerHour: 10, chatsPerNewAccountPerDay: 20, listingsPerNewAccountPerDay: 5, feedbackPerIpPerHour: 10, feedbackPerDevicePerHour: 5 },
+  limits: { revealsPerUserPerDay: 20, revealsPerDevicePerHour: 3, otpPerNumberPerHour: 3, otpPerIpPerHour: 10, chatsPerNewAccountPerDay: 20, listingsPerNewAccountPerDay: 5, feedbackPerIpPerHour: 10, feedbackPerDevicePerHour: 5, waitlistPerIpPerHour: 30, waitlistPerDevicePerHour: 10 },
   messaging: { smsDailyCap: 3000, smsDailyCapByCallingCode: { '+234': 2500 }, smsWarnAtPct: 80 },
   moderation: { materialPriceChangePct: 20, outlierMinObservations: 20, outlierFactor: 3, reportThreshold: 3, establishedSellerMinLiveDays: 30, qaSamplePct: 5 },
   policy: {
@@ -329,6 +340,9 @@ export const DEMO_MARKET: MarketPack = {
   contracts: DEFAULT_CONTRACTS_CONFIG,
   sourcing: DEFAULT_SOURCING_CONFIG,
   privacy: DEFAULT_PRIVACY_CONFIG,
+  priceBook: DEFAULT_PRICE_BOOK_CONFIG,
+  sellerMatch: DEFAULT_SELLER_MATCH_CONFIG,
+  monetisation: DEFAULT_MONETISATION_CONFIG,
 };
 
 export const MARKETS: Record<string, MarketPack> = { [DEMO_MARKET.id]: DEMO_MARKET };

@@ -1,6 +1,6 @@
 'use client';
 import type { ReactNode } from 'react';
-import { WET, loggiaColumns, type Design, type Furnishing, type Room } from '@bw/domain';
+import { CONCEPT_NOTICE, WET, loggiaColumns, type Design, type Furnishing, type Room } from '@bw/domain';
 import { balconyRails, elPosts, elSides } from './elements';
 import { StairLines, doorLeaves, elementLabel, entranceDoor, entryArrow, extentOf, floorName, floorOf, lineOn, outdoorSet, overlapArea, planFrame, rectAlong, rectOn, roomLabel, slatLines, swingZones, thicknessAt, wallPieces } from './plan-parts';
 import { FurnitureSymbol, Plant, rugsFor, type PlanFrame } from './plan-symbols';
@@ -70,7 +70,7 @@ export function PlanBoards({ design, name, project, date }: { design: Design; na
                 <tspan fontWeight={700} fill={TEXT}>Kọ́léNest</tspan>  ·  {name}  ·  {project}{out ? `  ·  ${out.name} drawn on sheet A-101` : ''}
               </text>
               <text x={A3.w - side} y={A3.h - 8.5} fontSize={2.4} fill={MUTED} textAnchor="end">
-                {no}  ·  1:{scale} at A3  ·  {date}  ·  Street at the bottom  ·  Concept design, not for construction
+                {no}  ·  1:{scale} at A3  ·  {date}  ·  Street at the bottom  ·  {CONCEPT_NOTICE}
               </text>
             </svg>
           </figure>

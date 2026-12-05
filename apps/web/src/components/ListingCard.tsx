@@ -7,6 +7,8 @@ export interface CardListing {
   negotiable?: boolean; quoteOnRequest?: boolean; perBaseUnit?: { amountMinor: string; currency: string; unit: string } | null;
   area: { label: string; region: string } | null; deliveryOffered?: boolean; photo: { urls: { card: string; thumb: string }; alt: string | null } | null;
   sellerName?: string | null; sellerKind?: string | null; publishedAt: string | null; verified?: boolean;
+  /** Posted by a real seller before launch. */
+  foundingSeller?: boolean;
 }
 
 export function ListingCard({ l, slot, priority = false }: { l: CardListing; slot?: 'organic' | 'top' | 'promoted'; priority?: boolean }) {
@@ -28,6 +30,7 @@ export function ListingCard({ l, slot, priority = false }: { l: CardListing; slo
         </div>
         <div className="inline" style={{ gap: '.3rem', marginTop: 'auto', paddingTop: '.3rem' }}>
           {l.verified && <span className="pill pill-good"><BadgeCheck size={12} aria-hidden="true" />Checked business</span>}
+          {l.foundingSeller && <span className="pill" title="Listed before Kọ́léNest opened to buyers">Founding seller</span>}
           {l.deliveryOffered && <span className="pill"><Truck size={12} aria-hidden="true" />Delivery</span>}
           {l.negotiable && <span className="pill">Negotiable</span>}
         </div>

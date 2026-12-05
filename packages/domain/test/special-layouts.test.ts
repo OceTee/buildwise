@@ -42,7 +42,8 @@ describe('special layouts: rings, courts and rows of pavilions', () => {
       const page = remixGallery(plot, brief, {} as never, { seed: 21, count: 12 });
       const kinds = page.options.map((o) => kind(o.design)).filter(Boolean);
       expect(new Set(kinds).size, `${plot.widthM} ${brief.storeys}s: ${kinds}`).toBeGreaterThanOrEqual(least);
-      expect(page.options.length).toBeGreaterThan(5);
+      // One option per layout family, picked by DNA (brief 5.3): four to six.
+      expect(page.options.length).toBeGreaterThanOrEqual(4);
     }
   }, 60_000);
   it('every special idea is told in its own words', () => {

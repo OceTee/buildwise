@@ -1,0 +1,43 @@
+name: Nightly engine run
+
+# The design engine's nightly jobs (brief section 7) that need no data and no secrets: 300 avatar briefs and a sample of
+# the full sweep, scored, with gaps reports; then the self-test against its stored baseline. A failing self-test fails
+# the run, so GitHub emails the owner, and nothing is deployed from it (the live version stays). The results are kept as
+# artifacts for 30 days. Every brief here is test data: nothing is written to any database.
+on:
+  schedule:
+    - cron: '30 1 * * *' # 02:30 in Lagos
+  workflow_dispatch:
+    inputs:
+      full:
+        description: 'Run the whole sweep (hours) instead of a sample'
+        type: boolean
+        default: false
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Avatar run (300 briefs, a new seed each night)
+        run: pnpm avatars 300 "$(date -u +%Y%m%d)" | tee avatars.txt
+      - name: Sweep (sample, or all of it when asked)
+        run: |
+          if [ "${{ inputs.full }}" = "true" ]; then pnpm avatars --sweep 100000 20 | tee sweep.txt; else pnpm avatars --sweep 600 3 | tee sweep.txt; fi
+      - name: Self-test against the baseline
+        run: pnpm selftest | tee selftest.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: engine-${{ github.run_number }}
+          path: |
+            avatars.txt
+            sweep.txt
+            selftest.txt
+            packages/domain/bench/avatars/out/
+          retention-days: 30

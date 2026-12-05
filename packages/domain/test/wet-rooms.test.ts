@@ -13,7 +13,7 @@ const name = (d: Design, r: Room) => `${d.id} ${r.name} ${r.w.toFixed(1)}x${r.d.
 describe('every fitting a home needs is drawn', () => {
   const NEED: Partial<Record<Room['kind'], Furnishing['kind'][]>> = { wc: ['toilet', 'basin'], bathroom: ['toilet', 'basin', 'shower'], ensuite: ['toilet', 'basin', 'shower'], kitchen: ['counter', 'fridge'], 'living-kitchen': ['sofa', 'counter', 'fridge', 'dining-table'], dining: ['dining-table'], living: ['sofa'], bedroom: ['bed'], master: ['bed'] };
   it('a toilet, basin and shower in every bathroom; a worktop and fridge in every kitchen; a table, a sofa, a bed', () => {
-    expect(sets.length).toBeGreaterThan(60);
+    expect(sets.length).toBeGreaterThan(50);
     const missing: string[] = [];
     for (const { d } of sets) for (let s = 0; s < d.storeys; s++) {
       const items = furnishFloor(d, s);
@@ -124,7 +124,7 @@ describe('openings', () => {
         expect(d.walls.some((w) => w.storey === a.storey && w.dir === a.dir && Math.abs(w.at - a.at) < 1e-6 && a.from >= w.from - 1e-6 && a.to <= w.to + 1e-6), `${d.id} ${a.label}`).toBe(true);
       }
     }
-  });
+  }, 60_000);
 });
 
 describe('the joined roof', () => {

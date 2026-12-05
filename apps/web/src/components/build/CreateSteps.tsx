@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useState } from 'react';
 import { Check, Crown, Home, LandPlot, Leaf, MapPin, Plus, Sparkles, Wand2 } from 'lucide-react';
 import {
@@ -33,7 +34,7 @@ export function WhatStep({ stepRef, kicker, type, purpose, onPurpose, onPick, on
   const purposeOptions = type && purposeQuestion(type);
   return (
     <div className="stack">
-      <StepHead stepRef={stepRef} kicker={kicker} title="What are you building?">Pick one. Kọ́léNest does the designing: you only choose the plot, the size and a few extras.</StepHead>
+      <StepHead stepRef={stepRef} kicker={kicker} title="What are you building?">Pick one. Kọ́léNest does the designing: you only choose the plot, the size and a few extras. Published plans from architects are offered alongside, to check build rights with the publisher.</StepHead>
       <div className="segs family-tabs" role="tablist" aria-label="Kinds of building">
         {(Object.keys(BUILDING_FAMILIES) as BuildingFamily[]).map((f) => (
           <button key={f} type="button" role="tab" aria-selected={family === f} className={`seg${family === f ? ' on' : ''}`} onClick={() => setFamily(f)}>{BUILDING_FAMILIES[f].label}</button>
@@ -72,6 +73,7 @@ export function WhatStep({ stepRef, kicker, type, purpose, onPurpose, onPick, on
           <button type="submit" className="btn" disabled={!text.trim()}><Wand2 size={16} aria-hidden="true" /> Use this</button>
         </form>
       </details>
+      <p className="small muted">Want to hear first when the full app opens in your area? <Link href="/waitlist">Join the waitlist</Link>.</p>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { BUILDING_TYPES, HOME_ROOMS, HOME_ROOM_GROUPS, HOME_ROOM_KEYS, askFor, askedRooms, isHouse, needsLift, roomCount, suggestedParking, FEATURES, type DesignBrief, type DesignConfig, type FeatureKey, type FitAdvice, type HomeRoomGroup, type Plot } from '@bw/domain';
+import { BUILDING_TYPES, PARKING_POSITIONS, HOME_ROOMS, HOME_ROOM_GROUPS, HOME_ROOM_KEYS, askFor, askedRooms, isHouse, needsLift, roomCount, suggestedParking, FEATURES, type DesignBrief, type DesignConfig, type FeatureKey, type FitAdvice, type ParkingPosition, type HomeRoomGroup, type Plot } from '@bw/domain';
 import { engine } from '@/lib/engine';
 
 export function Stepper({ id, label, value, min, max, step = 1, format, hint, onChange }: {
@@ -45,8 +45,16 @@ export function RoomPicker({ brief, setBrief }: { brief: DesignBrief; setBrief: 
           )
           : <Stepper id="st-units" label={units.label} value={brief.units} min={units.min} max={units.max} step={units.step} onChange={(n) => setBrief({ units: n })} />)}
         {house && <Stepper id="st-bath" label="Shared bathrooms" value={brief.bathrooms} min={brief.allEnsuite || (brief.ensuite && brief.bedrooms === 1) ? 0 : 1} max={4} onChange={(n) => setBrief({ bathrooms: n })} />}
-        <Stepper id="st-park" label="Parking spaces" value={brief.parking} min={0} max={house ? 2 : 60} onChange={(n) => setBrief({ parking: n })} />
+        <Stepper id="st-park" label="Cars to park" value={brief.parking} min={0} max={house ? 20 : 500} step={brief.parking >= 20 && !house ? 10 : 1} onChange={(n) => setBrief({ parking: n })} />
       </div>
+      {brief.parking > 0 && (
+        <div className="field">
+          <label htmlFor="park-pos" className="label">Where the cars park</label>
+          <select id="park-pos" value={brief.parkingPosition ?? 'auto'} onChange={(e) => setBrief({ parkingPosition: e.target.value as ParkingPosition })}>
+            {PARKING_POSITIONS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
+          </select>
+        </div>
+      )}
       {!house && brief.parking !== suggestedParking(brief.type, brief.storeys, brief.units) && (
         <p className="small muted">Planning offices often ask for about {suggestedParking(brief.type, brief.storeys, brief.units)} spaces for this. <button type="button" className="btn btn-small btn-ghost" onClick={() => setBrief({ parking: suggestedParking(brief.type, brief.storeys, brief.units) })}>Use that</button></p>
       )}

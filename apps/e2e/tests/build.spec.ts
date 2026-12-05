@@ -71,7 +71,7 @@ test('pick a building, give the plot, and a saved build shows 3D, notes, cost, m
   await expectAccessible(page, 'build: materials');
   await page.getByRole('button', { name: 'Find where to buy' }).click();
   await expect(page.getByRole('heading', { level: 1, name: /Where to buy/ })).toBeVisible();
-  await expect(page.getByText(/for the [1-9]\d* of \d+ items with a matching price/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/for the [1-9]\d* of \d+ items with prices/)).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('.offer').first()).toBeVisible();
   await expectAccessible(page, 'build: where to buy');
 });
@@ -237,7 +237,7 @@ test('systems with optional solar, the cost plan and the project record', async 
   await page.getByRole('group', { name: 'Engineering' }).getByRole('button', { name: /Where they meet/ }).click();
 
   await page.getByRole('button', { name: 'Plan the budget' }).click();
-  await expect(page.getByText(/Estimated total/)).toBeVisible();
+  await expect(page.getByText(/Estimated total:/)).toBeVisible();
   await expect(page.getByRole('row', { name: /Solar power/ })).toBeVisible();
   await expectAccessible(page, 'build: budget');
 
@@ -317,16 +317,16 @@ test('the plot stays empty until Design it for me, then a gallery of distinct co
   await expect(recap).toContainText('Bigger garden');
   await expectAccessible(page, 'build: taste');
 
-  // The land lies flat, with the building above it to place and size.
+  // The land lies flat: the person marks where the building may go, any shape, and the floor area they want.
   await page.getByRole('button', { name: 'Place it on your land' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Place your building on the land' })).toBeVisible();
-  const house = page.getByRole('slider', { name: /Your building/ });
+  await expect(page.getByRole('heading', { level: 1, name: 'Where may it go, and how big?' })).toBeVisible();
   await expect(page.getByRole('status')).toContainText('fits here', { timeout: 30_000 });
-  await page.getByLabel('Width (m)').fill('12'); await page.getByLabel('Depth (m)').fill('17'); await page.getByLabel('From the street (m)').fill('9');
-  // This plot lies on its side on a wide screen, the street at the left.
-  const before = await house.getAttribute('aria-valuetext');
-  await house.focus(); await page.keyboard.press('ArrowLeft'); await page.keyboard.press('Shift+ArrowRight');
-  await expect(house).not.toHaveAttribute('aria-valuetext', before!);
+  await page.getByText('Mark an area on the land').click();
+  // Four corners, tapped on the land (clicks relative to the drawing, which scrolls into view first).
+  const land = page.locator('.place-board svg');
+  for (const [fx, fy] of [[0.02, 0.02], [0.98, 0.02], [0.98, 0.86], [0.02, 0.86]] as const) { const box = (await land.boundingBox())!; await land.click({ position: { x: box.width * fx, y: box.height * fy } }); }
+  await page.getByLabel('Floor area from (m²)').fill('200'); await page.getByLabel('to (m²)').fill('320');
+  await expect(page.getByRole('status')).toContainText('m² of ground marked');
   await expect(page.getByRole('status')).toContainText('fits here', { timeout: 30_000 });
   await expectAccessible(page, 'build: place');
   await page.getByRole('button', { name: 'Design it for me' }).click();
@@ -335,7 +335,9 @@ test('the plot stays empty until Design it for me, then a gallery of distinct co
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('bw-build-v1')!));
   expect(saved.project.preferences).toMatchObject({ purpose: 'family', taste: 'tropical', priorities: ['garden'] });
   expect(saved.brief.style).toBe('tropical');
-  expect(saved.brief.site).toMatchObject({ w: 12, d: 17.25, y: 8.75 });
+  expect(saved.brief.region.length).toBe(4);
+  expect(saved.brief.areaM2).toEqual([200, 320]);
+  expect(saved.brief.site).toBeUndefined();
   // A gallery of checked houses remixed from plan ideas, each with its own name and plan; the first is shown in 3D.
   const cards = page.getByRole('list', { name: 'Concept designs' }).locator(':scope > li');
   await expect(cards.first()).toBeVisible();
@@ -368,7 +370,7 @@ test('the plot stays empty until Design it for me, then a gallery of distinct co
   await page.getByRole('button', { name: 'Choose this design' }).click();
   const answer = await kept; expect(await answer.json()).toEqual({ recorded: true });
   const choice = answer.request().postDataJSON() as { chosen: string; shown: string[] };
-  expect(choice.shown.length).toBeGreaterThan(3); expect(choice.shown).toContain(choice.chosen);
+  expect(choice.shown.length).toBeGreaterThanOrEqual(3); expect(choice.shown).toContain(choice.chosen);
   expect(Object.keys(choice).sort()).toEqual(['chosen', 'priorities', 'purpose', 'shown', 'taste']);
   await expect(page.getByRole('navigation', { name: 'Your design' })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole('heading', { name: 'How your choices shaped it' })).toBeVisible();

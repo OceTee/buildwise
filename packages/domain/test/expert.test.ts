@@ -86,7 +86,9 @@ describe('neural networks', () => {
 describe('layout guide', () => {
   it('expects roomy plots to work better than impossible ones, for every recipe', () => {
     const net = layoutGuide(); const brief = normaliseBrief({ type: 'bungalow', storeys: 1, bedrooms: 3 });
-    const mean = (w: number, dM: number) => { const ks = allRecipeKeys(1); return ks.reduce((s, k) => s + readPolicy(net, { widthM: w, depthM: dM }, brief, k, DEFAULT_DESIGN_CONFIG)!.pass, 0) / ks.length; };
+    // Recipes of arrangements added after the guide was trained (clusters, comb) are drawn without it: it reads them as unknown.
+    const ks = allRecipeKeys(1).filter((k) => readPolicy(net, { widthM: 20, depthM: 30 }, brief, k, DEFAULT_DESIGN_CONFIG));
+    const mean = (w: number, dM: number) => ks.reduce((s, k) => s + readPolicy(net, { widthM: w, depthM: dM }, brief, k, DEFAULT_DESIGN_CONFIG)!.pass, 0) / ks.length;
     expect(mean(22, 36)).toBeGreaterThan(mean(10, 18) + 0.05);
     expect(readPolicy(net, { widthM: 20, depthM: 30 }, brief, 'garden-court', DEFAULT_DESIGN_CONFIG)).toBeNull();
   });
@@ -96,7 +98,8 @@ describe('layout guide', () => {
       const brief = { type: storeys === 2 ? 'duplex' as const : 'bungalow' as const, storeys, bedrooms };
       a += remixGallery({ widthM: w, depthM: d }, brief, {}, { seed: 5 }).options.length; b += remixGallery({ widthM: w, depthM: d }, brief, {}, { seed: 5, guide: false }).options.length;
     }
-    expect(a).toBeGreaterThanOrEqual(b - 2);
+    // Pages are picked by layout DNA (brief 5.3), so their length varies more with what was drawn: within 20%.
+    expect(a).toBeGreaterThanOrEqual(Math.floor(b * 0.8));
   }, 30_000);
 });
 

@@ -15,7 +15,7 @@ const STATUS: Record<string, { label: string; cls: string; help: string }> = {
   blocked: { label: 'Removed', cls: 'pill-bad', help: 'Removed by moderation.' },
 };
 
-export function MyAdRow({ l }: { l: any }) {
+export function MyAdRow({ l, promote = true }: { l: any; promote?: boolean }) {
   const router = useRouter();
   const [panel, setPanel] = useState<'' | 'renew' | 'close' | 'appeal'>('');
   const [busy, setBusy] = useState(false);
@@ -58,7 +58,7 @@ export function MyAdRow({ l }: { l: any }) {
             {l.allowedCommands.includes('resubmit') && <button type="button" className="btn btn-small btn-primary" disabled={busy} onClick={() => cmd('resubmit')}>Resubmit</button>}
             {l.allowedCommands.includes('renew') && <button type="button" className="btn btn-small" aria-expanded={panel === 'renew'} onClick={() => setPanel(panel === 'renew' ? '' : 'renew')}>Renew</button>}
             {l.allowedCommands.includes('reopen') && <button type="button" className="btn btn-small" disabled={busy} onClick={() => cmd('reopen')}>Reopen</button>}
-            {(l.status === 'live' || l.status === 'in_review') && <Link className="btn btn-small" href={`/promote/${l.id}`}>Promote</Link>}
+            {promote && (l.status === 'live' || l.status === 'in_review') && <Link className="btn btn-small" href={`/promote/${l.id}`}>Promote</Link>}
             {l.allowedCommands.includes('close') && <button type="button" className="btn btn-small" aria-expanded={panel === 'close'} onClick={() => setPanel(panel === 'close' ? '' : 'close')}>Close</button>}
             {l.appeal?.canAppeal && <button type="button" className="btn btn-small" aria-expanded={panel === 'appeal'} onClick={() => setPanel(panel === 'appeal' ? '' : 'appeal')}>Appeal</button>}
           </div>

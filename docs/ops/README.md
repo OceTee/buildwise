@@ -11,6 +11,7 @@ the website as a separate Vercel project.
 | [incident-response.md](incident-response.md) | Anything is broken: start here |
 | [deploy-and-rollback.md](deploy-and-rollback.md) | Shipping a commit, undoing a bad deploy |
 | [database-restore.md](database-restore.md) | Data lost or corrupted; the quarterly restore drill |
+| [daily-backup.md](daily-backup.md) | The app's own daily encrypted backup (database + listing photos); restoring one |
 | [blob-backup.md](blob-backup.md) | Backing up and restoring uploaded files |
 | [account-takeover.md](account-takeover.md) | Someone else is using an account, or a staff account is compromised |
 | [sms-pumping.md](sms-pumping.md) | Sign-in code requests or SMS spend spike |

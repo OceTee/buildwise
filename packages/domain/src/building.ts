@@ -78,12 +78,12 @@ const HOME_FEATURES: FeatureKey[] = ['family-lounge', 'gym', 'gaming', 'cinema',
 export const BUILDING_TYPES: Record<BuildingType, BuildingTypeInfo> = {
   bungalow: {
     label: 'Bungalow', family: 'home', blurb: 'A single-storey family home.',
-    storeys: { min: 1, max: 1, default: 1 }, bedrooms: { label: 'Bedrooms', min: 1, max: 6, default: 3 },
+    storeys: { min: 1, max: 1, default: 1 }, bedrooms: { label: 'Bedrooms', min: 1, max: 14, default: 3 },
     features: HOME_FEATURES, storeyHeightM: 3.0, corridorM: 1.2, corridorNames: ['Hallway', 'Landing'], bands: [], costFactor: 1, m2PerPerson: 30,
   },
   duplex: {
     label: 'Duplex', family: 'home', blurb: 'A family home on two or three floors.',
-    storeys: { min: 2, max: 3, default: 2 }, bedrooms: { label: 'Bedrooms', min: 2, max: 6, default: 4 },
+    storeys: { min: 2, max: 3, default: 2 }, bedrooms: { label: 'Bedrooms', min: 2, max: 14, default: 4 },
     features: [...HOME_FEATURES, 'lift'], storeyHeightM: 3.0, corridorM: 1.2, corridorNames: ['Hallway', 'Landing'], bands: [], costFactor: 1.05, m2PerPerson: 35,
   },
   terrace: {
@@ -95,7 +95,7 @@ export const BUILDING_TYPES: Record<BuildingType, BuildingTypeInfo> = {
   apartments: {
     label: 'Block of flats', family: 'home', blurb: 'Apartments around a shared stair (and lift when tall).',
     storeys: { min: 2, max: 10, default: 4 }, bedrooms: { label: 'Bedrooms per flat', min: 1, max: 5, default: 2 },
-    units: { label: 'Flats per floor', short: 'flats per floor', min: 2, max: 8, step: 1, default: 4, perFloor: true },
+    units: { label: 'Flats per floor', short: 'flats per floor', min: 1, max: 8, step: 1, default: 4, perFloor: true },
     features: ['gym', 'laundry', 'lift'], storeyHeightM: 3.0, corridorM: 1.5, corridorNames: ['Entrance corridor', 'Corridor'],
     bands: [[9, 9], [10.5, 10.5], [8, 8]], costFactor: 1.05, m2PerPerson: 30,
   },

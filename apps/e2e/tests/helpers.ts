@@ -71,7 +71,7 @@ export async function signIn(page: Page, phone: string, next = '/') {
 }
 
 /** WCAG 2.2 AA scan; fails on serious or critical violations. */
-export async function expectAccessible(page: Page, label: string) {
+export async function expectAccessible(page: Page, label = 'Page') {
   // Next streams metadata after client-side navigation; wait for the real title before scanning.
   await expect(page).toHaveTitle(/Kọ́léNest/);
   // No sideways scrolling: content must fit the viewport (WCAG 1.4.10 reflow).
