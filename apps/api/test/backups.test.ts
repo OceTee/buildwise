@@ -63,7 +63,7 @@ describe('backups', () => {
       (h.services.config.backups as { secret: string | null }).secret = null;
       expect(await runBackup(h.services)).toEqual({ skipped: 'no-key' });
       const res = await h.call(null, 'GET', '/health/details');
-      expect(res.body.alerts).toEqual(expect.arrayContaining(['backups are not set up: set BACKUP_KEY']));
+      expect(res.body.alerts).toEqual(expect.arrayContaining(['backups have no key: set BACKUP_KEY']));
     } finally { await h.close(); }
   }, 60_000);
 });

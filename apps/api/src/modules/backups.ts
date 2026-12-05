@@ -9,7 +9,8 @@ import { foreignKeys, ident, type Fk } from './test-data.js';
 
 /**
  * Daily backups of real data (beta readiness, item 10). Once a day the worker writes one copy of every table to
- * storage (`backups/db/<date>-<id>.knbk`: JSON, gzipped, then AES-256-GCM with a key from BACKUP_KEY), and copies
+ * storage (`backups/db/<date>-<id>.knbk`: JSON, gzipped, then AES-256-GCM with a key from BACKUP_KEY, or from
+ * AUTH_SECRET when that is not set, so backups need no setup), and copies
  * each listing photo once to `backups/files/<key>`. Copies older than BACKUP_KEEP_DAYS go, as do photo copies that
  * many days after their photo was removed (so a deleted account's photos do not live on in backups). `restoreBackup`
  * loads a copy into an empty database of the same schema and puts the photos back.

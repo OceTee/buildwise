@@ -162,7 +162,7 @@ export function registerOps(app: FastifyInstance, s: Services) {
     // Backups (BACKUP_ALERT_HOURS, 26): a good database copy within the day, and a key to make one with.
     const backupAge = ageSeconds(body.lastBackupAt);
     if (config.backups.on) {
-      if (!config.backups.secret) alerts.push('backups are not set up: set BACKUP_KEY');
+      if (!config.backups.secret) alerts.push('backups have no key: set BACKUP_KEY');
       else if (backupAge == null || backupAge > config.backups.alertHours * 3600) alerts.push(backupAge == null ? 'no backup made yet' : `last backup ${Math.round(backupAge / 3600)} h ago`);
       if (body.backup?.detail?.ok === false) alerts.push('last backup failed');
     }
@@ -175,7 +175,7 @@ export function registerOps(app: FastifyInstance, s: Services) {
       // The timed work that ordinary requests start in the background between cron runs (serverless catch-up).
       catchUp: { lastRunAt: iso(body.catchUp?.at), lastRunSeconds: ageSeconds(body.catchUp?.at), ...(body.catchUp?.detail ?? {}) },
       ai: { jobs: body.ai, architectReviewsToday: body.architectToday, architectDailyLimit: config.architectLimits.perDay, paidAi: paidAiJobs(config.providers) },
-      backup: { on: config.backups.on, lastAt: iso(body.lastBackupAt), lastSeconds: backupAge, ...(body.backup?.detail ?? {}) },
+      backup: { on: config.backups.on, keySource: config.backups.keySource, lastAt: iso(body.lastBackupAt), lastSeconds: backupAge, ...(body.backup?.detail ?? {}) },
       maintenance: config.maintenance.on, errorTracking: config.errorTracking.kind,
     };
     // `?strict=1` turns alerts into a 503, for monitors that only look at the status code.

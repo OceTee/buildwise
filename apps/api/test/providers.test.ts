@@ -84,7 +84,7 @@ describe('configuration guards', () => {
   const saved = { ...process.env };
   afterEach(() => { process.env = { ...saved }; });
   const base = { AUTH_SECRET: 'a'.repeat(40), INTERNAL_API_SECRET: 'b'.repeat(40), CHECKOUT_WEBHOOK_SECRET: 'c'.repeat(40), CRON_SECRET: 'd'.repeat(40), DATABASE_URL: 'postgres://x' };
-  const clean = ['OTP_LIMIT_PER_HOUR', 'APP_ENV', 'RATE_LIMIT_STORE', 'EXPOSE_OTP', 'SMS_PROVIDER', 'PAYMENT_PROVIDER', 'EMAIL_PROVIDER', 'TWILIO_AUTH_TOKEN', 'TWILIO_FROM', 'MALWARE_SCANNER'];
+  const clean = ['OTP_LIMIT_PER_HOUR', 'APP_ENV', 'RATE_LIMIT_STORE', 'EXPOSE_OTP', 'SMS_PROVIDER', 'PAYMENT_PROVIDER', 'EMAIL_PROVIDER', 'TWILIO_AUTH_TOKEN', 'TWILIO_FROM', 'MALWARE_SCANNER', 'BACKUPS', 'BACKUP_KEY'];
   const env = (extra: Record<string, string>) => {
     process.env = { ...saved, ...base, NODE_ENV: 'production' };
     for (const k of clean) delete process.env[k];
@@ -104,6 +104,14 @@ describe('configuration guards', () => {
     const cfg = env({ ...termii, APP_ENV: 'staging', PAYMENT_PROVIDER: 'paystack', PAYSTACK_SECRET_KEY: 'sk_live_1' })();
     expect(cfg.rateLimitStore).toBe('postgres');
     expect(cfg.exposeOtp).toBe(false);
+  });
+
+  it('backups run by themselves when deployed: on, with a key from AUTH_SECRET unless BACKUP_KEY is set', () => {
+    const auto = env({ APP_ENV: 'staging' })();
+    expect(auto.backups).toMatchObject({ on: true, keySource: 'AUTH_SECRET', secret: 'a'.repeat(40) });
+    expect(env({ APP_ENV: 'staging', BACKUP_KEY: 'k'.repeat(48) })().backups).toMatchObject({ on: true, keySource: 'BACKUP_KEY', secret: 'k'.repeat(48) });
+    expect(env({ APP_ENV: 'staging', BACKUPS: 'off' })().backups.on).toBe(false);
+    expect(env({ APP_ENV: 'staging', BACKUP_KEY: 'dev-only-x' })).toThrow(/BACKUP_KEY/);
   });
 
   it('deployed environments need CRON_SECRET and refuse unknown scanners', () => {

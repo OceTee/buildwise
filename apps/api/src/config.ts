@@ -90,8 +90,8 @@ export interface Config {
   degradedMessage: string | null;
   /** /health/details alert thresholds: outbox oldest pending (OUTBOX_ALERT_MINUTES, 10) and worker age (WORKER_ALERT_HOURS, 26). */
   alerts: { outboxMinutes: number; workerHours: number };
-  /** Daily encrypted backups of the database and listing photos (`modules/backups.ts`). `secret` is BACKUP_KEY; without it nothing is backed up and an alert shows. */
-  backups: { on: boolean; secret: string | null; keepDays: number; alertHours: number };
+  /** Daily encrypted backups of the database and listing photos (`modules/backups.ts`). `secret` is BACKUP_KEY, else AUTH_SECRET when deployed (the key is derived from it for backups only). */
+  backups: { on: boolean; secret: string | null; keySource: 'BACKUP_KEY' | 'AUTH_SECRET' | 'development'; keepDays: number; alertHours: number };
   /** Error tracking (Sentry when SENTRY_DSN is set). `none` loads nothing and sends nothing. */
   errorTracking: { kind: 'none' } | { kind: 'sentry'; dsn: string; environment: string; release?: string; sampleRate: number };
   /** Where per-IP request counts live: `memory` (one process) or `postgres` (shared by every serverless instance). */
@@ -299,7 +299,9 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     alerts: { outboxMinutes: Number(process.env.OUTBOX_ALERT_MINUTES ?? 10), workerHours: Number(process.env.WORKER_ALERT_HOURS ?? 26) },
     backups: {
       on: (process.env.BACKUPS ?? (deployed ? 'on' : 'off')) === 'on',
-      secret: process.env.BACKUP_KEY || (deployed ? null : 'dev-only-backup-key'),
+      // No setup needed: without BACKUP_KEY the key comes from AUTH_SECRET (derived separately, see backups.ts).
+      secret: process.env.BACKUP_KEY || (deployed ? process.env.AUTH_SECRET || null : 'dev-only-backup-key'),
+      keySource: process.env.BACKUP_KEY ? 'BACKUP_KEY' : deployed ? 'AUTH_SECRET' : 'development',
       keepDays: Math.max(1, Number(process.env.BACKUP_KEEP_DAYS ?? 14)),
       alertHours: Number(process.env.BACKUP_ALERT_HOURS ?? 26),
     },
@@ -316,7 +318,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       if (v.includes('dev-only')) throw new Error(`Set ${k} in production`);
     }
     if (!cfg.databaseUrl) throw new Error('DATABASE_URL is required in production');
-    if (cfg.backups.secret?.includes('dev-only')) throw new Error('Set BACKUP_KEY (a long random secret) for backups when deployed');
+    if (cfg.backups.secret?.includes('dev-only')) throw new Error('Set BACKUP_KEY (or AUTH_SECRET) to a real secret for backups when deployed');
     if (cfg.env === 'production' && cfg.exposeOtp) throw new Error('EXPOSE_OTP must be false in production');
     if (cfg.otpLimitPerHour !== undefined) throw new Error('OTP_LIMIT_PER_HOUR is for development and tests only');
     if (cfg.minResponseMinutes !== undefined) throw new Error('MIN_RESPONSE_MINUTES is for development and tests only');
