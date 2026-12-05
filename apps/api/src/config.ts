@@ -90,6 +90,8 @@ export interface Config {
   degradedMessage: string | null;
   /** /health/details alert thresholds: outbox oldest pending (OUTBOX_ALERT_MINUTES, 10) and worker age (WORKER_ALERT_HOURS, 26). */
   alerts: { outboxMinutes: number; workerHours: number };
+  /** Daily encrypted backups of the database and listing photos (`modules/backups.ts`). `secret` is BACKUP_KEY; without it nothing is backed up and an alert shows. */
+  backups: { on: boolean; secret: string | null; keepDays: number; alertHours: number };
   /** Error tracking (Sentry when SENTRY_DSN is set). `none` loads nothing and sends nothing. */
   errorTracking: { kind: 'none' } | { kind: 'sentry'; dsn: string; environment: string; release?: string; sampleRate: number };
   /** Where per-IP request counts live: `memory` (one process) or `postgres` (shared by every serverless instance). */
@@ -295,6 +297,12 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     maintenance: { on: /^(on|true|1)$/i.test(process.env.MAINTENANCE_MODE ?? ''), message: (process.env.MAINTENANCE_MESSAGE || DEFAULT_MAINTENANCE_MESSAGE).slice(0, 300) },
     degradedMessage: process.env.DEGRADED_MESSAGE ? process.env.DEGRADED_MESSAGE.slice(0, 300) : null,
     alerts: { outboxMinutes: Number(process.env.OUTBOX_ALERT_MINUTES ?? 10), workerHours: Number(process.env.WORKER_ALERT_HOURS ?? 26) },
+    backups: {
+      on: (process.env.BACKUPS ?? (deployed ? 'on' : 'off')) === 'on',
+      secret: process.env.BACKUP_KEY || (deployed ? null : 'dev-only-backup-key'),
+      keepDays: Math.max(1, Number(process.env.BACKUP_KEEP_DAYS ?? 14)),
+      alertHours: Number(process.env.BACKUP_ALERT_HOURS ?? 26),
+    },
     errorTracking: process.env.SENTRY_DSN
       ? { kind: 'sentry', dsn: process.env.SENTRY_DSN, environment: process.env.SENTRY_ENVIRONMENT || env, release: process.env.SENTRY_RELEASE || process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || undefined, sampleRate: Math.min(1, Math.max(0, Number(process.env.SENTRY_SAMPLE_RATE ?? 1))) }
       : { kind: 'none' },
@@ -308,6 +316,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       if (v.includes('dev-only')) throw new Error(`Set ${k} in production`);
     }
     if (!cfg.databaseUrl) throw new Error('DATABASE_URL is required in production');
+    if (cfg.backups.secret?.includes('dev-only')) throw new Error('Set BACKUP_KEY (a long random secret) for backups when deployed');
     if (cfg.env === 'production' && cfg.exposeOtp) throw new Error('EXPOSE_OTP must be false in production');
     if (cfg.otpLimitPerHour !== undefined) throw new Error('OTP_LIMIT_PER_HOUR is for development and tests only');
     if (cfg.minResponseMinutes !== undefined) throw new Error('MIN_RESPONSE_MINUTES is for development and tests only');

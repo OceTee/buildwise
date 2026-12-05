@@ -1,3 +1,4 @@
+import { runBackup } from './modules/backups.js';
 import { runLibraryJob } from './modules/library-job.js';
 import { mirrorChannel, notificationPrefs, uuidv7, type NotificationTopic } from '@bw/domain';
 import { many, one, type Sql } from './db/database.js';
@@ -266,13 +267,15 @@ export async function runWorkerCycle(s: Services, log: WorkerLog = silent) {
       const retention = await runRetention(s);
       // The weekly library (the only web search): a few keys at a time, at most every few hours.
       const library = await runLibraryJob(s).catch((e) => { s.errors.capture(e, { tags: { job: 'library' } }); return { failed: 1 }; });
+      // The daily backup of the database and listing photos (gates itself to once a day; photo copies every run).
+      const backup = await runBackup(s).catch((e) => { s.errors.capture(e, { tags: { job: 'backup' } }); log.error({ err: e, correlationId: cycleId }, 'backup failed'); return { failed: 1 }; });
       const alerts = await runSavedSearches(s);
       const dispatched = await dispatchOutbox(s);
       const durationMs = Date.now() - started;
       await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'worker_cycle', { cycleId, ok: true, durationMs, dispatched, alerts }));
       // An idle cycle (every 15–30 s on a long-running worker) stays out of the logs.
       if (dispatched || alerts || durationMs > 5_000) log.info({ correlationId: cycleId, durationMs, dispatched, alerts, expiries, retention }, 'worker cycle');
-      return { cycleId, expiries, retention, alerts, dispatched, assistant, library };
+      return { cycleId, expiries, retention, alerts, dispatched, assistant, library, backup };
     } catch (e) {
       const durationMs = Date.now() - started;
       await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'worker_cycle', { cycleId, ok: false, durationMs, error: scrubText(String(e)).slice(0, 300) })).catch(() => undefined);
@@ -293,6 +296,7 @@ export async function runTimedWork(s: Services) {
   const dispatched = await dispatchOutbox(s);
   // On a serverless host the library job also rides on ordinary requests (it gates itself to every few hours).
   await runLibraryJob(s).catch((e) => s.errors.capture(e, { tags: { job: 'library' } }));
+  await runBackup(s).catch((e) => s.errors.capture(e, { tags: { job: 'backup' } }));
   return { expiries, alerts, dispatched };
 }
 

@@ -24,14 +24,14 @@ export interface ResetReport {
   deleted: boolean;
 }
 
-interface Fk { child: string; parent: string; childCols: string[]; parentCols: string[] }
+export interface Fk { child: string; parent: string; childCols: string[]; parentCols: string[] }
 
-const ident = (name: string) => {
+export const ident = (name: string) => {
   if (!/^[a-z_][a-z0-9_]*$/.test(name)) throw new Error(`unexpected identifier ${name}`);
   return `"${name}"`;
 };
 
-async function foreignKeys(sql: Sql): Promise<Fk[]> {
+export async function foreignKeys(sql: Sql): Promise<Fk[]> {
   const rows = (await sql.query(`
     select c.conrelid::regclass::text as child, c.confrelid::regclass::text as parent,
       (select array_agg(a.attname::text order by k.n) from unnest(c.conkey) with ordinality k(attnum, n) join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.attnum) as child_cols,
