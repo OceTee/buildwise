@@ -106,3 +106,17 @@ export function unitsNeeded(line: { unit: string; quantity: number; pack?: PackS
   const divisible = !!ou?.toBase && ou.dimension !== 'count' && ou.dimension !== 'time';
   return { count: divisible ? Math.ceil(raw * 100 - 1e-9) / 100 : Math.ceil(raw - 1e-9), unit: unitCode(offer.unit) };
 }
+
+/**
+ * What one of the line's units costs at an offer's price, exactly (no whole-pack rounding), or null when the two
+ * cannot be compared: a 25 kg bag at 4,800 is 9,600 per 50 kg bag, a 20 tonne trip at 300,000 is 15,000 per tonne.
+ * The price book compares every listing and price check this way.
+ */
+export function pricePerLineUnit(line: { unit: string; pack?: PackSize | null }, offer: { unit: string; pack?: PackSize | null }, priceMinor: number): number | null {
+  if (!(priceMinor >= 0) || !Number.isFinite(priceMinor)) return null;
+  if (!line.pack && unitCode(line.unit) === unitCode(offer.unit)) return priceMinor;
+  const one = measure(line.unit, 1, line.pack);
+  const each = measure(offer.unit, 1, offer.pack);
+  if (one.key !== each.key || !(each.base > 0)) return null;
+  return priceMinor * (one.base / each.base);
+}
