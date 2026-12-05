@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { memo, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Wand2, Loader2, Box, Check, FileText, Moon, Ruler, Sparkles, Sun, Trees } from 'lucide-react';
 import {
-  BUILDING_TYPES, CONCEPT_NOTICE, COMMON_PLOTS, layoutDna, PRIORITIES, PURPOSES, TASTES, DEFAULT_DESIGN_CONFIG, DEFAULT_LANDSCAPE, DEFAULT_PLANNING_CONFIG, DEFAULT_PROJECT, STARTING_BRIEF, ROOF_FINISHES, ROOF_OPTIONS,
+  BUILDING_TYPES, CONCEPT_NOTICE, COMMON_PLOTS, DNA_WORDS, layoutDna, mainBedrooms, PRIORITIES, PURPOSES, TASTES, DEFAULT_DESIGN_CONFIG, DEFAULT_LANDSCAPE, DEFAULT_PLANNING_CONFIG, DEFAULT_PROJECT, STARTING_BRIEF, ROOF_FINISHES, ROOF_OPTIONS,
   applyAiReview, applyEdits, projectKey, applyFinishes, billOfMaterials, chooseTaste, findDesign, choiceKey, ideaOf, leaningFor, conceptTitle, designConcept, shapedBy, tasteBrief, designFromLayout, designKey, generateDesigns, isBuildingType, isHouse, landscapeMaterials, normaliseBrief,
   normaliseLandscape, normaliseProject, planLandscape, planProject, recordDecision, suggestedParking, validPlot, conceptMetrics, normalisePattern, nudge, nudgeHouse, readFollowUp, readRoomRequests,
   type AiArchitectReview, type AiLayout, type BuildingType, type Design, type DesignBrief, type DesignConfig, type DesignEdit, type FinishChanges, type Overrides, type LandscapeOptions,
@@ -21,7 +21,7 @@ import { AskBar, ChangeButtons, type RoomActions, type RoomChoice } from './AskB
 import { ChatPanel, type Chat, type RevisionProposal } from './ChatPanel';
 import { WhatStep, WhereStep, YoursStep } from './CreateSteps';
 import { ConceptCard, GeneratingPanel, OverviewTab, type GenTask, type PlanCard } from './DesignReveal';
-import { ResizeLayout } from './ResizeLayout';
+import { PlaceOnLand, ResizeLayout } from './ResizeLayout';
 import { PaperPlan, PaperSheet } from './paper-plan';
 import { fmtCompact } from './planning-ui';
 import { LocalRequirements, type SourceReview } from './LocalRequirements';
@@ -283,6 +283,8 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   }, [step, webOk, refsKey, refs, fetchRefs]);
   const patterns = useMemo(() => [...inspiration, ...(refs && refs.key === refsKey ? refs.patterns : [])], [inspiration, refs, refsKey]);
   const [pagesDrawn, setPagesDrawn] = useState(0);
+  // Live progress of the page being drawn (brief 5.11): "Drawing option 2 of 6".
+  const [drawing, setDrawing] = useState<{ drawn: number; of: number; stage: string } | null>(null);
   // Designs pre-solved overnight for this plot and brief (the engine's catalogue): offered on the first page with the rest.
   const [hints, setHints] = useState<{ key: string; ids: string[] } | null>(null);
   const hintKey = plot ? `${brief.type}|${brief.storeys}|${brief.bedrooms}|${plot.widthM.toFixed(1)}x${plot.depthM.toFixed(1)}` : '';
@@ -333,6 +335,20 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     const note = pending ? null : n === 0 ? (wouldFit ?? generated.notes[0] ?? 'Nothing fits this plot with this brief.') : pageNote ? pageNote : n < 4 && pages.length === 1 ? `Only ${n} genuinely different layout${n > 1 ? 's' : ''} fit this ${plot.widthM} × ${plot.depthM} m plot with this brief. A wider plot, fewer rooms or another storey would open up more.` : null;
     return { options: out, more, note, pending, adjusted, sizedTo };
   }, [plot, revealing, brief, project.preferences, cfg, aiDesigns, aiLayouts?.own, gallery, ideas, patterns, inspiration, generated.notes, pagesDrawn, ladderOff]);
+  // The explainer (brief 5.2): one call per page; Gemini names each option and says how it differs, from the measured
+  // facts only. Without it the engine's own names and lines stay (the backup mode).
+  const [explained, setExplained] = useState<Map<string, { title: string; line: string }>>(new Map());
+  const explainAsked = useRef(new Set<string>());
+  useEffect(() => {
+    const list = options && !options.pending ? options.options.filter((o) => !o.design.id.startsWith('ai-')).slice(0, 6) : [];
+    const key = list.map((o) => o.design.id).join('|');
+    if (!list.length || explainAsked.current.has(key)) return;
+    explainAsked.current.add(key);
+    const body = { options: list.map((o) => ({ id: o.design.id, title: o.title, facts: { type: o.design.brief.type, storeys: o.design.storeys, bedrooms: mainBedrooms(o.design).length, floorM2: Math.round(o.design.metrics.grossFloorM2), traits: (Object.keys(o.dna) as (keyof typeof o.dna)[]).map((t) => (DNA_WORDS[t] as Record<string, string>)[o.dna[t]] ?? '').filter(Boolean), differs: o.differs } })) };
+    void call<{ source: string; options?: { id: string; title: string; line: string }[] }>('/v1/build/explain', { body }).then((r) => {
+      if (r.source === 'ai' && r.options?.length) setExplained((m) => { const n = new Map(m); for (const x of r.options!) n.set(x.id, { title: x.title, line: x.line }); return n; });
+    }).catch(() => undefined);
+  }, [options]);
   // The ladder's change becomes the brief (so the options shown are the brief's own), with the old values kept to undo it.
   // A floor-area range becomes a room scale in the brief, so the chosen design rebuilds as it was drawn.
   useEffect(() => { const k = options?.sizedTo; if (k && !brief.roomScale && !options?.adjusted) touchBrief({ roomScale: k }); }, [options?.sizedTo]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -365,7 +381,9 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   useEffect(() => {
     if (!pendingPage) return;
     let live = true; const { key, args } = pendingPage;
-    void engine('gallery', args).then((page) => {
+    setDrawing({ drawn: 0, of: 6, stage: 'drawing' });
+    void engine('gallery', args, (p) => { if (live) setDrawing(p as { drawn: number; of: number; stage: string }); }).then((page) => {
+      setDrawing(null);
       pageCache.current.set(key, page);
       if (pageCache.current.size > 24) pageCache.current.delete(pageCache.current.keys().next().value!);
       if (live) setPagesDrawn((n) => n + 1);
@@ -750,7 +768,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const createIndex = CREATE.findIndex((c) => c.key === step);
 
   if (step === 'reveal' && plot && options?.pending && !options.options.length) {
-    return <div className="build-shell stack"><section className="card stack-sm"><StepHead stepRef={stepRef} kicker="Concept designs" title="Drawing your options" /><p className="muted" role="status">Remixing plan ideas into houses for your plot and checking every one…</p></section></div>;
+    return <div className="build-shell stack"><section className="card stack-sm"><StepHead stepRef={stepRef} kicker="Concept designs" title="Drawing your options" /><p className="muted" role="status">{drawing?.stage === 'fitting' ? 'Too little fits as asked: trying another storey, more of the land, smaller rooms…' : drawing?.stage === 'checking' ? `Checking every option against the building rules and choosing the most different…` : drawing && drawing.drawn > 0 ? `Drawing option ${Math.min(drawing.drawn + 1, drawing.of)} of ${drawing.of}…` : 'Remixing plan ideas into houses for your plot and checking every one…'}</p></section></div>;
   }
   if (step === 'reveal' && plot && options) {
     const selected = options.options.find((o) => o.design.id === designId) ?? options.options[0];
@@ -800,6 +818,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
           <button className="btn btn-primary btn-big" type="button" onClick={() => { chooseDesign(selected.design.id); track('design_kept'); setFacing('street'); setDusk(false); go('overview'); }}>Choose this design</button>
         </div>
       </section>}
+      {explained.size > 0 && <p className="small muted">Names and lines written by AI from each design's measured facts.</p>}
       <ul className="plain concept-options concept-grid" aria-label="Concept designs">
         {options.options.map((o, i) => {
           const on = selected === o;
@@ -807,7 +826,8 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
             <article className={`card concept-option${on ? ' selected' : ''}`} aria-labelledby={`opt-${i}`}>
               <div className="concept-plan-thumb"><SoonPlan design={o.design} label={o.title} after={i} />{on && <span className="concept-selected"><Check size={14} aria-hidden="true" /> Selected</span>}</div>
               <div className="concept-option-body">
-                <div className="concept-title"><h2 id={`opt-${i}`}>{o.title}</h2><span className="concept-tag">{o.tag}</span></div>
+                <div className="concept-title"><h2 id={`opt-${i}`}>{explained.get(o.design.id)?.title ?? o.title}</h2><span className="concept-tag">{o.tag}</span></div>
+                {(explained.get(o.design.id)?.line ?? o.differs) && <p className="small concept-differs">{explained.get(o.design.id)?.line ?? `${o.differs}.`}</p>}
                 <ul className="small concept-points">{o.points.slice(0, 2).map((point) => <li key={point}>{point}</li>)}</ul>
                 {o.inspiredBy.length > 0 && <p className="small muted concept-from">From {o.inspiredBy.map((x) => x.name).join(' × ')}</p>}
                 <div className="row wrap">
@@ -880,7 +900,8 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
           </nav>
         )}
         {step === 'place' && plot ? (
-          <PlaceStep stepRef={stepRef} plot={plot} brief={brief} cfg={cfg} example={project.preferences.plotUnknown} money={(m) => fmtCompact(m, currency)}
+          <PlaceStep stepRef={stepRef} plot={plot} brief={brief} cfg={cfg} example={project.preferences.plotUnknown}
+            gardenSide={project.preferences.gardenSide ?? null} onGardenSide={(g) => setProject((p) => ({ ...p, preferences: { ...p.preferences, gardenSide: g } }))} money={(m) => fmtCompact(m, currency)}
             costPerM2={planningCfg.cost.perM2Minor[project.budget.finish] * (BUILDING_TYPES[brief.type].costFactor ?? 1)}
             onBack={(c) => { touchBrief({ site: undefined, region: c.region, areaM2: c.areaM2, roomScale: undefined }); go('yours'); }}
             onGenerate={(c) => { touchBrief({ site: undefined, region: c.region, areaM2: c.areaM2, roomScale: undefined }); setStarting(true); }}
@@ -958,6 +979,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
           capture={() => capture.current?.() ?? null} renderConnected={renderOn} onChange={() => go('yours')} onAdjust={() => go('adjust')} />
       </div>
       {plot && design.id.startsWith('free-') && <ResizeLayout plot={plot} brief={brief} design={design} cfg={cfg} onResize={(k) => touchBrief({ roomScale: k })} />}
+      {edited && <PlaceOnLand edits={myEdits} results={edited.results} onEdits={setMyEdits} />}
 
       {project.preferences.plotUnknown && <p className="notice">Preliminary concept on an example plot. Fit on your land is unverified.</p>}
       {shapedBy(design, project.preferences).length > 0 && <section className="card shaped-by" aria-labelledby="shaped-h">

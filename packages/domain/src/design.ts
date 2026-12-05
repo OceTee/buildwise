@@ -330,7 +330,7 @@ export function parsePlotSize(text: string): Plot | null {
 }
 
 export function validPlot(p: Plot): boolean {
-  return Number.isFinite(p.widthM) && Number.isFinite(p.depthM) && p.widthM >= 6 && p.depthM >= 6 && p.widthM <= 200 && p.depthM <= 400;
+  return Number.isFinite(p.widthM) && Number.isFinite(p.depthM) && p.widthM >= 6 && p.depthM >= 6 && p.widthM <= 500 && p.depthM <= 500;
 }
 
 /**

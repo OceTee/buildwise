@@ -89,3 +89,25 @@ describe('the fallback ladder, regions and size', () => {
     expect(p.options.some((o) => o.design.metrics.grossFloorM2 >= 330 * 0.9 && o.design.metrics.grossFloorM2 <= 380 * 1.1)).toBe(true);
   }, 90_000);
 });
+
+describe('after choosing', () => {
+  it('moves the building on the land, turns it the other way round, and refuses to cross the building line', async () => {
+    const { applyEdits } = await import('../src/index');
+    const d = page({ widthM: 30.48, depthM: 30.48 }, { type: 'bungalow', storeys: 1, bedrooms: 3 }).options.find((o) => !o.design.shape || o.design.shape.kind === 'split')!.design;
+    const moved = applyEdits(d, [{ op: 'shift', dx: 0, dy: 0.5 }]);
+    expect(moved.results).toEqual([null]);
+    expect(moved.design.footprint.y).toBeCloseTo(d.footprint.y + 0.5, 2);
+    expect(moved.design.checks.every((c) => c.status !== 'fail')).toBe(true);
+    const flipped = applyEdits(d, [{ op: 'flip' }]);
+    expect(flipped.results).toEqual([null]);
+    expect(applyEdits(d, [{ op: 'shift', dx: 0, dy: -50 }]).results[0]).toMatch(/building line/);
+  }, 60_000);
+  it('leans the page towards the garden side asked for, without dropping anything', async () => {
+    const { gardenSide } = await import('../src/index');
+    const plot = { widthM: 30.48, depthM: 30.48 };
+    const plain = page(plot, { type: 'bungalow', storeys: 1, bedrooms: 3 });
+    const back = designPage(plot, normaliseBrief({ ...STARTING_BRIEF, type: 'bungalow', storeys: 1, bedrooms: 3 }), { gardenSide: 'back' }, { patterns: LIBRARY_PATTERNS, seed: 5, count: 6 });
+    expect(back.options.length).toBe(plain.options.length);
+    expect(back.options.filter((o) => gardenSide(o.design) === 'back').length).toBeGreaterThanOrEqual(plain.options.filter((o) => gardenSide(o.design) === 'back').length);
+  }, 90_000);
+});

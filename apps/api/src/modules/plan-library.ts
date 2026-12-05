@@ -15,7 +15,7 @@ const input = z.object({
   features: z.array(z.string().max(30)).max(30).default([]),
   study: z.boolean().default(false),
   openKitchen: z.boolean().default(false),
-  plot: z.object({ widthM: z.number().min(6).max(200), depthM: z.number().min(6).max(200) }).optional(),
+  plot: z.object({ widthM: z.number().min(6).max(500), depthM: z.number().min(6).max(500) }).optional(),
   aiOnly: z.boolean().default(false),
 });
 type Query = z.infer<typeof input>;

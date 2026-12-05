@@ -25,6 +25,7 @@ import { registerLiquidity } from './modules/liquidity.js';
 import { registerFeedback } from './modules/feedback.js';
 import { registerLaunch } from './modules/launch.js';
 import { registerEngineJobs } from './modules/engine-jobs.js';
+import { registerExplain } from './modules/explain.js';
 import { createWaitlistSheet } from './platform/sheet.js';
 import { registerPolicies } from './modules/policies.js';
 import { registerIdentity } from './modules/identity.js';
@@ -231,6 +232,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: 
   registerPolicies(app, services);
   registerBuild(app, services);
   registerRender(app, services);
+  registerExplain(app, services);
   registerDream(app, services);
   registerAiDesign(app, services);
   registerCritique(app, services);

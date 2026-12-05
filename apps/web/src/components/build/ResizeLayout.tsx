@@ -1,6 +1,6 @@
 'use client';
 import { useMemo, useState } from 'react';
-import { findDesign, type Design, type DesignBrief, type DesignConfig, type Plot } from '@bw/domain';
+import { findDesign, type Design, type DesignBrief, type DesignConfig, type DesignEdit, type Plot } from '@bw/domain';
 
 /**
  * "Keep this layout, change the size" (brief 5.8): the same design, rebuilt with every room a little larger or smaller.
@@ -23,6 +23,30 @@ export function ResizeLayout({ plot, brief, design, cfg, onResize }: { plot: Plo
           : ok ? `This layout at ${Math.round(tried!.metrics.grossFloorM2)} m² (now ${Math.round(design.metrics.grossFloorM2)} m²).` : 'This layout does not fit your land at that size; try a smaller step.'}
       </p>
       {Math.abs(k - now) >= 0.01 && <div className="row wrap"><button type="button" className="btn btn-primary" disabled={!ok} onClick={() => onResize(k)}>Use this size</button><button type="button" className="btn btn-ghost" onClick={() => setK(now)}>Keep it as it was</button></div>}
+    </section>
+  );
+}
+
+/**
+ * Moving the chosen design on the land, or turning it the other way round (brief 4.5): as edits, so they can be undone
+ * like any other. A move past the building line is refused with how far it can go.
+ */
+export function PlaceOnLand({ edits, results, onEdits }: { edits: DesignEdit[]; results: (string | null)[]; onEdits: (e: DesignEdit[]) => void }) {
+  const moves = edits.filter((e) => e.op === 'shift' || e.op === 'flip').length;
+  const last = results.length ? results[results.length - 1] : null;
+  const add = (e: DesignEdit) => onEdits([...edits, e]);
+  return (
+    <section className="card stack-sm" aria-labelledby="land-h">
+      <h2 id="land-h" className="h-sub">Move it on your land</h2>
+      <div className="row wrap" role="group" aria-label="Move the building">
+        <button type="button" className="btn btn-small" onClick={() => add({ op: 'shift', dx: -0.5, dy: 0 })}>Left 0.5 m</button>
+        <button type="button" className="btn btn-small" onClick={() => add({ op: 'shift', dx: 0.5, dy: 0 })}>Right 0.5 m</button>
+        <button type="button" className="btn btn-small" onClick={() => add({ op: 'shift', dx: 0, dy: -0.5 })}>Towards the street</button>
+        <button type="button" className="btn btn-small" onClick={() => add({ op: 'shift', dx: 0, dy: 0.5 })}>Further back</button>
+        <button type="button" className="btn btn-small" onClick={() => add({ op: 'flip' })}>Turn it the other way round</button>
+        {moves > 0 && <button type="button" className="btn btn-small btn-ghost" onClick={() => onEdits(edits.filter((e) => e.op !== 'shift' && e.op !== 'flip'))}>Put it back</button>}
+      </div>
+      <p className="small muted" role="status">{last && (edits.at(-1)?.op === 'shift' || edits.at(-1)?.op === 'flip') ? last : 'The street side stays the front. Parking, garden and checks follow the building wherever it stands.'}</p>
     </section>
   );
 }

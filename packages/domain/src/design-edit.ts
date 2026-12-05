@@ -25,7 +25,11 @@ export type DesignEdit =
   | { op: 'rename'; room: string; name: string }
   | { op: 'use'; room: string; kind: EditableKind }
   /** Every room larger (or smaller) together, keeping the plan: `by` is the share of floor area (0.2 is a fifth more). */
-  | { op: 'grow'; by: number };
+  | { op: 'grow'; by: number }
+  /** Move the whole building on the land (brief 4.5): `dx` across, `dy` back from the street, in metres. */
+  | { op: 'shift'; dx: number; dy: number }
+  /** Turn it the other way round on the land: mirrored left to right (the street side stays the front). */
+  | { op: 'flip' };
 
 export const ROOM_KIND_LABELS: Record<EditableKind, string> = {
   living: 'Living room', dining: 'Dining', kitchen: 'Kitchen', 'living-kitchen': 'Living, dining and kitchen', lounge: 'Family lounge',
@@ -71,6 +75,24 @@ function minDim(kind: RoomKind, cfg: DesignConfig): number {
 
 function applyOne(base: Design, s: State, e: DesignEdit, cfg: DesignConfig): State | string {
   if (e.op === 'grow') return grow(base, s, e.by, cfg);
+  if (e.op === 'shift' || e.op === 'flip') {
+    if (base.shape && base.shape.kind !== 'split') return 'A round or triangular house stays where it was drawn; choose another option to place it differently.';
+    // The whole building moves; the setbacks and the ground chosen still hold, and nothing else changes.
+    const env = base.envelope; const all = s.blocks;
+    const x0 = Math.min(...all.map((b) => b.x)), x1 = Math.max(...all.map((b) => b.x + b.w)), y0 = Math.min(...all.map((b) => b.y)), y1 = Math.max(...all.map((b) => b.y + b.d));
+    const r3 = (n: number) => Math.round(n * 1000) / 1000;
+    if (e.op === 'shift') {
+      const dx = r3(e.dx), dy = r3(e.dy);
+      const fitX = Math.min(env.x + env.w - x1, Math.max(env.x - x0, dx)), fitY = Math.min(env.y + env.d - y1, Math.max(env.y - y0, dy));
+      if (Math.abs(fitX - dx) > 0.01 || Math.abs(fitY - dy) > 0.01) {
+        return `That moves it past the building line. The furthest it can go that way is ${Math.abs(dx) > 0.01 ? `${Math.abs(fitX).toFixed(1)} m ${dx < 0 ? 'left' : 'right'}` : `${Math.abs(fitY).toFixed(1)} m ${dy < 0 ? 'towards the street' : 'back'}`}.`;
+      }
+      const mv = <T extends { x: number; y: number }>(r: T): T => ({ ...r, x: r3(r.x + dx), y: r3(r.y + dy) });
+      return { ...s, blocks: s.blocks.map(mv), rooms: s.rooms.map(mv) };
+    }
+    const fx = <T extends { x: number; w: number }>(r: T): T => ({ ...r, x: r3(x0 + x1 - r.x - r.w) });
+    return { ...s, blocks: s.blocks.map(fx), rooms: s.rooms.map(fx) };
+  }
   const room = s.rooms.find((r) => r.id === e.room);
   if (!room) return 'That room is not in this design any more.';
   switch (e.op) {

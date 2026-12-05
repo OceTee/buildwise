@@ -31,7 +31,13 @@ export interface Preferences {
   tasteChosenForMe: boolean;
   /** The plot size is not known yet: designs use a typical plot and never claim to fit the person's land. */
   plotUnknown: boolean;
+  /** Where they would like the garden (brief 4.4): a preference that ranks options, never a rule that drops them. */
+  gardenSide?: GardenSide | null;
 }
+export type GardenSide = 'back' | 'front' | 'left' | 'right';
+export const GARDEN_SIDES: { key: GardenSide; label: string }[] = [
+  { key: 'back', label: 'Behind the house' }, { key: 'front', label: 'In front' }, { key: 'left', label: 'On the left' }, { key: 'right', label: 'On the right' },
+];
 export const DEFAULT_PREFERENCES: Preferences = { purpose: null, taste: null, priorities: [], tasteChosenForMe: false, plotUnknown: false };
 
 export const PURPOSES: Record<Purpose, { label: string; short: string }> = {
@@ -112,6 +118,7 @@ export function normalisePreferences(x: Partial<Preferences> | null | undefined)
     priorities: [...new Set((Array.isArray(p.priorities) ? p.priorities : []).filter((k): k is Priority => k in PRIORITIES))],
     tasteChosenForMe: !!p.tasteChosenForMe && !!p.taste,
     plotUnknown: !!p.plotUnknown,
+    ...(p.gardenSide && GARDEN_SIDES.some((g) => g.key === p.gardenSide) ? { gardenSide: p.gardenSide } : {}),
   };
 }
 

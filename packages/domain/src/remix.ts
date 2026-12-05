@@ -69,6 +69,8 @@ export interface RemixOptions {
   ladder?: boolean;
   /** Design ids pre-solved for this plot and brief (the engine's catalogue): rebuilt and offered with the rest. */
   hints?: string[];
+  /** Live progress (brief 5.11): how many different options are drawn so far, of the page asked for. */
+  onProgress?: (p: { drawn: number; of: number; stage: 'drawing' | 'checking' | 'fitting' }) => void;
 }
 
 const r0 = (n: number) => Math.round(n);
@@ -155,6 +157,18 @@ export function pickClique(n: number, max: number, ok: (i: number, j: number) =>
   return best;
 }
 
+/**
+ * How well a design's open ground lies on the side the person would like their garden (a preference: it ranks, never
+ * drops). The largest strip of land the house leaves open, front, back, left or right, against the side asked for.
+ */
+export function gardenSide(d: Design): 'back' | 'front' | 'left' | 'right' {
+  const house = d.blocks.filter((b) => b.kind === 'house');
+  const x0 = Math.min(...house.map((b) => b.x)), x1 = Math.max(...house.map((b) => b.x + b.w)), y0 = Math.min(...house.map((b) => b.y)), y1 = Math.max(...house.map((b) => b.y + b.d));
+  const open = { front: (y0 - d.parking.reduce((m, p) => Math.max(m, p.y + p.d), 0)) * d.plot.widthM, back: (d.plot.depthM - y1) * d.plot.widthM, left: x0 * (y1 - y0), right: (d.plot.widthM - x1) * (y1 - y0) };
+  return (Object.entries(open).sort((p, q) => q[1] - p[1])[0]![0]) as 'back' | 'front' | 'left' | 'right';
+}
+const gardenBonus = (d: Design, side?: string | null) => (side && gardenSide(d) === side ? 8 : 0);
+
 /** What sets one option apart on the page: its traits no other option shares, the most visible first (brief 5.7). */
 export function differsLine(mine: LayoutDna, others: LayoutDna[]): string {
   const order: (keyof LayoutDna)[] = ['footprint', 'outdoor', 'entrance', 'private', 'stairs', 'circulation'];
@@ -183,7 +197,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
     for (const k of VARIANT_KNOBS) { if (pool.length >= count * 5) break; for (const d of base.slice(0, 4)) { if (pool.length >= count * 5) break; const v = engineVariant(d, k, cfg); if (v) pool.push(v); } }
     const dnaOf = new Map(pool.map((d) => [d, layoutDna(d)] as const));
     const sorted = [...pool].sort((p, q) => q.review.score - p.review.score).slice(0, 60);
-    const shown: Design[] = pickClique(sorted.length, count, (i, j) => distinctDesigns(sorted[i]!, sorted[j]!) && genuinelyDifferent(sorted[i]!, sorted[j]!, dnaOf.get(sorted[i]!)!, dnaOf.get(sorted[j]!)!), (i) => sorted[i]!.review.score).map((i) => sorted[i]!);
+    const shown: Design[] = pickClique(sorted.length, count, (i, j) => distinctDesigns(sorted[i]!, sorted[j]!) && genuinelyDifferent(sorted[i]!, sorted[j]!, dnaOf.get(sorted[i]!)!, dnaOf.get(sorted[j]!)!), (i) => sorted[i]!.review.score + gardenBonus(sorted[i]!, prefs.gardenSide)).map((i) => sorted[i]!);
     for (const limit of [3, 6]) for (const d of sorted) {
       if (shown.length >= count) break;
       if (shown.includes(d) || shown.some((o) => !distinctDesigns(o, d) || sharedTraits(dnaOf.get(o)!, dnaOf.get(d)!).length > limit)) continue;
@@ -240,6 +254,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   }
   let tries = 0; const outdoors0 = gardenRooms(brief).length > 0;
   const drawn: { d: Design; weight: number; parents: PlanPattern[] }[] = [];
+  const families = new Set<string>();
   const drawRecipe = ({ r, i, weight, attempts }: (typeof plans)[number], garden = 0) => {
     const mine: Design[] = [];
     for (let k = 0; k < attempts && mine.length < 3 && tries < budget * 2.6; k++) {
@@ -248,6 +263,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
       if (!d || d.checks.some((c) => c.status === 'fail') || !wellPlanned(d)) continue;
       if (mine.some((m) => !distinctDesigns(m, d))) continue;
       mine.push(d);
+      if (opts.onProgress && !families.has(layoutFamily(d))) { families.add(layoutFamily(d)); opts.onProgress({ drawn: Math.min(count, families.size), of: count, stage: 'drawing' }); }
       // A second or third house from the same recipe ranks a little below the first.
       drawn.push({ d, weight: weight * (1 - 0.15 * (mine.length - 1)), parents: r.parents });
     }
@@ -294,6 +310,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   // The engine's own well-planned houses can join, behind the remixes.
   for (const d of engine) if (d.checks.every((c) => c.status !== 'fail') && wellPlanned(d)) drawn.push({ d, weight: 0.5 * leanWeight(ENGINE_CHOICE, opts.lean), parents: [] });
 
+  opts.onProgress?.({ drawn: Math.min(count, families.size), of: count, stage: 'checking' });
   const score = (x: (typeof drawn)[number]) => x.weight * 20 + x.d.review.score * 0.2;
   const ranked = [...drawn].sort((a, b) => score(b) - score(a));
   const chosen: typeof drawn = [];
@@ -314,7 +331,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
     const pool = ranked.filter((x) => livable(x.d) && !avoid.some((o) => near(o, x.d, true))).slice(0, 70);
     const fits = (a: Design, b: Design) => layoutFamily(a) !== layoutFamily(b) && dnaDifferent(dna(a), dna(b)) && !near(a, b, true);
     const ok2 = pool.map((x) => pool.map((y) => x !== y && fits(x.d, y.d)));
-    const worth = pool.map((x) => score(x) + (seenFamilies.has(layoutFamily(x.d)) ? 0 : 5));
+    const worth = pool.map((x) => score(x) + (seenFamilies.has(layoutFamily(x.d)) ? 0 : 5) + gardenBonus(x.d, prefs.gardenSide));
     for (const x of pickClique(pool.length, count, (i, j) => ok2[i]![j]!, (i) => worth[i]!)) chosen.push(pool[x]!);
     // The rest of the page (brief 9: at least three of every four shown genuinely different): other layout families that
     // still differ visibly, sharing at most three traits, then any other family that is not a near twin.
@@ -368,7 +385,7 @@ export function roomScaleFor(plot: Plot, briefIn: Partial<DesignBrief>, cfg: Des
 }
 
 /** One rung of the fallback ladder (brief 5.5.3): what was changed so the brief fits, in plain words. */
-export interface LadderStep { key: 'storey' | 'region' | 'smaller-rooms' | 'merge' | 'parking' | 'drop' | 'shared-bath'; label: string }
+export interface LadderStep { key: 'storey' | 'region' | 'smaller-rooms' | 'merge' | 'parking' | 'drop' | 'shared-bath' | 'features' | 'units' | 'closest'; label: string }
 export interface FittedPage extends RemixPage {
   /** Set when the brief as asked gave too few options and the ladder changed it: the patch to show, and how to undo it. */
   adjusted?: { steps: LadderStep[]; patch: Partial<DesignBrief>; line: string };
@@ -411,27 +428,40 @@ export function designPage(plot: Plot, briefIn: Partial<DesignBrief>, prefs: Pat
   }
   const sized = fromRange && brief.roomScale ? { roomScale: brief.roomScale } : fromRange ? { roomScale: 1 } : {};
   const first: FittedPage = { ...inRange(drawnFirst, brief), ...sized };
-  if (!isHouse(brief.type) || first.options.length >= 3 || opts.likeId || opts.avoidIds?.length || opts.ladder === false) return first;
+  const home = isHouse(brief.type);
+  // Other buildings: where the engine could only fit fewer units, fewer facilities or fewer cars, say so (and how to
+  // undo it), as the ladder would.
+  if (!home && first.options.length && !opts.likeId && !opts.avoidIds?.length) {
+    const d0 = first.options[0]!.design.brief; const info0 = BUILDING_TYPES[brief.type];
+    const what = [d0.units < brief.units ? `${d0.units} ${info0.units?.short ?? 'units'} instead of ${brief.units}` : '', d0.features.length < brief.features.length ? 'without some of the extra facilities' : '', d0.parking < brief.parking ? `${d0.parking ? `parking for ${d0.parking}` : 'no parking'} instead of ${brief.parking} cars` : ''].filter(Boolean);
+    if (what.length && first.options.length < 3) {
+      const line = `To fit your plot, these have ${what.join(', ')}. Keep your own brief to undo it.`;
+      return { ...first, adjusted: { steps: [{ key: 'units', label: what.join(', ') }], patch: { units: d0.units, features: d0.features, parking: d0.parking }, line } };
+    }
+  }
+  if (first.options.length >= 3 || opts.likeId || opts.avoidIds?.length || opts.ladder === false) return first;
   const steps: LadderStep[] = []; const parts: Partial<DesignBrief>[] = []; let patch: Partial<DesignBrief> = {};
   let best: { page: RemixPage; steps: LadderStep[]; parts: Partial<DesignBrief>[] } = { page: first, steps: [], parts: [] };
   const info = BUILDING_TYPES[brief.type];
   const rungs: { step: LadderStep; apply: (b: DesignBrief) => Partial<DesignBrief> | null }[] = [
     { step: { key: 'storey', label: brief.storeys === 1 ? 'built on two storeys' : `built on ${brief.storeys + 1} storeys` },
-      apply: (b) => (b.storeys >= 3 ? null : b.type === 'bungalow' ? { type: 'duplex', storeys: 2 } : b.storeys < info.storeys.max ? { storeys: b.storeys + 1 } : null) },
+      apply: (b) => (home ? (b.storeys >= 3 ? null : b.type === 'bungalow' ? { type: 'duplex', storeys: 2 } : b.storeys < info.storeys.max ? { storeys: b.storeys + 1 } : null) : b.storeys < info.storeys.max ? { storeys: b.storeys + 1 } : null) },
     { step: { key: 'region', label: 'spread over the whole buildable area' }, apply: (b) => (b.site || b.region ? { site: undefined, region: undefined } : null) },
-    { step: { key: 'smaller-rooms', label: 'with rooms nearer their minimum sizes' }, apply: (b) => ((b.roomScale ?? 1) > 0.82 ? { roomScale: 0.8 } : null) },
+    { step: { key: 'smaller-rooms', label: 'with rooms nearer their minimum sizes' }, apply: (b) => (home && (b.roomScale ?? 1) > 0.82 ? { roomScale: 0.8 } : null) },
+    { step: { key: 'features', label: 'without the extra facilities for now' }, apply: (b) => (!home && b.features.length ? { features: [] } : null) },
     { step: { key: 'merge', label: 'with the extra rooms of a kind merged (one study, one lounge)' },
-      apply: (b) => { const c = Object.fromEntries(Object.entries(b.counts ?? {}).map(([k, v]) => [k, Math.min(1, Number(v))])); return Object.entries(b.counts ?? {}).some(([, v]) => Number(v) > 1) ? { counts: c } : null; } },
+      apply: (b) => { if (!home) return null; const c = Object.fromEntries(Object.entries(b.counts ?? {}).map(([k, v]) => [k, Math.min(1, Number(v))])); return Object.entries(b.counts ?? {}).some(([, v]) => Number(v) > 1) ? { counts: c } : null; } },
     { step: { key: 'parking', label: 'with the cars parked outside the gate (no room for them on this plot)' }, apply: (b) => (b.parking ? { parking: 0 } : null) },
-    { step: { key: 'drop', label: '' }, apply: (b) => { const big = [...new Set(askedRooms(b).map((x) => x.key))].sort((p, q) => (HOME_ROOMS[q].targetM2 ?? 12) - (HOME_ROOMS[p].targetM2 ?? 12))[0]; return big ? askFor(b, big, 0) : b.bq ? { bq: false } : null; } },
+    { step: { key: 'drop', label: '' }, apply: (b) => { if (!home) return null; const big = [...new Set(askedRooms(b).map((x) => x.key))].sort((p, q) => (HOME_ROOMS[q].targetM2 ?? 12) - (HOME_ROOMS[p].targetM2 ?? 12))[0]; return big ? askFor(b, big, 0) : b.bq ? { bq: false } : null; } },
   ];
   // Last of all, and said plainly: bedrooms sharing bathrooms instead of each having its own.
-  rungs.push({ step: { key: 'shared-bath', label: 'with the bedrooms sharing bathrooms instead of each having its own' }, apply: (b) => (b.allEnsuite && b.bedrooms > 1 ? { allEnsuite: false } : null) });
+  rungs.push({ step: { key: 'shared-bath', label: 'with the bedrooms sharing bathrooms instead of each having its own' }, apply: (b) => (home && b.allEnsuite && b.bedrooms > 1 ? { allEnsuite: false } : null) });
   for (const rung of rungs) {
     const next = rung.apply(normaliseBrief({ ...brief, ...patch }));
     if (!next) continue;
     const step = rung.step.key === 'drop' ? { ...rung.step, label: (() => { const b2 = normaliseBrief({ ...brief, ...patch }); const big = [...new Set(askedRooms(b2).map((x) => x.key))].sort((p, q) => (HOME_ROOMS[q].targetM2 ?? 12) - (HOME_ROOMS[p].targetM2 ?? 12))[0]; return big ? `without the ${HOME_ROOMS[big].name.toLowerCase()} for now` : "without the boys' quarters for now"; })() } : rung.step;
     patch = { ...patch, ...next }; steps.push(step); parts.push(next);
+    opts.onProgress?.({ drawn: best.page.options.length, of: opts.count ?? 6, stage: 'fitting' });
     const b = normaliseBrief({ ...brief, ...patch });
     const page = inRange(remixGallery(plot, b, prefs, opts), b);
     if (page.options.length > best.page.options.length) best = { page, steps: [...steps], parts: [...parts] };
@@ -443,7 +473,34 @@ export function designPage(plot: Plot, briefIn: Partial<DesignBrief>, prefs: Pat
     const page = inRange(remixGallery(plot, b, prefs, opts), b);
     if (page.options.length >= best.page.options.length) best = { page, steps: best.steps.filter((_, j) => j !== i), parts: keep };
   }
-  if (!best.steps.length) {
+  // Even the whole ladder fits nothing (brief 5.5.4): the closest design, with fewer bedrooms (or units), said plainly
+  // with what would make the brief as asked fit.
+  if (!best.page.options.length) {
+    const all = Object.assign({}, ...parts) as Partial<DesignBrief>;
+    const b0 = normaliseBrief({ ...brief, ...all });
+    const lower: Partial<DesignBrief>[] = home
+      ? Array.from({ length: Math.max(0, b0.bedrooms - (info.bedrooms?.min ?? 1)) }, (_, i) => b0.bedrooms - 1 - i).flatMap((n) => [{ bedrooms: n }, ...(b0.storeys > 2 ? [{ bedrooms: n, storeys: 2 }] : [])])
+      : [
+        ...(info.units ? [0.8, 0.65, 0.5, 0.35, 0].map((f) => Math.max(info.units!.min, Math.floor(b0.units * f))).filter((u, i, xs) => xs.indexOf(u) === i && u < b0.units).map((units) => ({ units })) : []),
+        ...Array.from({ length: Math.max(0, b0.storeys - info.storeys.min) }, (_, i) => ({ storeys: b0.storeys - 1 - i, ...(info.units ? { units: info.units.min } : {}) })),
+      ];
+    for (const less of lower) {
+      const b = normaliseBrief({ ...b0, ...less });
+      const page = inRange(remixGallery(plot, b, prefs, opts), b);
+      if (page.options.length) {
+        const what = home ? `${b.bedrooms} bedrooms instead of ${brief.bedrooms}${b.storeys !== b0.storeys ? ` on ${b.storeys} storeys` : ''}` : `${b.units !== brief.units ? `${b.units} ${info.units?.short ?? 'units'} instead of ${brief.units}` : ''}${b.storeys !== brief.storeys ? `${b.units !== brief.units ? ', ' : ''}${b.storeys} storeys instead of ${brief.storeys}` : ''}`;
+        // A storey the closest design gave back is not one of the changes any more.
+        const kept = less.storeys !== undefined ? steps.filter((x) => x.key !== 'storey') : steps;
+        best = { page, steps: [...kept, { key: 'closest', label: `the closest that fits: ${what}` }], parts: [...parts, less] };
+        break;
+      }
+    }
+    if (best.page.options.length) {
+      const line = `Your brief does not fit this plot as it stands. Here is the closest that does: ${best.steps.map((x) => x.label).join(', ')}. More land, more storeys${home ? ' or fewer rooms' : ' or fewer units'} would let the brief as asked fit. Keep your own brief to undo it.`;
+      return { ...best.page, ...sized, adjusted: { steps: best.steps, patch: { ...sized, ...Object.assign({}, ...best.parts) }, line }, wouldFit: line };
+    }
+  }
+  if (!best.steps.length || !best.page.options.length) {
     return first.options.length ? first : { ...first, wouldFit: `Nothing fits as asked. More storeys, a bigger plot${brief.site ? ' or more of it' : ''}, or fewer rooms would make it fit.` };
   }
   const line = `To fit your plot, these are ${best.steps.map((x) => x.label).join(', ')}. Keep your own brief to undo it.`;

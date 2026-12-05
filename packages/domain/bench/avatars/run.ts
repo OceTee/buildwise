@@ -19,6 +19,7 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2); const selfTest = argv.includes('--self-test'); const updateBaseline = argv.includes('--update-baseline');
+const only = argv.find((a) => a.startsWith('--only='))?.slice(7);
 const args = argv.filter((a) => !a.startsWith('--') || a === '--sweep'); const sweep = args[0] === '--sweep';
 
 // ---------------------------------------------------------------- briefs into the engine's terms
@@ -141,7 +142,13 @@ if (sweep) {
 } else {
   const count = args[0] ?? '300', seed = args[1] ?? new Date().toISOString().slice(0, 10).replace(/-/g, '');
   const set = JSON.parse(execFileSync('node', [join(here, 'gen-briefs.cjs'), count, seed], { maxBuffer: 1 << 28 }).toString());
-  set.briefs.forEach((b: any, i: number) => scores.push(score(b.id, b.awkward ? `awkward:${b.awkward}` : `avatar:${b.avatar}`, fromAvatar(b), set.seed + i)));
+  set.briefs.forEach((b: any, i: number) => {
+    if (only && b.id !== only) return;
+    const asked = fromAvatar(b);
+    if (only) console.log('brief', JSON.stringify(b.step3_make_it_yours), JSON.stringify(b.step4_place_it), '\nengine brief', JSON.stringify(asked.brief), 'plot', JSON.stringify(asked.plot));
+    scores.push(score(b.id, b.awkward ? `awkward:${b.awkward}` : `avatar:${b.avatar}`, asked, set.seed + i));
+    if (only) console.log('score', JSON.stringify(scores.at(-1)));
+  });
 }
 
 const pct = (k: number) => `${Math.round((100 * k) / Math.max(1, scores.length))}%`;

@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Eraser, Maximize2, Minimize2, Sparkles, Undo2, Wand2 } from 'lucide-react';
 import { engine } from '@/lib/engine';
-import { BUILDING_TYPES, buildingLines, groundRects, isHouse, type Design, type DesignBrief, type DesignConfig, type Plot, type Rect } from '@bw/domain';
+import { BUILDING_TYPES, GARDEN_SIDES, buildingLines, groundRects, isHouse, type Design, type DesignBrief, type DesignConfig, type GardenSide, type Plot, type Rect } from '@bw/domain';
 import { StepHead, type StepRef } from './ui';
 
 type Pt = [number, number];
@@ -21,8 +21,9 @@ export interface PlaceChoice { region?: Pt[]; areaM2?: [number, number] }
  * its own footprint inside it. The size is a range of floor area; a single number means about ±10% of it. Large plots
  * (two plots, ten acres) zoom out to the whole land or in to the buildable ground, with a scale bar that stays true.
  */
-export function PlaceStep({ stepRef, plot, brief, cfg, costPerM2, money, example, onBack, onGenerate, onSkip }: {
+export function PlaceStep({ stepRef, plot, brief, cfg, costPerM2, money, example, gardenSide = null, onGardenSide, onBack, onGenerate, onSkip }: {
   stepRef: StepRef; plot: Plot; brief: DesignBrief; cfg: DesignConfig; costPerM2: number; money: (minor: number) => string; example: boolean;
+  /** Where they would like the garden: ranks the options, never drops one. */ gardenSide?: GardenSide | null; onGardenSide?: (g: GardenSide | null) => void;
   onBack: (c: PlaceChoice) => void; onGenerate: (c: PlaceChoice) => void; onSkip: () => void;
 }) {
   const lines = useMemo(() => buildingLines(plot, cfg), [plot, cfg]);
@@ -118,6 +119,7 @@ export function PlaceStep({ stepRef, plot, brief, cfg, costPerM2, money, example
       <div className="place-side card-inset">
         <div className="place-fields" role="group" aria-label="Floor area wanted, square metres">
           <label className="field"><span className="small">Floor area from (m²)</span><input className="num" type="number" inputMode="numeric" min={20} step={5} value={lo} placeholder={suggested ? String(Math.round(suggested * 0.9)) : ''} onChange={(e) => setLo(e.target.value)} /></label>
+          <label className="field"><span className="small">Garden (a wish, not a rule)</span><select value={gardenSide ?? ''} onChange={(e) => onGardenSide?.((e.target.value || null) as GardenSide | null)}><option value="">No preference</option>{GARDEN_SIDES.map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}</select></label>
           <label className="field"><span className="small">to (m²)</span><input className="num" type="number" inputMode="numeric" min={20} step={5} value={hi} placeholder={suggested ? String(Math.round(suggested * 1.1)) : ''} onChange={(e) => setHi(e.target.value)} /></label>
         </div>
         <p className="small" role="status">

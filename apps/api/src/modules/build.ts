@@ -164,8 +164,8 @@ export function registerBuild(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'GET', url: '/v1/build/plans', auth: 'public',
     query: z.object({
-      widthM: z.coerce.number().min(6).max(200),
-      depthM: z.coerce.number().min(6).max(400),
+      widthM: z.coerce.number().min(6).max(500),
+      depthM: z.coerce.number().min(6).max(500),
       bedrooms: z.coerce.number().int().min(1).max(12).optional(),
       storeys: z.coerce.number().int().min(1).max(3).optional(),
     }),

@@ -15,7 +15,7 @@
  */
 import type { DesignIdea } from './ideas';
 import { DESIGN_IDEAS } from './ideas';
-import type { Priority, Purpose, Taste } from './preferences';
+import type { GardenSide, Priority, Purpose, Taste } from './preferences';
 import type { FreeParti } from './solver';
 
 export const ARRANGEMENTS: readonly FreeParti[] = ['behind', 'offset', 'pavilion', 'side-wing', 'split-wings', 'court', 'spine', 'u-court', 'forecourt', 'round', 'triangle', 'split', 'clusters', 'comb'];
@@ -205,7 +205,7 @@ export function recipeIdea(r: RemixRecipe, storeys: 1 | 2): DesignIdea {
 
 // ---------------------------------------------------------------- choosing recipes for a person
 
-export interface PatternPrefs { taste?: Taste | null; priorities?: Priority[]; purpose?: Purpose | null }
+export interface PatternPrefs { taste?: Taste | null; priorities?: Priority[]; purpose?: Purpose | null; gardenSide?: GardenSide | null }
 
 /** How well a pattern suits the person: its look, its mood tags, and how it came to us (their own upload counts most). */
 export function patternWeight(p: PlanPattern, prefs: PatternPrefs = {}, storeys: 1 | 2 = 1): number {
