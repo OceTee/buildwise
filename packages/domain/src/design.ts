@@ -1568,7 +1568,8 @@ function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: HubVarian
         fl: living, fr: dining.length ? dining : [social.length ? social.shift()! : item(cfg, 'lounge', 'Family lounge')],
         ml: [...wc.splice(0).map((w) => ({ ...w, lobby: true })), ...(study.length ? study : [item(cfg, 'study', 'Study')])], mr: [...kitchen, ...service],
         bl: social.length ? [social.shift()!] : [item(cfg, 'lounge', 'Family room')],
-        br: guestBed.length ? guestBed : social.length ? [social.shift()!] : [item(cfg, 'bedroom', 'Guest bedroom')].map((i) => ({ ...i, withEnsuite: true })),
+        // Never a bedroom the brief did not ask for (it would change the count): a guest lounge fills the cell.
+        br: guestBed.length ? guestBed : social.length ? [social.shift()!] : [item(cfg, 'lounge', 'Guest lounge')],
         hub: 'hall',
       });
     }
