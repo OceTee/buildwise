@@ -1091,10 +1091,10 @@ export function generateDesigns(plot: Plot, briefIn: Partial<DesignBrief>, cfg: 
     }
     search: for (const parking of [...new Set([asked.parking, 0])]) {
       for (const features of asked.features.length ? [asked.features, []] : [asked.features]) {
-        // Flats (apartments, or flats over shops) may also come smaller: fewer bedrooms each, before fewer units.
+        // Flats (apartments, or flats over shops) may also come smaller, fewer bedrooms each, once fewer units are not enough.
         const flatted = (asked.type === 'apartments' || (asked.type === 'mixed-use' && !asked.features.includes('upper-offices'))) && asked.bedrooms > 1;
         const bedSteps = flatted ? Array.from({ length: asked.bedrooms }, (_, i) => asked.bedrooms - i) : [asked.bedrooms];
-        for (const units of unitSteps) for (const bedrooms of bedSteps) {
+        for (const bedrooms of bedSteps) for (const units of unitSteps) {
           if (units === asked.units && features === asked.features && parking === asked.parking && bedrooms === asked.bedrooms) continue;
           const tryBrief = normaliseBrief({ ...asked, units, features, parking, bedrooms });
           const found = tryAll(plot, tryBrief, cfg);
