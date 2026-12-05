@@ -11,6 +11,7 @@ import {
   type Leaning, type LearnedLeanings, type PlanningConfig, type PlanPattern, type Plot, type ProjectRecord, type PreferenceReading, type RemixOption, type HouseRequest, type RoomRequest,
 } from '@bw/domain';
 import { call, errorText } from '@/lib/client';
+import { track } from '@/lib/track';
 import { money } from '@/lib/format';
 import { softwareGl } from '@/lib/gpu';
 import { engine, warmEngine } from '@/lib/engine';
@@ -456,6 +457,14 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     const timer = window.setTimeout(() => setAnimateReveal(false), 2000);
     return () => window.clearTimeout(timer);
   }, [step, animateReveal]);
+  // Journey analytics: the reveal and the materials list, counted once per visit (anonymous, fire and forget).
+  const counted = useRef(new Set<string>());
+  useEffect(() => {
+    const name = step === 'reveal' ? 'options_seen' : step === 'materials' || step === 'buy' ? 'materials_list_reached' : null;
+    if (!name || counted.current.has(name)) return;
+    counted.current.add(name);
+    track(name);
+  }, [step]);
   const go = (s: Step) => {
     setPreparing(false);
     setStep(s);
@@ -480,6 +489,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   useEffect(() => { if (!starting) return; setStarting(false); void designForMe(); }, [starting, brief]); // eslint-disable-line react-hooks/exhaustive-deps
   const designForMe = async () => {
     const me = ++run.current;
+    track('design_started');
     // Every run is a new gallery: a new seed, and the options shown before are not offered again.
     const runSeed = newSeed();
     setIdeas((x) => ({ seed: runSeed, seen: [...x.seen, ...(options?.options.map((o) => o.design.id) ?? [])].slice(-80) }));
@@ -763,7 +773,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
           <p className="small">{selected.story}</p>
           {selected.inspiredBy.length > 0 && <p className="small muted">Inspired by {selected.inspiredBy.map((x) => `${x.name} (${source(x.kind)})`).join(', ')}.</p>}
           <ul className="small concept-points">{selected.points.map((point) => <li key={point}>{point}</li>)}</ul>
-          <button className="btn btn-primary btn-big" type="button" onClick={() => { chooseDesign(selected.design.id); setFacing('street'); setDusk(false); go('overview'); }}>Choose this design</button>
+          <button className="btn btn-primary btn-big" type="button" onClick={() => { chooseDesign(selected.design.id); track('design_kept'); setFacing('street'); setDusk(false); go('overview'); }}>Choose this design</button>
         </div>
       </section>}
       <ul className="plain concept-options concept-grid" aria-label="Concept designs">
