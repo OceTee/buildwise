@@ -253,6 +253,13 @@ export interface DesignBrief {
   garden?: number;
   /** Where on the land the person put the building, and how big (plan metres; parking and garden take the rest). */
   site?: Rect;
+  /**
+   * How large the rooms are against their usual sizes (0.7–1.8): the same layout grown or shrunk (brief 5.8). Set by a
+   * floor-area range, by "keep this layout, change the size", or by the fallback ladder (smaller rooms to fit).
+   */
+  roomScale?: number;
+  /** The floor area the person wants, m², as a range (a single number is about ±10% of it). */
+  areaM2?: [number, number];
 }
 
 export const DEFAULT_BRIEF: DesignBrief = {
@@ -371,6 +378,9 @@ export function normaliseBrief(b: Partial<DesignBrief>): DesignBrief {
     roofFinish: Object.hasOwn(ROOF_FINISHES, x.roofFinish) ? x.roofFinish : 'aluminium',
     roofColour: x.roofColour === 'auto' || Object.hasOwn(ROOF_COLOURS, x.roofColour) ? x.roofColour : 'auto',
     roofPitch: clampInt(x.roofPitch, 10, 45),
+    ...(Number.isFinite(x.roomScale) && Math.abs(Number(x.roomScale) - 1) >= 0.02 ? { roomScale: Math.round(Math.min(1.8, Math.max(0.7, Number(x.roomScale))) * 100) / 100 } : {}),
+    ...(Array.isArray(x.areaM2) && x.areaM2.length === 2 && x.areaM2.every((v: unknown) => Number.isFinite(v) && Number(v) > 0)
+      ? { areaM2: [Math.round(Math.min(Number(x.areaM2[0]), Number(x.areaM2[1]))), Math.round(Math.max(Number(x.areaM2[0]), Number(x.areaM2[1])))] as [number, number] } : {}),
     bq: house && !!x.bq,
     ...(Object.keys(counts).length ? { counts } : {}),
     ...(house && Number(x.garden) >= 1 ? { garden: clampInt(x.garden, 1, 12) } : {}),
@@ -571,14 +581,16 @@ function programme(cfg: DesignConfig, b: DesignBrief): { front: Item[]; rear: It
   const upFront = bedrooms.splice(0, Math.ceil(bedrooms.length / 2));
   // Three storeys: the master suite goes up to the top floor with the family rooms (a floor of its own, quiet and
   // with the view), so the first floor holds the other bedrooms and neither floor is left half empty.
-  const upRear: Item[] = [stair(), ...lift, ...bedrooms, ...baths, ...studies.slice(1), ...asked('library', 'studio'), ...(third ? [] : [master])]; // master on the far corner: two outside walls
+  // ...unless the top floor is already full of family rooms (a gym, a cinema, games): then the master stays below.
+  const masterTop = third && asked('gym', 'cinema', 'gaming', 'playroom').length <= 1;
+  const upRear: Item[] = [stair(), ...lift, ...bedrooms, ...baths, ...studies.slice(1), ...asked('library', 'studio'), ...(masterTop ? [] : [master])]; // master on the far corner: two outside walls
   const upSocial = third ? [] : asked('family-lounge', 'playroom', 'gaming');
   const upper = { front: upFront.length || upSocial.length ? [...upFront, ...upSocial] : [item(cfg, 'lounge', 'Upstairs lounge')], rear: upRear };
   if (ground.rear.length === 1 + lift.length) ground.rear.push(item(cfg, 'store', 'Store'));
   if (!third) return [ground, upper];
   const top = {
     front: [...(roomCount(b, 'family-lounge') ? asked('family-lounge') : [item(cfg, 'lounge', 'Family lounge')]), ...asked('playroom', 'gaming')],
-    rear: [stair(), ...lift, ...asked('gym', 'cinema'), item(cfg, 'wc', 'Toilet'), master],
+    rear: [stair(), ...lift, ...asked('gym', 'cinema'), item(cfg, 'wc', 'Toilet'), ...(masterTop ? [master] : [item(cfg, 'store', 'Store')])],
   };
   return [ground, upper, top];
 }
@@ -1122,7 +1134,7 @@ function tryAll(plot: Plot, brief: DesignBrief, base: DesignConfig, max = MAX_DE
     : [...typeVariants(brief.type).map((v) => layout(plot, brief, cfg, v)), ...(['l', 'u'] as const).flatMap((f) => [courtPlan(plot, brief, cfg, f)])]);
   const full = tooMuch(plot, brief, base);
   // On chosen ground: rooms sized to fill it, then a little smaller while that does not fit.
-  const candidates = full ? [] : brief.site && isHouse(brief.type) ? [1, 0.85, 0.72, 0.6].flatMap((f) => at(sizedConfig(plot, brief, base, f))) : at(base);
+  const candidates = full ? [] : brief.site && isHouse(brief.type) ? [1, 0.85, 0.72, 0.6].flatMap((f) => at(sizedConfig(plot, brief, base, f))) : at(sizedConfig(plot, brief, base));
   const out: Design[] = [];
   const seen = new Set<string>();
   for (const d of candidates) {
@@ -1181,11 +1193,18 @@ export function buildingLines(plot: Plot, cfg: DesignConfig = DEFAULT_DESIGN_CON
  * proportion), a smaller one smaller rooms, never under the minimums. Without a chosen area nothing changes.
  */
 export function sizedConfig(plot: Plot, brief: DesignBrief, cfg: DesignConfig, fill = 1): DesignConfig {
-  if (!brief.site || cfg.sizeScale !== undefined || !isHouse(brief.type)) return cfg;
+  if (cfg.sizeScale !== undefined || !isHouse(brief.type)) return cfg;
+  // Without a chosen area, the rooms follow the brief's own room scale (a floor-area range, a resize, the ladder).
+  if (!brief.site) return brief.roomScale ? scaleRooms(cfg, brief.roomScale) : cfg;
   const zone = siteFrame(plot, brief, cfg).envelope; if (zone.w < 4 || zone.d < 4) return cfg;
   // What the programme takes on its largest floor, with walls, halls and the stair.
   const natural = Math.max(...programme(cfg, brief).map((f) => [...f.front, ...f.rear].reduce((s, i) => s + (i.fixedW ? i.fixedW * cfg.stair.minRunM : i.target), 0))) * 1.24;
-  const k = Math.min(2.6, Math.max(0.6, ((zone.w * zone.d * 0.8) / natural) * fill)); if (Math.abs(k - 1) < 0.04) return { ...cfg, sizeScale: 1 };
+  const k = Math.min(2.6, Math.max(0.6, ((zone.w * zone.d * 0.8) / natural) * fill * (brief.roomScale ?? 1))); if (Math.abs(k - 1) < 0.04) return { ...cfg, sizeScale: 1 };
+  return scaleRooms(cfg, k);
+}
+
+/** The rules with every room `k` times its usual size (never under its minimum); halls grow a little with them. */
+export function scaleRooms(cfg: DesignConfig, k: number): DesignConfig {
   const s = k > 1 ? Math.sqrt(k) : 1;
   const rooms = Object.fromEntries(Object.entries(cfg.rooms).map(([kind, r]) => { const f = HABITABLE.has(kind as RoomKind) || kind === 'kitchen' ? k : Math.min(k, 1.25); return [kind, { ...r, targetM2: Math.max(r.minM2, round(r.targetM2 * f, 2)) }]; })) as DesignConfig['rooms'];
   return { ...cfg, rooms, sizeScale: round(s, 3), maxHouseHallM: round(cfg.maxHouseHallM * Math.min(s, 1.35), 2), maxHousePassageM: round(cfg.maxHousePassageM * Math.min(s, 1.25), 2) };

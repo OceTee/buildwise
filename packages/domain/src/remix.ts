@@ -64,6 +64,8 @@ export interface RemixOptions {
   lean?: Leaning;
   /** False draws without the trained layout guide (tests compare the two). */
   guide?: boolean;
+  /** False keeps the brief exactly as asked: no fallback ladder (`designPage`), e.g. after the person undid it. */
+  ladder?: boolean;
 }
 
 const r0 = (n: number) => Math.round(n);
@@ -130,8 +132,8 @@ function tagsFor(ms: ConceptMetrics[], ds: Design[]): string[] {
 /** What sets one option apart on the page: its traits no other option shares, the most visible first (brief 5.7). */
 export function differsLine(mine: LayoutDna, others: LayoutDna[]): string {
   const order: (keyof LayoutDna)[] = ['footprint', 'outdoor', 'entrance', 'private', 'stairs', 'circulation'];
-  const own = order.filter((t) => !(t === 'stairs' && mine.stairs === 'none') && others.every((o) => o[t] !== mine[t])).map((t) => (DNA_WORDS[t] as Record<string, string>)[mine[t]]!);
-  const words = (own.length ? own : order.filter((t) => !(t === 'stairs' && mine.stairs === 'none')).map((t) => (DNA_WORDS[t] as Record<string, string>)[mine[t]]!)).slice(0, 2);
+  const own = order.filter((t) => !(t === 'stairs' && mine.stairs === 'none') && !(t === 'private' && mine.private === 'none') && others.every((o) => o[t] !== mine[t])).map((t) => (DNA_WORDS[t] as Record<string, string>)[mine[t]]!);
+  const words = (own.length ? own : order.filter((t) => !(t === 'stairs' && mine.stairs === 'none') && !(t === 'private' && mine.private === 'none')).map((t) => (DNA_WORDS[t] as Record<string, string>)[mine[t]]!)).slice(0, 2);
   const line = words.join(', ');
   return line.charAt(0).toUpperCase() + line.slice(1);
 }
@@ -143,9 +145,20 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   const brief = normaliseBrief(briefIn);
   // Other buildings, and houses above two storeys, are designed by the engine.
   if (!isHouse(brief.type) || brief.storeys > 3) {
-    const designs = generateDesigns(plot, briefIn, cfg).designs.filter((d) => d.checks.every((c) => c.status !== 'fail'));
-    const ms = designs.map(conceptMetrics); const tags = tagsFor(ms, designs);
-    const shown = designs.slice(0, count); const dn = shown.map(layoutDna);
+    // Every passing design the engine can make for it (else what its own ladder fits), then picked by layout DNA as
+    // for houses: the most different first, near twins left out.
+    const pass = (d: Design) => d.checks.every((c) => c.status !== 'fail');
+    const all = candidateDesigns(plot, briefIn, cfg).filter(pass);
+    const pool = all.length ? all : generateDesigns(plot, briefIn, cfg).designs.filter(pass);
+    const dnaOf = new Map(pool.map((d) => [d, layoutDna(d)] as const));
+    const shown: Design[] = [];
+    for (const limit of [2, 3, 6]) for (const d of [...pool].sort((p, q) => q.review.score - p.review.score)) {
+      if (shown.length >= count) break;
+      if (shown.includes(d) || shown.some((o) => !distinctDesigns(o, d) || sharedTraits(dnaOf.get(o)!, dnaOf.get(d)!).length > limit)) continue;
+      shown.push(d);
+    }
+    const ms = shown.map(conceptMetrics); const tags = tagsFor(ms, shown); const designs = pool;
+    const dn = shown.map((d) => dnaOf.get(d)!);
     return { options: shown.map((d, i) => ({ design: d, title: conceptTitle(d), story: d.blurb, moves: [], inspiredBy: [], tag: tags[i]!, points: pointsFor(d, ms[i]!), metrics: ms[i]!, dna: dn[i]!, differs: differsLine(dn[i]!, dn.filter((_, j) => j !== i)) })), more: false, considered: designs.length };
   }
   // Three-storey houses use the two-storey recipes; the solver stacks the family floor on top.
@@ -274,9 +287,21 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
       if (!best) break;
       chosen.push(best);
     }
-    if (chosen.length && chosen.length < 4) {
+    // The rest of the page (brief 9: at least three of every four shown genuinely different): other layout families that
+    // still differ visibly, sharing at most three traits, then any other family that is not a near twin.
+    const strict = chosen.length;
+    for (const limit of [3, 6]) {
+      for (const x of ranked) {
+        if (chosen.length >= count) break;
+        if (chosen.includes(x) || !livable(x.d) || avoid.some((o) => near(o, x.d, true))) continue;
+        if (chosen.some((c) => layoutFamily(c.d) === layoutFamily(x.d) || near(c.d, x.d, true) || sharedTraits(dna(c.d), dna(x.d)).length > limit)) continue;
+        if (limit === 6 && chosen.length >= Math.max(4, Math.ceil(strict * 4 / 3))) break;
+        chosen.push(x);
+      }
+    }
+    if (strict && strict < 3) {
       const more = ranked.some((x) => !chosen.includes(x) && livable(x.d));
-      note = `Only ${chosen.length === 1 ? 'one layout' : `${chosen.length} genuinely different layouts`} fit${chosen.length === 1 ? 's' : ''} this plot and brief.${more ? ' "More like this" shows variations of each.' : ''} A larger plot, another storey or fewer rooms would allow more.`;
+      note = `Only ${strict === 1 ? 'one layout' : `${strict} layouts`} here ${strict === 1 ? 'is' : 'are'} genuinely different for this plot and brief${chosen.length > strict ? '; the others are close relatives' : ''}.${more ? ' "More like this" shows variations of each.' : ''} A larger plot, another storey or fewer rooms would allow more.`;
     }
   }
   const ms = chosen.map((x) => conceptMetrics(x.d));
@@ -293,6 +318,89 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   // Two options on a page never share a name: a repeat carries its floor area.
   options.forEach((o, i) => { if (options.findIndex((x) => x.title === o.title) < i) o.title = `${o.title}, ${r0(o.metrics.grossFloorM2)} m²`; });
   return { options, ...(note ? { note } : {}), more: ranked.length > chosen.length || recipes.length * 12 > tries, considered: drawn.length };
+}
+
+/**
+ * The room scale that brings a house to the floor area asked for (brief 4.2, 5.8): one quick drawing at the usual sizes,
+ * then rooms scaled by how far it is from the middle of the range (floor area grows about in step with room size).
+ */
+export function roomScaleFor(plot: Plot, briefIn: Partial<DesignBrief>, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): number | null {
+  const b = normaliseBrief({ ...briefIn, roomScale: 1 }); if (!b.areaM2 || !isHouse(b.type)) return null;
+  const mid = (b.areaM2[0] + b.areaM2[1]) / 2;
+  let k = 1;
+  for (let pass = 0; pass < 2; pass++) {
+    const probe = freeDesigns(plot, { ...b, roomScale: k }, { seed: 17, tries: 40, count: 3, cfg });
+    if (!probe.length) break;
+    const g = probe.reduce((t, d) => t + d.metrics.grossFloorM2, 0) / probe.length;
+    k = Math.min(1.8, Math.max(0.7, k * (mid / g)));
+    if (Math.abs(mid / g - 1) < 0.05) break;
+  }
+  return Math.round(k * 100) / 100;
+}
+
+/** One rung of the fallback ladder (brief 5.5.3): what was changed so the brief fits, in plain words. */
+export interface LadderStep { key: 'storey' | 'region' | 'smaller-rooms' | 'merge' | 'parking' | 'drop' | 'shared-bath'; label: string }
+export interface FittedPage extends RemixPage {
+  /** Set when the brief as asked gave too few options and the ladder changed it: the patch to show, and how to undo it. */
+  adjusted?: { steps: LadderStep[]; patch: Partial<DesignBrief>; line: string };
+  /** Never empty-handed: when even the ladder fails, what would make it fit. */
+  wouldFit?: string;
+}
+
+/**
+ * The page the Build flow shows: the gallery for the brief as asked, its floor-area range turned into a room scale; if
+ * that gives fewer than three options, the fallback ladder (brief 5.5.3) climbs one rung at a time, keeping each change,
+ * and stops at the first page with three or more: another storey, the whole buildable area, rooms nearer their
+ * minimums, optional rooms merged, then one extra room left for later. What changed is said in one line; the person
+ * undoes it by keeping their own brief.
+ */
+export function designPage(plot: Plot, briefIn: Partial<DesignBrief>, prefs: PatternPrefs, opts: RemixOptions): FittedPage {
+  const cfg = opts.cfg ?? DEFAULT_DESIGN_CONFIG;
+  let brief = normaliseBrief(briefIn);
+  if (brief.areaM2 && !brief.roomScale && isHouse(brief.type)) { const k = roomScaleFor(plot, brief, cfg); if (k) brief = normaliseBrief({ ...brief, roomScale: k }); }
+  const inRange = (p: RemixPage, b: DesignBrief): RemixPage => {
+    if (!b.areaM2) return p;
+    const [lo, hi] = b.areaM2; const keep = p.options.filter((o) => o.design.metrics.grossFloorM2 >= lo * 0.9 && o.design.metrics.grossFloorM2 <= hi * 1.1);
+    return keep.length ? { ...p, options: keep } : p;
+  };
+  const first = inRange(remixGallery(plot, brief, prefs, opts), brief);
+  if (!isHouse(brief.type) || first.options.length >= 3 || opts.likeId || opts.avoidIds?.length || opts.ladder === false) return first;
+  const steps: LadderStep[] = []; const parts: Partial<DesignBrief>[] = []; let patch: Partial<DesignBrief> = {};
+  let best: { page: RemixPage; steps: LadderStep[]; parts: Partial<DesignBrief>[] } = { page: first, steps: [], parts: [] };
+  const info = BUILDING_TYPES[brief.type];
+  const rungs: { step: LadderStep; apply: (b: DesignBrief) => Partial<DesignBrief> | null }[] = [
+    { step: { key: 'storey', label: brief.storeys === 1 ? 'built on two storeys' : `built on ${brief.storeys + 1} storeys` },
+      apply: (b) => (b.storeys >= 3 ? null : b.type === 'bungalow' ? { type: 'duplex', storeys: 2 } : b.storeys < info.storeys.max ? { storeys: b.storeys + 1 } : null) },
+    { step: { key: 'region', label: 'spread over the whole buildable area' }, apply: (b) => (b.site ? { site: undefined } : null) },
+    { step: { key: 'smaller-rooms', label: 'with rooms nearer their minimum sizes' }, apply: (b) => ((b.roomScale ?? 1) > 0.82 ? { roomScale: 0.8 } : null) },
+    { step: { key: 'merge', label: 'with the extra rooms of a kind merged (one study, one lounge)' },
+      apply: (b) => { const c = Object.fromEntries(Object.entries(b.counts ?? {}).map(([k, v]) => [k, Math.min(1, Number(v))])); return Object.entries(b.counts ?? {}).some(([, v]) => Number(v) > 1) ? { counts: c } : null; } },
+    { step: { key: 'parking', label: 'with the cars parked outside the gate (no room for them on this plot)' }, apply: (b) => (b.parking ? { parking: 0 } : null) },
+    { step: { key: 'drop', label: '' }, apply: (b) => { const big = [...new Set(askedRooms(b).map((x) => x.key))].sort((p, q) => (HOME_ROOMS[q].targetM2 ?? 12) - (HOME_ROOMS[p].targetM2 ?? 12))[0]; return big ? askFor(b, big, 0) : b.bq ? { bq: false } : null; } },
+  ];
+  // Last of all, and said plainly: bedrooms sharing bathrooms instead of each having its own.
+  rungs.push({ step: { key: 'shared-bath', label: 'with the bedrooms sharing bathrooms instead of each having its own' }, apply: (b) => (b.allEnsuite && b.bedrooms > 1 ? { allEnsuite: false } : null) });
+  for (const rung of rungs) {
+    const next = rung.apply(normaliseBrief({ ...brief, ...patch }));
+    if (!next) continue;
+    const step = rung.step.key === 'drop' ? { ...rung.step, label: (() => { const b2 = normaliseBrief({ ...brief, ...patch }); const big = [...new Set(askedRooms(b2).map((x) => x.key))].sort((p, q) => (HOME_ROOMS[q].targetM2 ?? 12) - (HOME_ROOMS[p].targetM2 ?? 12))[0]; return big ? `without the ${HOME_ROOMS[big].name.toLowerCase()} for now` : "without the boys' quarters for now"; })() } : rung.step;
+    patch = { ...patch, ...next }; steps.push(step); parts.push(next);
+    const b = normaliseBrief({ ...brief, ...patch });
+    const page = inRange(remixGallery(plot, b, prefs, opts), b);
+    if (page.options.length > best.page.options.length) best = { page, steps: [...steps], parts: [...parts] };
+    if (page.options.length >= 3) break;
+  }
+  // The fewest changes: each earlier rung is taken back again if the page holds as many options without it.
+  for (let i = best.steps.length - 2; i >= 0; i--) {
+    const keep = best.parts.filter((_, j) => j !== i); const b = normaliseBrief({ ...brief, ...Object.assign({}, ...keep) });
+    const page = inRange(remixGallery(plot, b, prefs, opts), b);
+    if (page.options.length >= best.page.options.length) best = { page, steps: best.steps.filter((_, j) => j !== i), parts: keep };
+  }
+  if (!best.steps.length) {
+    return first.options.length ? first : { ...first, wouldFit: `Nothing fits as asked. More storeys, a bigger plot${brief.site ? ' or more of it' : ''}, or fewer rooms would make it fit.` };
+  }
+  const line = `To fit your plot, these are ${best.steps.map((x) => x.label).join(', ')}. Keep your own brief to undo it.`;
+  return { ...best.page, adjusted: { steps: best.steps, patch: Object.assign({}, ...best.parts), line } };
 }
 
 export interface FitAdvice { label: string; patch: Partial<DesignBrief> }

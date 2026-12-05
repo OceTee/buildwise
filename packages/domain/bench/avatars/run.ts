@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   COMMON_PLOTS, LIBRARY_PATTERNS, STARTING_BRIEF, accessProblems, askFor, buildingLines, distinctDesigns, doorBetween, ideaOf, institutionalProblems,
-  dnaDifferent, isHouse, layoutDna, layoutFamily, normaliseBrief, readBriefText, recipeFromKey, remixGallery, walkThrough, type Design, type DesignBrief, type HomeRoomKey, type Plot, type Preferences,
+  designPage, dnaDifferent, isHouse, layoutDna, layoutFamily, normaliseBrief, readBriefText, recipeFromKey, remixGallery, walkThrough, type Design, type DesignBrief, type HomeRoomKey, type Plot, type Preferences,
 } from '../../src/index';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -61,7 +61,7 @@ function fromAvatar(b: any): Asked {
   if (Array.isArray(s3.features)) n = normaliseBrief({ ...n, features: [...new Set([...n.features, ...s3.features])] as DesignBrief['features'] });
   if (s3.parking !== undefined) { n = normaliseBrief({ ...n, parking: s3.parking }); if (n.parking < s3.parking) unsupported.push(`parking ${s3.parking} (capped at ${n.parking})`); }
   if (s3.parking_position) n = normaliseBrief({ ...n, parkingPosition: PARK[s3.parking_position] as DesignBrief['parkingPosition'] });
-  if (s3.size_m2) unsupported.push('floor-area range');
+  if (s3.size_m2) n = normaliseBrief({ ...n, areaM2: Array.isArray(s3.size_m2) ? s3.size_m2 : [s3.size_m2 * 0.9, s3.size_m2 * 1.1] });
   // Budget and finish feed the cost plan, not the layout, so the engine is not asked them.
   const place = b.step4_place_it;
   if (place?.custom_share) { const L = buildingLines(plot); const c = place.custom_share; n = normaliseBrief({ ...n, site: { x: L.x + c.left * L.w, y: L.y + c.street * L.d, w: c.w * L.w, d: c.d * L.d } }); }
@@ -85,7 +85,7 @@ function fromSweep(b: any): Asked {
   if (b.lift) n = normaliseBrief({ ...n, features: [...n.features, 'lift'] });
   n = normaliseBrief({ ...n, parkingPosition: PARK[b.parking_position] as DesignBrief['parkingPosition'] });
   if (b.placement !== 'let-kolenest-place-it') unsupported.push('region');
-  if (b.size_m2 !== 300) unsupported.push('floor-area range');
+  if (b.size_m2) n = normaliseBrief({ ...n, areaM2: [b.size_m2 * 0.9, b.size_m2 * 1.1] });
   if (b.resize_after_pick_m2) unsupported.push('resize after picking');
   return { plot, brief: n, prefs: { purpose: b.who_for, taste: LOOK[b.look] ?? null, priorities: [], plotUnknown }, unsupported };
 }
@@ -100,7 +100,7 @@ function problems(d: Design): string[] {
   return out;
 }
 
-interface Score { id: string; kind: string; type: string; label: string; options: number; families: number; distinct: number; failures: number; bedsOk: boolean; toiletsOk: boolean; ms: number; gemini: number; unsupported: string[]; note: string | null; failing: string[] }
+interface Score { id: string; kind: string; type: string; label: string; ladder: string | null; options: number; families: number; distinct: number; failures: number; bedsOk: boolean; toiletsOk: boolean; ms: number; gemini: number; unsupported: string[]; note: string | null; failing: string[] }
 
 /** A brief in a few words, so gaps group into fixable rows ("4-bed duplex, 2 storeys, on a 15 m-wide plot"). */
 function labelOf(a: Asked, brief: DesignBrief): string {
@@ -112,9 +112,11 @@ function labelOf(a: Asked, brief: DesignBrief): string {
 
 function score(id: string, kind: string, a: Asked, seed: number): Score {
   const t0 = performance.now();
-  const page = remixGallery(a.plot, a.brief, a.prefs as Preferences, { patterns: LIBRARY_PATTERNS, seed, avoidIds: [], count: Number(process.env.PAGE ?? 6) });
+  // What the Build flow shows: the page with its floor-area range and, when too few fit, the fallback ladder.
+  const page = designPage(a.plot, a.brief, a.prefs as Preferences, { patterns: LIBRARY_PATTERNS, seed, avoidIds: [], count: Number(process.env.PAGE ?? 6) });
   const ms = Math.round(performance.now() - t0);
-  const ds = page.options.map((o) => o.design); const brief = normaliseBrief(a.brief);
+  // Counted against the brief the page was drawn for: the ladder may have changed it, and says so.
+  const ds = page.options.map((o) => o.design); const brief = normaliseBrief({ ...a.brief, ...(page.adjusted?.patch ?? {}) });
   // Genuinely different (brief 3.4, 5.3): a different house at a glance and at most two of the six DNA traits shared.
   const distinct: Design[] = []; for (const d of ds) if (distinct.every((x) => distinctDesigns(x, d) && dnaDifferent(layoutDna(x), layoutDna(d)))) distinct.push(d);
   const failing = ds.flatMap((d) => problems(d).map((p) => `${d.id}: ${p}`));
@@ -123,7 +125,7 @@ function score(id: string, kind: string, a: Asked, seed: number): Score {
     id, kind, type: brief.type, label: labelOf(a, brief), options: ds.length, families: new Set(ds.map(layoutFamily)).size, distinct: distinct.length, failures: failing.length,
     bedsOk: !house || ds.every((d) => BEDS(d).length === brief.bedrooms),
     toiletsOk: !house || !brief.allEnsuite || ds.every((d) => BEDS(d).every((r) => d.rooms.some((e) => e.kind === 'ensuite' && doorBetween(d.openings, e, r)))),
-    ms, gemini: 0, unsupported: a.unsupported, note: page.note ?? null, failing: failing.slice(0, 5),
+    ms, gemini: 0, unsupported: a.unsupported, note: page.note ?? null, failing: failing.slice(0, 5), ladder: page.adjusted?.steps.map((x) => x.key).join('+') ?? null,
   };
 }
 
@@ -146,6 +148,8 @@ const sorted = scores.map((s) => s.ms).sort((p, q) => p - q);
 const summary = {
   briefs: scores.length,
   'at least 3 genuinely different, no failures': `${at3} (${pct(at3)})`,
+  'fallback ladder used (an explained change)': scores.filter((s) => s.ladder).length,
+  'passes (3 genuinely different, or an explained fallback with options)': (() => { const k = scores.filter((s) => s.failures === 0 && (s.distinct >= 3 || (s.ladder && s.options > 0))).length; return `${k} (${pct(k)})`; })(),
   'no options': scores.filter((s) => !s.options).length,
   'options shown (mean)': +(scores.reduce((t, s) => t + s.options, 0) / scores.length).toFixed(1),
   'layout families shown (mean)': +(scores.reduce((t, s) => t + s.families, 0) / scores.length).toFixed(1),

@@ -382,7 +382,7 @@ function draw<T>(r: Rng, xs: readonly T[], weight: (x: T) => number): T | null {
 export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: number, base: DesignConfig = DEFAULT_DESIGN_CONFIG, opts: FreeOptions = {}): Design | null {
   const brief = normaliseBrief(briefIn);
   // On chosen ground the seed also says how nearly the rooms try to fill it.
-  const cfg = brief.site ? sizedConfig(plot, brief, base, [1, 0.88, 0.78, 0.68, 0.6][(seed >>> 3) % 5]!) : base;
+  const cfg = brief.site ? sizedConfig(plot, brief, base, [1, 0.88, 0.78, 0.68, 0.6][(seed >>> 3) % 5]!) : sizedConfig(plot, brief, base);
   if (!validPlot(plot) || !isHouse(brief.type) || brief.storeys > 3) return null;
   const r = seededRandom(seed);
   // Two storeys or three: the house has a stair and upper floors (a third floor stacks the family rooms on top).

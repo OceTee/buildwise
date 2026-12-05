@@ -15,11 +15,12 @@
 import type { Design, Rect } from './design';
 import { groundRects } from './shape';
 import { mainBedrooms } from './links';
+import { isHouse } from './building';
 
 export type FootprintShape = 'rectangle' | 'compact' | 'linear' | 'L' | 'T' | 'U' | 'courtyard' | 'two-wings' | 'stepped' | 'round' | 'triangle' | 'cluster';
 export type EntranceKind = 'front-centre' | 'front-side' | 'side' | 'court';
 export type CirculationKind = 'central-hall' | 'corridor' | 'open-plan' | 'courtyard';
-export type PrivateZone = 'back' | 'beside' | 'upstairs' | 'own-wing';
+export type PrivateZone = 'back' | 'beside' | 'upstairs' | 'own-wing' | 'none';
 export type StairKind = 'none' | 'in-hall' | 'side' | 'central' | 'split-level';
 export type OutdoorKind = 'front-garden' | 'side-garden' | 'back-garden' | 'back-terrace' | 'courtyard' | 'roof-terrace';
 
@@ -31,7 +32,7 @@ export const DNA_WORDS: { [K in keyof LayoutDna]: Record<LayoutDna[K], string> }
   footprint: { rectangle: 'one long block', compact: 'a compact square', linear: 'a long narrow block', L: 'an L', T: 'a T', U: 'a U round a garden', courtyard: 'round a courtyard', 'two-wings': 'two wings and a link', stepped: 'stepped blocks', round: 'round', triangle: 'triangular', cluster: 'a cluster of blocks' },
   entrance: { 'front-centre': 'front door in the middle', 'front-side': 'front door to one side', side: 'entered from the side', court: 'entered through a court' },
   circulation: { 'central-hall': 'rooms round a central hall', corridor: 'a gallery or corridor', 'open-plan': 'open plan', courtyard: 'a walk round the courtyard' },
-  private: { back: 'bedrooms behind', beside: 'bedrooms beside the living rooms', upstairs: 'bedrooms upstairs', 'own-wing': 'bedrooms in their own wing' },
+  private: { back: 'bedrooms behind', beside: 'bedrooms beside the living rooms', upstairs: 'bedrooms upstairs', 'own-wing': 'bedrooms in their own wing', none: '' },
   stairs: { none: 'one storey', 'in-hall': 'stair in the entrance hall', side: 'stair at the side', central: 'stair in the middle', 'split-level': 'split levels' },
   outdoor: { 'front-garden': 'garden in front', 'side-garden': 'side garden', 'back-garden': 'back garden', 'back-terrace': 'terrace onto the back garden', courtyard: 'inner courtyard', 'roof-terrace': 'roof terrace' },
 };
@@ -146,8 +147,9 @@ export function layoutDna(d: Design): LayoutDna {
   const up = beds.filter((r) => r.storey > 0).length;
   const pub = d.rooms.filter((r) => r.storey === 0 && ['living', 'living-kitchen', 'dining', 'kitchen'].includes(r.kind));
   const blockOf = (id: string) => d.blocks.find((b) => b.id === id);
-  let priv: PrivateZone = 'back';
-  if (beds.length && up / beds.length >= 0.6) priv = 'upstairs';
+  // Buildings other than houses have no bedroom zone: the trait does not apply.
+  let priv: PrivateZone = isHouse(d.brief.type) ? 'back' : 'none';
+  if (!isHouse(d.brief.type)) { /* none */ } else if (beds.length && up / beds.length >= 0.6) priv = 'upstairs';
   else if (beds.length) {
     const bedBlocks = new Set(beds.map((r) => r.block)); const pubBlocks = new Set(pub.map((r) => r.block));
     const yBeds = beds.reduce((s, r) => s + r.y + r.d / 2, 0) / beds.length, yPub = pub.length ? pub.reduce((s, r) => s + r.y + r.d / 2, 0) / pub.length : frontY;
@@ -190,7 +192,7 @@ export function layoutDna(d: Design): LayoutDna {
 
 /** Traits two layouts share (a trait that does not apply to both, like stairs in two bungalows, is not counted). */
 export function sharedTraits(a: LayoutDna, b: LayoutDna): (keyof LayoutDna)[] {
-  return DNA_TRAITS.filter((t) => a[t] === b[t] && !(t === 'stairs' && a.stairs === 'none'));
+  return DNA_TRAITS.filter((t) => a[t] === b[t] && !(t === 'stairs' && a.stairs === 'none') && !(t === 'private' && a.private === 'none'));
 }
 export const dnaDifferent = (a: LayoutDna, b: LayoutDna) => sharedTraits(a, b).length <= DNA_MAX_SHARED;
 export const dnaKey = (x: LayoutDna) => DNA_TRAITS.map((t) => x[t]).join('|');

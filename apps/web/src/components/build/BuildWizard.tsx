@@ -6,9 +6,9 @@ import { Wand2, Loader2, Box, Check, FileText, Moon, Ruler, Sparkles, Sun, Trees
 import {
   BUILDING_TYPES, CONCEPT_NOTICE, COMMON_PLOTS, layoutDna, PRIORITIES, PURPOSES, TASTES, DEFAULT_DESIGN_CONFIG, DEFAULT_LANDSCAPE, DEFAULT_PLANNING_CONFIG, DEFAULT_PROJECT, STARTING_BRIEF, ROOF_FINISHES, ROOF_OPTIONS,
   applyAiReview, applyEdits, projectKey, applyFinishes, billOfMaterials, chooseTaste, findDesign, choiceKey, ideaOf, leaningFor, conceptTitle, designConcept, shapedBy, tasteBrief, designFromLayout, designKey, generateDesigns, isBuildingType, isHouse, landscapeMaterials, normaliseBrief,
-  normaliseLandscape, normaliseProject, planLandscape, planProject, recordDecision, remixGallery, suggestedParking, validPlot, conceptMetrics, normalisePattern, nudge, nudgeHouse, readFollowUp, readRoomRequests,
+  normaliseLandscape, normaliseProject, planLandscape, planProject, recordDecision, suggestedParking, validPlot, conceptMetrics, normalisePattern, nudge, nudgeHouse, readFollowUp, readRoomRequests,
   type AiArchitectReview, type AiLayout, type BuildingType, type Design, type DesignBrief, type DesignConfig, type DesignEdit, type FinishChanges, type Overrides, type LandscapeOptions,
-  type Leaning, type LearnedLeanings, type PlanningConfig, type PlanPattern, type Plot, type ProjectRecord, type PreferenceReading, type RemixOption, type HouseRequest, type RoomRequest,
+  type Leaning, type LearnedLeanings, type PlanningConfig, type PlanPattern, type Plot, type ProjectRecord, type PreferenceReading, type RemixOption, type FittedPage, type HouseRequest, type RoomRequest,
 } from '@bw/domain';
 import { call, errorText } from '@/lib/client';
 import { track } from '@/lib/track';
@@ -260,7 +260,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   // The options gallery: houses remixed from plan patterns (BuildWise's library, the person's uploads and plans read on
   // the web for this brief), twelve a page. Each page avoids everything shown before it, in this run and earlier ones.
   const refsKey = JSON.stringify([brief.type, brief.storeys, brief.bedrooms, taste, [...priorities].sort()]);
-  const pageCache = useRef(new Map<string, ReturnType<typeof remixGallery>>());
+  const pageCache = useRef(new Map<string, FittedPage>());
   // Plans like this brief, read on the web: one request per brief, started as soon as the person reaches the feel step,
   // so it is usually back by the time they press Design it for me.
   const refsFlight = useRef(new Map<string, Promise<PlanPattern[]>>());
@@ -282,10 +282,14 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   }, [step, webOk, refsKey, refs, fetchRefs]);
   const patterns = useMemo(() => [...inspiration, ...(refs && refs.key === refsKey ? refs.patterns : [])], [inspiration, refs, refsKey]);
   const [pagesDrawn, setPagesDrawn] = useState(0);
+  // The fallback ladder (brief 5.5.3): what it changed so the brief fits, and the brief as it was, to undo it.
+  const [ladder, setLadder] = useState<{ line: string; before: Partial<DesignBrief> } | null>(null);
+  const [ladderOff, setLadderOff] = useState(false);
   const options = useMemo(() => {
     if (!plot || !revealing) return null;
     let pending: { key: string; args: Parameters<typeof engine<'gallery'>>[1] } | null = null;
     const pages = gallery.length ? gallery : [{ seed: ideas.seed }];
+    let adjusted: { line: string; patch: Partial<DesignBrief> } | null = null; let wouldFit: string | null = null;
     const shown: string[] = [];
     const out: RemixOption[] = [];
     let more = false;
@@ -298,7 +302,8 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       const key = JSON.stringify([plot, brief, project.preferences.taste, project.preferences.priorities, project.preferences.purpose, pg, use.map((x) => x.id), ideas.seen, shown.length, cfg === DEFAULT_DESIGN_CONFIG]);
       const page = pageCache.current.get(key);
       // Drawn in the worker; the pages before it stay on show meanwhile.
-      if (!page) { pending = { key, args: { plot, brief, prefs: project.preferences, opts: { cfg, seed: pg.seed, patterns: use, avoidIds: [...ideas.seen, ...shown], ...(pg.likeId ? { likeId: pg.likeId } : {}), ...(pg.lean ? { lean: pg.lean } : {}), count: 6 } } }; more = true; break; }
+      if (!page) { pending = { key, args: { plot, brief, prefs: project.preferences, opts: { cfg, seed: pg.seed, patterns: use, avoidIds: [...ideas.seen, ...shown], ...(pg.likeId ? { likeId: pg.likeId } : {}), ...(pg.lean ? { lean: pg.lean } : {}), count: 6, ...(ladderOff ? { ladder: false } : {}) } } }; more = true; break; }
+      if (pg === pages[0]) { if (page.adjusted) adjusted = page.adjusted; if (page.wouldFit) wouldFit = page.wouldFit; }
       // Copies: the names below are adjusted per gallery, never on the cached page.
       out.push(...page.options.map((o) => ({ ...o }))); shown.push(...page.options.map((o) => o.design.id)); more = page.more && page.options.length > 0;
     }
@@ -310,9 +315,15 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       named.add(o.title);
     }
     const n = out.length;
-    const note = pending ? null : n === 0 ? (generated.notes[0] ?? 'Nothing fits this plot with this brief.') : n < 4 && pages.length === 1 ? `Only ${n} genuinely different layout${n > 1 ? 's' : ''} fit this ${plot.widthM} × ${plot.depthM} m plot with this brief. A wider plot, fewer rooms or another storey would open up more.` : null;
-    return { options: out, more, note, pending };
-  }, [plot, revealing, brief, project.preferences, cfg, aiDesigns, aiLayouts?.own, gallery, ideas, patterns, inspiration, generated.notes, pagesDrawn]);
+    const note = pending ? null : n === 0 ? (wouldFit ?? generated.notes[0] ?? 'Nothing fits this plot with this brief.') : n < 4 && pages.length === 1 ? `Only ${n} genuinely different layout${n > 1 ? 's' : ''} fit this ${plot.widthM} × ${plot.depthM} m plot with this brief. A wider plot, fewer rooms or another storey would open up more.` : null;
+    return { options: out, more, note, pending, adjusted };
+  }, [plot, revealing, brief, project.preferences, cfg, aiDesigns, aiLayouts?.own, gallery, ideas, patterns, inspiration, generated.notes, pagesDrawn, ladderOff]);
+  // The ladder's change becomes the brief (so the options shown are the brief's own), with the old values kept to undo it.
+  useEffect(() => {
+    const a = options?.adjusted; if (!a || ladderOff) return;
+    const before = Object.fromEntries(Object.keys(a.patch).map((k) => [k, brief[k as keyof DesignBrief]])) as Partial<DesignBrief>;
+    setLadder({ line: a.line, before }); touchBrief(a.patch);
+  }, [options?.adjusted]); // eslint-disable-line react-hooks/exhaustive-deps
   // More designs by AI: the model draws, the engine checks every one, corrections go back until they pass.
   const [exploring, setExploring] = useState<'off' | 'working' | 'none' | 'busy'>('off');
   const explore = async () => {
@@ -482,6 +493,8 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
   const designForMe = async () => {
     const me = ++run.current;
     track('design_started');
+    // A new run may climb the fallback ladder again.
+    setLadder(null); setLadderOff(false);
     // Every run is a new gallery: a new seed, and the options shown before are not offered again.
     const runSeed = newSeed();
     setIdeas((x) => ({ seed: runSeed, seen: [...x.seen, ...(options?.options.map((o) => o.design.id) ?? [])].slice(-80) }));
@@ -749,6 +762,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       </p>
       <p className="small"><strong>{CONCEPT_NOTICE}</strong></p>
       {webLate && <p className="notice" role="status">{webNow} plan ideas like yours just arrived from the web. Press &ldquo;Show houses from plans found online&rdquo; below to see new houses remixed from them.</p>}
+      {ladder && <p className="notice" role="status">{ladder.line} <button type="button" className="btn btn-small" onClick={() => { touchBrief(ladder.before); setLadder(null); setLadderOff(true); }}>Keep my own brief</button></p>}
       {options.note && <p className="notice">{options.note}</p>}
       {selected && <section className="card concept-feature" aria-labelledby="sel-h">
         <div className="concept-show">

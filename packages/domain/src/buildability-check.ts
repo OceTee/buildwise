@@ -66,7 +66,8 @@ export function buildabilityChecks(d: Design): DesignCheck[] {
 
   // Roof spans for pitched roofs.
   const truss = bval('roof', 'maxTrussSpanM');
-  const pitched = !['flat', 'hidden'].includes(d.roof.kind);
+  // Round and triangular houses have roofs of their own shape (`shape.ts`), checked by the engineer, not by truss span.
+  const pitched = !['flat', 'hidden'].includes(d.roof.kind) && d.shape?.kind !== 'round' && d.shape?.kind !== 'triangle';
   const wide = pitched ? d.blocks.filter((b) => b.kind === 'house' && Math.min(b.w, b.d) > truss + 0.05) : [];
   if (wide.length && house) push('build-roof', 'Roof spans', 'fail', `${wide.map((b) => b.name).join(', ')} ${wide.length === 1 ? 'is' : 'are'} more than ${truss} m across under a pitched roof: timber trusses do not span it.`);
   else push('build-roof', 'Roof spans', 'pass', pitched ? `Every block is ${truss} m or less across, within timber-truss spans.` : 'A flat or hidden roof: slab spans as for the floors.');
