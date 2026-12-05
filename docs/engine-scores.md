@@ -2,6 +2,26 @@
 
 Measured with the avatar runner (`pnpm avatars`, `packages/domain/bench/avatars/run.ts`): each test brief goes through the same design function the Build form uses, in the engine alone (no AI: Gemini calls are 0 on this path). "Genuinely different" counts options that pass `distinctDesigns` against every other option shown. Rule failures count failed checks, walk-through stops, and prison or access problems on what is shown.
 
+## 2026-12-06, second engine round (variety, fit and the closest design)
+
+Same 300 avatar briefs and the same 600-run sweep sample as the table below, scored the same way, except that "genuinely different" for buildings other than houses now uses the brief's at-a-glance test (5.7: at least two of outline, roof form, entrance and outdoor side differ, and never near twins); houses keep the six-trait DNA rule. A brief **passes** with 3 or more genuinely different options for the brief as asked, or with an explained change: the fallback ladder (it did not fit as asked; the page says what changed and offers to undo it) or a "more choice with one change" offer beside the person's own options.
+
+| Measure | Avatars (12-05) | Avatars now | Sweep (12-05) | Sweep now |
+| --- | --- | --- | --- | --- |
+| Passes | 101 (34%) | 267 (89%) | 184 (31%) | 291 (49%) |
+| 3+ genuinely different as asked | 32 (11%) | 93 (31%) | 51 (9%) | 74 (12%) |
+| Fallback ladder, said what changed | 83 | 201 | 135 | 152 |
+| More choice offered with one change | – | 9 | – | 69 |
+| No options at all | 69 | 17 | 135 | 69 |
+| Options shown (mean) | 2.1 | 3.0 | 2.4 | 2.8 |
+| Genuinely different (mean) | 1.2 | 2.1 | 1.3 | 1.5 |
+| Rule failures / wrong counts | 0 / 1 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Time per brief, median / 95th (ms) | 95 / 6233 | 342 / 8323 | 969 / 4929 | 4578 / 13243 |
+
+**What moved it:** two blocks round a court and seen-at-a-glance variants for other buildings; an exact search for the largest genuinely different set; a ladder for other buildings and the closest design when nothing fits; one flat per floor; plots to 500 m; the narrow house's stair; the more-choice offer.
+
+**Honest reading:** most passes are explained changes, not three options for the brief exactly as asked (31% of avatars, 12% of the sweep). The sweep is harder than the avatars (its middle brief is a 4-bedroom duplex with every bedroom ensuite on a 50 × 100 ft plot, stepped through extremes), and the slowest briefs take 8–13 s because the ladder redraws the page per rung (inside the 60 s target). Where nothing comes back (17 avatars): flats on 9 × 18 m half plots and a few extreme briefs.
+
 ## 2026-12-05, engine v2 (Phases 3 to 6)
 
 The same 300 avatar briefs (seed 20261204) and the same 200-combination sweep sample at 3 seeds (600 runs), scored the same way for the engine before (commit ab59939) and after (engine-v2). "Genuinely different" is now the brief's rule: a different house at a glance (`distinctDesigns`) **and** sharing at most two of the six layout-DNA traits. A brief **passes** with 3 or more genuinely different options and no failures, or when the fallback ladder had to change it and said what it changed (and still shows options). The test briefs now use the Build form's real fields for every building type, floor-area ranges and parking positions, so these numbers are not comparable with the 2026-12-04 table below.

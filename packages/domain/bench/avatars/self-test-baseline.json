@@ -4,9 +4,9 @@
     "30",
     "20261205"
   ],
-  "passes": 10,
-  "noOptions": 7,
-  "distinctMean": 1.27,
+  "passes": 26,
+  "noOptions": 3,
+  "distinctMean": 2.33,
   "failures": 0,
   "wrongCounts": 0
 }
