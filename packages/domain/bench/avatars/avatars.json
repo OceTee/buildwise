@@ -1,6 +1,6 @@
 {
   "_about": "Kọ́léNest test avatars. Every brief made from this file is TEST DATA: save it with is_test = true, keep it out of real usage stats, demand reports and anything shown to the public.",
-  "_fields_confirmed_from_screens": "Steps 1–4 for Homes (duplex) as seen on 2 Dec 2026. Step 3 fields for Commercial, Hospitality and Institutional types were not seen; those avatars only fill steps 1, 2 and 4 plus a description until the fields are confirmed.",
+  "_fields_confirmed_from_screens": "Steps 1-4 for Homes (duplex) as seen on 2 Dec 2026. Step 3 fields for Commercial, Hospitality and Institutional types (form.type_fields: the units counter and extra features) and the Budget and finish section (form.budget_finish) were read from the code on 5 Dec 2026 (packages/domain/src/building.ts, apps/web/src/components/build/CreateSteps.tsx).",
   "form": {
     "types": {
       "homes": [
@@ -169,7 +169,6 @@
       "let-kolenest-place-it",
       "custom"
     ],
-    "_unconfirmed": "The 'Budget and finish' section was collapsed in the screenshot, so its fields are not known. The generator sends budget_naira only; rename it to match the real field.",
     "large_plots": [
       {
         "label": "2 acres",
@@ -198,7 +197,186 @@
       "parking-court",
       "let-kolenest-decide"
     ],
-    "size_range_m2": "customer gives a floor-area range, e.g. [250, 320]; a single number means about ±10%"
+    "size_range_m2": "customer gives a floor-area range, e.g. [250, 320]; a single number means about ±10%",
+    "type_fields": {
+      "terrace": {
+        "units": {
+          "field": "units",
+          "label": "Houses in the row",
+          "min": 2,
+          "max": 8,
+          "step": 1,
+          "default": 4
+        },
+        "features": [],
+        "default_features": []
+      },
+      "apartments": {
+        "units": {
+          "field": "units",
+          "label": "Flats per floor",
+          "min": 2,
+          "max": 8,
+          "step": 1,
+          "default": 4
+        },
+        "features": [
+          "gym",
+          "laundry",
+          "lift"
+        ],
+        "default_features": []
+      },
+      "shops": {
+        "units": {
+          "field": "units",
+          "label": "Shops per floor",
+          "min": 2,
+          "max": 16,
+          "step": 1,
+          "default": 6
+        },
+        "features": [
+          "lift"
+        ],
+        "default_features": []
+      },
+      "office": {
+        "units": {
+          "field": "units",
+          "label": "Office suites per floor",
+          "min": 1,
+          "max": 6,
+          "step": 1,
+          "default": 2
+        },
+        "features": [
+          "conference",
+          "canteen",
+          "gym",
+          "lift"
+        ],
+        "default_features": [
+          "conference"
+        ]
+      },
+      "mixed-use": {
+        "units": {
+          "field": "units",
+          "label": "Shops on the ground floor",
+          "min": 2,
+          "max": 12,
+          "step": 1,
+          "default": 4
+        },
+        "features": [
+          "upper-offices",
+          "gym",
+          "lift"
+        ],
+        "default_features": []
+      },
+      "warehouse": {
+        "units": {
+          "field": "units",
+          "label": "Storage floor area (m²)",
+          "min": 200,
+          "max": 5000,
+          "step": 100,
+          "default": 600
+        },
+        "features": [
+          "canteen"
+        ],
+        "default_features": []
+      },
+      "hotel": {
+        "units": {
+          "field": "units",
+          "label": "Guest rooms per floor",
+          "min": 4,
+          "max": 24,
+          "step": 1,
+          "default": 10
+        },
+        "features": [
+          "restaurant",
+          "conference",
+          "gym",
+          "lift"
+        ],
+        "default_features": [
+          "restaurant"
+        ]
+      },
+      "event-hall": {
+        "units": {
+          "field": "units",
+          "label": "Seats",
+          "min": 100,
+          "max": 1500,
+          "step": 50,
+          "default": 400
+        },
+        "features": [],
+        "default_features": []
+      },
+      "school": {
+        "units": {
+          "field": "units",
+          "label": "Classrooms per floor",
+          "min": 2,
+          "max": 12,
+          "step": 1,
+          "default": 6
+        },
+        "features": [
+          "library",
+          "lab",
+          "canteen"
+        ],
+        "default_features": []
+      },
+      "clinic": {
+        "units": {
+          "field": "units",
+          "label": "Consulting rooms or wards per floor",
+          "min": 2,
+          "max": 12,
+          "step": 1,
+          "default": 4
+        },
+        "features": [
+          "pharmacy",
+          "lab",
+          "lift"
+        ],
+        "default_features": [
+          "pharmacy",
+          "lab"
+        ]
+      },
+      "worship": {
+        "units": {
+          "field": "units",
+          "label": "Seats",
+          "min": 100,
+          "max": 3000,
+          "step": 50,
+          "default": 500
+        },
+        "features": [],
+        "default_features": []
+      }
+    },
+    "budget_finish": {
+      "budget_naira": "Budget (NGN, optional): project.budget.amountMinor = naira x 100. Not used by the design engine; used by the cost plan.",
+      "finish": [
+        "basic",
+        "standard",
+        "premium"
+      ]
+    }
   },
   "places": [
     {

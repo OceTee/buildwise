@@ -56,10 +56,12 @@ function fromAvatar(b: any): Asked {
   let n = normaliseBrief(brief);
   for (const [k, v] of Object.entries(s3.rooms ?? {})) { const key = ROOM[k]; if (key) n = normaliseBrief({ ...n, ...askFor(n, key, Number(v)) }); else unsupported.push(`room ${k}`); }
   if ((s3.extras ?? []).includes('lift')) n = normaliseBrief({ ...n, features: [...n.features, 'lift'] });
+  if (s3.units !== undefined) n = normaliseBrief({ ...n, units: s3.units });
+  if (Array.isArray(s3.features)) n = normaliseBrief({ ...n, features: [...new Set([...n.features, ...s3.features])] as DesignBrief['features'] });
   if (s3.parking !== undefined) { n = normaliseBrief({ ...n, parking: s3.parking }); if (n.parking < s3.parking) unsupported.push(`parking ${s3.parking} (capped at ${n.parking})`); }
   if (s3.parking_position) unsupported.push('parking position');
   if (s3.size_m2) unsupported.push('floor-area range');
-  if (s3.budget_naira) unsupported.push('budget (not used by the design engine)');
+  // Budget and finish feed the cost plan, not the layout, so the engine is not asked them.
   const place = b.step4_place_it;
   if (place?.custom_share) { const L = buildingLines(plot); const c = place.custom_share; n = normaliseBrief({ ...n, site: { x: L.x + c.left * L.w, y: L.y + c.street * L.d, w: c.w * L.w, d: c.d * L.d } }); }
   if (place?.custom) { const c = place.custom; n = normaliseBrief({ ...n, site: { x: c.left, y: c.street, w: c.w, d: c.d } }); }
@@ -97,7 +99,15 @@ function problems(d: Design): string[] {
   return out;
 }
 
-interface Score { id: string; kind: string; type: string; options: number; families: number; distinct: number; failures: number; bedsOk: boolean; toiletsOk: boolean; ms: number; gemini: number; unsupported: string[]; note: string | null; failing: string[] }
+interface Score { id: string; kind: string; type: string; label: string; options: number; families: number; distinct: number; failures: number; bedsOk: boolean; toiletsOk: boolean; ms: number; gemini: number; unsupported: string[]; note: string | null; failing: string[] }
+
+/** A brief in a few words, so gaps group into fixable rows ("4-bed duplex, 2 storeys, on a 15 m-wide plot"). */
+function labelOf(a: Asked, brief: DesignBrief): string {
+  const w = Math.round(a.plot.widthM), d = Math.round(a.plot.depthM);
+  const plot = a.prefs.plotUnknown ? 'an unknown plot' : `a ${w} × ${d} m plot`;
+  const what = isHouse(brief.type) && brief.type !== 'terrace' ? `${brief.bedrooms}-bed ${brief.type}` : `${brief.type} (${brief.units} units)`;
+  return `${what}, ${brief.storeys} storey${brief.storeys > 1 ? 's' : ''}, on ${plot}`;
+}
 
 function score(id: string, kind: string, a: Asked, seed: number): Score {
   const t0 = performance.now();
@@ -108,7 +118,7 @@ function score(id: string, kind: string, a: Asked, seed: number): Score {
   const failing = ds.flatMap((d) => problems(d).map((p) => `${d.id}: ${p}`));
   const house = isHouse(brief.type) && brief.type !== 'terrace';
   return {
-    id, kind, type: brief.type, options: ds.length, families: new Set(ds.map(layoutFamily)).size, distinct: distinct.length, failures: failing.length,
+    id, kind, type: brief.type, label: labelOf(a, brief), options: ds.length, families: new Set(ds.map(layoutFamily)).size, distinct: distinct.length, failures: failing.length,
     bedsOk: !house || ds.every((d) => BEDS(d).length === brief.bedrooms),
     toiletsOk: !house || !brief.allEnsuite || ds.every((d) => BEDS(d).every((r) => d.rooms.some((e) => e.kind === 'ensuite' && doorBetween(d.openings, e, r)))),
     ms, gemini: 0, unsupported: a.unsupported, note: page.note ?? null, failing: failing.slice(0, 5),
@@ -147,11 +157,17 @@ const summary = {
 };
 // Gaps: briefs with fewer than three genuinely different options, grouped.
 const gaps = new Map<string, number>();
-for (const s of scores.filter((x) => x.distinct < 3 || x.failures)) { const k = `${s.kind.split(':')[0]}:${s.type}${s.options ? ` → ${s.distinct} different` : ' → nothing'}${s.failures ? ', failures shown' : ''}`; gaps.set(k, (gaps.get(k) ?? 0) + 1); }
+const example = new Map<string, string>();
+for (const s of scores.filter((x) => x.distinct < 3 || x.failures)) {
+  const k = `${s.label}: ${s.options ? `${s.distinct} genuinely different` : 'nothing'}${s.failures ? ', failures shown' : ''}`;
+  gaps.set(k, (gaps.get(k) ?? 0) + 1); if (!example.has(k)) example.set(k, s.id);
+}
 const out = join(here, 'out'); mkdirSync(out, { recursive: true });
 writeFileSync(join(out, sweep ? 'sweep.json' : 'avatars.json'), JSON.stringify({ summary, scores }, null, 1));
 console.log(JSON.stringify(summary, null, 2));
 console.log('\nGaps (fewer than 3 genuinely different, or failures shown):');
 for (const [k, v] of [...gaps].sort((p, q) => q[1] - p[1]).slice(0, 25)) console.log(`  ${v} × ${k}`);
+// The full gaps report, every row with an example brief id to rerun.
+writeFileSync(join(out, sweep ? 'sweep-gaps.md' : 'avatar-gaps.md'), `# Gaps (${new Date().toISOString().slice(0, 10)})\n\nBriefs with fewer than 3 genuinely different options, or with failures shown.\n\n| Runs | Brief | Example |\n| --- | --- | --- |\n${[...gaps].sort((p, q) => q[1] - p[1]).map(([k, v]) => `| ${v} | ${k} | ${example.get(k)} |`).join('\n')}\n`);
 const unsup = new Map<string, number>(); for (const s of scores) for (const u of s.unsupported) { const k = u.replace(/\d+/g, '#'); unsup.set(k, (unsup.get(k) ?? 0) + 1); }
 console.log('\nAsked for but not in the engine yet:'); for (const [k, v] of [...unsup].sort((p, q) => q[1] - p[1])) console.log(`  ${v} × ${k}`);

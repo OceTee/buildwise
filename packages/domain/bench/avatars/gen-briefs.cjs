@@ -70,6 +70,14 @@ function makeBrief(i) {
   }
 
   const s3 = brief.step3_make_it_yours;
+  // Budget and finish (optional section): finish level when the budget is given or by chance.
+  if (s3.budget_naira || chance(0.3)) s3.finish = pick(spec.form.budget_finish.finish);
+  // Other building types: their units counter and extra features, as on the form (form.type_fields).
+  const tf = spec.form.type_fields && spec.form.type_fields[type];
+  if (tf) {
+    if (tf.units) { const u = tf.units; s3.units = chance(0.4) ? u.default : Math.min(u.max, u.min + Math.round(((u.max - u.min) * rand()) / u.step) * u.step); }
+    if (tf.features.length) s3.features = tf.features.filter((f) => tf.default_features.includes(f) ? chance(0.8) : chance(0.35));
+  }
   if (HOMES.has(type) && a.bedrooms) {
     s3.bedrooms = between(a.bedrooms);
     if (a.shared_bathrooms) s3.shared_bathrooms = between(a.shared_bathrooms);
