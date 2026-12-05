@@ -20,7 +20,7 @@ import { ENGINE_CHOICE, leanWeight, type Leaning } from './choices';
 import { ideaOf } from './ideas';
 import { layoutGuide, readPolicy } from './layout-policy';
 import { r2 } from './num';
-import { VARIANT_KNOBS, engineVariant } from './variants';
+import { VARIANT_KNOBS, engineVariant, variantOf } from './variants';
 import { DNA_WORDS, dnaDifferent, genuinelyDifferent, layoutDna, sharedTraits, type LayoutDna } from './dna';
 import { attemptSeed, findDesign, freeDesign, freeDesigns, seededRandom, wellPlanned } from './solver';
 
@@ -225,7 +225,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
 
   // What was shown before: rebuilt once, so nothing too close is offered again.
   const engine = candidateDesigns(plot, briefIn, cfg);
-  const avoid = (opts.avoidIds ?? []).map((id) => (id.startsWith('free-') ? findDesign(plot, briefIn, id, cfg) : engine.find((d) => d.id === id) ?? null)).filter((d): d is Design => !!d);
+  const avoid = (opts.avoidIds ?? []).map((id) => (id.startsWith('free-') || variantOf(id) ? findDesign(plot, briefIn, id, cfg) : engine.find((d) => d.id === id) ?? null)).filter((d): d is Design => !!d);
 
   // Draw each recipe on the plot: several seeds each, keeping up to three houses that pass every check and are well
   // planned (one recipe drawn with different seeds puts its rooms, hall and kitchen in different places), each one a
@@ -311,11 +311,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   // Pre-solved designs from the catalogue, rebuilt by id, join at full weight (they passed every check when solved).
   for (const id of (opts.hints ?? []).slice(0, 12)) { if (drawn.some((x) => x.d.id === id)) continue; const d = id.startsWith('free-') ? findDesign(plot, briefIn, id, cfg) : null; if (d && d.checks.every((c) => c.status !== 'fail') && wellPlanned(d)) drawn.push({ d, weight: 1, parents: [] }); }
   // The engine's own well-planned houses can join, behind the remixes.
-  // ...with their variants (a front garden, a side entrance, a side garden: variants.ts), which differ in what is seen.
-  for (const d of engine) if (d.checks.every((c) => c.status !== 'fail') && wellPlanned(d)) {
-    drawn.push({ d, weight: 0.5 * leanWeight(ENGINE_CHOICE, opts.lean), parents: [] });
-    for (const k of ['f', 's', 'g', 'fs', 'gs'] as const) { const v = engineVariant(d, k, cfg); if (v && wellPlanned(v)) drawn.push({ d: v, weight: 0.45 * leanWeight(ENGINE_CHOICE, opts.lean), parents: [] }); }
-  }
+  for (const d of engine) if (d.checks.every((c) => c.status !== 'fail') && wellPlanned(d)) drawn.push({ d, weight: 0.5 * leanWeight(ENGINE_CHOICE, opts.lean), parents: [] });
 
   // Too few genuinely different houses drawn: a second, wider round, every arrangement with every knob, a few seeds each.
   if (!likedRecipe) {
