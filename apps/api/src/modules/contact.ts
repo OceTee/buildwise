@@ -6,6 +6,7 @@ import { route, type Actor, type Client, type Services } from '../http/route.js'
 import { audit, badRequest, conflict, forbidden, notFound, notifyCoalesced, publish, readGroup, sha256, tooMany, unprocessable } from '../platform/platform.js';
 import { photoUrls } from './listings.js';
 import { orgUsers } from './parties.js';
+import { recordLeadCharge } from './monetisation.js';
 
 /** Buyer–seller contact, reviews and saved items (spec §3.10, §3.12). */
 
@@ -85,7 +86,8 @@ async function postMessage(sql: Sql, s: Services, threadId: string, senderId: st
 async function threadView(sql: Sql, s: Services, t: Record<string, any>, userId: string) {
   const asBuyer = t.buyer_user_id === userId;
   const msgs = await many<Record<string, any>>(sql, `select m.*, u.display_name from messages m join users u on u.id = m.sender_user_id where m.thread_id = $1 order by m.created_at`, [t.id]);
-  const qrs = await many<Record<string, any>>(sql, `select * from quote_requests where thread_id = $1 order by created_at`, [t.id]);
+  // The buyer's phone number reaches the seller only on a quote request where the buyer chose to share it ("Get quotes").
+  const qrs = await many<Record<string, any>>(sql, `select q.*, case when q.share_phone then quote_request_buyer_phone(q.id) end as buyer_phone from quote_requests q where q.thread_id = $1 order by q.created_at`, [t.id]);
   const l = await one<Record<string, any>>(sql, `select l.id, l.title, l.status, l.expires_at, l.short_id, o.name as seller_name from listings l join organizations o on o.id = l.seller_org_id where l.id = $1`, [t.listing_id]);
   const buyer = await one<{ display_name: string }>(sql, `select display_name from users where id = $1`, [t.buyer_user_id]);
   const ph = await one<{ id: string }>(sql, `select id from listing_photos where listing_id = $1 and status = 'ready' order by position limit 1`, [t.listing_id]);
@@ -104,6 +106,7 @@ async function threadView(sql: Sql, s: Services, t: Record<string, any>, userId:
       neededBy: q.needed_by ? iso(q.needed_by)!.slice(0, 10) : null, notes: q.notes,
       answer: q.answered_at ? { price: q.answer_price_minor ? { amountMinor: str(q.answer_price_minor), currency: s.pack.currency } : null, note: q.answer_note, at: iso(q.answered_at) } : null,
       expiresAt: iso(q.expires_at), canAnswer: !asBuyer && quoteRequestMachine.can(q.status, 'answer'),
+      phoneShared: !!q.share_phone, ...(!asBuyer && q.buyer_phone ? { buyerPhone: q.buyer_phone as string } : {}),
     })),
     safetyTips: s.pack.safetyTips,
   };
@@ -112,6 +115,32 @@ async function threadView(sql: Sql, s: Services, t: Record<string, any>, userId:
 /** The bucket a phone reveal counts against: the device id, or for requests without one, `noip:` + a hash of the IP. */
 export function revealDevice(client: Client): string {
   return client.deviceId ?? `noip:${sha256(client.ip).slice(0, 24)}`;
+}
+
+export interface QuoteRequestInput { quantity: string; unit: string; deliveryArea: string; neededBy?: string; notes?: string;
+  /** The buyer chose "Get quotes" and so to share their phone number with this seller. Never true anywhere else. */
+  sharePhone: boolean }
+
+/** A quote request to one live listing (§3.10). The buyer's phone number is shared only with `sharePhone`. */
+export async function createQuoteRequest(sql: Sql, s: Services, user: Actor, listingId: string, body: QuoteRequestInput) {
+  await requirePhoneVerified(sql, user);
+  if (await chatRestricted(sql, user.id)) throw forbidden('Your account cannot send quote requests right now.');
+  const l = await liveListing(sql, listingId);
+  if (await isSellerMember(sql, l.seller_org_id, user.id)) throw badRequest('OWN_LISTING', 'This is your own listing.');
+  if (!isKnownUnit(body.unit)) throw badRequest('VALIDATION_FAILED', 'Choose a unit.');
+  if (!findArea(s.pack, body.deliveryArea)) throw badRequest('INVALID_AREA', 'Choose a delivery area.');
+  const threadId = await ensureThread(sql, l, user.id);
+  const id = uuidv7();
+  await sql.query(`insert into quote_requests (id, listing_id, listing_version, buyer_user_id, seller_org_id, thread_id, quantity, unit, delivery_area, needed_by, notes, expires_at, share_phone)
+                   values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + make_interval(days => $12), $13)`,
+    [id, l.id, l.version, user.id, l.seller_org_id, threadId, body.quantity, body.unit, body.deliveryArea, body.neededBy ?? null, body.notes ?? null, s.pack.policy.quoteRequestExpiryDays, body.sharePhone]);
+  const area = findArea(s.pack, body.deliveryArea)!;
+  await postMessage(sql, s, threadId, user.id, `Quote request: ${body.quantity} ${unitLabel(body.unit)}, delivery to ${area.label}${body.neededBy ? ` by ${body.neededBy}` : ''}.${body.notes ? ` ${body.notes}` : ''}`, { quiet: true });
+  await notifyCoalesced(sql, await orgUsers(sql, l.seller_org_id), quoteGroup(threadId), { kind: 'quote_request', title: (n) => (n === 1 ? 'New quote request' : `${n} new quote requests`), body: `${body.quantity} ${unitLabel(body.unit)} for ${l.title}, delivery to ${area.label}`, link: `/messages/${threadId}` });
+  await publish(sql, 'QuoteRequested', { quoteRequestId: id, listingId: l.id, sellerOrgId: l.seller_org_id });
+  // Per-lead fee hook (switched off in the beta): a charge for a tradesperson's or professional's lead.
+  await recordLeadCharge(sql, s, { quoteRequestId: id, sellerOrgId: l.seller_org_id, listingType: l.listing_type });
+  return { id, threadId, sellerOrgId: l.seller_org_id as string };
 }
 
 export function registerContact(app: FastifyInstance, s: Services) {
@@ -260,24 +289,7 @@ export function registerContact(app: FastifyInstance, s: Services) {
       quantity: z.string().regex(/^\d+(\.\d+)?$/), unit: z.string().max(20), deliveryArea: z.string().max(40),
       neededBy: z.iso.date().optional(), notes: z.string().trim().max(1000).optional(),
     }),
-    handler: async ({ sql, params, body, user }) => {
-      await requirePhoneVerified(sql, user);
-      if (await chatRestricted(sql, user.id)) throw forbidden('Your account cannot send quote requests right now.');
-      const l = await liveListing(sql, params.id);
-      if (await isSellerMember(sql, l.seller_org_id, user.id)) throw badRequest('OWN_LISTING', 'This is your own listing.');
-      if (!isKnownUnit(body.unit)) throw badRequest('VALIDATION_FAILED', 'Choose a unit.');
-      if (!findArea(s.pack, body.deliveryArea)) throw badRequest('INVALID_AREA', 'Choose a delivery area.');
-      const threadId = await ensureThread(sql, l, user.id);
-      const id = uuidv7();
-      await sql.query(`insert into quote_requests (id, listing_id, listing_version, buyer_user_id, seller_org_id, thread_id, quantity, unit, delivery_area, needed_by, notes, expires_at)
-                       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + make_interval(days => $12))`,
-        [id, l.id, l.version, user.id, l.seller_org_id, threadId, body.quantity, body.unit, body.deliveryArea, body.neededBy ?? null, body.notes ?? null, s.pack.policy.quoteRequestExpiryDays]);
-      const area = findArea(s.pack, body.deliveryArea)!;
-      await postMessage(sql, s, threadId, user.id, `Quote request: ${body.quantity} ${unitLabel(body.unit)}, delivery to ${area.label}${body.neededBy ? ` by ${body.neededBy}` : ''}.${body.notes ? ` ${body.notes}` : ''}`, { quiet: true });
-      await notifyCoalesced(sql, await orgUsers(sql, l.seller_org_id), quoteGroup(threadId), { kind: 'quote_request', title: (n) => (n === 1 ? 'New quote request' : `${n} new quote requests`), body: `${body.quantity} ${unitLabel(body.unit)} for ${l.title}, delivery to ${area.label}`, link: `/messages/${threadId}` });
-      await publish(sql, 'QuoteRequested', { quoteRequestId: id, listingId: l.id, sellerOrgId: l.seller_org_id });
-      return { id, threadId };
-    },
+    handler: async ({ sql, params, body, user }) => { const r = await createQuoteRequest(sql, s, user, params.id, { ...body, sharePhone: false }); return { id: r.id, threadId: r.threadId }; },
   });
 
   for (const action of ['answer', 'decline'] as const) {

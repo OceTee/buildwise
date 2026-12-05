@@ -326,9 +326,10 @@ type SearchResult = {
  * Any number of searches in three statements, whatever their number: one query for every search's rows (each its own
  * subquery, with the same filters, ranking and limit as a search on its own), one for the promotions among them and
  * one for the first photos of the listings that are shown. The design page prices every material line this way.
- * Each result also carries its rows' attributes by listing id (for callers that filter on them).
+ * Each result also carries its rows' attributes by listing id (for callers that filter on them), and the raw rows
+ * (seller, place and price dates, for the price book and seller matcher; never sent to a browser as they are).
  */
-export async function searchMany(sql: Sql, s: Services, searches: ({ q: SearchQuery } & SearchOptions)[]): Promise<{ result: SearchResult; attributes: Map<string, Record<string, unknown>> }[]> {
+export async function searchMany(sql: Sql, s: Services, searches: ({ q: SearchQuery } & SearchOptions)[]): Promise<{ result: SearchResult; attributes: Map<string, Record<string, unknown>>; rows: Map<string, Record<string, any>> }[]> {
   if (!searches.length) return [];
   const params: unknown[] = [];
   const p = (v: unknown) => { params.push(v); return `$${params.length}`; };
@@ -436,6 +437,7 @@ export async function searchMany(sql: Sql, s: Services, searches: ({ q: SearchQu
   return builds.map((build, i) => ({
     result: build(card),
     attributes: new Map(rowsOf[i]!.map((r) => [r.id as string, (typeof r.attributes === 'string' ? JSON.parse(r.attributes) : r.attributes) ?? {}])),
+    rows: new Map(rowsOf[i]!.map((r) => [r.id as string, r])),
   }));
 }
 

@@ -1,11 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { formatMoney, listingPath, taxOn, uuidv7, type PromotionProductDef } from '@bw/domain';
+import { PRICE_PENDING_LABEL, experimentArm, formatMoney, listingPath, taxOn, uuidv7, type PromotionProductDef } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
 import { InvalidSignature, type CheckoutEvent } from '../platform/providers.js';
 import { ApiError, audit, conflict, forbidden, notFound, notify, publish, signWebhook, unprocessable, verifyWebhook } from '../platform/platform.js';
+import { applyProductEvent, checkoutByRef, productStateOf, requireOpen } from './monetisation.js';
 
 /**
  * Paid promotions, the only payments in Release 1 (spec §3.13). Payment happens on a hosted checkout; the
@@ -25,7 +26,7 @@ function priced(s: Services, p: PromotionProductDef) {
   };
 }
 
-async function canPay(sql: Sql, orgId: string, userId: string) {
+export async function canPay(sql: Sql, orgId: string, userId: string) {
   const m = await one<{ role: string }>(sql, `select role from org_members where org_id = $1 and user_id = $2`, [orgId, userId]);
   return !!m && ['owner', 'admin', 'billing'].includes(m.role);
 }
@@ -50,7 +51,7 @@ async function activateIfLive(sql: Sql, purchaseId: string) {
   return true;
 }
 
-async function nextInvoiceNumber(sql: Sql) {
+export async function nextInvoiceNumber(sql: Sql) {
   const year = new Date().getUTCFullYear();
   const r = await one<{ n: number }>(sql, `select count(*)::int as n from platform_fees where invoice_number like $1`, [`INV-${year}-%`]);
   return `INV-${year}-${String((r?.n ?? 0) + 1).padStart(6, '0')}`;
@@ -65,7 +66,11 @@ export async function applyCheckoutEvent(sql: Sql, s: Services, evt: CheckoutEve
   const done = async (outcome: string) => { await sql.query(`update payment_webhook_events set processed_at = now(), outcome = $2 where event_id = $1`, [evt.id, outcome]); return outcome; };
 
   const p = await one<Record<string, any>>(sql, `select * from promotion_purchases where checkout_ref = $1 for update`, [evt.data.ref]);
-  if (!p) return done('unknown_ref');
+  if (!p) {
+    // Not a promotion: one of Kọ́léNest's other products (materials list, quotes pool, verified profile, lead fee).
+    const outcome = await applyProductEvent(sql, s, evt);
+    return done(outcome ?? 'unknown_ref');
+  }
   if (p.status !== 'pending_payment') return done('not_pending');
   if (evt.type === 'checkout.failed') {
     await sql.query(`update promotion_purchases set status = 'cancelled' where id = $1`, [p.id]);
@@ -92,8 +97,11 @@ export async function applyCheckoutEvent(sql: Sql, s: Services, evt: CheckoutEve
 export function registerPromotions(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'GET', url: '/v1/promotions/products', auth: 'public',
-    // With payments switched off (the public beta) nothing is for sale.
-    handler: async () => ({ items: s.config.paymentsOn ? s.pack.promotionProducts.map((p) => priced(s, p)) : [], paymentsOn: s.config.paymentsOn, illustrative: s.pack.illustrative }),
+    // With payments switched off (the public beta), the seller-boost flag off or its price not yet approved, nothing is for sale.
+    handler: async () => {
+      const state = productStateOf(s, 'seller_boost');
+      return { items: state === 'open' ? s.pack.promotionProducts.map((p) => priced(s, p)) : [], paymentsOn: s.config.paymentsOn, state, pricePending: state === 'price_pending' ? PRICE_PENDING_LABEL : null, illustrative: s.pack.illustrative };
+    },
   });
 
   route(app, s, {
@@ -101,6 +109,8 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
     body: z.object({ listingId: z.uuid(), productCode: z.string().max(40) }),
     handler: async ({ sql, body, user }) => {
       if (!s.config.paymentsOn) throw unprocessable('PAYMENTS_OFF', 'Paid promotions are switched off during the public beta. Listing stays free.');
+      // Seller boost has its own flag and needs an approved price.
+      requireOpen(s, 'seller_boost');
       // A deployed environment without a real payment provider cannot take payment, so paid visibility is closed.
       if (s.payments.kind === 'dev' && !devCheckout(s)) throw unprocessable('PAYMENTS_UNAVAILABLE', 'Paid promotions are not open yet. Your ad is still listed for free.');
       const product = s.pack.promotionProducts.find((p) => p.code === body.productCode);
@@ -114,9 +124,11 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
       const tax = taxOn(net, s.pack.tax.ratePercent);
       const id = uuidv7();
       const ref = `chk_${randomBytes(12).toString('hex')}`;
-      await sql.query(`insert into promotion_purchases (id, org_id, listing_id, product_code, kind, net_minor, tax_minor, gross_minor, currency, status, remaining_seconds, slot_weight, checkout_ref, created_by)
-                       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending_payment', $10, $11, $12, $13)`,
-        [id, l.seller_org_id, body.listingId, product.code, product.kind, net, tax, net + tax, s.pack.currency, product.days * 86_400, product.slotWeight ?? 1, ref, user.id]);
+      // The price experiment's level is recorded with the purchase (boost has no second level yet, so it is always a).
+      const level = s.pack.monetisation.products.seller_boost.prices.some((p) => p.levels.b !== null) ? experimentArm(user.id, s.pack.monetisation.experimentId) : 'a';
+      await sql.query(`insert into promotion_purchases (id, org_id, listing_id, product_code, kind, net_minor, tax_minor, gross_minor, currency, status, remaining_seconds, slot_weight, checkout_ref, created_by, experiment_id, price_level)
+                       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending_payment', $10, $11, $12, $13, $14, $15)`,
+        [id, l.seller_org_id, body.listingId, product.code, product.kind, net, tax, net + tax, s.pack.currency, product.days * 86_400, product.slotWeight ?? 1, ref, user.id, s.pack.monetisation.experimentId, level]);
       await audit(sql, { actorUserId: user.id, action: 'promotion.checkout_started', targetType: 'PromotionPurchase', targetId: id, metadata: { product: product.code } });
       // The provider call happens inside the transaction: if it fails, no half-started purchase is left behind.
       const buyer = await one<{ email: string | null }>(sql, `select email from users where id = $1`, [user.id]);
@@ -201,7 +213,16 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
     params: z.object({ ref: z.string().regex(/^chk_[0-9a-f]{24}$/) }),
     handler: async ({ sql, params }) => {
       const p = await one<Record<string, any>>(sql, `select p.*, l.title from promotion_purchases p join listings l on l.id = p.listing_id where p.checkout_ref = $1`, [params.ref]);
-      if (!p) throw notFound('Checkout');
+      if (!p) {
+        const o = await checkoutByRef(sql, s, params.ref);
+        if (!o) throw notFound('Checkout');
+        return {
+          ref: params.ref, status: o.status, productName: o.productName, listingTitle: o.title,
+          total: { amountMinor: o.gross_minor, currency: o.currency, display: fmt(o.gross_minor, o.currency, s.pack.locale) },
+          devProvider: devCheckout(s),
+          expiresAt: new Date(new Date(String(o.created_at)).getTime() + PENDING_TTL_HOURS * 3_600_000).toISOString(),
+        };
+      }
       const product = s.pack.promotionProducts.find((x) => x.code === p.product_code);
       return {
         ref: params.ref, status: p.status, productName: product?.name ?? p.product_code, listingTitle: p.title,
@@ -221,13 +242,14 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
     systemContext: true,
     params: z.object({ ref: z.string().regex(/^chk_[0-9a-f]{24}$/) }),
     handler: async ({ sql, params }) => {
-      const p = await one<{ status: string }>(sql, `select status from promotion_purchases where checkout_ref = $1`, [params.ref]);
+      const statusOf = async () => (await one<{ status: string }>(sql, `select status from promotion_purchases where checkout_ref = $1`, [params.ref])) ?? (await checkoutByRef(sql, s, params.ref));
+      const p = await statusOf();
       if (!p) throw notFound('Checkout');
       if (p.status !== 'pending_payment' || s.payments.kind === 'dev') return { status: p.status, outcome: 'unchanged' };
       const evt = await s.payments.lookup(params.ref);
       if (!evt) return { status: p.status, outcome: 'pending' };
       const outcome = await applyCheckoutEvent(sql, s, evt);
-      const after = await one<{ status: string }>(sql, `select status from promotion_purchases where checkout_ref = $1`, [params.ref]);
+      const after = await statusOf();
       return { status: after?.status ?? p.status, outcome };
     },
   });
@@ -265,7 +287,7 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
   if (devCheckout(s)) {
     app.post('/v1/dev/checkout/:ref/:result', async (req, reply) => {
       const { ref, result } = req.params as { ref: string; result: string };
-      const p = await s.db.tx({ kind: 'system' }, (sql) => one<{ gross_minor: string; currency: string }>(sql, `select gross_minor, currency from promotion_purchases where checkout_ref = $1`, [ref]));
+      const p = await s.db.tx({ kind: 'system' }, async (sql) => (await one<{ gross_minor: string; currency: string }>(sql, `select gross_minor, currency from promotion_purchases where checkout_ref = $1`, [ref])) ?? checkoutByRef(sql, s, ref));
       if (!p) throw notFound('Checkout');
       const payload = JSON.stringify({ id: `evt_${randomBytes(10).toString('hex')}`, type: result === 'fail' ? 'checkout.failed' : 'checkout.completed', data: { ref, amountMinor: String(p.gross_minor), currency: p.currency } });
       const res = await app.inject({ method: 'POST', url: '/v1/webhooks/checkout', payload, headers: { 'content-type': 'application/json', 'x-checkout-signature': signWebhook(s.config.checkoutWebhookSecret, payload) } });
@@ -277,6 +299,6 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
 export { PENDING_TTL_HOURS };
 
 /** The development payment stand-in, only where no real money could ever be involved: a developer's machine and tests. */
-function devCheckout(s: Services): boolean {
+export function devCheckout(s: Services): boolean {
   return s.payments.kind === 'dev' && (s.config.env === 'development' || s.config.env === 'test');
 }
