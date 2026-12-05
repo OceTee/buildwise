@@ -317,16 +317,15 @@ test('the plot stays empty until Design it for me, then a gallery of distinct co
   await expect(recap).toContainText('Bigger garden');
   await expectAccessible(page, 'build: taste');
 
-  // The land lies flat, with the building above it to place and size.
+  // The land lies flat: the person marks where the building may go, any shape, and the floor area they want.
   await page.getByRole('button', { name: 'Place it on your land' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Place your building on the land' })).toBeVisible();
-  const house = page.getByRole('slider', { name: /Your building/ });
+  await expect(page.getByRole('heading', { level: 1, name: 'Where may it go, and how big?' })).toBeVisible();
   await expect(page.getByRole('status')).toContainText('fits here', { timeout: 30_000 });
-  await page.getByLabel('Width (m)').fill('12'); await page.getByLabel('Depth (m)').fill('17'); await page.getByLabel('From the street (m)').fill('9');
-  // This plot lies on its side on a wide screen, the street at the left.
-  const before = await house.getAttribute('aria-valuetext');
-  await house.focus(); await page.keyboard.press('ArrowLeft'); await page.keyboard.press('Shift+ArrowRight');
-  await expect(house).not.toHaveAttribute('aria-valuetext', before!);
+  await page.getByText('Mark an area on the land').click();
+  const land = page.locator('.place-board svg'); const box = (await land.boundingBox())!;
+  for (const [fx, fy] of [[0.15, 0.15], [0.85, 0.15], [0.85, 0.7], [0.15, 0.7]]) await page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
+  await page.getByLabel('Floor area from (m²)').fill('200'); await page.getByLabel('to (m²)').fill('320');
+  await expect(page.getByRole('status')).toContainText('m² of ground marked');
   await expect(page.getByRole('status')).toContainText('fits here', { timeout: 30_000 });
   await expectAccessible(page, 'build: place');
   await page.getByRole('button', { name: 'Design it for me' }).click();
@@ -335,7 +334,9 @@ test('the plot stays empty until Design it for me, then a gallery of distinct co
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('bw-build-v1')!));
   expect(saved.project.preferences).toMatchObject({ purpose: 'family', taste: 'tropical', priorities: ['garden'] });
   expect(saved.brief.style).toBe('tropical');
-  expect(saved.brief.site).toMatchObject({ w: 12, d: 17.25, y: 8.75 });
+  expect(saved.brief.region.length).toBe(4);
+  expect(saved.brief.areaM2).toEqual([200, 320]);
+  expect(saved.brief.site).toBeUndefined();
   // A gallery of checked houses remixed from plan ideas, each with its own name and plan; the first is shown in 3D.
   const cards = page.getByRole('list', { name: 'Concept designs' }).locator(':scope > li');
   await expect(cards.first()).toBeVisible();

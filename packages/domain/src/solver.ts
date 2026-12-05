@@ -23,7 +23,7 @@ import {
   DEFAULT_DESIGN_CONFIG, ENGINE, candidateDesigns, conceptFor, ensuiteName, normaliseBrief, validPlot,
   type Block, type Design, type DesignBrief, type DesignConfig, type EngineFiller, type EngineItem, type EnginePlaced, type Plot, type Rect, type RoomKind,
 } from './design';
-import { sizedConfig } from './design';
+import { rectInPolygon, sizedConfig } from './design';
 import { round } from './num';
 
 type Item = EngineItem;
@@ -728,10 +728,21 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   // Knob f: the house stands back behind a front garden (the parking stays by the gate), keeping a back garden too.
   const slackY = env.y + env.d - (fy0 + D);
   if (knobs.includes('f') && slackY < 7) return null;
-  const dy = round(fy0 - y0g + (knobs.includes('f') ? Math.max(6, slackY * 0.7) : 0), 2);
+  let dy = round(fy0 - y0g + (knobs.includes('f') ? Math.max(6, slackY * 0.7) : 0), 2);
   const mirror = r() < 0.5;
+  // A marked region: the house keeps its own shape and moves within the region's bounds until it lies wholly inside it.
+  let dxR = dx;
+  if (brief.region && !brief.site) {
+    const poly = brief.region; const place = (ox: number, oy: number) => rects.every((q) => { const s = { x: q.x + ox, y: q.y + oy, w: q.w, d: q.d }; return rectInPolygon(mirror ? { ...s, x: env.x + env.w - (s.x - env.x) - s.w } : s, poly); });
+    if (!place(dxR, dy)) {
+      const xMax = Math.floor((env.x + env.w - x1) * 100 + 1e-6) / 100; const yMax = round(env.y + env.d - (fy0 + D) + fy0 - y0g, 2);
+      let found = false;
+      for (const fy of [0, 0.15, 0.3, 0.5, 0.7, 1]) { for (const fx of [0, 0.25, 0.5, 0.75, 1]) { const ox = round(env.x - x0 + fx * slackX, 2), oy = round(fy0 - y0g + fy * Math.max(0, yMax - (fy0 - y0g)), 2); if (ox <= xMax + 1e-6 && place(ox, oy)) { dxR = ox; dy = oy; found = true; break; } } if (found) break; }
+      if (!found) return null;
+    }
+  }
   const mx = (q: Rect): Rect => {
-    const s = { x: round(q.x + dx), y: round(q.y + dy), w: q.w, d: q.d };
+    const s = { x: round(q.x + dxR), y: round(q.y + dy), w: q.w, d: q.d };
     return mirror ? { ...s, x: round(env.x + env.w - (s.x - env.x) - s.w) } : s;
   };
   const blocks: Block[] = []; const placed: EnginePlaced[] = [];

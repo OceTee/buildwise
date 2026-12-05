@@ -345,6 +345,8 @@ export interface FittedPage extends RemixPage {
   adjusted?: { steps: LadderStep[]; patch: Partial<DesignBrief>; line: string };
   /** Never empty-handed: when even the ladder fails, what would make it fit. */
   wouldFit?: string;
+  /** The room scale a floor-area range was turned into: keep it in the brief so the designs rebuild as drawn. */
+  roomScale?: number;
 }
 
 /**
@@ -361,9 +363,14 @@ export function designPage(plot: Plot, briefIn: Partial<DesignBrief>, prefs: Pat
   const inRange = (p: RemixPage, b: DesignBrief): RemixPage => {
     if (!b.areaM2) return p;
     const [lo, hi] = b.areaM2; const keep = p.options.filter((o) => o.design.metrics.grossFloorM2 >= lo * 0.9 && o.design.metrics.grossFloorM2 <= hi * 1.1);
-    return keep.length ? { ...p, options: keep } : p;
+    if (keep.length || !p.options.length) return keep.length ? { ...p, options: keep } : p;
+    // None in the range: shown anyway, and said why.
+    const areas = p.options.map((o) => o.design.metrics.grossFloorM2); const small = Math.round(Math.min(...areas)), big = Math.round(Math.max(...areas));
+    const why = small > hi ? `The smallest that holds all your rooms is about ${small} m², more than the ${lo}–${hi} m² you asked for: fewer or smaller rooms would bring it down.` : `The largest that fits here is about ${big} m², less than the ${lo}–${hi} m² you asked for: more land or another storey would allow more.`;
+    return { ...p, note: p.note ? `${why} ${p.note}` : why };
   };
-  const first = inRange(remixGallery(plot, brief, prefs, opts), brief);
+  const sized = brief.roomScale && !normaliseBrief(briefIn).roomScale ? { roomScale: brief.roomScale } : {};
+  const first: FittedPage = { ...inRange(remixGallery(plot, brief, prefs, opts), brief), ...sized };
   if (!isHouse(brief.type) || first.options.length >= 3 || opts.likeId || opts.avoidIds?.length || opts.ladder === false) return first;
   const steps: LadderStep[] = []; const parts: Partial<DesignBrief>[] = []; let patch: Partial<DesignBrief> = {};
   let best: { page: RemixPage; steps: LadderStep[]; parts: Partial<DesignBrief>[] } = { page: first, steps: [], parts: [] };
@@ -371,7 +378,7 @@ export function designPage(plot: Plot, briefIn: Partial<DesignBrief>, prefs: Pat
   const rungs: { step: LadderStep; apply: (b: DesignBrief) => Partial<DesignBrief> | null }[] = [
     { step: { key: 'storey', label: brief.storeys === 1 ? 'built on two storeys' : `built on ${brief.storeys + 1} storeys` },
       apply: (b) => (b.storeys >= 3 ? null : b.type === 'bungalow' ? { type: 'duplex', storeys: 2 } : b.storeys < info.storeys.max ? { storeys: b.storeys + 1 } : null) },
-    { step: { key: 'region', label: 'spread over the whole buildable area' }, apply: (b) => (b.site ? { site: undefined } : null) },
+    { step: { key: 'region', label: 'spread over the whole buildable area' }, apply: (b) => (b.site || b.region ? { site: undefined, region: undefined } : null) },
     { step: { key: 'smaller-rooms', label: 'with rooms nearer their minimum sizes' }, apply: (b) => ((b.roomScale ?? 1) > 0.82 ? { roomScale: 0.8 } : null) },
     { step: { key: 'merge', label: 'with the extra rooms of a kind merged (one study, one lounge)' },
       apply: (b) => { const c = Object.fromEntries(Object.entries(b.counts ?? {}).map(([k, v]) => [k, Math.min(1, Number(v))])); return Object.entries(b.counts ?? {}).some(([, v]) => Number(v) > 1) ? { counts: c } : null; } },
@@ -400,7 +407,7 @@ export function designPage(plot: Plot, briefIn: Partial<DesignBrief>, prefs: Pat
     return first.options.length ? first : { ...first, wouldFit: `Nothing fits as asked. More storeys, a bigger plot${brief.site ? ' or more of it' : ''}, or fewer rooms would make it fit.` };
   }
   const line = `To fit your plot, these are ${best.steps.map((x) => x.label).join(', ')}. Keep your own brief to undo it.`;
-  return { ...best.page, adjusted: { steps: best.steps, patch: Object.assign({}, ...best.parts), line } };
+  return { ...best.page, ...sized, adjusted: { steps: best.steps, patch: { ...sized, ...Object.assign({}, ...best.parts) }, line } };
 }
 
 export interface FitAdvice { label: string; patch: Partial<DesignBrief> }

@@ -260,6 +260,11 @@ export interface DesignBrief {
   roomScale?: number;
   /** The floor area the person wants, m², as a range (a single number is about ±10% of it). */
   areaM2?: [number, number];
+  /**
+   * The part of the land the building may stand on (brief 4.1): a polygon in plan metres, any shape. A boundary, never
+   * the building's outline: the layout keeps its own footprint inside it. Omitted means the whole buildable area.
+   */
+  region?: [number, number][];
 }
 
 export const DEFAULT_BRIEF: DesignBrief = {
@@ -379,6 +384,8 @@ export function normaliseBrief(b: Partial<DesignBrief>): DesignBrief {
     roofColour: x.roofColour === 'auto' || Object.hasOwn(ROOF_COLOURS, x.roofColour) ? x.roofColour : 'auto',
     roofPitch: clampInt(x.roofPitch, 10, 45),
     ...(Number.isFinite(x.roomScale) && Math.abs(Number(x.roomScale) - 1) >= 0.02 ? { roomScale: Math.round(Math.min(1.8, Math.max(0.7, Number(x.roomScale))) * 100) / 100 } : {}),
+    ...(Array.isArray(x.region) && x.region.length >= 3 && x.region.length <= 40 && x.region.every((p: unknown) => Array.isArray(p) && p.length === 2 && p.every((v) => Number.isFinite(v)))
+      ? { region: (x.region as [number, number][]).map(([px, py]) => [Math.round(px * 100) / 100, Math.round(py * 100) / 100] as [number, number]) } : {}),
     ...(Array.isArray(x.areaM2) && x.areaM2.length === 2 && x.areaM2.every((v: unknown) => Number.isFinite(v) && Number(v) > 0)
       ? { areaM2: [Math.round(Math.min(Number(x.areaM2[0]), Number(x.areaM2[1]))), Math.round(Math.max(Number(x.areaM2[0]), Number(x.areaM2[1])))] as [number, number] } : {}),
     bq: house && !!x.bq,
@@ -1184,6 +1191,23 @@ function cmInside(r: Rect): Rect {
   return { x, y, w: round(Math.floor((r.x + r.w) * 100 + 1e-6) / 100 - x, 2), d: round(Math.floor((r.y + r.d) * 100 + 1e-6) / 100 - y, 2) };
 }
 
+/** Point in polygon (even-odd), plan metres. */
+export function pointInPolygon(x: number, y: number, poly: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i]!, [xj, yj] = poly[j]!;
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+/** A rectangle wholly inside a polygon: its corners inside (with a little tolerance), and no polygon corner poking into it. */
+export function rectInPolygon(r: Rect, poly: [number, number][]): boolean {
+  const e = 0.03;
+  const corners: [number, number][] = [[r.x + e, r.y + e], [r.x + r.w - e, r.y + e], [r.x + r.w - e, r.y + r.d - e], [r.x + e, r.y + r.d - e]];
+  if (!corners.every(([x, y]) => pointInPolygon(x, y, poly))) return false;
+  return !poly.some(([x, y]) => x > r.x + e && x < r.x + r.w - e && y > r.y + e && y < r.y + r.d - e);
+}
+
 /** The land that may be built on, inside the setbacks. */
 export function buildingLines(plot: Plot, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): Rect {
   const sb = cfg.setbacksM; return { x: sb.side, y: sb.front, w: plot.widthM - 2 * sb.side, d: plot.depthM - sb.front - sb.rear };
@@ -1216,6 +1240,14 @@ export function siteFrame(plot: Plot, brief: DesignBrief, cfg: DesignConfig) {
   const pos = brief.parkingPosition ?? 'auto';
   const front = pos === 'front' || pos === 'under' || (pos === 'auto' && brief.parking <= 4);
   const parkDepth = !brief.parking || !front ? 0 : brief.parking <= 2 ? cfg.parking.depthM + 0.5 : parkingDepthFor(brief.parking, envelope.w, cfg.parking);
+  if (brief.region && !brief.site) {
+    // The person marked a region: the building is placed within its bounds (and the building lines) and must stay inside
+    // the region itself (the `region` check); cars park in front of it, or on what is left.
+    const xs = brief.region.map((p) => p[0]), ys = brief.region.map((p) => p[1]);
+    const x = round(Math.max(envelope.x, Math.min(...xs)), 2), y = round(Math.max(envelope.y, Math.min(...ys)), 2);
+    const zone = { x, y, w: round(Math.min(envelope.x + envelope.w, Math.max(...xs)) - x, 2), d: round(Math.min(envelope.y + envelope.d, Math.max(...ys)) - y, 2) };
+    return { envelope: zone, fy0: round(Math.max(zone.y, parkDepth), 2) };
+  }
   if (brief.site) {
     // The person chose the ground: the building stays inside it (and the building lines); cars park on what is left.
     const z = brief.site; const x = round(Math.max(envelope.x, z.x), 2), y = round(Math.max(envelope.y, z.y), 2);
@@ -2927,6 +2959,11 @@ export function checkDesign(d: Design, base: DesignConfig = DEFAULT_DESIGN_CONFI
   if (d.brief.site) {
     const z = d.brief.site; const kept = ground.filter((b) => b.kind === 'house').every((b) => b.x >= z.x - 0.03 && b.y >= z.y - 0.03 && b.x + b.w <= z.x + z.w + 0.03 && b.y + b.d <= z.y + z.d + 0.03);
     push('chosen-area', 'On the ground you chose', kept, kept ? `The building stays inside the ${round(z.w, 1)} × ${round(z.d, 1)} m you marked.` : 'The building goes outside the ground you marked.');
+  }
+  if (d.brief.region && !d.brief.site) {
+    const poly = d.brief.region; const houses = ground.filter((b) => b.kind === 'house');
+    const kept = houses.every((b) => rectInPolygon(b, poly));
+    push('region', 'Inside the area you marked', kept, kept ? 'The building stays inside the part of the land you marked.' : 'The building goes outside the part of the land you marked.');
   }
   push('coverage', 'Site coverage', d.metrics.coveragePct <= cfg.maxCoveragePct, `${d.metrics.coveragePct}% of the plot is built on (limit ${cfg.maxCoveragePct}%).`);
   const house = isHouse(d.brief.type);

@@ -21,6 +21,7 @@ import { AskBar, ChangeButtons, type RoomActions, type RoomChoice } from './AskB
 import { ChatPanel, type Chat, type RevisionProposal } from './ChatPanel';
 import { WhatStep, WhereStep, YoursStep } from './CreateSteps';
 import { ConceptCard, GeneratingPanel, OverviewTab, type GenTask, type PlanCard } from './DesignReveal';
+import { ResizeLayout } from './ResizeLayout';
 import { PaperPlan, PaperSheet } from './paper-plan';
 import { fmtCompact } from './planning-ui';
 import { LocalRequirements, type SourceReview } from './LocalRequirements';
@@ -289,7 +290,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
     if (!plot || !revealing) return null;
     let pending: { key: string; args: Parameters<typeof engine<'gallery'>>[1] } | null = null;
     const pages = gallery.length ? gallery : [{ seed: ideas.seed }];
-    let adjusted: { line: string; patch: Partial<DesignBrief> } | null = null; let wouldFit: string | null = null;
+    let adjusted: { line: string; patch: Partial<DesignBrief> } | null = null; let wouldFit: string | null = null; let pageNote: string | null = null; let sizedTo: number | null = null;
     const shown: string[] = [];
     const out: RemixOption[] = [];
     let more = false;
@@ -303,7 +304,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       const page = pageCache.current.get(key);
       // Drawn in the worker; the pages before it stay on show meanwhile.
       if (!page) { pending = { key, args: { plot, brief, prefs: project.preferences, opts: { cfg, seed: pg.seed, patterns: use, avoidIds: [...ideas.seen, ...shown], ...(pg.likeId ? { likeId: pg.likeId } : {}), ...(pg.lean ? { lean: pg.lean } : {}), count: 6, ...(ladderOff ? { ladder: false } : {}) } } }; more = true; break; }
-      if (pg === pages[0]) { if (page.adjusted) adjusted = page.adjusted; if (page.wouldFit) wouldFit = page.wouldFit; }
+      if (pg === pages[0]) { if (page.adjusted) adjusted = page.adjusted; if (page.wouldFit) wouldFit = page.wouldFit; if (page.note) pageNote = page.note; if (page.roomScale) sizedTo = page.roomScale; }
       // Copies: the names below are adjusted per gallery, never on the cached page.
       out.push(...page.options.map((o) => ({ ...o }))); shown.push(...page.options.map((o) => o.design.id)); more = page.more && page.options.length > 0;
     }
@@ -315,10 +316,12 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
       named.add(o.title);
     }
     const n = out.length;
-    const note = pending ? null : n === 0 ? (wouldFit ?? generated.notes[0] ?? 'Nothing fits this plot with this brief.') : n < 4 && pages.length === 1 ? `Only ${n} genuinely different layout${n > 1 ? 's' : ''} fit this ${plot.widthM} × ${plot.depthM} m plot with this brief. A wider plot, fewer rooms or another storey would open up more.` : null;
-    return { options: out, more, note, pending, adjusted };
+    const note = pending ? null : n === 0 ? (wouldFit ?? generated.notes[0] ?? 'Nothing fits this plot with this brief.') : pageNote ? pageNote : n < 4 && pages.length === 1 ? `Only ${n} genuinely different layout${n > 1 ? 's' : ''} fit this ${plot.widthM} × ${plot.depthM} m plot with this brief. A wider plot, fewer rooms or another storey would open up more.` : null;
+    return { options: out, more, note, pending, adjusted, sizedTo };
   }, [plot, revealing, brief, project.preferences, cfg, aiDesigns, aiLayouts?.own, gallery, ideas, patterns, inspiration, generated.notes, pagesDrawn, ladderOff]);
   // The ladder's change becomes the brief (so the options shown are the brief's own), with the old values kept to undo it.
+  // A floor-area range becomes a room scale in the brief, so the chosen design rebuilds as it was drawn.
+  useEffect(() => { const k = options?.sizedTo; if (k && !brief.roomScale && !options?.adjusted) touchBrief({ roomScale: k }); }, [options?.sizedTo]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const a = options?.adjusted; if (!a || ladderOff) return;
     const before = Object.fromEntries(Object.keys(a.patch).map((k) => [k, brief[k as keyof DesignBrief]])) as Partial<DesignBrief>;
@@ -865,7 +868,9 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
         {step === 'place' && plot ? (
           <PlaceStep stepRef={stepRef} plot={plot} brief={brief} cfg={cfg} example={project.preferences.plotUnknown} money={(m) => fmtCompact(m, currency)}
             costPerM2={planningCfg.cost.perM2Minor[project.budget.finish] * (BUILDING_TYPES[brief.type].costFactor ?? 1)}
-            onBack={(site) => { touchBrief({ site }); go('yours'); }} onGenerate={(site) => { touchBrief({ site }); setStarting(true); }} onSkip={() => { touchBrief({ site: undefined }); setStarting(true); }} />
+            onBack={(c) => { touchBrief({ site: undefined, region: c.region, areaM2: c.areaM2, roomScale: undefined }); go('yours'); }}
+            onGenerate={(c) => { touchBrief({ site: undefined, region: c.region, areaM2: c.areaM2, roomScale: undefined }); setStarting(true); }}
+            onSkip={() => { touchBrief({ site: undefined, region: undefined, areaM2: undefined, roomScale: undefined }); setStarting(true); }} />
         ) : <div className="build-grid">
           <section className="build-panel card" aria-labelledby={step === 'generating' ? 'gen-h' : 'step-h'}>
             {step === 'what' && <WhatStep stepRef={stepRef} kicker="Step 1 of 4" type={picked ? brief.type : null} purpose={project.preferences.purpose} onPick={(t) => {
@@ -938,6 +943,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
         <ConceptCard design={design} location={place} plans={projectPlans} currency={currency} aiPending={aiBusy && !aiNow}
           capture={() => capture.current?.() ?? null} renderConnected={renderOn} onChange={() => go('yours')} onAdjust={() => go('adjust')} />
       </div>
+      {plot && design.id.startsWith('free-') && <ResizeLayout plot={plot} brief={brief} design={design} cfg={cfg} onResize={(k) => touchBrief({ roomScale: k })} />}
 
       {project.preferences.plotUnknown && <p className="notice">Preliminary concept on an example plot. Fit on your land is unverified.</p>}
       {shapedBy(design, project.preferences).length > 0 && <section className="card shaped-by" aria-labelledby="shaped-h">
