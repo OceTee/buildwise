@@ -44,7 +44,8 @@ export function registerExplain(app: FastifyInstance, s: Services) {
     const p = s.config.providers.brain;
     if (!p || p.kind !== 'gemini') return { source: 'engine', reason: 'not_connected' };
     if (await overCeiling(s, 'explain', s.config.assistantDailyLimit)) return { source: 'engine', reason: 'busy' };
-    const res = await interact({ apiKey: p.apiKey, model: p.model, ...(fetchOverride ? { fetch: fetchOverride } : {}) }, 'explain', {
+    // Names are a nicety: one model, a short wait, else the engine's own words.
+    const res = await interact({ apiKey: p.apiKey, model: p.model.split(',')[0]!.trim(), timeoutMs: 20_000, ...(fetchOverride ? { fetch: fetchOverride } : {}) }, 'explain', {
       system_instruction: `${PERSONA}\n\n${EXPLAIN_SYSTEM}`,
       input: `<options>${JSON.stringify(body.options.map((o) => ({ id: o.id, facts: o.facts })))}</options>`,
       generation_config: { thinking_level: 'low', max_output_tokens: 1500 },
