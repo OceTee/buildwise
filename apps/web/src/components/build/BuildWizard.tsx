@@ -2,21 +2,20 @@
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { memo, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Wand2, Loader2, Box, Check, FileText, Moon, Ruler, ShoppingCart, Sparkles, Sun, Trees } from 'lucide-react';
+import { Wand2, Loader2, Box, Check, FileText, Moon, Ruler, Sparkles, Sun, Trees } from 'lucide-react';
 import {
   BUILDING_TYPES, COMMON_PLOTS, PRIORITIES, PURPOSES, TASTES, DEFAULT_DESIGN_CONFIG, DEFAULT_LANDSCAPE, DEFAULT_PLANNING_CONFIG, DEFAULT_PROJECT, STARTING_BRIEF, ROOF_FINISHES, ROOF_OPTIONS,
-  applyAiReview, applyEdits, applyFinishes, billOfMaterials, chooseTaste, findDesign, choiceKey, ideaOf, leaningFor, conceptTitle, designConcept, shapedBy, tasteBrief, designFromLayout, designKey, generateDesigns, isBuildingType, isHouse, landscapeMaterials, normaliseBrief,
+  applyAiReview, applyEdits, projectKey, applyFinishes, billOfMaterials, chooseTaste, findDesign, choiceKey, ideaOf, leaningFor, conceptTitle, designConcept, shapedBy, tasteBrief, designFromLayout, designKey, generateDesigns, isBuildingType, isHouse, landscapeMaterials, normaliseBrief,
   normaliseLandscape, normaliseProject, planLandscape, planProject, recordDecision, remixGallery, suggestedParking, validPlot, conceptMetrics, normalisePattern, nudge, nudgeHouse, readFollowUp, readRoomRequests,
-  type AiArchitectReview, type AiLayout, type BuildingType, type Design, type DesignBrief, type DesignConfig, type DesignEdit, type FinishChanges, type Overrides, type LandscapeOptions, type MaterialLine,
+  type AiArchitectReview, type AiLayout, type BuildingType, type Design, type DesignBrief, type DesignConfig, type DesignEdit, type FinishChanges, type Overrides, type LandscapeOptions,
   type Leaning, type LearnedLeanings, type PlanningConfig, type PlanPattern, type Plot, type ProjectRecord, type PreferenceReading, type RemixOption, type HouseRequest, type RoomRequest,
 } from '@bw/domain';
 import { call, errorText } from '@/lib/client';
-import { money } from '@/lib/format';
 import { softwareGl } from '@/lib/gpu';
 import { engine, warmEngine } from '@/lib/engine';
 import type { ViewerMode } from './Viewer';
 import type { View } from './Scene';
-import { Nav, StepHead, type StepRef } from './ui';
+import { Nav, StepHead } from './ui';
 import { AskBar, ChangeButtons, type RoomActions, type RoomChoice } from './AskBar';
 import { ChatPanel, type Chat, type RevisionProposal } from './ChatPanel';
 import { WhatStep, WhereStep, YoursStep } from './CreateSteps';
@@ -29,7 +28,7 @@ import { useDark } from '@/lib/use-dark';
 // Each page of the flow arrives when it is needed (and is fetched ahead of need once the page is quiet).
 const LATER = {
   viewer: () => import('./Viewer'), place: () => import('./PlaceStep'), edit: () => import('./EditStep'), outdoor: () => import('./OutdoorStep'), systems: () => import('./SystemsStep'),
-  budget: () => import('./BudgetStep'), record: () => import('./RecordStep'), dream: () => import('./DreamGallery'), upload: () => import('./InspirationUpload'),
+  budget: () => import('./BudgetStep'), materials: () => import('./MaterialsSteps'), record: () => import('./RecordStep'), dream: () => import('./DreamGallery'), upload: () => import('./InspirationUpload'),
 };
 const loading = () => <p className="muted small" role="status">Opening…</p>;
 const Viewer = dynamic(() => LATER.viewer().then((m) => m.Viewer), { ssr: false, loading: () => <div className="scene-loading">Preparing the 3D view…</div> });
@@ -38,6 +37,8 @@ const EditStep = dynamic(() => LATER.edit().then((m) => m.EditStep), { ssr: fals
 const OutdoorStep = dynamic(() => LATER.outdoor().then((m) => m.OutdoorStep), { ssr: false, loading });
 const SystemsStep = dynamic(() => LATER.systems().then((m) => m.SystemsStep), { ssr: false, loading });
 const BudgetStep = dynamic(() => LATER.budget().then((m) => m.BudgetStep), { ssr: false, loading });
+const MaterialsStep = dynamic(() => LATER.materials().then((m) => m.MaterialsStep), { ssr: false, loading });
+const BuyStep = dynamic(() => LATER.materials().then((m) => m.BuyStep), { ssr: false, loading });
 const RecordStep = dynamic(() => LATER.record().then((m) => m.RecordStep), { ssr: false, loading });
 const DreamGallery = dynamic(() => LATER.dream().then((m) => m.DreamGallery), { ssr: false });
 const InspirationUpload = dynamic(() => LATER.upload().then((m) => m.InspirationUpload), { ssr: false });
@@ -69,21 +70,12 @@ const isTab = (s: Step): s is Tab => TABS.some((t) => t.key === s);
 /** Steps saved by the older, longer wizard, mapped onto this one. */
 const OLD_STEPS: Record<string, Step> = { land: 'where', plan: 'where', brief: 'yours', site: 'yours', designs: 'overview', edit: 'adjust' };
 
-const SECTION_LABEL: Record<MaterialLine['section'], string> = {
-  substructure: 'Foundations and ground floor', frame: 'Concrete frame and steel', walls: 'Walls', roof: 'Roof',
-  openings: 'Doors and windows', finishes: 'Finishes', services: 'Electrical and plumbing', external: 'Landscaping and external works',
-};
 const STORE_KEY = 'bw-build-v1';
 const NO_DESIGNS: Design[] = [];
 const QUESTIONS = ['Why is it laid out this way?', 'What will it cost to run each month?', 'Is solar worth it here?', 'Who do I hire next, and in what order?'];
 
 /** A brief the assistant read from someone's words: what it set, so later hand corrections can teach it. */
 interface Pending { messageId: string; briefAfter: DesignBrief }
-interface Sourcing {
-  currency: string; pricedLines: number; total: { amountMinor: string; currency: string };
-  lines: { key: string; name: string; unit: string; quantity: number; searchPath: string;
-    offers: { listingId: string; path: string; title: string; sellerName: string | null; area: string | null; price: { amountMinor: string; currency: string } | null; unitLabel: string; deliveryOffered: boolean; promoted: boolean; packSize?: { value: number; unit: string } | null; need?: { count: number; unit: string } | null; lineTotal: { amountMinor: string; currency: string } | null }[] }[];
-}
 interface Saved {
   step: Step; plot: Plot | null; unit: 'ft' | 'm'; brief: DesignBrief; picked: boolean; designId: string | null; chat: Chat[];
   /** The person's edits per design (see designKey), and their landscape. */
@@ -959,7 +951,7 @@ export function BuildWizard({ initialMessage, initialType, initialPlan }: { init
           {step === 'systems' && design && projectPlans && <SystemsStep design={design} cfg={planningCfg} stepRef={stepRef} kicker={tabKicker('systems')} project={project} setProject={setProject} plans={projectPlans} confirmed={confirmedSystems} onConfirm={confirmSystems} onBack={back('systems')} onNext={next('systems')} />}
           {step === 'budget' && projectPlans && <BudgetStep stepRef={stepRef} kicker={tabKicker('budget')} project={project} setProject={setProject} plans={projectPlans} currency={currency} onBack={back('budget')} onNext={next('budget')} />}
           {step === 'materials' && <MaterialsStep stepRef={stepRef} design={design} bom={bom} onBack={back('materials')} onNext={next('materials')} />}
-          {step === 'buy' && <BuyStep stepRef={stepRef} bom={bom} onBack={back('buy')} onNext={next('buy')} />}
+          {step === 'buy' && <BuyStep stepRef={stepRef} bom={bom} type={brief.type} town={project.location.city} projectKey={editKey ? projectKey(editKey) : undefined} onBack={back('buy')} onNext={next('buy')} />}
           {step === 'record' && <RecordStep stepRef={stepRef} kicker={tabKicker('record')} project={project} setProject={setProject} plot={plot} brief={brief} design={design} plans={projectPlans} onBack={back('record')}
             onStage={(k) => go(k === 'understand' || k === 'constraints' ? 'yours' : k === 'concept' ? 'overview' : k === 'systems' ? 'systems' : k === 'estimate' ? 'budget' : 'record')} />}
         </section>
@@ -988,97 +980,5 @@ function roomExamples(d: Design): string[] {
   return [bath && `Make ${/^ensuite$/.test(bath) ? 'the ensuite' : bath} a bit bigger`, kitchen && `The ${kitchen} should be much bigger`, bed && `A little smaller for ${bed}`, 'Make the whole house bigger'].filter((x): x is string => !!x);
 }
 
-// ---------------------------------------------------------------- materials and where to buy
-
-function fmtQty(n: number) { return Number.isInteger(n) ? n.toLocaleString('en') : n.toLocaleString('en', { maximumFractionDigits: 1 }); }
-/** What the line buys from this seller: "1,214 × 25 kg bags", "4 trips of 20 tonnes", "68.5 tonnes". */
-function buyQty(need: { count: number; unit: string }, pack?: { value: number; unit: string } | null) {
-  const n = need.count; const many = n !== 1;
-  const name = need.unit === 'trip' ? (many ? 'trips' : 'trip') : need.unit === 'piece' ? (many ? 'pieces' : 'piece') : need.unit === 'bag' ? (many ? 'bags' : 'bag') : need.unit === 'tonne' ? (many ? 'tonnes' : 'tonne') : need.unit === 'm2' ? 'm²' : need.unit === 'm3' ? 'm³' : need.unit;
-  if (pack && need.unit === 'trip') return `${fmtQty(n)} ${name} of ${fmtQty(pack.value)} ${pack.unit === 'tonne' ? 'tonnes' : pack.unit}`;
-  if (pack) return `${fmtQty(n)} × ${fmtQty(pack.value)} ${pack.unit} ${name}`;
-  return `${fmtQty(n)} ${name}`;
-}
-
-function MaterialsStep({ stepRef, design, bom, onBack, onNext }: { stepRef: StepRef; design: Design; bom: MaterialLine[]; onBack: () => void; onNext: () => void }) {
-  const sections = [...new Set(bom.map((l) => l.section))];
-  return (
-    <div className="stack">
-      <StepHead stepRef={stepRef} kicker="Your design · Materials" title="Everything you need to build it">Quantities for this design, {design.metrics.grossFloorM2} m², from the foundations up. Each line shows how it was worked out.</StepHead>
-      {sections.map((sec) => (
-        <section key={sec} aria-labelledby={`sec-${sec}`} className="stack-sm">
-          <h2 id={`sec-${sec}`} className="h-sub">{SECTION_LABEL[sec]}</h2>
-          <div className="table-wrap">
-            <table className="table bom">
-              <thead><tr><th scope="col">Item</th><th scope="col" className="num">Quantity</th></tr></thead>
-              <tbody>
-                {bom.filter((l) => l.section === sec).map((l) => (
-                  <tr key={l.key}>
-                    <td>{l.name}{l.provisional && <span className="tag-soft">Provisional</span>}<span className="basis">{l.basis}</span></td>
-                    <td className="num"><strong>{fmtQty(l.quantity)}</strong> {l.unit}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      ))}
-      <p className="small muted">Quantities are estimates with typical waste allowances. Labour, transport and items marked provisional depend on your site and trades; confirm with a quantity surveyor before ordering in bulk.</p>
-      <Nav onBack={onBack} onNext={onNext} next="Find where to buy" />
-    </div>
-  );
-}
-
-function BuyStep({ stepRef, bom, onBack, onNext }: { stepRef: StepRef; bom: MaterialLine[]; onBack: () => void; onNext: () => void }) {
-  const [data, setData] = useState<Sourcing | null>(null);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    let alive = true;
-    call<Sourcing>('/v1/build/sourcing', { body: { items: bom.map(({ key, name, unit, quantity, shop }) => ({ key, name, unit, quantity, shop })) } })
-      .then((r) => { if (alive) setData(r); }).catch((e) => { if (alive) setError(errorText(e)); });
-    return () => { alive = false; };
-  }, [bom]);
-  return (
-    <div className="stack">
-      <StepHead stepRef={stepRef} kicker="Your design · Where to buy" title="Where to buy, and what it costs">Live prices from sellers on Kọ́léNest for each item, cheapest comparable offer first.</StepHead>
-      {error && <p className="notice notice-bad" role="alert">{error}</p>}
-      {!data && !error && <p className="muted" role="status">Finding sellers…</p>}
-      {data && (
-        <>
-          <div className="buy-total card-inset" role="status">
-            <ShoppingCart size={20} aria-hidden="true" />
-            <div>
-              <strong className="big">{money(data.total)}</strong>
-              <span className="small muted">for the {data.pricedLines} of {data.lines.length} items with a matching price. Others need a quote or are not listed yet.</span>
-            </div>
-          </div>
-          <ul className="plain stack buy-list">
-            {[...data.lines].sort((a, b) => Number(b.offers.length > 0) - Number(a.offers.length > 0)).map((l) => (
-              <li key={l.key} className="buy-line">
-                <div className="buy-head"><strong>{l.name}</strong><span className="muted">{fmtQty(l.quantity)} {l.unit}</span></div>
-                {l.offers.length === 0
-                  ? <p className="small muted" style={{ margin: 0 }}>No listings yet. <Link href={l.searchPath}>Search the marketplace</Link> or post a request later.</p>
-                  : (
-                    <ul className="plain offers">
-                      {l.offers.map((o) => (
-                        <li key={o.listingId}>
-                          <Link href={o.path} className="offer">
-                            <span className="offer-title">{o.title}{o.promoted && <span className="tag-soft">Promoted</span>}</span>
-                            <span className="small muted">{o.sellerName ?? 'Seller'}{o.area ? ` · ${o.area}` : ''}{o.deliveryOffered ? ' · Delivers' : ''}</span>
-                            <span className="offer-price">{o.price ? `${money(o.price)} / ${o.unitLabel}` : 'Quote on request'}{o.lineTotal && <strong> = {money(o.lineTotal)}</strong>}{o.need && o.lineTotal && <span className="small muted"> for {buyQty(o.need, o.packSize)}</span>}</span>
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-              </li>
-            ))}
-          </ul>
-          <p className="small muted">Prices are what sellers list today and can change. Kọ́léNest never takes payment for goods: agree delivery and inspect before you pay.</p>
-        </>
-      )}
-      <Nav onBack={onBack} onNext={onNext} next="Open the project record" />
-    </div>
-  );
-}
+// ---------------------------------------------------------------- materials and where to buy: MaterialsSteps.tsx
 

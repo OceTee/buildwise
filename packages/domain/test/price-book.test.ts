@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_MONETISATION_CONFIG, DEFAULT_PRICE_BOOK_CONFIG, DEFAULT_SELLER_MATCH_CONFIG, DEMO_MARKET, PRICE_PENDING_LABEL, RANKING_FIELDS,
   entitlementActive, experimentArm, isStale, leadPriceKey, lineEstimate, materialsTier, priceBook, priceFor, priceLabel, pricePerLineUnit, productState,
-  quantile, quotePickProblem, rankSellers, samplesFor, sponsoredPicks, type PriceSample, type SellerOffer,
+  projectKey, quantile, quotePickProblem, rankSellers, samplesFor, sponsoredPicks, type PriceSample, type SellerOffer,
 } from '../src/index';
 
 const now = new Date('2026-12-05T12:00:00Z');
@@ -155,5 +155,10 @@ describe('payment hooks', () => {
     expect(leadPriceKey('professional')).toBe('professional');
     expect(leadPriceKey('service')).toBe('trade');
     expect(leadPriceKey('product')).toBeNull();
+    // The browser's project key for the entitlement: short, stable, and accepted by the API.
+    const k = projectKey('{"w":15,"d":30,"b":{"bedrooms":3},"id":"free-1"}');
+    expect(k).toMatch(/^proj-[0-9a-f]{16}$/);
+    expect(projectKey('{"w":15,"d":30,"b":{"bedrooms":3},"id":"free-1"}')).toBe(k);
+    expect(projectKey('{"w":15,"d":30,"b":{"bedrooms":4},"id":"free-1"}')).not.toBe(k);
   });
 });

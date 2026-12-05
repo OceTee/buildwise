@@ -1,5 +1,5 @@
 'use client';
-import type { CostStage, FinishBand, ProjectPlans, ProjectRecord } from '@bw/domain';
+import { CONCEPT_NOTICE, type CostStage, type FinishBand, type ProjectPlans, type ProjectRecord } from '@bw/domain';
 import { Working, fmtMinor } from './planning-ui';
 import { Nav, StepHead, type StepRef } from './ui';
 
@@ -15,7 +15,8 @@ export function BudgetStep({ stepRef, kicker, project, setProject, plans, curren
   const totalStages = b.stages.reduce((s, x) => s + x.minor, 0) || 1;
   return (
     <div className="stack">
-      <StepHead stepRef={stepRef} kicker={kicker} title="Budget and cost plan">A preliminary estimate for the whole project from illustrative rates, with a range. The materials list next prices actual items from sellers.</StepHead>
+      <StepHead stepRef={stepRef} kicker={kicker} title="Budget and cost plan">A preliminary estimate for the whole project from illustrative rates, with a range. "Where to buy" prices each material at typical local prices from sellers.</StepHead>
+      <p className="notice notice-warn small" role="note" style={{ margin: 0 }}><strong>{CONCEPT_NOTICE}</strong> Every cost here is an estimate; the rates are illustrative until the market's prices are confirmed.</p>
 
       <div className="row wrap">
         <div className="field">
@@ -40,17 +41,17 @@ export function BudgetStep({ stepRef, kicker, project, setProject, plans, curren
 
       <div className="table-wrap">
         <table className="table small">
-          <caption className="sr-only">Cost plan</caption>
-          <thead><tr><th scope="col">Item</th><th scope="col">How it was worked out</th><th scope="col" className="num">Amount</th></tr></thead>
+          <caption className="sr-only">Estimated cost plan</caption>
+          <thead><tr><th scope="col">Item</th><th scope="col">How it was worked out</th><th scope="col" className="num">Estimated amount</th></tr></thead>
           <tbody>
             {b.lines.map((l) => <tr key={l.key}><th scope="row">{l.label}{l.optional ? <span className="small muted"> (optional)</span> : null}</th><td className="muted">{l.basis}</td><td className="num">{m(l.minor)}</td></tr>)}
-            <tr><th scope="row">Total</th><td /><td className="num"><strong>{m(b.totalMinor)}</strong></td></tr>
+            <tr><th scope="row">Estimated total</th><td /><td className="num"><strong>{m(b.totalMinor)}</strong></td></tr>
           </tbody>
         </table>
       </div>
 
       <section aria-labelledby="stages-h" className="stack-sm">
-        <h2 id="stages-h" className="h-sub">The building cost by stage</h2>
+        <h2 id="stages-h" className="h-sub">Estimated building cost by stage</h2>
         <div className="stage-bar" aria-hidden="true">{b.stages.map((s) => <span key={s.stage} style={{ flexGrow: s.minor / totalStages }} title={STAGE[s.stage]} />)}</div>
         <ul className="plain stage-list small">{b.stages.map((s) => <li key={s.stage}><span>{STAGE[s.stage]}</span><span>{m(s.minor)}</span></li>)}</ul>
       </section>

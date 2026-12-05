@@ -75,6 +75,8 @@ export function Thread({ initial, reviewEligible }: { initial: any; reviewEligib
               {q.neededBy && <><dt>Needed by</dt><dd>{q.neededBy}</dd></>}
               <dt>Status</dt><dd>{q.status.replace(/_/g, ' ')}</dd>
               {q.answer?.price && <><dt>Quoted</dt><dd>{money(q.answer.price)}</dd></>}
+              {q.buyerPhone && <><dt>Buyer's phone</dt><dd><a href={`tel:${q.buyerPhone}`}>{q.buyerPhone}</a> <span className="muted">(shared through “Get quotes”)</span></dd></>}
+              {t.role === 'buyer' && q.phoneShared && <><dt>Your phone</dt><dd>Shared with this seller</dd></>}
             </dl>
             {q.notes && <p className="small" style={{ margin: 0 }}>{q.notes}</p>}
             {q.canAnswer && (

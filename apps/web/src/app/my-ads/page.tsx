@@ -13,10 +13,11 @@ export default async function MyAds() {
   const [lists, restrictions, products] = await Promise.all([
     Promise.all(orgs.map((o) => api<{ items: any[] }>(`/v1/my/listings?orgId=${o.id}`).then((r) => ({ org: o, items: r.data.items ?? [] })))),
     api<{ items: any[] }>('/v1/my/restrictions'),
-    api<{ paymentsOn?: boolean }>('/v1/promotions/products'),
+    api<{ paymentsOn?: boolean; state?: string }>('/v1/promotions/products'),
   ]);
   // Paid promotions are switched off during the public beta: no "Promote" buttons then.
-  const paymentsOn = products.data?.paymentsOn !== false;
+  // Promoting is offered only while seller boost is actually for sale (payments on, its flag on, its price approved).
+  const paymentsOn = products.data?.paymentsOn !== false && (products.data?.state ?? 'open') === 'open';
   return (
     <div className="stack">
       <div className="inline" style={{ justifyContent: 'space-between' }}>

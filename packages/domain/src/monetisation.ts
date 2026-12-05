@@ -153,3 +153,8 @@ export function entitlementActive(rows: EntitlementRow[], want: { product: PaidP
 export function leadPriceKey(listingType: string): 'trade' | 'professional' | null {
   return listingType === 'professional' ? 'professional' : listingType === 'service' ? 'trade' : null;
 }
+
+/** A short, stable key for a project's design (the browser's `designKey` text), used as the materials-list entitlement subject. */
+export function projectKey(designKeyText: string): string {
+  return `proj-${fnv1a(designKeyText).toString(16).padStart(8, '0')}${fnv1a(`kn:${designKeyText}`).toString(16).padStart(8, '0')}`;
+}
