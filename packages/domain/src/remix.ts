@@ -373,8 +373,19 @@ export function designPage(plot: Plot, briefIn: Partial<DesignBrief>, prefs: Pat
     const why = small > hi ? `The smallest that holds all your rooms is about ${small} m², more than the ${lo}–${hi} m² you asked for: fewer or smaller rooms would bring it down.` : `The largest that fits here is about ${big} m², less than the ${lo}–${hi} m² you asked for: more land or another storey would allow more.`;
     return { ...p, note: p.note ? `${why} ${p.note}` : why };
   };
-  const sized = brief.roomScale && !normaliseBrief(briefIn).roomScale ? { roomScale: brief.roomScale } : {};
-  const first: FittedPage = { ...inRange(remixGallery(plot, brief, prefs, opts), brief), ...sized };
+  let drawnFirst = remixGallery(plot, brief, prefs, opts);
+  // A floor area the land cannot take: room sizes step back towards the usual until something fits (the note says
+  // how near it came).
+  const asked = brief.roomScale; const fromRange = !!asked && !normaliseBrief(briefIn).roomScale;
+  if (fromRange && !drawnFirst.options.length) {
+    for (const t of [0.25, 0.5, 0.75, 1]) {
+      const k = Math.round((asked! + (1 - asked!) * t) * 100) / 100;
+      const page = remixGallery(plot, normaliseBrief({ ...brief, roomScale: k }), prefs, opts);
+      if (page.options.length) { brief = normaliseBrief({ ...brief, roomScale: k }); drawnFirst = page; break; }
+    }
+  }
+  const sized = fromRange && brief.roomScale ? { roomScale: brief.roomScale } : fromRange ? { roomScale: 1 } : {};
+  const first: FittedPage = { ...inRange(drawnFirst, brief), ...sized };
   if (!isHouse(brief.type) || first.options.length >= 3 || opts.likeId || opts.avoidIds?.length || opts.ladder === false) return first;
   const steps: LadderStep[] = []; const parts: Partial<DesignBrief>[] = []; let patch: Partial<DesignBrief> = {};
   let best: { page: RemixPage; steps: LadderStep[]; parts: Partial<DesignBrief>[] } = { page: first, steps: [], parts: [] };

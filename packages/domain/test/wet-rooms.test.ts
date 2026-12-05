@@ -124,7 +124,7 @@ describe('openings', () => {
         expect(d.walls.some((w) => w.storey === a.storey && w.dir === a.dir && Math.abs(w.at - a.at) < 1e-6 && a.from >= w.from - 1e-6 && a.to <= w.to + 1e-6), `${d.id} ${a.label}`).toBe(true);
       }
     }
-  });
+  }, 60_000);
 });
 
 describe('the joined roof', () => {

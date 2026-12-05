@@ -71,7 +71,7 @@ test('pick a building, give the plot, and a saved build shows 3D, notes, cost, m
   await expectAccessible(page, 'build: materials');
   await page.getByRole('button', { name: 'Find where to buy' }).click();
   await expect(page.getByRole('heading', { level: 1, name: /Where to buy/ })).toBeVisible();
-  await expect(page.getByText(/for the [1-9]\d* of \d+ items with a matching price/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/for the [1-9]\d* of \d+ items with prices/)).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('.offer').first()).toBeVisible();
   await expectAccessible(page, 'build: where to buy');
 });
@@ -237,7 +237,7 @@ test('systems with optional solar, the cost plan and the project record', async 
   await page.getByRole('group', { name: 'Engineering' }).getByRole('button', { name: /Where they meet/ }).click();
 
   await page.getByRole('button', { name: 'Plan the budget' }).click();
-  await expect(page.getByText(/Estimated total/)).toBeVisible();
+  await expect(page.getByText(/Estimated total:/)).toBeVisible();
   await expect(page.getByRole('row', { name: /Solar power/ })).toBeVisible();
   await expectAccessible(page, 'build: budget');
 
@@ -322,8 +322,9 @@ test('the plot stays empty until Design it for me, then a gallery of distinct co
   await expect(page.getByRole('heading', { level: 1, name: 'Where may it go, and how big?' })).toBeVisible();
   await expect(page.getByRole('status')).toContainText('fits here', { timeout: 30_000 });
   await page.getByText('Mark an area on the land').click();
-  const land = page.locator('.place-board svg'); const box = (await land.boundingBox())!;
-  for (const [fx, fy] of [[0.15, 0.15], [0.85, 0.15], [0.85, 0.7], [0.15, 0.7]]) await page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
+  // Four corners, tapped on the land (clicks relative to the drawing, which scrolls into view first).
+  const land = page.locator('.place-board svg');
+  for (const [fx, fy] of [[0.02, 0.02], [0.98, 0.02], [0.98, 0.86], [0.02, 0.86]] as const) { const box = (await land.boundingBox())!; await land.click({ position: { x: box.width * fx, y: box.height * fy } }); }
   await page.getByLabel('Floor area from (m²)').fill('200'); await page.getByLabel('to (m²)').fill('320');
   await expect(page.getByRole('status')).toContainText('m² of ground marked');
   await expect(page.getByRole('status')).toContainText('fits here', { timeout: 30_000 });
