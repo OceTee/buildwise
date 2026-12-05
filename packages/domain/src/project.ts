@@ -151,7 +151,7 @@ export function addQuestion(p: ProjectRecord, question: string, stage: StageKey,
 
 const BRIEF_LABELS: Record<keyof DesignBrief, string> = {
   type: 'Building type', units: 'Size', features: 'Extra rooms and services', storeys: 'Storeys', bedrooms: 'Bedrooms', bathrooms: 'Shared bathrooms', ensuite: 'Master ensuite', allEnsuite: 'Every bedroom ensuite', kitchen: 'Kitchen', kitchenWalls: 'Kitchen behind its own walls', study: 'Study', guestWc: 'Guest toilet',
-  store: 'Store room', parking: 'Parking spaces', style: 'Style', roof: 'Roof form', roofFinish: 'Roof covering', roofColour: 'Roof colour', roofPitch: 'Roof pitch', bq: "Boys' quarters", site: 'Where the house stands', counts: 'How many of each', garden: 'Rooms in the garden building',
+  store: 'Store room', parking: 'Parking spaces', parkingPosition: 'Where the cars park', style: 'Style', roof: 'Roof form', roofFinish: 'Roof covering', roofColour: 'Roof colour', roofPitch: 'Roof pitch', bq: "Boys' quarters", site: 'Where the house stands', counts: 'How many of each', garden: 'Rooms in the garden building',
 };
 
 /** Everything known about the project, each with where it came from. */

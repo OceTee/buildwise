@@ -112,12 +112,28 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>): Lan
   // Driveway from the gate to the parking in front of the house.
   let drive: Rect | null = null;
   if (o.driveway !== 'none') {
-    if (d.parking.length) {
+    const mat = o.driveway;
+    const inFront = d.parking.length > 0 && Math.max(...d.parking.map((p) => p.y + p.d)) <= front.y + 0.01;
+    if (d.parking.length && inFront && !d.parkingAisles?.length) {
       const x0 = Math.max(T, Math.min(...d.parking.map((p) => p.x)) - 0.6);
       const x1 = Math.min(W - T, Math.max(...d.parking.map((p) => p.x + p.w)) + 0.6);
       drive = { x: x0, y: 0, w: x1 - x0, d: Math.max(...d.parking.map((p) => p.y + p.d)) };
       add({ id: 'driveway', kind: 'paving', use: 'driveway', material: o.driveway, label: `Driveway (${pavingLabel(o.driveway)})`, ...drive });
       paved.push(drive);
+    } else if (d.parking.length) {
+      // A car park (parking.ts): its aisles and bays paved, and a drive from the gate to it past the house where needed.
+      (d.parkingAisles ?? []).forEach((a, i) => { add({ id: `aisle-${i}`, kind: 'paving', use: 'driveway', material: mat, label: `Car park aisle (${pavingLabel(mat)})`, ...a }); paved.push(a); });
+      d.parking.forEach((b, i) => { add({ id: `bay-${i}`, kind: 'paving', use: 'driveway', material: mat, label: `Parking bay (${pavingLabel(mat)})`, ...b }); paved.push(b); });
+      const y0 = Math.min(...d.parking.map((p) => p.y));
+      if (y0 > front.y) {
+        const left = front.x - T, right = W - T - (front.x + front.w);
+        const w = Math.min(3.3, Math.max(left, right) - 0.3);
+        if (w >= 2.7) {
+          drive = { x: left >= right ? T : front.x + front.w + 0.3, y: 0, w, d: y0 };
+          add({ id: 'driveway', kind: 'paving', use: 'driveway', material: mat, label: `Driveway (${pavingLabel(mat)})`, ...drive });
+          paved.push(drive);
+        }
+      }
     } else notes.push('No parking in the brief, so there is no driveway; the walkway leads from the gate.');
   }
 

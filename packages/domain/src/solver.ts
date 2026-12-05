@@ -112,7 +112,8 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: { stair: 
     const mi = all.findIndex((i) => i.kind === 'master');
     let master = mi >= 0 ? all.splice(mi, 1)[0]! : null;
     let lounge: Item | null = null;
-    if (o.endLounge && f > 0) {
+    // The first floor only: a third floor keeps the master suite across its end, its ensuite beside it.
+    if (o.endLounge && f === 1) {
       // The family lounge takes the end; the master suite moves down a side, its ensuite beside it.
       if (master) { all.push({ ...master, withEnsuite: false, target: cfg.rooms.master.targetM2 }); if (master.withEnsuite) all.push(item(cfg, 'ensuite', 'Ensuite')); }
       master = null;
@@ -344,7 +345,7 @@ function zoneRect(z: Zone, x0: number, y0: number, o: Orient): Rect { return pla
 const flipped = (z: Zone): Zone => ({ ...z, rooms: z.rooms.map((q) => ({ ...q, b: round(z.lb - q.b - q.lb) })), entry: [round(z.lb - z.entry[1]), round(z.lb - z.entry[0])] });
 const overlaps = (p: Rect, q: Rect) => Math.min(p.x + p.w, q.x + q.w) - Math.max(p.x, q.x) > 0.01 && Math.min(p.y + p.d, q.y + q.d) - Math.max(p.y, q.y) > 0.01;
 
-export type FreeParti = 'behind' | 'offset' | 'pavilion' | 'side-wing' | 'split-wings' | 'court' | 'spine' | 'u-court' | 'forecourt' | 'round' | 'triangle' | 'split';
+export type FreeParti = 'behind' | 'offset' | 'pavilion' | 'side-wing' | 'split-wings' | 'court' | 'spine' | 'u-court' | 'forecourt' | 'round' | 'triangle' | 'split' | 'clusters' | 'comb';
 const PARTI_NAMES: Record<FreeParti, { name: string; blurb: string }> = {
   behind: { name: 'Sleeping wing behind', blurb: 'Living rooms across the front round the entrance hall; behind them a quiet bedroom wing off its own short lobby.' },
   offset: { name: 'Offset bedroom wing', blurb: 'The bedroom wing steps out past the living rooms into an L, leaving a sheltered garden corner beside it.' },
@@ -357,6 +358,8 @@ const PARTI_NAMES: Record<FreeParti, { name: string; blurb: string }> = {
   round: { name: 'Round house', blurb: 'Rooms in a ring round a circular garden court, each looking out, with a glazed gallery round the court.' },
   triangle: { name: 'Triangular house', blurb: 'A plan that narrows from a wide front to a point in the garden, bedrooms either side of a spine and the master suite in the tip.' },
   split: { name: 'Split-level house', blurb: 'The sleeping wing stands half a level above the living rooms, reached by a short flight in a glazed link.' },
+  comb: { name: 'Courts and wings', blurb: 'For a large household: bedroom wings side by side behind the living rooms, off a cross gallery, each with a garden court of its own.' },
+  clusters: { name: 'Family compound', blurb: 'For a large household: the living rooms at the front, then a garden gallery with bedroom clusters off it, each with its own lobby and a planted court between.' },
   forecourt: { name: 'House round an entry court', blurb: 'Two wings reach towards the street and hold a quiet entry court; the living rooms lie across the back, open to the garden.' },
 };
 
@@ -380,9 +383,10 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   const brief = normaliseBrief(briefIn);
   // On chosen ground the seed also says how nearly the rooms try to fill it.
   const cfg = brief.site ? sizedConfig(plot, brief, base, [1, 0.88, 0.78, 0.68, 0.6][(seed >>> 3) % 5]!) : base;
-  if (!validPlot(plot) || !isHouse(brief.type) || brief.storeys > 2) return null;
+  if (!validPlot(plot) || !isHouse(brief.type) || brief.storeys > 3) return null;
   const r = seededRandom(seed);
-  const two = brief.storeys === 2;
+  // Two storeys or three: the house has a stair and upper floors (a third floor stacks the family rooms on top).
+  const two = brief.storeys >= 2; const three = brief.storeys === 3;
   const floors = programme(cfg, brief);
   const g = [...floors[0]!.front, ...floors[0]!.rear].filter((i) => i.kind !== 'stair' && i.kind !== 'lift');
   const { envelope: site, fy0 } = siteFrame(plot, brief, cfg);
@@ -398,18 +402,24 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   const wide = env.w >= 16;
   // The idea: the one asked for, else drawn by the seed among those this plot and brief allow, weighted by how well
   // each suits the person (and what people have chosen before).
-  const fits = (i: DesignIdea) => (!i.storeys || i.storeys === brief.storeys)
+  const fits = (i: DesignIdea) => (!i.storeys || i.storeys === Math.min(2, brief.storeys))
+    // Round and triangular houses, split levels and roof terraces stay at one or two storeys.
+    && (!three || (i.parti !== 'round' && i.parti !== 'triangle' && i.parti !== 'split' && i.upper !== 'terrace'))
     && (i.upper !== 'terrace' || brief.roof === 'flat' || brief.roof === 'hidden')
     && (i.parti !== 'side-wing' || wide) && (i.parti !== 'split-wings' || (wide && !two && brief.bedrooms >= 3))
     && (i.parti !== 'court' || (env.w >= 11.4 && env.d >= 17 && !i.upper)) && (i.parti !== 'spine' || (!two && env.w >= 10.2 && env.d >= 20 && brief.bedrooms >= 3))
     && (i.parti !== 'round' || (!i.upper && env.w >= 14)) && (i.parti !== 'triangle' || (!i.upper && !brief.allEnsuite && env.w >= 11.5 && env.d >= 15 && brief.bedrooms <= (two ? 6 : 4)))
     && (i.parti !== 'split' || i.upper !== 'over-living' && i.upper !== 'terrace')
-    && ((i.parti !== 'u-court' && i.parti !== 'forecourt') || (!two && env.w >= 14 && brief.bedrooms >= 3));
+    && ((i.parti !== 'u-court' && i.parti !== 'forecourt') || (!two && env.w >= 14 && brief.bedrooms >= 3))
+    // Bedroom clusters are for large households: five bedrooms or more.
+    && (i.parti !== 'clusters' || (brief.bedrooms >= 5 && env.w >= 14 && env.d >= 20))
+    && (i.parti !== 'comb' || (brief.bedrooms >= 5 && env.w >= 20 && env.d >= 18));
   const allowed = DESIGN_IDEAS.filter(fits);
   // The draw always happens (one random number), so a design rebuilt from its id follows the very same sequence.
   const drawn = draw(r, allowed, (i) => ideaWeight(i, opts.prefs));
   // A remix recipe (patterns.ts) is an idea put together from several patterns, held to the same plot and roof rules.
   const recipe = opts.idea?.startsWith('mix.') ? recipeFromKey(opts.idea) : null;
+  const knobs = recipe?.knobs ?? '';
   const mixed = recipe ? recipeIdea(recipe, two ? 2 : 1) : null;
   const idea = mixed ? (fits(mixed) ? mixed : null) : opts.idea ? allowed.find((i) => i.key === opts.idea) ?? null : drawn;
   if (!idea) return null;
@@ -456,7 +466,8 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   // Master above the living room: the back block's upper floor keeps the children's rooms round the family lounge.
   const aboveLiving = two && idea.upper === 'over-living' ? upper.find((i) => i.kind === 'master') ?? null : null;
   const upperBack = aboveLiving ? upper.filter((i) => i !== aboveLiving) : upper;
-  const privateFloors = two ? [groundPrivate.length ? groundPrivate : [item(cfg, 'study', 'Study')], upperBack] : [groundPrivate];
+  const top = three ? [...floors[2]!.front, ...floors[2]!.rear].filter((i) => i.kind !== 'stair' && i.kind !== 'lift') : [];
+  const privateFloors = two ? [groundPrivate.length ? groundPrivate : [item(cfg, 'study', 'Study')], upperBack, ...(three ? [top] : [])] : [groundPrivate];
   const endLounge = two && (idea.upper === 'lounge' || idea.upper === 'over-living');
   const hallX = P.hall; // along the public zone's a axis (world x before the shift)
   const [m0, m1] = P.main; const Pw = m1; const Dp = P.zone.lb;
@@ -504,6 +515,40 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
     const first = [master, ...(own >= 0 ? all.splice(own, 1) : [])];
     return all.some((i) => BED.has(i.kind)) ? { first: single(first, 'Master lobby'), rest: single(all, 'Bedroom lobby') } : null;
   };
+  /** The cluster planner (brief 5.5): bedroom clusters, each a wing with its own lobby (and stair above one storey). */
+  const clusterWings = (narrow = false): Zone[] | null => {
+    // The cluster planner (brief 5.5): the bedrooms parted into clusters of a few each (the parents' suite first), every
+    // cluster a wing with its own lobby (and stair, on two storeys), standing off a glazed garden gallery that runs back
+    // from the entrance hall, alternately to either side, with a planted court between one cluster and the next.
+    const all = two ? [...groundPrivate, ...upper, ...top] : [...groundPrivate];
+    const beds = all.filter((i) => BED.has(i.kind)); const restAll = all.filter((i) => !BED.has(i.kind));
+    const master = beds.find((i) => i.kind === 'master'); if (!master || beds.length < 5) return null;
+    const others = beds.filter((i) => i !== master);
+    const per = two ? pick(r, [4, 5, 6]) : pick(r, [3, 4]);
+    const k = Math.max(1, Math.ceil((others.length + 1) / per));
+    const groups: Item[][] = [[master]];
+    for (let g = 1; g < k; g++) groups.push([]);
+    // The others share out from the second cluster on, the master's cluster taking what is left over.
+    others.forEach((b, i) => { const g = k === 1 ? 0 : 1 + (i % (k - 1)); groups[g]!.push(b); });
+    if (k > 1 && groups[0]!.length < Math.min(2, per)) { const from = groups.slice(1).sort((a, b) => b.length - a.length)[0]!; if (from.length > 2) groups[0]!.push(from.pop()!); }
+    // Lounges, studies and the library join the parents' cluster; stores, bathrooms and the rest share out.
+    restAll.forEach((x, i) => { const g = ['lounge', 'study', 'meeting'].includes(x.kind) ? 0 : i % k; groups[g]!.push(x); });
+    const wings: Zone[] = [];
+    for (const grp of groups) {
+      // On two or three storeys each cluster is a wing of that many floors, its bedrooms shared out floor by floor; the
+      // service rooms stay on the ground, lounges and studies go up.
+      const nF = brief.storeys;
+      const floorsOf = nF > 1 ? (() => {
+        const bs = grp.filter((i) => BED.has(i.kind)); const per = Math.ceil(bs.length / nF);
+        const fl: Item[][] = Array.from({ length: nF }, (_, f) => bs.slice(f * per, (f + 1) * per));
+        for (const x of grp.filter((i) => !BED.has(i.kind))) fl[['lounge', 'study'].includes(x.kind) ? nF - 1 : 0]!.push(x);
+        return fl.map((f, i) => (f.length ? f : [item(cfg, 'lounge', i ? 'Upstairs lounge' : 'Family room')]));
+      })() : [grp];
+      const z = privateZone(cfg, floorsOf, r, { stair: two, single: !two && (narrow || r() < 0.4), names: two ? ['Stair hall', 'Landing'] : ['Bedroom lobby'] });
+      if (!z) return null; wings.push(z);
+    }
+    return wings;
+  };
   if (parti === 'court') {
     // A ring: the living room across the front, the kitchen wing down one side, the bedrooms across the back, a glazed
     // gallery down the other side from the entrance hall, and an open courtyard in the middle.
@@ -527,6 +572,35 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
     if (Z.la < courtW + 0.9) return null;
     links.push({ rect: { x: hallX[0], y: Dp, w: round(hallW), d: round(gap + Z.entry[1]) }, name: 'Court gallery' });
     zones.push({ z: Z, o: 'left', x0: hallX[0], y0, name: two ? 'House' : 'Bedroom wing' });
+  } else if (parti === 'clusters' || parti === 'comb') {
+    // A comb's one-storey wings are single-loaded, so each stays narrow enough for an ordinary roof.
+    const wings = clusterWings(parti === 'comb'); if (!wings) return null;
+    if (parti === 'comb') {
+      // Wings off a cross gallery behind the living rooms, side by side like the teeth of a comb, a garden court between
+      // each: every cluster has its own garden and its own door onto the gallery.
+      const G = pick(r, [1.8, 2.1]); const gap = pick(r, [3.6, 4.2, 4.8]);
+      const width = wings.reduce((t, z) => t + z.lb, 0) + gap * (wings.length - 1);
+      if (width > env.w + 1e-6 || wings.length < 2) return null;
+      let x = round(Math.min(0, (Pw - width) / 2), 2); const y0 = round(Dp + G, 2);
+      const xs: number[] = [];
+      wings.forEach((z, i) => { zones.push({ z, o: 'down', x0: x, y0, name: i === 0 ? 'Master wing' : `Bedroom wing ${i}` }); xs.push(x + z.entry[0], x + z.entry[1]); x = round(x + z.lb + gap, 2); });
+      const g0 = Math.min(...xs, hallX[0]), g1 = Math.max(...xs, hallX[1]);
+      // The gallery runs each way from the entrance hall: one piece either side of it and one behind it.
+      for (const [a0, a1, nm] of [[g0, hallX[0], 'Garden gallery'], [hallX[0], hallX[1], 'Gallery hall'], [hallX[1], g1, 'Garden gallery']] as const) {
+        if (a1 - a0 > 0.05) links.push({ rect: { x: round(a0), y: Dp, w: round(a1 - a0), d: G }, name: nm });
+      }
+    } else {
+    let yL = Dp + pick(r, [2.4, 3.0, 3.6]), yR = Dp + pick(r, [2.4, 3.0, 3.6]); let end = Dp + 1.2;
+    let leftNext = r() < 0.5;
+    wings.forEach((z, i) => {
+      const left = leftNext; leftNext = !leftNext;
+      const y0 = round(left ? yL : yR, 2);
+      zones.push({ z, o: left ? 'left' : 'right', x0: left ? hallX[0] : hallX[1], y0, name: i === 0 ? 'Master wing' : `Bedroom wing ${i}` });
+      end = Math.max(end, y0 + z.entry[1]);
+      if (left) yL = y0 + z.lb + pick(r, [3.0, 3.6, 4.2]); else yR = y0 + z.lb + pick(r, [3.0, 3.6, 4.2]);
+    });
+    links.push({ rect: { x: hallX[0], y: Dp, w: round(hallW), d: round(end - Dp) }, name: 'Garden gallery' });
+    }
   } else if (parti === 'spine') {
     const g2 = parted(); if (!g2) return null;
     const A = g2.rest, B = g2.first; if (!A || !B || !A.singleLoaded || !B.singleLoaded) return null;
@@ -646,8 +720,15 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   if (W > env.w + 1e-6 || fy0 + D > env.y + env.d + 1e-6) return null;
   const slackX = env.w - W;
   // Whole centimetres, never over the line by a rounding.
-  const dx = Math.min(round(env.x - x0 + pick(r, [0, 0.5, 0.5, 1]) * slackX, 2), Math.floor((env.x + env.w - x1) * 100 + 1e-6) / 100);
-  const dy = round(fy0 - y0g, 2);
+  const across = pick(r, [0, 0.5, 0.5, 1]);
+  // Knob g: hug one side (whichever the seed chose, the middle becomes a side), leaving one generous side garden.
+  const hug = knobs.includes('g') ? (across === 0.5 ? 0 : across) : across;
+  if (knobs.includes('g') && slackX < 4) return null;
+  const dx = Math.min(round(env.x - x0 + hug * slackX, 2), Math.floor((env.x + env.w - x1) * 100 + 1e-6) / 100);
+  // Knob f: the house stands back behind a front garden (the parking stays by the gate), keeping a back garden too.
+  const slackY = env.y + env.d - (fy0 + D);
+  if (knobs.includes('f') && slackY < 7) return null;
+  const dy = round(fy0 - y0g + (knobs.includes('f') ? Math.max(6, slackY * 0.7) : 0), 2);
   const mirror = r() < 0.5;
   const mx = (q: Rect): Rect => {
     const s = { x: round(q.x + dx), y: round(q.y + dy), w: q.w, d: q.d };
@@ -680,7 +761,7 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   const raised = blocks.filter((b) => b.name === 'House' || b.name === 'Bedroom wing');
   if (flight && raised.length !== 1) return null;
   const shape = flight ? { kind: 'split' as const, lift, raised: raised.map((b) => b.id), steps: { block: flight.id, x: round(flight.x + 0.11), y: round(flight.y + flight.d - 0.1 - n * going), w: round(flight.w - 0.22), d: round(n * going), n } } : undefined;
-  const d = finish(plot, brief, cfg, site, { key: `free-${seed}-${idea.key}`, name: idea.title, blurb: idea.story, typology: 'hub', ...(shape ? { shape } : {}) }, blocks, placed);
+  const d = finish(plot, brief, knobs.includes('s') ? { ...cfg, entrySide: true } : cfg, site, { key: `free-${seed}-${idea.key}`, name: idea.title, blurb: idea.story, typology: 'hub', ...(shape ? { shape } : {}) }, blocks, placed);
   if (terrace) {
     // The terrace itself: a railed deck on the living wing's flat roof, set in from its edges.
     const t = mx({ x: mainRect.x + 0.15, y: 0.15, w: mainRect.w - 0.3, d: mainRect.d - 0.15 });

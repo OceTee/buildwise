@@ -23,6 +23,9 @@ import { courtsOf, courtsOfDesign } from './courts';
 import { bends, bentArea, blockArea, groundBox, groundRects, roomArea, shapeOf, stretchAt, trueArea, trueLength, truePerimeter, trueWidth, type Shape } from './shape';
 import { flatFrontM } from './flats';
 import { doorBetween, linkProblems } from './links';
+import { buildabilityChecks } from './buildability-check';
+import { bval } from './buildability';
+import { PARKING_POSITIONS, layoutParking, parkingDepthFor, type ParkingLayout, type ParkingPosition } from './parking';
 import { courtPlan } from './wings';
 import { CELLS, INSTITUTIONAL, prisonHall, reliefFor } from './institutional';
 import { edgeOnStrip, hallEdges, stairOpenings, stairRun } from './stairs';
@@ -58,6 +61,8 @@ export type RuledKind = Exclude<RoomKind, Unruled>;
 export interface RoomRule { targetM2: number; minM2: number; minDimM: number }
 
 export interface DesignConfig {
+  /** The front door goes on the side wall of the entrance hall where it has one (a recipe knob, see patterns.ts). */
+  entrySide?: boolean;
   setbacksM: { front: number; side: number; rear: number };
   maxCoveragePct: number;
   /** Longest hall or lobby (1.6 m wide or more) allowed in a home, m: houses are planned round halls, not corridors. */
@@ -229,8 +234,10 @@ export interface DesignBrief {
   study: boolean;
   guestWc: boolean;
   store: boolean;
-  /** Parking spaces: up to 2 in front of a house, more for larger buildings. */
+  /** Cars to park, from none upwards (a home 20 at most, other buildings 500): see `parking.ts`. */
   parking: number;
+  /** Where the cars go (brief 5.9); omitted means Kọ́léNest decides. */
+  parkingPosition?: ParkingPosition;
   style: 'modern' | 'classic' | 'tropical';
   roof: RoofKind;
   roofFinish: RoofFinish;
@@ -357,7 +364,8 @@ export function normaliseBrief(b: Partial<DesignBrief>): DesignBrief {
     kitchen: x.kitchen === 'open' ? 'open' : 'closed',
     ...(x.kitchenWalls && x.kitchen !== 'open' ? { kitchenWalls: true } : {}),
     study: !!x.study, guestWc: !!x.guestWc, store: !!x.store,
-    parking: clampInt(x.parking, 0, house ? 2 : 60),
+    parking: clampInt(x.parking, 0, house ? 20 : 500),
+    ...(x.parkingPosition && x.parkingPosition !== 'auto' && PARKING_POSITIONS.some((p) => p.key === x.parkingPosition) ? { parkingPosition: x.parkingPosition } : {}),
     style: (['modern', 'classic', 'tropical'] as const).includes(x.style) ? x.style : 'modern',
     roof: Object.hasOwn(ROOF_OPTIONS, x.roof) ? x.roof : 'hip',
     roofFinish: Object.hasOwn(ROOF_FINISHES, x.roofFinish) ? x.roofFinish : 'aluminium',
@@ -473,6 +481,9 @@ export interface Design {
   footprint: Rect;
   blocks: Block[];
   parking: Rect[];
+  /** Aisles of a car park (more than a row of cars), and how many of the bays are accessible ones. */
+  parkingAisles?: Rect[];
+  parkingAccessible?: number;
   storeys: number;
   storeyHeightM: number;
   slabM: number;
@@ -558,14 +569,16 @@ function programme(cfg: DesignConfig, b: DesignBrief): { front: Item[]; rear: It
     ? { front: [living[0]!], rear: [stair(), ...lift, ...wc, ...downBeds, ...downBaths, ...extras, ...groundExtras] }
     : { front: [...wc, living[0]!, ...living.slice(1)], rear: [stair(), ...lift, ...downBeds, ...downBaths, ...extras, ...groundExtras] };
   const upFront = bedrooms.splice(0, Math.ceil(bedrooms.length / 2));
-  const upRear: Item[] = [stair(), ...lift, ...bedrooms, ...baths, ...studies.slice(1), ...asked('library', 'studio'), master]; // master on the far corner: two outside walls
+  // Three storeys: the master suite goes up to the top floor with the family rooms (a floor of its own, quiet and
+  // with the view), so the first floor holds the other bedrooms and neither floor is left half empty.
+  const upRear: Item[] = [stair(), ...lift, ...bedrooms, ...baths, ...studies.slice(1), ...asked('library', 'studio'), ...(third ? [] : [master])]; // master on the far corner: two outside walls
   const upSocial = third ? [] : asked('family-lounge', 'playroom', 'gaming');
   const upper = { front: upFront.length || upSocial.length ? [...upFront, ...upSocial] : [item(cfg, 'lounge', 'Upstairs lounge')], rear: upRear };
   if (ground.rear.length === 1 + lift.length) ground.rear.push(item(cfg, 'store', 'Store'));
   if (!third) return [ground, upper];
   const top = {
-    front: [...(roomCount(b, 'family-lounge') ? asked('family-lounge') : [item(cfg, 'lounge', 'Roof lounge')]), ...asked('playroom', 'gaming')],
-    rear: [stair(), ...lift, ...asked('gym', 'cinema'), item(cfg, 'wc', 'Toilet'), item(cfg, 'store', 'Store')],
+    front: [...(roomCount(b, 'family-lounge') ? asked('family-lounge') : [item(cfg, 'lounge', 'Family lounge')]), ...asked('playroom', 'gaming')],
+    rear: [stair(), ...lift, ...asked('gym', 'cinema'), item(cfg, 'wc', 'Toilet'), master],
   };
   return [ground, upper, top];
 }
@@ -1179,8 +1192,11 @@ export function sizedConfig(plot: Plot, brief: DesignBrief, cfg: DesignConfig, f
 }
 
 export function siteFrame(plot: Plot, brief: DesignBrief, cfg: DesignConfig) {
-  const parkDepth = brief.parking ? cfg.parking.depthM + 0.5 : 0;
   const envelope = buildingLines(plot, cfg);
+  // Room kept in front for the cars when they park there (or Kọ́léNest decides and a row by the gate holds them).
+  const pos = brief.parkingPosition ?? 'auto';
+  const front = pos === 'front' || pos === 'under' || (pos === 'auto' && brief.parking <= 4);
+  const parkDepth = !brief.parking || !front ? 0 : brief.parking <= 2 ? cfg.parking.depthM + 0.5 : parkingDepthFor(brief.parking, envelope.w, cfg.parking);
   if (brief.site) {
     // The person chose the ground: the building stays inside it (and the building lines); cars park on what is left.
     const z = brief.site; const x = round(Math.max(envelope.x, z.x), 2), y = round(Math.max(envelope.y, z.y), 2);
@@ -2037,9 +2053,36 @@ function assemble(plot: Plot, brief: DesignBrief, cfg: DesignConfig, envelope: R
 
   const house = isHouse(brief.type);
   const parking: Rect[] = [];
-  // Houses park in front of the house; larger buildings use one row across the whole frontage.
+  let parkingAisles: Rect[] = []; let parkingAccessible = 0;
+  // Houses park in front of the house; larger buildings use one row across the whole frontage. More cars, or another
+  // position, go to the parking generator (parking.ts).
   const startX = house ? footprint.x : 0.3;
-  for (let i = 0; i < brief.parking; i++) {
+  const pos = brief.parkingPosition ?? 'auto';
+  const generated = brief.parking > 2 || (pos !== 'auto' && pos !== 'front');
+  if (generated) {
+    const avoid = onGround.map((r) => ({ x: r.x, y: r.y, w: r.w, d: r.d }));
+    const back = Math.max(...onGround.map((r) => r.y + r.d));
+    const areas: Record<'front' | 'left' | 'right' | 'back', Rect> = {
+      front: { x: 0.3, y: 0.3, w: plot.widthM - 0.6, d: round(footprint.y - 0.5, 2) },
+      left: { x: 0.3, y: 0.3, w: round(footprint.x - 0.6, 2), d: plot.depthM - 0.6 },
+      right: { x: round(footprint.x + footprint.w + 0.3, 2), y: 0.3, w: round(plot.widthM - 0.3 - (footprint.x + footprint.w + 0.3), 2), d: plot.depthM - 0.6 },
+      back: { x: 0.3, y: round(back + 0.3, 2), w: plot.widthM - 0.6, d: round(plot.depthM - 0.3 - (back + 0.3), 2) },
+    };
+    // Behind the building only with a driveway past it.
+    const drive = bval('parking', 'drivewayWidthM') + 0.3;
+    const canBack = Math.max(areas.left.w, areas.right.w) >= drive;
+    const order: (keyof typeof areas)[] = pos === 'front' || pos === 'under' ? ['front'] : pos === 'side' ? (areas.left.w >= areas.right.w ? ['left', 'right'] : ['right', 'left'])
+      : pos === 'back' ? (canBack ? ['back'] : []) : ['front', 'left', 'right', ...(canBack ? ['back' as const] : [])];
+    let best: ParkingLayout | null = null;
+    for (const k of order) {
+      const a = areas[k]; if (a.w < 2.5 || a.d < 5) continue;
+      const lay = layoutParking(a, brief.parking, avoid, cfg.parking);
+      if (!best || lay.bays.length > best.bays.length) best = lay;
+      if (best.bays.length >= brief.parking && (pos !== 'court' || k !== 'front')) break;
+    }
+    if (best) { parking.push(...best.bays); parkingAisles = best.aisles; parkingAccessible = best.accessible; }
+  }
+  for (let i = 0; i < (generated ? 0 : brief.parking); i++) {
     if (brief.site && house) {
       const spot = parkingSpot(plot, cfg, bends(meta.shape) ? onGround.map((r) => ({ ...blocks[0]!, ...r })) : blocks, parking); if (spot) parking.push(spot);
       continue;
@@ -2076,11 +2119,17 @@ function assemble(plot: Plot, brief: DesignBrief, cfg: DesignConfig, envelope: R
     plot, brief, envelope, footprint, blocks, parking, storeys, storeyHeightM: house ? cfg.storeyHeightM : typeOf(brief).storeyHeightM, slabM: cfg.slabM,
     rooms, walls, openings, roof, metrics, checks: [], review: { score: 0, highlights: [], considerations: [], source: 'engine' },
     elements: [], finishes: [],
+    ...(parkingAisles.length ? { parkingAisles } : {}), ...(parkingAccessible ? { parkingAccessible } : {}),
   };
   if (own) { design.elements = meta.elements!; design.finishes = meta.finishes ?? defaultFinishes(blocks, brief); }
   else { const a = defaultArchitecture(design, plan!); const closed = courtsOf(blocks).filter((c) => c.enclosed);
     // A courtyard stays open to the sky: no pergola or veranda is laid over it.
     design.elements = a.elements.filter((e) => !(['pergola', 'veranda', 'porch', 'canopy'].includes(e.kind) && closed.some((c) => Math.min(e.x + e.w, c.x + c.w) - Math.max(e.x, c.x) > 0.05 && Math.min(e.y + e.d, c.y + c.d) - Math.max(e.y, c.y) > 0.05))); design.finishes = a.finishes; }
+  // A carport: a canopy over the cars in front.
+  if (pos === 'under' && parking.length) {
+    const b = bbox(parking.map((p) => ({ ...p, id: '', name: '', kind: 'house' as const, storeys: 1, ridge: 'x' as const })));
+    design.elements = [...design.elements, { id: 'carport', kind: 'canopy', storey: 0, x: round(b.x - 0.2, 2), y: round(b.y - 0.2, 2), w: round(b.w + 0.4, 2), d: round(b.d + 0.4, 2), label: 'Carport', heightM: 2.6 }];
+  }
   design.checks = checkDesign(design, cfg);
   design.review = reviewDesign(design, cfg);
   return design;
@@ -2608,7 +2657,12 @@ function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], brief: Des
     if (r.storey === 0 && (r.kind === 'living' || r.kind === 'living-kitchen')) {
       // An entrance hall that reaches the street takes the front door (the visitor arrives in a hall, not the lounge).
       const entry = rooms.find((c) => c.kind === 'corridor' && c.storey === 0 && c.name === 'Entrance hall' && !!streetward(outsideOf.get(c.id)!));
-      if (entry && !out.some((o) => o.label === 'Front door')) { const e = streetward(outsideOf.get(entry.id)!)!; door(entry, e, Math.min(cfg.doorM.entrance, e.to - e.from - 0.2), true, 'Front door'); }
+      if (entry && !out.some((o) => o.label === 'Front door')) {
+        // A side entrance where asked for and the hall has a side wall of its own long enough for a door.
+        const side = cfg.entrySide ? outsideOf.get(entry.id)!.filter((x) => x.dir === 'v' && x.to - x.from >= cfg.doorM.entrance + 0.4).sort((p, q) => (q.to - q.from) - (p.to - p.from))[0] : undefined;
+        const e = side ?? streetward(outsideOf.get(entry.id)!)!;
+        door(entry, e, Math.min(cfg.doorM.entrance, e.to - e.from - 0.2), true, 'Front door');
+      }
       const front = entry ? undefined : streetward(outside);
       // The living room's own hallway, else an entrance hall elsewhere that reaches the street (a pavilion plan).
       const hall = rooms.find((c) => c.kind === 'corridor' && c.storey === 0 && c.block === r.block)
@@ -2887,7 +2941,7 @@ export function checkDesign(d: Design, base: DesignConfig = DEFAULT_DESIGN_CONFI
     const withStair = (c: Room) => stairs.some((s) => s.storey === c.storey && !!shared(c, s));
     // A gallery is its own wing, glazed to the garden or a court: a garden walk, not a corridor.
     const gallery = (c: Room) => wide(c) && (bends(d.shape) && c.glazing === 'full-height' || d.rooms.every((r) => r.block !== c.block || r.kind === 'corridor'));
-    const tooLong = corridors.filter((c) => len(c) > (gallery(c) ? (d.shape?.kind === 'round' ? 60 : cfg.maxGalleryM) : wide(c) ? cfg.maxHouseHallM + (withStair(c) ? cfg.stairHallExtraM : 0) : cfg.maxHousePassageM) + 1e-6).sort((p, q) => len(q) - len(p));
+    const tooLong = corridors.filter((c) => len(c) > (gallery(c) ? (d.shape?.kind === 'round' ? 60 : /\.(clusters|comb)\./.test(d.id) ? 26 : cfg.maxGalleryM) : wide(c) ? cfg.maxHouseHallM + (withStair(c) ? cfg.stairHallExtraM : 0) : cfg.maxHousePassageM) + 1e-6).sort((p, q) => len(q) - len(p));
     const longestHall = Math.max(0, ...corridors.map(len));
     push('circulation', 'No long corridors', !tooLong.length, !tooLong.length
       ? `Rooms open off halls, lobbies and living spaces; the longest is ${round(longestHall, 1)} m.`
@@ -2987,6 +3041,8 @@ export function checkDesign(d: Design, base: DesignConfig = DEFAULT_DESIGN_CONFI
     push('outbuilding', "Boys' quarters", bq ? (gap >= cfg.outbuilding.gapM - 1e-6) : 'warn',
       bq ? `Detached at the back, ${round(gap, 1)} m clear of the house (minimum ${cfg.outbuilding.gapM} m), with its own entrance and shower.` : 'Does not fit behind this layout within the setbacks, separation and coverage limit.');
   }
+  // Buildability (brief 5.6): spans, support, roof spans, stacked wet rooms, no bedroom through the kitchen.
+  out.push(...buildabilityChecks(d));
   return out;
 }
 

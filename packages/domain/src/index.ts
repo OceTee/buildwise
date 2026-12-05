@@ -63,3 +63,6 @@ export * from './architecture-reading';
 export * from './design-walk';
 export * from './frames';
 export * from './buildability';
+export * from './dna';
+export * from './buildability-check';
+export * from './parking';

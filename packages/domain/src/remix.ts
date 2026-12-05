@@ -13,13 +13,14 @@ import { conceptMetrics, conceptTitle, distinctDesigns, massingDistance, planDis
 import { DEFAULT_DESIGN_CONFIG, buildingLines, candidateDesigns, generateDesigns, normaliseBrief, type Design, type DesignBrief, type DesignConfig, type Plot, type Rect } from './design';
 import { BUILDING_TYPES, isHouse } from './building';
 import { HOME_ROOMS, askFor, askedRooms, gardenRooms, outdoorSteps, type HomeRoomKey } from './home-rooms';
-import { LIBRARY_PATTERNS, SPECIAL_ARRANGEMENTS, allRecipeKeys, recipeFromKey, remixRecipes, type PatternPrefs, type PatternSourceKind, type PlanPattern } from './patterns';
+import { LIBRARY_PATTERNS, SPECIAL_ARRANGEMENTS, allRecipeKeys, recipeFromKey, recipeKey, remixRecipes, type PatternPrefs, type PatternSourceKind, type PlanPattern } from './patterns';
 import { livable } from './design-walk';
 import { bedroomLine } from './links';
 import { ENGINE_CHOICE, leanWeight, type Leaning } from './choices';
 import { ideaOf } from './ideas';
 import { layoutGuide, readPolicy } from './layout-policy';
 import { r2 } from './num';
+import { DNA_TRAITS, DNA_WORDS, dnaDifferent, layoutDna, sharedTraits, type LayoutDna } from './dna';
 import { attemptSeed, findDesign, freeDesign, freeDesigns, seededRandom, wellPlanned } from './solver';
 
 export interface RemixOption {
@@ -33,9 +34,14 @@ export interface RemixOption {
   tag: string;
   points: string[];
   metrics: ConceptMetrics;
+  /** Its layout DNA (brief 5.3) and, in a few words, what no other option on the page shares with it. */
+  dna: LayoutDna;
+  differs: string;
 }
 export interface RemixPage {
   options: RemixOption[];
+  /** Said when fewer than four genuinely different layouts fit (brief 5.11: show what there is and say why). */
+  note?: string;
   /** True when asking again would bring more different options. */
   more: boolean;
   /** How many checked designs were drawn to choose this page from. */
@@ -100,7 +106,7 @@ const TAGS: { tag: string; value: (m: ConceptMetrics) => number }[] = [
 const FAMILY_TAGS: Record<string, string> = {
   behind: 'Bedrooms behind the living rooms', offset: 'L-shaped, round a garden corner', pavilion: 'Two pavilions and a court', 'side-wing': 'Long, low frontage',
   'split-wings': "Master's wing apart", court: 'Round a courtyard', spine: 'Pavilions off a garden gallery', 'u-court': 'Wings round a back garden',
-  forecourt: 'Entrance court in front', round: 'Round house', triangle: 'Narrows to the back', split: 'Split level',
+  forecourt: 'Entrance court in front', round: 'Round house', triangle: 'Narrows to the back', split: 'Split level', clusters: 'Bedroom clusters off a gallery', comb: 'Bedroom wings, a court each',
 };
 export function familyTag(d: Design): string {
   const f = layoutFamily(d); if (FAMILY_TAGS[f]) return FAMILY_TAGS[f]!;
@@ -121,18 +127,29 @@ function tagsFor(ms: ConceptMetrics[], ds: Design[]): string[] {
   });
 }
 
+/** What sets one option apart on the page: its traits no other option shares, the most visible first (brief 5.7). */
+export function differsLine(mine: LayoutDna, others: LayoutDna[]): string {
+  const order: (keyof LayoutDna)[] = ['footprint', 'outdoor', 'entrance', 'private', 'stairs', 'circulation'];
+  const own = order.filter((t) => !(t === 'stairs' && mine.stairs === 'none') && others.every((o) => o[t] !== mine[t])).map((t) => (DNA_WORDS[t] as Record<string, string>)[mine[t]]!);
+  const words = (own.length ? own : order.filter((t) => !(t === 'stairs' && mine.stairs === 'none')).map((t) => (DNA_WORDS[t] as Record<string, string>)[mine[t]]!)).slice(0, 2);
+  const line = words.join(', ');
+  return line.charAt(0).toUpperCase() + line.slice(1);
+}
+
 /** A page of up to `count` different checked houses remixed from patterns for this plot, brief and person. */
 export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: PatternPrefs, opts: RemixOptions): RemixPage {
   const cfg = opts.cfg ?? DEFAULT_DESIGN_CONFIG;
   const count = opts.count ?? 6;
   const brief = normaliseBrief(briefIn);
   // Other buildings, and houses above two storeys, are designed by the engine.
-  if (!isHouse(brief.type) || brief.storeys > 2) {
+  if (!isHouse(brief.type) || brief.storeys > 3) {
     const designs = generateDesigns(plot, briefIn, cfg).designs.filter((d) => d.checks.every((c) => c.status !== 'fail'));
     const ms = designs.map(conceptMetrics); const tags = tagsFor(ms, designs);
-    return { options: designs.slice(0, count).map((d, i) => ({ design: d, title: conceptTitle(d), story: d.blurb, moves: [], inspiredBy: [], tag: tags[i]!, points: pointsFor(d, ms[i]!), metrics: ms[i]! })), more: false, considered: designs.length };
+    const shown = designs.slice(0, count); const dn = shown.map(layoutDna);
+    return { options: shown.map((d, i) => ({ design: d, title: conceptTitle(d), story: d.blurb, moves: [], inspiredBy: [], tag: tags[i]!, points: pointsFor(d, ms[i]!), metrics: ms[i]!, dna: dn[i]!, differs: differsLine(dn[i]!, dn.filter((_, j) => j !== i)) })), more: false, considered: designs.length };
   }
-  const storeys = brief.storeys === 2 ? 2 : 1;
+  // Three-storey houses use the two-storey recipes; the solver stacks the family floor on top.
+  const storeys = brief.storeys >= 2 ? 2 : 1;
   const rng = seededRandom(opts.seed);
   const patterns = [...LIBRARY_PATTERNS, ...(opts.patterns ?? [])];
   let recipes = remixRecipes(patterns, prefs, storeys, rng).map((r) => ({ ...r, weight: r.weight * leanWeight(r.key, opts.lean) })).sort((a, b) => b.weight - a.weight);
@@ -171,7 +188,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
     for (const a of SPECIAL_ARRANGEMENTS) { const p = plans.find((x) => x.r.recipe.arrangement === a); if (p) lead.push({ ...p, attempts: Math.max(p.attempts, 24) }); }
     if (!lead.length || lead.length < SPECIAL_ARRANGEMENTS.size) for (const a of SPECIAL_ARRANGEMENTS) {
       if (lead.some((p) => p.r.recipe.arrangement === a)) continue;
-      const key = allRecipeKeys(storeys).filter((k) => recipeFromKey(k)!.arrangement === a).map((k) => ({ k, g: net ? readPolicy(net, plot, brief, k, cfg)!.pass : 1 })).sort((x, y) => y.g - x.g)[0];
+      const key = allRecipeKeys(storeys).filter((k) => recipeFromKey(k)!.arrangement === a).map((k) => ({ k, g: net ? readPolicy(net, plot, brief, k, cfg)?.pass ?? 0.5 : 1 })).sort((x, y) => y.g - x.g)[0];
       if (key && key.g >= GUIDE.minPass) lead.push({ r: { recipe: recipeFromKey(key.k)!, key: key.k, weight: 0.9, parents: LIBRARY_PATTERNS.filter((p) => p.arrangement === a) }, i: 900 + lead.length, weight: 0.9 * leanWeight(key.k, opts.lean), attempts: 24 });
     }
     plans = [...lead, ...plans.filter((p) => !lead.some((l) => l.r.key === p.r.key))];
@@ -192,10 +209,22 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   };
   // With extra rooms that could stand in the garden, part of the budget is kept for that.
   for (const p of plans) { if (tries >= (outdoors0 ? budget * (drawn.length ? 0.6 : 0.25) : budget) || drawn.length >= count * 4) break; drawRecipe(p); }
+  // Variety on purpose (brief 5.3): the arrangements that drew well are drawn again with knobs that change what a person
+  // sees (a front garden, a side door, a side garden), so even a narrow plot can offer layouts that differ in their DNA.
+  if (!likedRecipe) {
+    const good = [...new Map(drawn.map((x) => [recipeFromKey(ideaOf(x.d.id) ?? '')?.arrangement, x])).values()].slice(0, 6);
+    const end = tries + Math.round(budget * 0.5);
+    for (const [gi, x] of good.entries()) for (const [ki, knobs] of (['f', 's', 'g', 'fs', 'gs'] as const).entries()) {
+      if (tries >= end) break;
+      const base = recipeFromKey(ideaOf(x.d.id) ?? ''); if (!base || base.knobs) continue;
+      const key = recipeKey({ ...base, knobs });
+      drawRecipe({ r: { recipe: { ...base, knobs }, key, weight: x.weight * 0.9, parents: x.parents }, i: 2000 + gi * 10 + ki, weight: x.weight * 0.9, attempts: 6 });
+    }
+  }
   // A short page on a hard plot: the guide searches every recipe there is for ones it expects to work here.
   if (net && drawn.length < count * 2 && (drawn.length || !outdoors0)) {
     const tried = new Set(recipes.map((r) => r.key));
-    const more = allRecipeKeys(storeys).filter((k) => !tried.has(k)).map((key) => ({ key, g: readPolicy(net, plot, brief, key, cfg)! }))
+    const more = allRecipeKeys(storeys).filter((k) => !tried.has(k)).map((key) => ({ key, g: readPolicy(net, plot, brief, key, cfg) ?? { pass: 0.5, quality: 0.85 } }))
       .filter((x) => x.g.pass >= GUIDE.minPass).sort((a, b) => b.g.pass * b.g.quality - a.g.pass * a.g.quality).slice(0, 40);
     for (const [k, x] of more.entries()) {
       if (tries >= (outdoors0 ? budget * 0.6 : budget) || drawn.length >= count * 3) break;
@@ -221,39 +250,49 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   const score = (x: (typeof drawn)[number]) => x.weight * 20 + x.d.review.score * 0.2;
   const ranked = [...drawn].sort((a, b) => score(b) - score(a));
   const chosen: typeof drawn = [];
+  const dnaCache = new Map<Design, LayoutDna>(); const dna = (d: Design) => { let v = dnaCache.get(d); if (!v) { v = layoutDna(d); dnaCache.set(d, v); } return v; };
   // Never close to anything shown before; on the page, a fill-in may be a looser match than a first choice, never a twin.
   const near = (o: Design, d: Design, strict: boolean) => o.id === d.id || (strict ? !distinctDesigns(o, d) : massingDistance(o, d) < 0.06 && planDistance(o, d) < 0.2);
-  // One option per layout family on a page (variants are behind "More like this"); families shown on earlier pages come
-  // after new ones.
-  const perFamily = !likedRecipe; const seenFamilies = new Set(avoid.map(layoutFamily));
-  const sameFamily = (d: Design) => perFamily && chosen.some((c) => layoutFamily(c.d) === layoutFamily(d));
-  const clash = (d: Design, strict: boolean) => sameFamily(d) || avoid.some((o) => near(o, d, true)) || chosen.some((c) => near(c.d, d, strict));
-  // Five of twelve at most, one of each kind first, go to the special layouts this plot allows.
-  const special = (d: Design) => { const a = recipeFromKey(ideaOf(d.id) ?? '')?.arrangement; return a && SPECIAL_ARRANGEMENTS.has(a) ? a : null; };
-  // The courtyard house first, then the others in an order of this run's own, so every kind has its turn.
-  const kinds = [...SPECIAL_ARRANGEMENTS].slice(1).map((a) => ({ a, r: rng() - (opts.lean?.[`a:${a}`] ?? 0) })).sort((x, y) => x.r - y.r).map((x) => x.a); kinds.unshift([...SPECIAL_ARRANGEMENTS][0]!);
-  if (!likedRecipe && count >= 6) for (let round = 0; round < 2; round++) for (const a of kinds) { if (chosen.length >= Math.round((count * 5) / 12)) break; const x = ranked.find((k) => special(k.d) === a && !chosen.includes(k) && !clash(k.d, true) && livable(k.d)); if (x) chosen.push(x); }
-  for (const x of ranked) { if (chosen.length >= count) break; if (!chosen.includes(x) && (!perFamily || !seenFamilies.has(layoutFamily(x.d))) && !clash(x.d, true) && livable(x.d)) chosen.push(x); }
-  for (const x of ranked) { if (chosen.length >= count) break; if (!chosen.includes(x) && !clash(x.d, true) && livable(x.d)) chosen.push(x); }
-  // Fewer than a page of strictly different houses: fill with ones that still differ visibly, never near-twins.
-  if (chosen.length < count) for (const x of ranked) { if (chosen.length >= count) break; if (!chosen.includes(x) && !clash(x.d, false) && livable(x.d)) chosen.push(x); }
-
-  // The best lead, with a special layout in every second place so they are seen.
-  const plain = chosen.filter((x) => !special(x.d)).sort((a, b) => score(b) - score(a)), odd = chosen.filter((x) => special(x.d)).sort((a, b) => score(b) - score(a));
-  chosen.length = 0; while (plain.length || odd.length) { if (odd.length && (chosen.length % 2 === 1 || !plain.length)) chosen.push(odd.shift()!); else chosen.push(plain.shift()!); }
+  const seenFamilies = new Set(avoid.map(layoutFamily));
+  let note: string | undefined;
+  if (likedRecipe) {
+    // "More like this": variants of the liked arrangement, each a different house, never a twin.
+    for (const x of ranked) { if (chosen.length >= count) break; if (!avoid.some((o) => near(o, x.d, true)) && !chosen.some((c) => near(c.d, x.d, true)) && livable(x.d)) chosen.push(x); }
+  } else {
+    // The page (brief 5.3, 5.7): one option per layout family, and no two options sharing more than two of the six DNA
+    // traits. Each next option is the one most different from those already chosen; families shown on earlier pages
+    // come after new ones; ties go to the stronger design.
+    const ok = (d: Design) => livable(d) && !avoid.some((o) => near(o, d, true)) && chosen.every((c) => layoutFamily(c.d) !== layoutFamily(d) && dnaDifferent(dna(c.d), dna(d)) && !near(c.d, d, true));
+    const apart = (d: Design) => (chosen.length ? Math.min(...chosen.map((c) => DNA_TRAITS.length - sharedTraits(dna(c.d), dna(d)).length)) : 6);
+    while (chosen.length < count) {
+      let best: (typeof drawn)[number] | null = null; let bestKey = -Infinity;
+      for (const x of ranked) {
+        if (chosen.includes(x) || !ok(x.d)) continue;
+        const key = apart(x.d) * 100 + (seenFamilies.has(layoutFamily(x.d)) ? 0 : 50) + score(x);
+        if (key > bestKey) { bestKey = key; best = x; }
+      }
+      if (!best) break;
+      chosen.push(best);
+    }
+    if (chosen.length && chosen.length < 4) {
+      const more = ranked.some((x) => !chosen.includes(x) && livable(x.d));
+      note = `Only ${chosen.length === 1 ? 'one layout' : `${chosen.length} genuinely different layouts`} fit${chosen.length === 1 ? 's' : ''} this plot and brief.${more ? ' "More like this" shows variations of each.' : ''} A larger plot, another storey or fewer rooms would allow more.`;
+    }
+  }
   const ms = chosen.map((x) => conceptMetrics(x.d));
   const tags = tagsFor(ms, chosen.map((x) => x.d));
+  const dns = chosen.map((x) => dna(x.d));
   const options = chosen.map((x, i): RemixOption => ({
     design: x.d,
     title: conceptTitle(x.d),
     story: x.d.concept?.story ?? x.d.blurb,
     moves: x.d.concept?.moves ?? [],
     inspiredBy: x.parents.slice(0, 3).map((p) => ({ name: p.name, kind: p.source.kind, ...(p.source.url ? { url: p.source.url } : {}), ...(p.source.title ? { title: p.source.title } : {}) })),
-    tag: tags[i]!, points: pointsFor(x.d, ms[i]!), metrics: ms[i]!,
+    tag: tags[i]!, points: pointsFor(x.d, ms[i]!), metrics: ms[i]!, dna: dns[i]!, differs: differsLine(dns[i]!, dns.filter((_, j) => j !== i)),
   }));
   // Two options on a page never share a name: a repeat carries its floor area.
   options.forEach((o, i) => { if (options.findIndex((x) => x.title === o.title) < i) o.title = `${o.title}, ${r0(o.metrics.grossFloorM2)} m²`; });
-  return { options, more: ranked.length > chosen.length || recipes.length * 12 > tries, considered: drawn.length };
+  return { options, ...(note ? { note } : {}), more: ranked.length > chosen.length || recipes.length * 12 > tries, considered: drawn.length };
 }
 
 export interface FitAdvice { label: string; patch: Partial<DesignBrief> }

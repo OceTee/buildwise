@@ -121,6 +121,7 @@ function sitePlan(d: Design, l: Landscape | null): SheetInfo {
           }
           return <rect key={it.id} {...r(it.x, it.y, it.w, it.d)} fill={it.kind === 'paving' && it.material === 'interlock' ? 'url(#pave)' : st.fill} stroke={st.stroke} strokeWidth={it.kind === 'fence' ? 0 : 0.2} />;
         })}
+        {(d.parkingAisles ?? []).map((a, i) => <rect key={`aisle${i}`} {...r(a.x, a.y, a.w, a.d)} fill="#f4f4f2" stroke={FAINT} strokeWidth={0.15} strokeDasharray="1 0.6" />)}
         {d.parking.map((p, i) => (
           <g key={i}>
             <rect {...r(p.x, p.y, p.w, p.d)} fill="#eee" stroke={FAINT} strokeWidth={0.25} />

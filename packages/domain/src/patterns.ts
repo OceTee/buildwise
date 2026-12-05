@@ -18,9 +18,9 @@ import { DESIGN_IDEAS } from './ideas';
 import type { Priority, Purpose, Taste } from './preferences';
 import type { FreeParti } from './solver';
 
-export const ARRANGEMENTS: readonly FreeParti[] = ['behind', 'offset', 'pavilion', 'side-wing', 'split-wings', 'court', 'spine', 'u-court', 'forecourt', 'round', 'triangle', 'split'];
+export const ARRANGEMENTS: readonly FreeParti[] = ['behind', 'offset', 'pavilion', 'side-wing', 'split-wings', 'court', 'spine', 'u-court', 'forecourt', 'round', 'triangle', 'split', 'clusters', 'comb'];
 /** The compositions that are not a block with wings. */
-export const SPECIAL_ARRANGEMENTS: ReadonlySet<FreeParti> = new Set<FreeParti>(['court', 'round', 'triangle', 'split', 'spine', 'u-court', 'forecourt']);
+export const SPECIAL_ARRANGEMENTS: ReadonlySet<FreeParti> = new Set<FreeParti>(['court', 'round', 'triangle', 'split', 'spine', 'u-court', 'forecourt', 'clusters', 'comb']);
 export type KitchenPlan = 'wing' | 'row';
 export type BedroomPlan = 'gallery' | 'lobby';
 export type UpperPlan = 'lounge' | 'over-living' | 'terrace';
@@ -113,7 +113,14 @@ export interface RemixRecipe {
   kitchen: KitchenPlan | 'any';
   bedrooms: BedroomPlan;
   upper: UpperPlan | 'none';
+  /**
+   * Choices that change what a person sees without changing the arrangement (brief 5.3, the layout's DNA), sorted
+   * letters: `f` the house stands back behind a front garden, `s` the front door is on the side of the entrance hall,
+   * `g` the house hugs one side, leaving a side garden.
+   */
+  knobs?: string;
 }
+export const RECIPE_KNOBS = ['f', 's', 'g'] as const;
 
 const KCODE: Record<RemixRecipe['kitchen'], string> = { wing: 'w', row: 'r', any: 'a' };
 const BCODE: Record<BedroomPlan, string> = { gallery: 'g', lobby: 'l' };
@@ -121,18 +128,18 @@ const UCODE: Record<RemixRecipe['upper'], string> = { lounge: 'lounge', 'over-li
 
 /** The recipe's key, as it appears in a design id: `mix.offset.w.g.none`. */
 export function recipeKey(r: RemixRecipe): string {
-  return `mix.${r.arrangement}.${KCODE[r.kitchen]}.${BCODE[r.bedrooms]}.${UCODE[r.upper]}`;
+  return `mix.${r.arrangement}.${KCODE[r.kitchen]}.${BCODE[r.bedrooms]}.${UCODE[r.upper]}${r.knobs ? `.k${[...new Set(r.knobs)].sort().join('')}` : ''}`;
 }
 
 export function recipeFromKey(key: string): RemixRecipe | null {
-  const m = /^mix\.([a-z-]+)\.([wra])\.([gl])\.(lounge|over|terrace|none)$/.exec(key);
+  const m = /^mix\.([a-z-]+)\.([wra])\.([gl])\.(lounge|over|terrace|none)(?:\.k([fsg]+))?$/.exec(key);
   if (!m) return null;
   const arrangement = oneOf(m[1], ARRANGEMENTS);
   if (!arrangement) return null;
   const kitchen = (Object.keys(KCODE) as RemixRecipe['kitchen'][]).find((k) => KCODE[k] === m[2])!;
   const bedrooms = (Object.keys(BCODE) as BedroomPlan[]).find((k) => BCODE[k] === m[3])!;
   const upper = (Object.keys(UCODE) as RemixRecipe['upper'][]).find((k) => UCODE[k] === m[4])!;
-  return { arrangement, kitchen, bedrooms, upper };
+  return { arrangement, kitchen, bedrooms, upper, ...(m[5] ? { knobs: m[5] } : {}) };
 }
 
 /** Every recipe a house of this many storeys can have. */
@@ -156,6 +163,8 @@ const ARR_WORDS: Record<FreeParti, { name: string; story: string; move: string }
   round: { name: 'Ring', story: 'The rooms stand in a ring round a circular court. You come in at the front and follow a glazed gallery round the garden in the middle; every room looks outwards through its own curve of wall.', move: 'A ring of rooms round a garden' },
   triangle: { name: 'Arrow', story: 'A house that narrows as it goes back: living rooms across a wide front, bedrooms on either side of a spine, and the master suite in the point with garden on three sides.', move: 'A plan that narrows to a point' },
   split: { name: 'Split Level', story: 'The living rooms stay low by the garden and the bedrooms stand half a level up behind them, joined by a short flight in a glazed link: no full staircase, and every level sees the next.', move: 'Half a level between living and sleeping' },
+  comb: { name: 'Courts and Wings', story: 'For a large household: the living rooms face the street, and behind them a cross gallery leads to bedroom wings standing side by side, each cluster with its own lobby and a garden court of its own between it and the next.', move: 'Bedroom wings side by side, a court each' },
+  clusters: { name: 'Family Compound', story: 'Built for a large household: the living rooms face the street, and a glazed gallery runs back through the garden with the bedrooms in clusters off it, the parents\u2019 suite in one, the children in another, relatives or guests in a third, each with its own lobby and a planted court between.', move: 'Bedroom clusters off a garden gallery' },
   forecourt: { name: 'Entry Court', story: 'You arrive through a quiet court held between two wings; the gallery beyond it opens to living rooms that lie across the back of the house, all of them facing the garden.', move: 'An arrival court between two wings' },
 };
 const KITCHEN_WORDS: Record<KitchenPlan, { name: string; story: string; move: string }> = {

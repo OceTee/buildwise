@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   COMMON_PLOTS, LIBRARY_PATTERNS, STARTING_BRIEF, accessProblems, askFor, buildingLines, distinctDesigns, doorBetween, ideaOf, institutionalProblems,
-  isHouse, layoutFamily, normaliseBrief, readBriefText, recipeFromKey, remixGallery, walkThrough, type Design, type DesignBrief, type HomeRoomKey, type Plot, type Preferences,
+  dnaDifferent, isHouse, layoutDna, layoutFamily, normaliseBrief, readBriefText, recipeFromKey, remixGallery, walkThrough, type Design, type DesignBrief, type HomeRoomKey, type Plot, type Preferences,
 } from '../../src/index';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -37,6 +37,7 @@ const PLOTS: Record<string, Plot> = {
 /** What the engine is asked, and what the form could not say to it yet (later phases add those). */
 interface Asked { plot: Plot; brief: Partial<DesignBrief>; prefs: Partial<Preferences>; unsupported: string[] }
 
+const PARK: Record<string, string> = { front: 'front', side: 'side', back: 'back', 'under-building': 'under', 'parking-court': 'court', 'let-kolenest-decide': 'auto' };
 function kitchen(k?: string): Partial<DesignBrief> { return k === 'all-one-room' ? { kitchen: 'open' } : k === 'own-walls' ? { kitchen: 'closed', kitchenWalls: true } : { kitchen: 'closed' }; }
 
 /** An avatar brief (gen-briefs) as the form would send it. */
@@ -59,7 +60,7 @@ function fromAvatar(b: any): Asked {
   if (s3.units !== undefined) n = normaliseBrief({ ...n, units: s3.units });
   if (Array.isArray(s3.features)) n = normaliseBrief({ ...n, features: [...new Set([...n.features, ...s3.features])] as DesignBrief['features'] });
   if (s3.parking !== undefined) { n = normaliseBrief({ ...n, parking: s3.parking }); if (n.parking < s3.parking) unsupported.push(`parking ${s3.parking} (capped at ${n.parking})`); }
-  if (s3.parking_position) unsupported.push('parking position');
+  if (s3.parking_position) n = normaliseBrief({ ...n, parkingPosition: PARK[s3.parking_position] as DesignBrief['parkingPosition'] });
   if (s3.size_m2) unsupported.push('floor-area range');
   // Budget and finish feed the cost plan, not the layout, so the engine is not asked them.
   const place = b.step4_place_it;
@@ -82,7 +83,7 @@ function fromSweep(b: any): Asked {
   if (n.parking < b.parking) unsupported.push(`parking ${b.parking} (capped at ${n.parking})`);
   for (const [k, key] of Object.entries(ROOM)) if (b[k]) n = normaliseBrief({ ...n, ...askFor(n, key, b[k]) });
   if (b.lift) n = normaliseBrief({ ...n, features: [...n.features, 'lift'] });
-  if (b.parking_position !== 'let-kolenest-decide') unsupported.push('parking position');
+  n = normaliseBrief({ ...n, parkingPosition: PARK[b.parking_position] as DesignBrief['parkingPosition'] });
   if (b.placement !== 'let-kolenest-place-it') unsupported.push('region');
   if (b.size_m2 !== 300) unsupported.push('floor-area range');
   if (b.resize_after_pick_m2) unsupported.push('resize after picking');
@@ -114,7 +115,8 @@ function score(id: string, kind: string, a: Asked, seed: number): Score {
   const page = remixGallery(a.plot, a.brief, a.prefs as Preferences, { patterns: LIBRARY_PATTERNS, seed, avoidIds: [], count: Number(process.env.PAGE ?? 6) });
   const ms = Math.round(performance.now() - t0);
   const ds = page.options.map((o) => o.design); const brief = normaliseBrief(a.brief);
-  const distinct: Design[] = []; for (const d of ds) if (distinct.every((x) => distinctDesigns(x, d))) distinct.push(d);
+  // Genuinely different (brief 3.4, 5.3): a different house at a glance and at most two of the six DNA traits shared.
+  const distinct: Design[] = []; for (const d of ds) if (distinct.every((x) => distinctDesigns(x, d) && dnaDifferent(layoutDna(x), layoutDna(d)))) distinct.push(d);
   const failing = ds.flatMap((d) => problems(d).map((p) => `${d.id}: ${p}`));
   const house = isHouse(brief.type) && brief.type !== 'terrace';
   return {
