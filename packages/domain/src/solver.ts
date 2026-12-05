@@ -397,7 +397,10 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   const narrowPlot = env.w < 13;
   const wcFound = g.find((i) => i.kind === 'wc') ?? null;
   const wc = narrowPlot ? null : wcFound;
-  const upper = two ? [...floors[1]!.front, ...floors[1]!.rear].filter((i) => i.kind !== 'stair' && i.kind !== 'lift').map((i) => (i.name === 'Upstairs lounge' ? { ...i, name: 'Family lounge' } : i)) : [];
+  const upper0 = two ? [...floors[1]!.front, ...floors[1]!.rear].filter((i) => i.kind !== 'stair' && i.kind !== 'lift') : [];
+  // The upstairs lounge is the family lounge, unless one was asked for already: then a second lounge is not drawn.
+  const asked = upper0.some((i) => i.name === 'Family lounge');
+  const upper = upper0.filter((i) => !(asked && i.name === 'Upstairs lounge')).map((i) => (i.name === 'Upstairs lounge' ? { ...i, name: 'Family lounge' } : i));
 
   // Wings beside the entrance need a wide plot; on a narrower one the bedrooms go behind the living rooms.
   const wide = env.w >= 16;
@@ -462,7 +465,7 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
 
   // The private side: one zone, or for split wings a master wing and a children's wing.
   const zones: { z: Zone; o: Orient; x0: number; y0: number; name: string }[] = [];
-  let gallery = false;
+  let gallery = false; let lobbyX: [number, number] | undefined;
   const names = two ? ['Stair hall', 'Landing'] : ['Bedroom lobby'];
   // Master above the living room: the back block's upper floor keeps the children's rooms round the family lounge.
   const aboveLiving = two && idea.upper === 'over-living' ? upper.find((i) => i.kind === 'master') ?? null : null;
@@ -671,7 +674,7 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
     } else x0 = fitLobby(Z, hallMid, slack * 0.5);
     // Never a bedroom block against the kitchen: slide it along the hall (its lobby still meeting it) until it is clear.
     {
-      const lo = hallX[0] + 1.2 - Z.entry[1]; const hi = hallX[1] - 1.2 - Z.entry[0];
+      const lo = Math.ceil((hallX[0] + 1.2 - Z.entry[1]) * 100 - 1e-6) / 100; const hi = Math.floor((hallX[1] - 1.2 - Z.entry[0]) * 100 + 1e-6) / 100;
       const kitchens = pubRooms.filter((p) => p.kind === 'kitchen' || p.kind === 'living-kitchen').map((p) => p.rect);
       const touches = (a: Rect, b: Rect) => {
         const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x); const oy = Math.min(a.y + a.d, b.y + b.d) - Math.max(a.y, b.y);
@@ -688,7 +691,7 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
     if (narrowPlot) {
       // On a narrow plot the bedroom block stays within the living row's width where its lobby still meets the hall,
       // and where that keeps it clear of a kitchen wing beside the row.
-      const lo = hallX[0] + 1.2 - Z.entry[1]; const hi = hallX[1] - 1.2 - Z.entry[0];
+      const lo = Math.ceil((hallX[0] + 1.2 - Z.entry[1]) * 100 - 1e-6) / 100; const hi = Math.floor((hallX[1] - 1.2 - Z.entry[0]) * 100 + 1e-6) / 100;
       const tucked = round(Math.min(hi, Math.max(lo, Math.min(Math.max(x0, Math.min(m0, Pw - Z.lb)), Math.max(m0, Pw - Z.lb)))), 2);
       const col = P.column ? { x: P.column.a, y: 0, w: P.column.la, d: P.column.lb } : null;
       if (!col || !overlaps(zoneRect(Z, tucked, Dp, 'down'), col)) x0 = tucked;
@@ -698,8 +701,17 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
       // A garden court between the pavilions; a gallery over the shared span joins the hall to the lobby. In a split-level
       // house the gallery is the flight up to the sleeping wing.
       const gap = pick(r, split ? [3.0, 3.4] : [2.4, 3.0, 3.6]);
-      const lo = Math.max(hallX[0], x0 + Z.entry[0]); const hi = Math.min(hallX[1], x0 + Z.entry[1]);
-      if (hi - lo < 1.2 - 1e-6) return null;
+      // On a narrow plot the sleeping wing keeps within the buildable width; the gallery then runs across the court from
+      // the hall to the lobby (never wider than 4.8 m), meeting each by 1.2 m.
+      if (narrowPlot && Math.max(Pw, x0 + Z.lb) - Math.min(0, x0) > env.w + 1e-6 && Z.lb <= env.w) x0 = round(Math.max(Pw - env.w, Math.min(x0, env.w - Z.lb, Math.max(0, x0))), 2);
+      let lo = Math.max(hallX[0], x0 + Z.entry[0]); let hi = Math.min(hallX[1], x0 + Z.entry[1]);
+      if (hi - lo < 1.2 - 1e-6) {
+        const e0 = x0 + Z.entry[0]; const e1 = x0 + Z.entry[1];
+        if (e1 - e0 < 1.2 - 1e-6) return null;
+        if (e1 <= hallX[1]) { lo = Math.min(e1 - 1.2, hallX[0]); hi = Math.max(e1, hallX[0] + 1.2); } else { lo = Math.min(e0, hallX[1] - 1.2); hi = Math.max(e0 + 1.2, hallX[1]); }
+        if (hi - lo > 4.8 + 1e-6) return null;
+      }
+      lobbyX = [Math.max(lo, x0 + Z.entry[0]), Math.min(hi, x0 + Z.entry[1])];
       links.push({ rect: { x: round(lo), y: Dp, w: round(hi - lo), d: gap }, name: split ? 'Gallery stair' : 'Gallery' });
       y0 = round(Dp + gap, 2);
     }
@@ -728,8 +740,9 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   const dx = Math.min(round(env.x - x0 + hug * slackX, 2), Math.floor((env.x + env.w - x1) * 100 + 1e-6) / 100);
   // Knob f: the house stands back behind a front garden (the parking stays by the gate), keeping a back garden too.
   const slackY = env.y + env.d - (fy0 + D);
-  if (knobs.includes('f') && slackY < 7) return null;
-  let dy = round(fy0 - y0g + (knobs.includes('f') ? Math.max(6, slackY * 0.7) : 0), 2);
+  // At least 3 m of garden gained in front (beyond the cars), most of the spare depth.
+  if (knobs.includes('f') && slackY < 3) return null;
+  let dy = round(fy0 - y0g + (knobs.includes('f') ? Math.min(slackY, Math.max(3, slackY * 0.8)) : 0), 2);
   const mirror = r() < 0.5;
   // A marked region: the house keeps its own shape and moves within the region's bounds until it lies wholly inside it.
   let dxR = dx;
@@ -770,9 +783,12 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   if (split && !flight) return null;
   const lift = two ? 1.5 : pick(r, [0.9, 1.05]); const n = Math.ceil(lift / 0.17); const going = 0.28;
   if (flight && n * going + 0.7 > flight.d) return null;
+  // The flight climbs where the link meets the lobby (the whole link when it is no wider than the lobby's share).
+  const stepsAt = flight && lobbyX ? Math.max(0, mx({ x: lobbyX[0], y: 0, w: lobbyX[1] - lobbyX[0], d: 1 }).x - flight.x) : 0;
+  const stepsW = flight && lobbyX ? Math.min(flight.w - stepsAt, lobbyX[1] - lobbyX[0]) : flight?.w ?? 0;
   const raised = blocks.filter((b) => b.name === 'House' || b.name === 'Bedroom wing');
   if (flight && raised.length !== 1) return null;
-  const shape = flight ? { kind: 'split' as const, lift, raised: raised.map((b) => b.id), steps: { block: flight.id, x: round(flight.x + 0.11), y: round(flight.y + flight.d - 0.1 - n * going), w: round(flight.w - 0.22), d: round(n * going), n } } : undefined;
+  const shape = flight ? { kind: 'split' as const, lift, raised: raised.map((b) => b.id), steps: { block: flight.id, x: round(flight.x + stepsAt + 0.11), y: round(flight.y + flight.d - 0.1 - n * going), w: round(stepsW - 0.22), d: round(n * going), n } } : undefined;
   const d = finish(plot, brief, knobs.includes('s') ? { ...cfg, entrySide: true } : cfg, site, { key: `free-${seed}-${idea.key}`, name: idea.title, blurb: idea.story, typology: 'hub', ...(shape ? { shape } : {}) }, blocks, placed);
   if (terrace) {
     // The terrace itself: a railed deck on the living wing's flat roof, set in from its edges.
@@ -854,7 +870,7 @@ function ringOf({ plot, brief, cfg, site, env, fy0, r, g, upper, seed, idea }: S
   const stair: Item = { kind: 'stair', name: 'Stair', target: cfg.stair.foldedM * Dr, min: 0, minDim: cfg.stair.foldedM, fixedW: cfg.stair.foldedM };
   const right = [...(two ? [stair] : []), ...line(beds, wet, other, master)]; if (!two && !beds.length && !master.length) return null;
   if (two && right.length === 1) right.push(item(cfg, 'lounge', 'Family room'));
-  const up = two ? [stair, ...line(upper.filter((i) => i.kind === 'bedroom'), upper.filter((i) => i.kind === 'bathroom'), upper.filter((i) => !['bedroom', 'bathroom', 'master'].includes(i.kind)).map((i) => (i.kind === 'lounge' ? { ...i, name: 'Family lounge' } : i)), upper.filter((i) => i.kind === 'master'))] : [];
+  const up = two ? [stair, ...line(upper.filter((i) => i.kind === 'bedroom'), upper.filter((i) => i.kind === 'bathroom'), upper.filter((i) => !['bedroom', 'bathroom', 'master'].includes(i.kind)).map((i) => (i.kind === 'lounge' && /lounge|family room/i.test(i.name) ? { ...i, name: 'Family lounge' } : i)), upper.filter((i) => i.kind === 'master'))] : [];
   const hallW = tight ? 1.8 : pick(r, [2.0, 2.2]), wcW = wc ? (tight ? 1.3 : 1.5) : 0; const lenL = round(bandLength(proportioned(left, Dr), Dr), 2), lenR = round(Math.max(bandLength(proportioned(right, Dr), Dr), up.length ? bandLength(proportioned(up, Dr), Dr) : 0), 2);
   const L = round(lenL + hallW + wcW + lenR); const open = pick(r, tight ? [2.6, 3.0] : [3.2, 3.8, 4.4]);
   const rm = round(Math.max((L + open) / (2 * Math.PI), 1.8 + D / 2)); const ro = round(rm + D / 2); const ri = ro - D;

@@ -2,6 +2,27 @@
 
 Measured with the avatar runner (`pnpm avatars`, `packages/domain/bench/avatars/run.ts`): each test brief goes through the same design function the Build form uses, in the engine alone (no AI: Gemini calls are 0 on this path). "Genuinely different" counts options that pass `distinctDesigns` against every other option shown. Rule failures count failed checks, walk-through stops, and prison or access problems on what is shown.
 
+## 2026-12-05 (evening), third round: a split-level house on narrow plots, and the page keeps what makes it different
+
+Same briefs, sample and scoring as the next section.
+
+| Measure | Avatars (second round) | Avatars now | Sweep (second round) | Sweep now |
+| --- | --- | --- | --- | --- |
+| Passes | 267 (89%) | 263 (88%) | 291 (49%) | 473 (79%) |
+| 3+ genuinely different as asked | 93 (31%) | 102 (34%) | 74 (12%) | 262 (44%) |
+| Briefs with no options | | 15 | | 36 |
+| Rule failures shown | 0 | 0 | 0 | 0 |
+| Time per brief, median / 95th (ms) | | 348 / 11228 | | 1245 / 6571 |
+
+What changed:
+- **Split-level houses fit a 12 m-wide buildable strip.** The sleeping wing used to be pushed past the plot's side to line its lobby up with the hall; it now stays inside, and the gallery stair runs across the court from the hall to the lobby (at most 4.8 m wide, meeting each by 1.2 m), with the flight where it meets the lobby. A rounding error that left the lobby 3 mm short of the hall is gone. On the 4-bedroom duplex on 50 × 100 ft, split levels now pass 5 seeds in 8 instead of 1, and give that brief its third genuinely different layout (a different stair).
+- **The wider search tries every kind of house.** When the first rounds draw too few different layouts, each arrangement is first scouted for a recipe that works on this plot (its plainest that draws a house), then drawn with every knob, instead of the first recipe of each kind only.
+- **The floor-area filter keeps the different layouts.** A page's genuinely different options may be up to 20% outside the asked floor-area range (the rest 10%), and the count is taken after filtering. Before, the filter could quietly drop one of the three and the page still said three.
+- **Mixed-use on narrow plots:** when the flats over the shops do not fit, smaller flats (fewer bedrooms each) are tried before fewer shops, and the note says so. A 4-shop mixed-use on 15 × 30 m now gets a design instead of nothing.
+- **Room fixes:** a round house no longer names a playroom "Family lounge", and a duplex with a family lounge asked for gets no second, filler lounge upstairs.
+
+Still thin: 3-storey duplexes on 15 × 30 m (2 different; split levels stay at two storeys), very large households on 15 × 30 m, 2-bedroom duplexes on 9 × 18 m, and places of worship on plots under about 14 m buildable width (the hall and stair do not fit across; a narrow-plot layout for halls is the next work).
+
 ## 2026-12-06, second engine round (variety, fit and the closest design)
 
 Same 300 avatar briefs and the same 600-run sweep sample as the table below, scored the same way, except that "genuinely different" for buildings other than houses now uses the brief's at-a-glance test (5.7: at least two of outline, roof form, entrance and outdoor side differ, and never near twins); houses keep the six-trait DNA rule. A brief **passes** with 3 or more genuinely different options for the brief as asked, or with an explained change: the fallback ladder (it did not fit as asked; the page says what changed and offers to undo it) or a "more choice with one change" offer beside the person's own options.

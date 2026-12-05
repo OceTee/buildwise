@@ -1091,12 +1091,16 @@ export function generateDesigns(plot: Plot, briefIn: Partial<DesignBrief>, cfg: 
     }
     search: for (const parking of [...new Set([asked.parking, 0])]) {
       for (const features of asked.features.length ? [asked.features, []] : [asked.features]) {
-        for (const units of unitSteps) {
-          if (units === asked.units && features === asked.features && parking === asked.parking) continue;
-          const tryBrief = normaliseBrief({ ...asked, units, features, parking });
+        // Flats (apartments, or flats over shops) may also come smaller: fewer bedrooms each, before fewer units.
+        const flatted = (asked.type === 'apartments' || (asked.type === 'mixed-use' && !asked.features.includes('upper-offices'))) && asked.bedrooms > 1;
+        const bedSteps = flatted ? Array.from({ length: asked.bedrooms }, (_, i) => asked.bedrooms - i) : [asked.bedrooms];
+        for (const units of unitSteps) for (const bedrooms of bedSteps) {
+          if (units === asked.units && features === asked.features && parking === asked.parking && bedrooms === asked.bedrooms) continue;
+          const tryBrief = normaliseBrief({ ...asked, units, features, parking, bedrooms });
           const found = tryAll(plot, tryBrief, cfg);
           if (!found.length) continue;
           if (features !== asked.features) notes.push(`To fit this plot, these designs leave out: ${asked.features.map((f) => FEATURES[f].label.toLowerCase()).join(', ')}.`);
+          if (bedrooms !== asked.bedrooms) notes.push(`Flats of ${asked.bedrooms} bedrooms do not fit this plot within the setbacks and coverage limit, so these designs have ${bedrooms}-bedroom flats.`);
           if (units !== asked.units && info.units) notes.push(`${asked.units} ${info.units.short} do not fit this plot within the setbacks and coverage limit, so these designs have ${units}.`);
           if (parking !== asked.parking) notes.push('To fit this plot, there is no parking in front of the building; plan for parking nearby.');
           brief = tryBrief; designs = found;
@@ -1898,8 +1902,10 @@ function narrowPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, mirror: b
   // A half plot (about 6 m between the side setbacks) gets a townhouse as wide as the land allows, 6 m at the least.
   const env = siteFrame(plot, brief, cfg).envelope;
   const widths = env.w < 9.6 && env.w >= 6 ? [Math.floor(env.w * 10) / 10] : [9.6, 10.8, 12];
-  for (const width of widths) {
-    const d = narrowPlanAt(plot, brief, cfg, mirror, width);
+  // Where the rooms at their usual sizes come out a little too narrow (four ensuite bedrooms upstairs), the same plan
+  // with rooms 5 or 10% larger is tried before giving up: the bands deepen and the rooms clear their minimum widths.
+  for (const k of cfg.sizeScale === undefined ? [1, 1.05, 1.1] : [1]) for (const width of widths) {
+    const d = narrowPlanAt(plot, brief, k === 1 ? cfg : scaleRooms(cfg, k), mirror, width);
     if (d && !d.checks.some((c) => c.status === 'fail')) return d;
   }
   return null;
@@ -3319,7 +3325,7 @@ export function hasMasterEnsuite(d: Pick<Design, 'rooms' | 'openings'>): boolean
 }
 
 /** Bumped whenever the generator changes what it produces, so cached AI reviews of old designs are not reused. */
-export const DESIGN_ENGINE_VERSION = 'design-2026.12zc';
+export const DESIGN_ENGINE_VERSION = 'design-2026.12zd';
 
 /** What an AI architect returns: an order (best first) and its notes per design. Geometry is never its to change. */
 export interface AiArchitectReview {

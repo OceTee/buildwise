@@ -257,10 +257,10 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   }
   let tries = 0; const outdoors0 = gardenRooms(brief).length > 0;
   const drawn: { d: Design; weight: number; parents: PlanPattern[] }[] = [];
-  const families = new Set<string>();
+  const families = new Set<string>(); let cap = budget * 2.6;
   const drawRecipe = ({ r, i, weight, attempts }: (typeof plans)[number], garden = 0) => {
     const mine: Design[] = [];
-    for (let k = 0; k < attempts && mine.length < 3 && tries < budget * 2.6; k++) {
+    for (let k = 0; k < attempts && mine.length < 3 && tries < cap; k++) {
       tries++;
       const d = freeDesign(plot, garden ? { ...brief, garden } : briefIn, attemptSeed(opts.seed + i * 7919, k), cfg, { idea: r.key });
       if (!d || d.checks.some((c) => c.status === 'fail') || !wellPlanned(d)) continue;
@@ -276,7 +276,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   // Variety on purpose (brief 5.3): the arrangements that drew well are drawn again with knobs that change what a person
   // sees (a front garden, a side door, a side garden), so even a narrow plot can offer layouts that differ in their DNA.
   if (!likedRecipe) {
-    const good = [...new Map(drawn.map((x) => [recipeFromKey(ideaOf(x.d.id) ?? '')?.arrangement, x])).values()].slice(0, 6);
+    const good = [...new Map(drawn.map((x) => [recipeFromKey(ideaOf(x.d.id) ?? '')?.arrangement, x])).values()].slice(0, 8);
     const end = tries + Math.round(budget * 0.5);
     for (const [gi, x] of good.entries()) for (const [ki, knobs] of (['f', 's', 'g', 'fs', 'gs'] as const).entries()) {
       if (tries >= end) break;
@@ -318,12 +318,26 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
     const dnaQ = new Map<Design, LayoutDna>(); const q = (d: Design) => { let v = dnaQ.get(d); if (!v) { v = layoutDna(d); dnaQ.set(d, v); } return v; };
     const enough = () => { const pool = drawn.slice(0, 80); return pickClique(pool.length, 3, (i, j) => layoutFamily(pool[i]!.d) !== layoutFamily(pool[j]!.d) && dnaDifferent(q(pool[i]!.d), q(pool[j]!.d)), () => 1).length >= 3; };
     if (!enough()) {
-      const end = tries + budget;
-      outer: for (const [ki, k] of allRecipeKeys(storeys).entries()) for (const [ni, knobs] of (['', 'f', 's', 'g', 'fs', 'gs'] as const).entries()) {
-        if (tries >= end) break outer;
-        const base = recipeFromKey(k)!; const key = knobs ? recipeKey({ ...base, knobs }) : k;
-        drawRecipe({ r: { recipe: { ...base, ...(knobs ? { knobs } : {}) }, key, weight: 0.75, parents: [] }, i: 3000 + ki * 7 + ni, weight: 0.75, attempts: 3 });
-        if (ni === 5 && ki % 6 === 5 && enough()) break outer;
+      const end = tries + budget; cap = Math.max(cap, end);
+      // Every arrangement gets its turn: first a recipe of it that draws a house here at all (its plainest that works),
+      // then that recipe with every knob.
+      const byArrangement = new Map<string, string[]>();
+      for (const k of allRecipeKeys(storeys)) { const a = recipeFromKey(k)!.arrangement; byArrangement.set(a, [...(byArrangement.get(a) ?? []), k]); }
+      outer: for (const [ai, list] of [...byArrangement.values()].entries()) {
+        let found: string | undefined;
+        for (const [si, k] of list.slice(0, 8).entries()) {
+          if (tries >= end) break outer;
+          const was = drawn.length;
+          drawRecipe({ r: { recipe: recipeFromKey(k)!, key: k, weight: 0.75, parents: [] }, i: 3000 + ai * 50 + si, weight: 0.75, attempts: 2 });
+          if (drawn.length > was) { found = k; break; }
+        }
+        if (!found) continue;
+        const base = recipeFromKey(found)!;
+        for (const [ni, knobs] of (['f', 's', 'g', 'fs', 'gs'] as const).entries()) {
+          if (tries >= end) break outer;
+          drawRecipe({ r: { recipe: { ...base, knobs }, key: recipeKey({ ...base, knobs }), weight: 0.75, parents: [] }, i: 3000 + ai * 50 + 20 + ni, weight: 0.75, attempts: 3 });
+        }
+        if (enough()) break;
       }
     }
   }
@@ -430,8 +444,12 @@ export function designPage(plot: Plot, briefIn: Partial<DesignBrief>, prefs: Pat
   if (brief.areaM2 && !brief.roomScale && isHouse(brief.type)) { const k = roomScaleFor(plot, brief, cfg); if (k) brief = normaliseBrief({ ...brief, roomScale: k }); }
   const inRange = (p: RemixPage, b: DesignBrief): RemixPage => {
     if (!b.areaM2) return p;
-    const [lo, hi] = b.areaM2; const keep = p.options.filter((o) => o.design.metrics.grossFloorM2 >= lo * 0.9 && o.design.metrics.grossFloorM2 <= hi * 1.1);
-    if (keep.length || !p.options.length) return keep.length ? { ...p, options: keep } : p;
+    const [lo, hi] = b.areaM2; const within = (o: RemixOption, t: number) => o.design.metrics.grossFloorM2 >= lo * (1 - t) && o.design.metrics.grossFloorM2 <= hi * (1 + t);
+    // The genuinely different options lead the page (the first `distinct`): they may sit a little further from the range
+    // (20%) than the rest (10%), so the filter never quietly takes the page below three different layouts.
+    const strict = p.distinct ?? 0;
+    const keep = p.options.filter((o, i) => within(o, i < strict ? 0.2 : 0.1));
+    if (keep.length || !p.options.length) return keep.length ? { ...p, options: keep, distinct: p.options.slice(0, strict).filter((o) => keep.includes(o)).length } : p;
     // None in the range: shown anyway, and said why.
     const areas = p.options.map((o) => o.design.metrics.grossFloorM2); const small = Math.round(Math.min(...areas)), big = Math.round(Math.max(...areas));
     const why = small > hi ? `The smallest that holds all your rooms is about ${small} m², more than the ${lo}–${hi} m² you asked for: fewer or smaller rooms would bring it down.` : `The largest that fits here is about ${big} m², less than the ${lo}–${hi} m² you asked for: more land or another storey would allow more.`;
