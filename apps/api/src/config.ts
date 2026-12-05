@@ -1,6 +1,9 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { getMarket, parseUnitCosts } from '@bw/domain';
+import { PAID_PRODUCT_CODES, getMarket, isPaidProductCode, parseUnitCosts } from '@bw/domain';
+
+/** A comma-separated variable as a list (blank entries dropped). */
+const list = (v: string | undefined) => (v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 
 /** Gemini's free-tier text models, fastest capable first (the Builder AI chat and the live brain). */
 // The free tier's flash models are often busy (503 "high demand"); the lighter models behind them usually answer.
@@ -40,6 +43,13 @@ export interface Config {
    * gate is passed (PROMPT.md 0b): no charging in the public beta. On in development and tests, for the local checkout.
    */
   paymentsOn: boolean;
+  /**
+   * Kọ́léNest's own paid products switched on (`PAID_PRODUCTS`, a comma list of `PaidProductCode`s; empty by default
+   * everywhere). A product is for sale only with payments on, its flag on here and its price approved in the pack.
+   */
+  paidProducts: string[];
+  /** Development and tests only (`TEST_APPROVED_PRICES`): treat these products' working prices as approved, to exercise checkout. */
+  testApprovedPrices: string[];
   /** Development and tests only: the current authenticator code is shown on the staff two-step page, like sign-in codes. */
   exposeStaffCode: boolean;
   publicWebUrl: string;
@@ -278,6 +288,8 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     staffMfa: (process.env.STAFF_MFA as Config['staffMfa']) ?? (env === 'development' ? 'off' : 'required'),
     paymentsOn: (process.env.PAYMENTS_ENABLED ?? (env === 'development' || env === 'test' ? 'on' : 'off')) === 'on',
     exposeStaffCode: env === 'development' || env === 'test',
+    paidProducts: list(process.env.PAID_PRODUCTS),
+    testApprovedPrices: list(process.env.TEST_APPROVED_PRICES),
     publicWebUrl: process.env.PUBLIC_WEB_URL ?? 'http://localhost:3000',
     publicApiUrl: process.env.PUBLIC_API_URL ?? `http://localhost:${process.env.PORT ?? 4000}`,
     storageDir: process.env.STORAGE_DIR ? resolve(ROOT, process.env.STORAGE_DIR) : join(DATA_DIR, 'objects'),
@@ -332,6 +344,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     ...overrides,
   };
   getMarket(cfg.marketId); // fail fast on an unknown pack
+  for (const code of [...cfg.paidProducts, ...cfg.testApprovedPrices]) if (!isPaidProductCode(code)) throw new Error(`Unknown paid product "${code}" (PAID_PRODUCTS / TEST_APPROVED_PRICES): ${PAID_PRODUCT_CODES.join(', ')}`);
   if (deployed) {
     for (const [k, v] of Object.entries({ AUTH_SECRET: cfg.authSecret, INTERNAL_API_SECRET: cfg.internalSecret, CHECKOUT_WEBHOOK_SECRET: cfg.checkoutWebhookSecret })) {
       if (v.includes('dev-only')) throw new Error(`Set ${k} in production`);
@@ -341,6 +354,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     if (cfg.env === 'production' && cfg.exposeOtp) throw new Error('EXPOSE_OTP must be false in production');
     if (cfg.otpLimitPerHour !== undefined) throw new Error('OTP_LIMIT_PER_HOUR is for development and tests only');
     if (cfg.minResponseMinutes !== undefined) throw new Error('MIN_RESPONSE_MINUTES is for development and tests only');
+    if (cfg.testApprovedPrices.length) throw new Error('TEST_APPROVED_PRICES is for development and tests only: approve prices in the market pack');
     if (!cfg.cronSecret) throw new Error('Set CRON_SECRET when deployed: scheduled work and the detailed health view need it');
     for (const [k, v] of Object.entries({ CRON_SECRET: cfg.cronSecret, INTERNAL_API_SECRET: cfg.internalSecret })) {
       if (v.length < 32) console.warn(`[buildwise] ${k} is shorter than 32 characters; use a long random value (openssl rand -hex 32).`);

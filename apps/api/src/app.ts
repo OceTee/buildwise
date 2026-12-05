@@ -30,6 +30,7 @@ import { registerIdentity } from './modules/identity.js';
 import { registerListings } from './modules/listings.js';
 import { registerModeration } from './modules/moderation.js';
 import { registerPromotions } from './modules/promotions.js';
+import { registerMonetisation } from './modules/monetisation.js';
 import { registerStudio } from './modules/studio.js';
 import { ApiError, MAX_PHOTO_BYTES, createBlobStorage, createFileChannel, createLocalStorage, createLogChannel } from './platform/platform.js';
 import { createClaudeArchitect, createClaudeBuilder, createDevPayments, createScanner, noBuilder, createMemoryLimiter, noArchitect, createPaystack, createPostgresLimiter, createResendEmail, createTermiiSms, createTwilioSms } from './platform/providers.js';
@@ -209,6 +210,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: 
   registerNotifications(app, services);
   registerModeration(app, services);
   registerPromotions(app, services);
+  registerMonetisation(app, services);
   registerStudio(app, services);
   registerProjects(app, services);
   registerDocuments(app, services);

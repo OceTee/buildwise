@@ -9,7 +9,9 @@ export type Json = Record<string, any>;
 
 export async function harness(over: Partial<Parameters<typeof buildApp>[0]> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'bw-api-'));
-  const { app, services } = await buildApp({ env: 'test', pgliteDir: null, storageDir: join(dir, 'objects'), outboxDir: join(dir, 'outbox'), rateLimit: { perMinute: 100_000, browsePerMinute: 100_000, filesPerMinute: 100_000, healthPerMinute: 100_000 }, ...over });
+  // Seller boost (the promotions the tests buy) is switched on with its working price treated as approved, as before
+  // Phase 5's flags; every other paid product stays off unless a test turns it on.
+  const { app, services } = await buildApp({ env: 'test', pgliteDir: null, storageDir: join(dir, 'objects'), outboxDir: join(dir, 'outbox'), rateLimit: { perMinute: 100_000, browsePerMinute: 100_000, filesPerMinute: 100_000, healthPerMinute: 100_000 }, paidProducts: ['seller_boost'], testApprovedPrices: ['seller_boost'], ...over });
   let ipSeq = 0;
 
   async function call(token: string | null, method: string, url: string, payload?: unknown, headers: Json = {}) {
