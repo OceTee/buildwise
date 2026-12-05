@@ -3825,9 +3825,18 @@ export function billOfMaterials(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CO
   // Services: provisional counts per room, to be confirmed by the electrician and plumber.
   const habitable = d.rooms.filter((r) => HABITABLE.has(r.kind));
   const wetRooms = d.rooms.filter((r) => WET.has(r.kind));
-  add({ key: 'light-points', section: 'services', name: 'Light points (fittings, switches)', unit: 'point', quantity: d.rooms.filter((r) => r.kind !== 'store').reduce((sum, r) => sum + (roomArea(d, r) > 16 ? 2 : 1), 0), basis: 'One per room, two in rooms over 16 m²', shop: { q: 'light fitting' }, provisional: true });
-  add({ key: 'sockets', section: 'services', name: 'Socket outlets', unit: 'point', quantity: habitable.length * 3 + (d.rooms.some((r) => r.kind === 'kitchen' || r.kind === 'living-kitchen') ? 3 : 0), basis: 'Three per habitable room, three more in the kitchen', shop: { q: 'socket' }, provisional: true });
-  add({ key: 'cable', section: 'services', name: 'Electrical cable, 2.5 mm² (100 m coils)', unit: 'coil', quantity: Math.max(2, Math.ceil((d.metrics.grossFloorM2 * 3) / 100)), basis: 'About 3 m per m² of floor', shop: { q: '2.5mm cable' }, provisional: true });
+  // Electrical points and cable from the MEP values in config/buildability.json (brief 5.10): all unverified, so every
+  // line is an estimate until an MEP engineer signs the numbers off.
+  const mepNote = ' (estimate: MEP values not yet checked by an engineer)';
+  const lightM2 = bval('mep', 'lightM2PerPoint');
+  const lightPts = d.rooms.filter((r) => r.kind !== 'store').reduce((sum, r) => sum + Math.max(1, Math.ceil(roomArea(d, r) / lightM2)), 0);
+  const socketsOf = (r: Room) => (r.kind === 'bedroom' || r.kind === 'master' ? bval('mep', 'socketsPerBedroom') : r.kind === 'living' || r.kind === 'living-kitchen' ? bval('mep', 'socketsPerLivingRoom') : r.kind === 'kitchen' ? bval('mep', 'socketsPerKitchen') : ['study', 'lounge', 'laundry', 'dining', 'gym', 'gaming', 'cinema'].includes(r.kind) || habitable.includes(r) ? bval('mep', 'socketsPerOtherRoom') : 0);
+  const socketPts = d.rooms.reduce((sum, r) => sum + socketsOf(r), 0);
+  const perPoint = bval('mep', 'cableMPerPoint');
+  add({ key: 'light-points', section: 'services', name: 'Light points (fittings, switches)', unit: 'point', quantity: lightPts, basis: `One per ${lightM2} m² of room, at least one per room${mepNote}`, shop: { q: 'light fitting' }, provisional: true });
+  add({ key: 'sockets', section: 'services', name: 'Socket outlets', unit: 'point', quantity: socketPts, basis: `${bval('mep', 'socketsPerBedroom')} per bedroom, ${bval('mep', 'socketsPerLivingRoom')} in the living room, ${bval('mep', 'socketsPerKitchen')} in the kitchen, ${bval('mep', 'socketsPerOtherRoom')} in other rooms${mepNote}`, shop: { q: 'socket' }, provisional: true });
+  add({ key: 'cable', section: 'services', name: 'Electrical cable, 2.5 mm² (100 m coils)', unit: 'coil', quantity: Math.max(2, Math.ceil((socketPts * perPoint) / 100)), basis: `About ${perPoint} m per socket point${mepNote}`, shop: { q: '2.5mm cable' }, provisional: true });
+  add({ key: 'cable-lights', section: 'services', name: 'Electrical cable, 1.5 mm² (100 m coils)', unit: 'coil', quantity: Math.max(1, Math.ceil((lightPts * perPoint) / 100)), basis: `About ${perPoint} m per light point${mepNote}`, shop: { q: '1.5mm cable' }, provisional: true });
   // Public toilet rooms hold about one WC per 4 m²; flats and hotel rooms have their own bathrooms (and flats a kitchen).
   const flatsN = d.rooms.filter((r) => r.kind === 'flat').length;
   const ownBaths = flatsN * (1 + Math.floor(d.brief.bedrooms / 2)) + d.rooms.filter((r) => r.kind === 'guest-room').length;
@@ -3837,7 +3846,8 @@ export function billOfMaterials(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CO
   add({ key: 'basins', section: 'services', name: 'Wash-hand basins', unit: 'piece', quantity: wcs, basis: 'One per WC', shop: { q: 'wash hand basin' } });
   add({ key: 'showers', section: 'services', name: 'Shower sets', unit: 'piece', quantity: wetRooms.filter((r) => r.kind !== 'wc' && r.kind !== 'toilets').length + ownBaths, basis: 'One per bathroom and ensuite', shop: { q: 'shower' } });
   add({ key: 'kitchen-sink', section: 'services', name: 'Kitchen sink', unit: 'piece', quantity: Math.max(1, flatsN + d.rooms.filter((r) => r.kind === 'kitchen' || r.kind === 'living-kitchen').length), basis: flatsN ? 'One per flat and kitchen' : 'One', shop: { q: 'kitchen sink' } });
-  add({ key: 'pipes', section: 'services', name: 'PVC pipes and fittings', unit: 'lot', quantity: 1, basis: 'Water supply and drainage, sized by the plumber', shop: { q: 'pvc pipe' }, provisional: true });
+  const pipeM = Math.round(wetRooms.length * bval('mep', 'pipeMPerWetRoom') + Math.max(1, d.rooms.filter((r) => r.kind === 'kitchen' || r.kind === 'living-kitchen' || r.kind === 'laundry').length) * bval('mep', 'pipeMPerKitchen'));
+  add({ key: 'pipes', section: 'services', name: 'PVC pipes and fittings (supply and waste)', unit: 'm', quantity: pipeM, basis: `${bval('mep', 'pipeMPerWetRoom')} m per toilet or bathroom, ${bval('mep', 'pipeMPerKitchen')} m per kitchen or laundry; sized by the plumber${mepNote}`, shop: { q: 'pvc pipe' }, provisional: true });
   add({ key: 'water-tank', section: 'services', name: 'Water storage tank (2,000 L)', unit: 'piece', quantity: 1, basis: 'One', shop: { q: 'water tank' } });
   add({ key: 'septic', section: 'services', name: 'Septic tank and soakaway', unit: 'lot', quantity: 1, basis: 'Sized by the engineer for the number of users', shop: { category: 'trades', q: 'septic tank' }, provisional: true });
 
