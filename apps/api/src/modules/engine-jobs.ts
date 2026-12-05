@@ -172,6 +172,8 @@ export async function runMorningSummary(s: Services, opts: { force?: boolean; no
 
 /** Every engine job, each gating itself; one failing never stops the others. */
 export async function runEngineJobs(s: Services) {
+  // Tests run each job themselves (with `force`); a worker cycle in a test does not solve the catalogue.
+  if (s.config.env === 'test') return { skipped: 'test' as const };
   const run = async <T>(name: string, f: () => Promise<T>) => f().catch((e) => { s.errors.capture(e, { tags: { job: name } }); return { failed: true }; });
   return {
     catalogue: await run('catalogue', () => runCatalogue(s)),
@@ -191,9 +193,8 @@ export async function recordBriefShape(sql: Sql, b: { type: string; storeys: num
 /** Counts what a materials list needed, by area and category and week (no customer data). */
 export async function recordSourcingDemand(sql: Sql, area: string, categories: string[]) {
   const d = new Date(); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); const week = d.toISOString().slice(0, 10);
-  for (const c of [...new Set(categories)].slice(0, 40)) {
-    await sql.query(`insert into sourcing_demand (week, area_code, category, n) values ($1, $2, $3, 1) on conflict (week, area_code, category) do update set n = sourcing_demand.n + 1`, [week, area, c]);
-  }
+  // Through a narrow function: the request runs as app_user, which may count but never read the table.
+  await sql.query(`select app_count_sourcing($1::date, $2, $3::text[])`, [week, area, [...new Set(categories)].slice(0, 40)]);
 }
 
 export function registerEngineJobs(app: FastifyInstance, s: Services) {

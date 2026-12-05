@@ -1,3 +1,4 @@
+import { releaseHeldPatterns } from '../src/modules/engine-jobs.js';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PERSONA } from '../src/ai/persona.js';
@@ -60,6 +61,9 @@ describe('plan references from the web', () => {
     ] })]);
     connect(gemini, exa);
     expect(await learnReferences(h.services, brief({ location: 'Lekki' }) as any)).toEqual({ stored: 1 });
+    // New ideas wait in the holding area until they draw a checked house (engine jobs).
+    expect(await storedPatterns(h.services, brief() as any)).toEqual([]);
+    expect(await releaseHeldPatterns(h.services)).toBe(1);
     const [p] = await storedPatterns(h.services, brief() as any);
     expect(p).toMatchObject({ name: 'Courtyard bungalow', arrangement: 'offset', kitchen: 'row', taste: 'tropical', tags: ['garden', 'courtyard'], source: { kind: 'web', url: 'https://plans0.example.org/house-0' } });
     // Markup goes, copied sentences go; the model's own phrases stay (an instruction-like phrase is plain text, nothing more).
@@ -86,6 +90,7 @@ describe('plan references from the web', () => {
     connect(gemini, exa);
     const b = brief({ type: 'bungalow', storeys: 1, bedrooms: 3, taste: 'tropical', priorities: ['privacy', 'garden'] });
     expect(await learnReferences(h.services, b as any)).toEqual({ stored: 9 });
+    await releaseHeldPatterns(h.services);
     const searches = exa.requests.length, calls = gemini.requests.length;
     const got = await h.ok(null, 'POST', '/v1/build/references', { ...b, priorities: ['garden', 'privacy'], location: 'Ibadan' }, visitor());
     expect(got.source).toBe('cache'); expect(got.patterns).toHaveLength(9);

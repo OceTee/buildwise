@@ -38,3 +38,12 @@ alter table plan_patterns add column held boolean not null default false;
 alter table brief_demand enable row level security; revoke all on brief_demand from app_user;
 alter table engine_catalogue enable row level security; revoke all on engine_catalogue from app_user;
 alter table sourcing_demand enable row level security; revoke all on sourcing_demand from app_user;
+
+-- Counting what a materials list needed happens inside the request (as app_user), which may not read the table.
+create or replace function app_count_sourcing(p_week date, p_area text, p_categories text[])
+returns void language sql security definer set search_path = public as $$
+  insert into sourcing_demand (week, area_code, category, n) select p_week, p_area, c, 1 from unnest(p_categories) as c
+  on conflict (week, area_code, category) do update set n = sourcing_demand.n + 1;
+$$;
+revoke all on function app_count_sourcing(date, text, text[]) from public;
+grant execute on function app_count_sourcing(date, text, text[]) to app_user;
