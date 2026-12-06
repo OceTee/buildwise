@@ -1,6 +1,7 @@
 import { defineMachine } from './core';
 import type { CategoryAttribute, CategoryDef, MarketPack } from './market';
 import { UNITS, comparablePrice, type PackSize } from './units';
+import { unique } from './num';
 
 /**
  * Listings (spec §3.4, §3.8). A listing is publicly visible only when `live`.
@@ -134,9 +135,8 @@ export function scanText(text: string, pack: Pick<MarketPack, 'scamPhrases' | 'p
   const words = ` ${lower.replace(/[^a-z0-9.]+/g, ' ')} `;
   const wallet = pack.paymentTerms.find((t) => words.includes(` ${t.toLowerCase()} `));
   if (PAYMENT_RE.test(text) || wallet) out.push({ code: 'payment_instructions', detail: wallet ? `payment provider: ${wallet}` : 'payment instruction' });
-  for (const p of pack.scamPhrases) if (lower.includes(p)) out.push({ code: 'scam_signals', detail: p });
-  for (const p of pack.prohibitedTerms) if (lower.includes(p)) out.push({ code: 'prohibited_item', detail: p });
-  for (const p of pack.restrictedTerms) if (lower.includes(p)) out.push({ code: 'restricted_item', detail: p });
+  const terms = [[pack.scamPhrases, 'scam_signals'], [pack.prohibitedTerms, 'prohibited_item'], [pack.restrictedTerms, 'restricted_item']] as const;
+  for (const [list, code] of terms) for (const p of list) if (lower.includes(p)) out.push({ code, detail: p });
   return out;
 }
 
@@ -146,9 +146,8 @@ export function priceOutlier(
   observedPerBaseMinor: number[],
   minObservations: number, factor: number,
 ): { checked: boolean; outlier: boolean; median?: number } {
-  const c = comparablePrice(price.priceMinor, price.unit, price.pack);
-  const value = c.perBaseMinor ?? Number(price.priceMinor);
   if (observedPerBaseMinor.length < minObservations) return { checked: false, outlier: false };
+  const value = comparablePrice(price.priceMinor, price.unit, price.pack).perBaseMinor ?? Number(price.priceMinor);
   const s = [...observedPerBaseMinor].sort((a, b) => a - b);
   const median = s[Math.floor(s.length / 2)]!;
   return { checked: true, outlier: value > median * factor || value < median / factor, median };
@@ -174,16 +173,16 @@ export interface CheckResult {
   blocking: ReasonCode[];
 }
 
+const TEXT_WEIGHT: Partial<Record<ReasonCode, number>> = { prohibited_item: 100, scam_signals: 60, payment_instructions: 50, restricted_item: 40 };
+
 /** Combines the checks into a risk score that orders the queue; blocking failures stop submission outright. */
 export function runChecks(i: CheckInput): CheckResult {
   const signals: CheckResult['signals'] = [];
   const blocking: ReasonCode[] = [];
   if (i.photoCount < i.category.minPhotos) blocking.push('missing_required_photos');
-  const attrs = validateAttributes(i.category, i.attributes);
-  if (!attrs.ok) blocking.push('missing_required_attributes');
+  if (!validateAttributes(i.category, i.attributes).ok) blocking.push('missing_required_attributes');
   for (const f of i.textFindings) {
-    const weight = f.code === 'prohibited_item' ? 100 : f.code === 'scam_signals' ? 60 : f.code === 'payment_instructions' ? 50 : f.code === 'restricted_item' ? 40 : 30;
-    signals.push({ code: f.code, detail: f.detail, weight });
+    signals.push({ code: f.code, detail: f.detail, weight: TEXT_WEIGHT[f.code] ?? 30 });
     if (f.code === 'contact_details_in_text' || f.code === 'payment_instructions') blocking.push(f.code);
   }
   if (i.reusedPhotoMatches > 0) signals.push({ code: 'reused_photos', detail: `${i.reusedPhotoMatches} photo(s) match another seller's listing`, weight: 50 });
@@ -197,7 +196,7 @@ export function runChecks(i: CheckInput): CheckResult {
   // Auto-publish only when nothing at all was flagged, the category allows it and the seller is established (§3.8).
   const flagged = signals.some((s) => s.code !== 'outlier_unchecked');
   const autoPublish = pass && !flagged && i.category.autoPublish && i.account.established && !i.account.restricted;
-  return { pass, autoPublish, riskScore, signals, blocking: [...new Set(blocking)] };
+  return { pass, autoPublish, riskScore, signals, blocking: unique(blocking) };
 }
 
 /** Price unit must be one the category allows, and known to the unit catalog. */

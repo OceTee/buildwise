@@ -1,4 +1,5 @@
 import { decFromNumber, formatDec, parseDec, pctOf, SCALE } from './decimal';
+import { r2, r3 } from './num';
 
 /**
  * Takeoff geometry (spec §11.2). Points are in PDF page units (points, 1/72 in) on an unrotated page.
@@ -16,7 +17,7 @@ export interface Calibration {
 }
 
 const dist = (p: Pt, q: Pt) => Math.hypot(q.x - p.x, q.y - p.y);
-const toMetres = (v: string, unit: 'm' | 'mm') => { const d = parseDec(v); if (d == null || d <= 0n) return null; return Number(d) / 1e6 / (unit === 'mm' ? 1000 : 1); };
+const toMetres = (v: string, unit: 'm' | 'mm') => { const d = parseDec(v); return d == null || d <= 0n ? null : Number(d) / 1e6 / (unit === 'mm' ? 1000 : 1); };
 
 export class TakeoffError extends Error { constructor(public code: string, message: string) { super(message); } }
 
@@ -31,12 +32,12 @@ export function calibrate(input: { a: Pt; b: Pt; knownLength: string; knownUnit:
   const metresPerUnit = real / len;
   let check: Calibration['check'] = null;
   if (input.check) {
-    const l2 = dist(input.check.a, input.check.b);
-    const r2 = toMetres(input.check.knownLength, input.check.knownUnit);
-    if (!(l2 > 1) || r2 == null) throw new TakeoffError('INVALID_CALIBRATION', 'The check dimension is not valid.');
-    const deviationPct = Math.abs((r2 / l2) / metresPerUnit - 1) * 100;
+    const len2 = dist(input.check.a, input.check.b);
+    const real2 = toMetres(input.check.knownLength, input.check.knownUnit);
+    if (!(len2 > 1) || real2 == null) throw new TakeoffError('INVALID_CALIBRATION', 'The check dimension is not valid.');
+    const deviationPct = Math.abs((real2 / len2) / metresPerUnit - 1) * 100;
     if (deviationPct > tolerancePct) throw new TakeoffError('SCALE_MISMATCH', `The two known dimensions disagree by ${deviationPct.toFixed(1)}%. Check the page is to scale and the dimensions are right.`);
-    check = { ...input.check, deviationPct: Math.round(deviationPct * 100) / 100 };
+    check = { ...input.check, deviationPct: r2(deviationPct) };
   }
   return { metresPerUnit, a: input.a, b: input.b, knownLength: input.knownLength, knownUnit: input.knownUnit, check };
 }
@@ -71,7 +72,6 @@ export interface MeasureResult { value: bigint; unit: string; derivation: string
 /** Computes a measurement's normalized value (scaled decimal) and a human-readable derivation. */
 export function measure(m: MeasureInput, cal: Calibration | null): MeasureResult {
   const pts = m.points ?? [];
-  const r3 = (n: number) => Math.round(n * 1000) / 1000;
   switch (m.kind) {
     case 'count': {
       const n = m.count ?? pts.length;
