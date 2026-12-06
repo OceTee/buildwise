@@ -1,6 +1,6 @@
 import { defineMachine } from './core';
 import { divRound, formatDec, max0, parseDec, pctOf, SCALE, sumMinor } from './decimal';
-import { DAY_MS } from './num';
+import { DAY_MS, failing } from './num';
 import type { ProjectConfig } from './projects';
 import { isKnownUnit } from './units';
 
@@ -194,12 +194,10 @@ export function versionDelta(prev: (LineInput & { key: string })[], next: (LineI
     const p = pm.get(l.key);
     if (!p) { rows.push({ key: l.key, description: l.description, change: 'added', before: null, after: view(l), reasons: [] }); continue; }
     const a = view(p); const b = view(l);
-    const reasons: string[] = [];
-    if (a.qty !== b.qty) reasons.push('quantity');
-    if (a.rate !== b.rate) reasons.push('rate');
-    if (p.status !== l.status) reasons.push(`status: ${p.status} → ${l.status}`);
-    if ((p.specification ?? '') !== (l.specification ?? '')) reasons.push('specification');
-    if (p.unit !== l.unit) reasons.push('unit');
+    const reasons = failing([
+      [a.qty !== b.qty, 'quantity'], [a.rate !== b.rate, 'rate'], [p.status !== l.status, `status: ${p.status} → ${l.status}`],
+      [(p.specification ?? '') !== (l.specification ?? ''), 'specification'], [p.unit !== l.unit, 'unit'],
+    ]);
     if (reasons.length) rows.push({ key: l.key, description: l.description, change: 'changed', before: a, after: b, reasons });
   }
   for (const p of prev) if (!next.some((l) => l.key === p.key)) rows.push({ key: p.key, description: p.description, change: 'removed', before: view(p), after: null, reasons: [] });

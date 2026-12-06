@@ -1,7 +1,7 @@
 import { defineMachine } from './core';
 import type { CategoryAttribute, CategoryDef, MarketPack } from './market';
 import { UNITS, comparablePrice, type PackSize } from './units';
-import { unique } from './num';
+import { failing, unique } from './num';
 
 /**
  * Listings (spec §3.4, §3.8). A listing is publicly visible only when `live`.
@@ -101,16 +101,14 @@ export interface ListingSnapshot {
 }
 
 export function isMaterialEdit(before: ListingSnapshot, after: ListingSnapshot, priceChangePct: number): { material: boolean; reasons: string[] } {
-  const reasons: string[] = [];
-  if (before.categorySlug !== after.categorySlug) reasons.push('category');
-  if (before.title.trim() !== after.title.trim()) reasons.push('title');
-  if (before.unit !== after.unit) reasons.push('unit');
-  if ([...before.photoHashes].sort().join() !== [...after.photoHashes].sort().join()) reasons.push('photos');
-  if ((before.priceMinor == null) !== (after.priceMinor == null)) reasons.push('price');
-  else if (before.priceMinor != null && after.priceMinor != null && before.priceMinor > 0n) {
-    const change = Math.abs(Number(after.priceMinor - before.priceMinor)) / Number(before.priceMinor) * 100;
-    if (change > priceChangePct) reasons.push('price');
-  }
+  const [was, now] = [before.priceMinor, after.priceMinor];
+  const reasons = failing([
+    [before.categorySlug !== after.categorySlug, 'category'],
+    [before.title.trim() !== after.title.trim(), 'title'],
+    [before.unit !== after.unit, 'unit'],
+    [[...before.photoHashes].sort().join() !== [...after.photoHashes].sort().join(), 'photos'],
+    [(was == null) !== (now == null) || (was != null && now != null && was > 0n && Math.abs(Number(now - was)) / Number(was) * 100 > priceChangePct), 'price'],
+  ]);
   return { material: reasons.length > 0, reasons };
 }
 
