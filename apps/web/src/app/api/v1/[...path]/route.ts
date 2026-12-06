@@ -1,8 +1,8 @@
 import http from 'node:http';
 import https from 'node:https';
 import { type NextRequest, NextResponse } from 'next/server';
-import { API_ACCESS_HEADERS, API_URL, DEVICE_COOKIE, INTERNAL_SECRET, SESSION_COOKIE } from '@/lib/env';
-import { clientIp, crossSiteWrite, wrongBodyType } from '@/lib/security';
+import { API_URL, DEVICE_COOKIE, SESSION_COOKIE } from '@/lib/env';
+import { clientIp, crossSiteWrite, trustedHeaders, wrongBodyType } from '@/lib/security';
 
 /**
  * Backend-for-frontend proxy. The session token lives in an httpOnly cookie that page scripts cannot read;
@@ -48,15 +48,8 @@ async function forward(req: NextRequest, ctx: { params: Promise<{ path: string[]
   const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.arrayBuffer();
   const badType = wrongBodyType(req, sub, !!body && body.byteLength > 0);
   if (badType) return badType;
-  const headers: Record<string, string> = {
-    ...API_ACCESS_HEADERS,
-    'x-internal-secret': INTERNAL_SECRET,
-    'x-client-ip': clientIp(req.headers),
-  };
   const token = req.cookies.get(SESSION_COOKIE)?.value;
-  if (token) headers.authorization = `Bearer ${token}`;
-  const device = req.cookies.get(DEVICE_COOKIE)?.value;
-  if (device) headers['x-device-id'] = device;
+  const headers = trustedHeaders(clientIp(req.headers), token, req.cookies.get(DEVICE_COOKIE)?.value);
   for (const h of ['content-type', 'idempotency-key']) { const v = req.headers.get(h); if (v) headers[h] = v; }
 
   const url = `${API_URL}/v1/${sub}${req.nextUrl.search}`;

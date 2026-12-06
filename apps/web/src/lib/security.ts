@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from 'next/server';
-import { DEPLOYED, SITE_URL } from './env';
+import { API_ACCESS_HEADERS, DEPLOYED, INTERNAL_SECRET, SITE_URL } from './env';
 
 /**
  * Request checks shared by the web server's own endpoints (spec §19): which writes are same-site, which client
@@ -49,6 +49,14 @@ export function clientIp(h: Headers): string {
   }
   const hops = (h.get('x-forwarded-for') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
   return hops.at(-1) || h.get('x-real-ip') || '127.0.0.1';
+}
+
+/** Headers that let the API trust the end user's IP, device id and session (it ignores them without the secret). */
+export function trustedHeaders(ip: string, token?: string, device?: string): Record<string, string> {
+  const out: Record<string, string> = { ...API_ACCESS_HEADERS, 'x-internal-secret': INTERNAL_SECRET, 'x-client-ip': ip };
+  if (device) out['x-device-id'] = device;
+  if (token) out.authorization = `Bearer ${token}`;
+  return out;
 }
 
 /** Cookies are Secure on every deployed site and on any HTTPS request; only plain-HTTP local development goes without. */
