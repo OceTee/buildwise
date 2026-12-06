@@ -15,8 +15,8 @@ const MAX_FAILED = 5;
 const LOCK_MINUTES = 15;
 /** The staff-management routes: operations admins, in system context (role changes span accounts). */
 const ADMIN = { auth: 'staff', staffRoles: STAFF_ACCESS.admin, systemContext: true } as const;
-const reason = z.object({ reason: z.string().trim().min(5).max(500) });
-const note = z.object({ note: z.string().trim().max(500).optional() });
+const reasonBody = z.object({ reason: z.string().trim().min(5).max(500) });
+const noteBody = z.object({ note: z.string().trim().max(500).optional() });
 
 /** Ends a person's second-factor enrolment: recovery codes, the secret and every session's verification. */
 async function endMfa(sql: Sql, userId: string) {
@@ -216,7 +216,7 @@ export function registerStaff(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'POST', url: '/v1/moderation/staff/changes/:id/approve', ...ADMIN, successStatus: 200,
     params: idParams,
-    body: note,
+    body: noteBody,
     handler: async ({ sql, params, body, user }) => {
       requireStepUp(s, user);
       const c = await pendingChange(sql, params.id);
@@ -233,7 +233,7 @@ export function registerStaff(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'POST', url: '/v1/moderation/staff/changes/:id/reject', ...ADMIN, successStatus: 200,
     params: idParams,
-    body: note,
+    body: noteBody,
     handler: async ({ sql, params, body, user }) => {
       const c = await pendingChange(sql, params.id);
       const next = c.requested_by === user.id ? 'cancelled' : 'rejected';
@@ -246,7 +246,7 @@ export function registerStaff(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'POST', url: '/v1/moderation/staff/:userId/revoke', ...ADMIN, successStatus: 200,
     params: z.object({ userId: z.uuid() }),
-    body: reason,
+    body: reasonBody,
     handler: async ({ sql, params, body, user }) => {
       requireStepUp(s, user);
       if (params.userId === user.id) throw forbidden('You cannot change your own staff role.');
@@ -267,7 +267,7 @@ export function registerStaff(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'POST', url: '/v1/moderation/staff/:userId/mfa-reset', ...ADMIN, successStatus: 200,
     params: z.object({ userId: z.uuid() }),
-    body: reason,
+    body: reasonBody,
     handler: async ({ sql, params, body, user }) => {
       requireStepUp(s, user);
       if (params.userId === user.id) throw forbidden('Ask another operations admin to reset your own two-step verification.');
