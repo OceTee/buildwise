@@ -65,6 +65,9 @@ export function applyEdits(base: Design, edits: DesignEdit[], cfg: DesignConfig 
 interface State { blocks: Block[]; rooms: Room[]; /** How much longer a hall may be, after the whole house grew. */ grown?: number; shape?: Design['shape'] }
 const EPS = 1e-3;
 const near = (a: number, b: number) => Math.abs(a - b) < EPS;
+/** Where a room's or a wing's side lies: y for the front and rear, x for the left and right. */
+const sideAt = (r: { x: number; y: number; w: number; d: number }, side: EditSide) =>
+  (side === 'front' ? r.y : side === 'rear' ? r.y + r.d : side === 'left' ? r.x : r.x + r.w);
 
 function minDim(kind: RoomKind, cfg: DesignConfig): number {
   if (kind === 'corridor') return cfg.minCorridorM;
@@ -159,7 +162,7 @@ function move(base: Design, s: State, room: Room, side: EditSide, by: number, cf
   if (room.kind === 'stair') return 'The stair stays where it is so it lines up between floors.';
   const block = s.blocks.find((b) => b.id === room.block)!;
   const h = side === 'front' || side === 'rear';
-  const at = side === 'front' ? room.y : side === 'rear' ? room.y + room.d : side === 'left' ? room.x : room.x + room.w;
+  const at = sideAt(room, side);
   const out = side === 'rear' || side === 'right' ? 1 : -1;
   const to = r2(at + out * by);
   const blockEdge = h ? near(at, block.y) || near(at, block.y + block.d) : near(at, block.x) || near(at, block.x + block.w);
@@ -205,7 +208,7 @@ function partition(s: State, seed: Room, h: boolean, at: number, to: number, cfg
 function extend(base: Design, s: State, block: Block, side: EditSide, to: number, cfg: DesignConfig): State | string {
   const env = base.envelope;
   const ov = (a0: number, a1: number, b0: number, b1: number) => Math.min(a1, b1) - Math.max(a0, b0) > 0.05;
-  const at = side === 'front' ? block.y : side === 'rear' ? block.y + block.d : side === 'left' ? block.x : block.x + block.w;
+  const at = sideAt(block, side);
   const attached = s.blocks.some((o) => o.id !== block.id && (side === 'front' || side === 'rear'
     ? near(side === 'front' ? o.y + o.d : o.y, at) && ov(o.x, o.x + o.w, block.x, block.x + block.w)
     : near(side === 'left' ? o.x + o.w : o.x, at) && ov(o.y, o.y + o.d, block.y, block.y + block.d)));
@@ -226,8 +229,7 @@ function extend(base: Design, s: State, block: Block, side: EditSide, to: number
     if (ov(o.x, o.x + o.w, nb.x, nb.x + nb.w) && ov(o.y, o.y + o.d, nb.y, nb.y + nb.d)) return `That would run into the ${o.name.toLowerCase()}.`;
   }
   const h = side === 'front' || side === 'rear';
-  const edge = (x: Room) => (side === 'front' ? x.y : side === 'rear' ? x.y + x.d : side === 'left' ? x.x : x.x + x.w);
-  const touching = s.rooms.filter((x) => x.block === block.id && near(edge(x), at));
+  const touching = s.rooms.filter((x) => x.block === block.id && near(sideAt(x, side), at));
   const rooms = s.rooms.map((x) => {
     if (!touching.includes(x)) return x;
     if (side === 'front') return { ...x, y: to, d: r2(x.y + x.d - to) };

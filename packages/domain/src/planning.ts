@@ -445,8 +445,11 @@ export function energyPlan(loadsIn: Load[], solar: SolarOptions, cfg: PlanningCo
   const daily = kwh(loads);
   const byCat = Object.fromEntries((['essential', 'comfort', 'heavy', 'scheduled', 'future'] as LoadCategory[]).map((c) => [c, r2(kwh(loads.filter((l) => l.category === c)))])) as Record<LoadCategory, number>;
   const connectedKw = loads.reduce((s, l) => s + l.watts * l.qty, 0) / 1000;
-  const peakKw = loads.reduce((s, l) => s + (l.watts * l.qty * e.simultaneity[l.category]) / 1000, 0);
-  const surge = loads.reduce((m, l) => Math.max(m, (l.watts * l.surgeFactor) / 1000), 0);
+  // Peak demand: each load by the likelihood of running together; the surge of the biggest motor starting.
+  const peakOf = (ls: Load[]) => ls.reduce((s, l) => s + (l.watts * l.qty * e.simultaneity[l.category]) / 1000, 0);
+  const surgeOf = (ls: Load[]) => ls.reduce((m, l) => Math.max(m, (l.watts * l.surgeFactor) / 1000), 0);
+  const peakKw = peakOf(loads);
+  const surge = surgeOf(loads);
   const steps: CalcStep[] = [
     { label: 'Energy per day', value: r1(daily), unit: 'kWh/day', how: 'Σ watts × quantity × hours of use ÷ 1,000' },
     { label: 'Connected load', value: r1(connectedKw), unit: 'kW', how: 'everything switched on at once (it never is)' },
@@ -463,8 +466,8 @@ export function energyPlan(loadsIn: Load[], solar: SolarOptions, cfg: PlanningCo
     const panels = Math.ceil((arrayKwp * 1000) / e.panelW);
     const usable = (coveredKwh * e.nightShare * Math.max(0.5, solar.autonomyDays)) / e.roundTripEfficiency;
     const nominal = usable / e.batteryDoD;
-    const coveredPeak = covered.reduce((s, l) => s + (l.watts * l.qty * e.simultaneity[l.category]) / 1000, 0);
-    const coveredSurge = covered.reduce((m, l) => Math.max(m, (l.watts * l.surgeFactor) / 1000), 0);
+    const coveredPeak = peakOf(covered);
+    const coveredSurge = surgeOf(covered);
     const inverterKw = pick(e.inverterSizesKw, Math.max(coveredPeak * e.inverterHeadroom, coveredSurge / 2));
     system = {
       coveredKwh: r1(coveredKwh), arrayKwp: r2((panels * e.panelW) / 1000), panels,

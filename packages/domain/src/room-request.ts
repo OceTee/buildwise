@@ -33,6 +33,18 @@ const DEGREE: [RegExp, number, Amount][] = [
   [/\b(much|a lot|lots|far|way|significantly|considerably|well well|very)\b(?=.*\b(?:bigger|larger|smaller|wider|longer|deeper|roomier|narrower|shorter|spac|big|small))/, 0.4, 'much'],
   [/\b(a (?:little )?bit|a little|little|slightly|small(?:ish)?|somewhat|bit|small small|marginally|kind of)\b(?!er)/, 0.1, 'a little'],
 ];
+/** "14 square metres", "20%", "double", "as big as possible", "should be": shared by room and house requests. */
+const AREA_WORDS = /(\d+(?:\.\d+)?)\s*(?:m2|m²|sqm|sq\.? ?m|square met(?:re|er)s?)/;
+const PERCENT = /(\d+(?:\.\d+)?)\s*(?:%|per ?cent)/;
+const DOUBLE = /\b(double|twice)\b/;
+const AS_LARGE = /\b(as (?:big|large) as (?:possible|you can|it can)|biggest possible|maximum)\b/;
+const SETS_SIZE = /\b(be|to|make|should|want)\b/;
+const EVERY_ROOM = /\b(?:everything|every room|all (?:of )?(?:the |my |our )?rooms|each room)\b/;
+/** A question about size is a question, not a request. */
+const isQuestion = (t: string) => /^(?:why|how (?:big|large|much|wide)|is|are|what|which|does|do|when)\b/.test(t) && !/\b(can|could|make|want|please)\b/.test(t);
+/** How much, from words like "a little" or "much" ("too small" says which way, not how much). */
+const degreeOf = (t: string) => DEGREE.find(([re]) => re.test(t.replace(/too (?:small|big|large|tiny)/g, '')));
+
 /** Other names people use. */
 const ALSO: [RegExp, RoomKind[]][] = [
   [/\b(master(?: bed ?room| bedroom| suite)?|main bedroom|our bedroom|my bedroom)\b/, ['master']], [/\b(sitting room|parlou?r|living(?: room)?|front room)\b/, ['living', 'living-kitchen']], [/\b(family room|lounge|upstairs sitting)\b/, ['lounge']], [/\b(dining(?: room| area)?|eating area)\b/, ['dining', 'living-kitchen']], [/\bkitchen\b/, ['kitchen', 'living-kitchen']],
@@ -73,13 +85,13 @@ const WHOLE = /\b(?:the |my |our |this )?(?:whole |entire )?(?:house|home|bungal
 /** "Make the house bigger", "all the rooms a little smaller", "the house should be 300 square metres". */
 export function readHouseRequest(text: string): HouseRequest | null {
   const t = norm(text); if (!WHOLE.test(t)) return null;
-  if (/^(?:why|how (?:big|large|much|wide)|is|are|what|which|does|do|when)\b/.test(t) && !/\b(can|could|make|want|please)\b/.test(t)) return null;
+  if (isQuestion(t)) return null;
   // Adding something, or changing the land, the roof or the budget, is not the size of the house.
   if (/\b(add|another|extra|plot|land|garden|compound|fence|roof|budget|cost|price|window|door)\b/.test(t)) return null;
-  const size = /(\d+(?:\.\d+)?)\s*(?:m2|m²|sqm|sq\.? ?m|square met(?:re|er)s?)/.exec(t); const pct = /(\d+(?:\.\d+)?)\s*(?:%|per ?cent)/.exec(t);
-  const up = BIGGER.test(t) || /\b(big|large|spacious)\b/.test(t) && /\b(make|want|more|should)\b/.test(t) && !/\btoo (?:big|large)/.test(t), down = SMALLER.test(t); const dbl = /\b(double|twice)\b/.test(t); const max = /\b(as (?:big|large) as (?:possible|you can|it can)|biggest possible|maximum)\b/.test(t);
-  if (!up && !down && !dbl && !max && !(size && /\b(be|to|make|should|want)\b/.test(t))) return null;
-  const deg = DEGREE.find(([re]) => re.test(t.replace(/too (?:small|big|large|tiny)/g, '')));
+  const size = AREA_WORDS.exec(t); const pct = PERCENT.exec(t);
+  const up = BIGGER.test(t) || /\b(big|large|spacious)\b/.test(t) && /\b(make|want|more|should)\b/.test(t) && !/\btoo (?:big|large)/.test(t), down = SMALLER.test(t); const dbl = DOUBLE.test(t); const max = AS_LARGE.test(t);
+  if (!up && !down && !dbl && !max && !(size && SETS_SIZE.test(t))) return null;
+  const deg = degreeOf(t);
   const grow: 1 | -1 = dbl || max ? 1 : /too (?:small|tiny|tight|cramped)|not (?:big|large|spacious) enough/.test(t) ? 1 : down && !BIGGER.test(t) ? -1 : 1;
   const by = size && /\bby (?:about |another )?$/.test(t.slice(0, size.index).slice(-12));
   return { grow, share: max ? 1 : dbl ? 1 : pct ? Number(pct[1]) / 100 : size ? null : deg ? deg[1] : 0.2, toM2: size && !by ? Number(size[1]) : null, byM2: size && by ? Number(size[1]) : null, words: t, amount: max ? 'as large as it can be' : deg ? deg[2] : 'some' };
@@ -87,19 +99,18 @@ export function readHouseRequest(text: string): HouseRequest | null {
 
 /** Reads a message for size changes: the whole house, or particular rooms. */
 export function readRoomRequests(text: string, d: Design, lastRoom?: string): RoomReading {
-  const t = norm(text); if (/\b(?:everything|every room|all (?:of )?(?:the |my |our )?rooms|each room)\b/.test(t)) { const whole = readHouseRequest(text); if (whole) return { kind: 'house', request: whole }; }
+  const t = norm(text); if (EVERY_ROOM.test(t)) { const whole = readHouseRequest(text); if (whole) return { kind: 'house', request: whole }; }
   const bits = t.split(/\s*(?:;|\.(?!\d)|, and |\band also\b|\band then\b|, (?=(?:make|and|the|i )))\s*/).filter((x) => x.length > 2);
   const all: RoomRequest[] = []; let last: Room[] = d.rooms.filter((r) => r.id === lastRoom);
   for (const bit of bits.flatMap((b) => (/\band\b/.test(b) && (b.match(new RegExp(`${BIGGER.source}|${SMALLER.source}`, 'g')) ?? []).length > 1 ? b.split(/\band\b/) : [b]))) {
-    const sizeWords = /(\d+(?:\.\d+)?)\s*(?:m2|m²|sqm|sq\.? ?m|square met(?:re|er)s?)/.exec(bit); const pct = /(\d+(?:\.\d+)?)\s*(?:%|per ?cent)/.exec(bit); const metres = /(?:by|of)?\s*(\d+(?:\.\d+)?|half a?|a)\s*(?:m\b|met(?:re|er)s?)(?!\s*(?:2|²|sq))/.exec(bit); const ft = /(\d+(?:\.\d+)?)\s*(?:ft|feet|foot)\b/.exec(bit);
-    const up = BIGGER.test(bit), down = SMALLER.test(bit); const dbl = /\b(double|twice)\b/.test(bit), half = /\bhalf (?:the |its |as |of )/.test(bit); const max = /\b(as (?:big|large) as (?:possible|you can|it can)|biggest possible|maximum)\b/.test(bit);
-    if (!up && !down && !dbl && !half && !max && !(sizeWords && /\b(be|to|make|should|want)\b/.test(bit))) continue;
-    // A question about size is a question, not a request.
-    if (/^(?:why|how (?:big|large|much|wide)|is|are|what|which|does|do|when)\b/.test(bit) && !/\b(can|could|make|want|please)\b/.test(bit)) continue;
+    const sizeWords = AREA_WORDS.exec(bit); const pct = PERCENT.exec(bit); const metres = /(?:by|of)?\s*(\d+(?:\.\d+)?|half a?|a)\s*(?:m\b|met(?:re|er)s?)(?!\s*(?:2|²|sq))/.exec(bit); const ft = /(\d+(?:\.\d+)?)\s*(?:ft|feet|foot)\b/.exec(bit);
+    const up = BIGGER.test(bit), down = SMALLER.test(bit); const dbl = DOUBLE.test(bit), half = /\bhalf (?:the |its |as |of )/.test(bit); const max = AS_LARGE.test(bit);
+    if (!up && !down && !dbl && !half && !max && !(sizeWords && SETS_SIZE.test(bit))) continue;
+    if (isQuestion(bit)) continue;
     let rooms = roomsMeant(bit, d); if (!rooms.length && /\b(it|that|this|same)\b/.test(bit)) rooms = last; if (!rooms.length) continue; last = rooms;
     // "Too small" wants bigger; "too big" wants smaller; "not big enough" wants bigger.
     const grow: 1 | -1 = dbl || max ? 1 : half ? -1 : /\bnot (?:big|large|wide|long|spacious) enough\b|too (?:small|tiny|tight|cramped|narrow|short)/.test(bit) ? 1 : down && !up ? -1 : down && up ? (bit.search(SMALLER) < bit.search(BIGGER) && !/more/.test(bit) ? -1 : 1) : 1;
-    const deg = DEGREE.find(([re]) => re.test(bit.replace(/too (?:small|big|large|tiny)/g, ''))); const along = /\b(wider|narrower|widen|width|too narrow|too wide|wide)\b/.test(bit) ? 'wide' as const : /\b(longer|deeper|lengthen|depth|length|too short|too long)\b/.test(bit) ? 'deep' as const : null;
+    const deg = degreeOf(bit); const along = /\b(wider|narrower|widen|width|too narrow|too wide|wide)\b/.test(bit) ? 'wide' as const : /\b(longer|deeper|lengthen|depth|length|too short|too long)\b/.test(bit) ? 'deep' as const : null;
     const byM = metres && !sizeWords ? (metres[1]!.startsWith('half') ? 0.5 : metres[1] === 'a' ? 1 : Number(metres[1])) : ft ? Number(ft[1]) * 0.3048 : null;
     const toM2 = sizeWords && !/\bby\b/.test(bit.slice(0, sizeWords.index).slice(-6)) ? Number(sizeWords[1]) : null; const byM2 = sizeWords && toM2 === null ? Number(sizeWords[1]) : null;
     all.push({ rooms: rooms.map((r) => r.id), words: bit, grow: toM2 !== null && rooms[0] ? (toM2 >= rooms[0].w * rooms[0].d ? 1 : -1) : grow, share: max ? 0.8 : dbl ? 1 : half ? 0.5 : pct ? Number(pct[1]) / 100 : toM2 || byM2 || byM ? null : deg ? deg[1] : 0.2, toM2, byM2, byM, along, amount: max ? 'as large as it can be' : deg ? deg[2] : 'some' });
@@ -110,11 +121,16 @@ export function readRoomRequests(text: string, d: Design, lastRoom?: string): Ro
   return { kind: 'change', requests: all.flatMap((r) => r.rooms.map((id) => ({ ...r, rooms: [id] }))) };
 }
 
+/** The design with the edits so far. */
+const editedDesign = (base: Design, edits: DesignEdit[], cfg: DesignConfig) => (edits.length ? applyEdits(base, edits, cfg).design : base);
+/** The checks a design already fails (a change may not add to them). */
+const failedCodes = (d: Design) => new Set(d.checks.filter((c) => c.status === 'fail').map((c) => c.code));
+
 /** The whole house larger (or smaller): every room grows together and the plan stays the same. */
 export function tryHouseRequest(base: Design, edits: DesignEdit[], q: HouseRequest, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): RoomChange {
-  const now = edits.length ? applyEdits(base, edits, cfg).design : base; const A = now.metrics.grossFloorM2;
+  const now = editedDesign(base, edits, cfg); const A = now.metrics.grossFloorM2;
   const target = q.toM2 ?? (q.byM2 ? A + q.grow * q.byM2 : A * (q.grow === 1 ? 1 + (q.share ?? 0.2) : 1 - Math.min(0.45, q.share ?? 0.2)));
-  const by = target / A - 1; const failed = new Set(now.checks.filter((c) => c.status === 'fail').map((c) => c.code)); const clashes = planningAnalysis(now.rooms).bad.length;
+  const by = target / A - 1; const failed = failedCodes(now); const clashes = planningAnalysis(now.rooms).bad.length;
   let reason = ''; let got: { edits: DesignEdit[]; design: Design } | null = null;
   for (const f of [1, 0.9, 0.8, 0.65, 0.5, 0.35, 0.2, 0.1]) {
     const e: DesignEdit = { op: 'grow', by: Math.round(by * f * 1000) / 1000 };
@@ -156,11 +172,11 @@ const MISSED: Partial<Record<RoomKind, number>> = { corridor: 0.5, store: 0.7, s
 
 /** Tries a request on the design: the wall moves that come nearest to it without breaking a rule. */
 export function tryRoomRequest(base: Design, edits: DesignEdit[], q: RoomRequest, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): RoomChange {
-  const now = edits.length ? applyEdits(base, edits, cfg).design : base; const r = now.rooms.find((x) => x.id === q.rooms[0])!; const A = r.w * r.d;
+  const now = editedDesign(base, edits, cfg); const r = now.rooms.find((x) => x.id === q.rooms[0])!; const A = r.w * r.d;
   const horizontal = q.along === 'wide', vertical = q.along === 'deep';
   const bent = stretchAt(now.shape, r.y + r.d / 2); const target = q.toM2 ? q.toM2 / bent : (q.byM2 ? A + (q.grow * q.byM2) / bent : q.byM ? A + q.grow * q.byM * (horizontal ? r.d : vertical ? r.w : Math.max(r.w, r.d)) : A * (q.grow === 1 ? 1 + (q.share ?? 0.2) : q.share === 0.5 && /half/.test(q.words) ? 0.5 : 1 - Math.min(0.5, q.share ?? 0.2)));
   const want = target - A; const sides: EditSide[] = horizontal ? ['left', 'right'] : vertical ? ['front', 'rear'] : ['left', 'right', 'front', 'rear'];
-  const len = (s: EditSide) => (s === 'left' || s === 'right' ? r.d : r.w); const failed = new Set(now.checks.filter((c) => c.status === 'fail').map((c) => c.code)); const clashes = planningAnalysis(now.rooms).bad.length;
+  const len = (s: EditSide) => (s === 'left' || s === 'right' ? r.d : r.w); const failed = failedCodes(now); const clashes = planningAnalysis(now.rooms).bad.length;
   type Try = { edits: DesignEdit[]; design: Design; score: number; after: number }; let best: Try | null = null; let reason = '';
   const attempt = (es: DesignEdit[]) => {
     const out = applyEdits(base, [...edits, ...es], cfg); const refused = out.results.slice(edits.length).find((x) => x !== null); if (refused) { reason ||= refused; return; }

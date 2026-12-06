@@ -348,8 +348,14 @@ export class Navigator {
     for (let j = Math.max(0, Math.ceil((y0 - this.oy) / STEP - 0.5)); j < Math.min(this.ny, (y1 - this.oy) / STEP - 0.5 + 1e-9); j++) for (let i = Math.max(0, Math.ceil((x0 - this.ox) / STEP - 0.5)); i < Math.min(this.nx, (x1 - this.ox) / STEP - 0.5 + 1e-9); i++) f(j * this.nx + i);
   }
   private fill(g: Uint8Array, x0: number, x1: number, y0: number, y1: number, v: 0 | 1) { this.each(x0, x1, y0, y1, (i) => { g[i] = v; }); }
+  /** The height a person stands at on a floor (the ground floor's slab above the ground). */
+  private floorZ(storey: number) { return storey * this.d.storeyHeightM + (storey === 0 ? this.d.slabM : 0); }
+  /** The middle of grid cell `c` on a floor, at height `z`. */
+  private point(c: number, storey: number, z = this.floorZ(storey)): Waypoint {
+    return { x: this.ox + ((c % this.nx) + 0.5) * STEP, y: this.oy + (Math.floor(c / this.nx) + 0.5) * STEP, z, storey };
+  }
   private stairPath(r: Design['rooms'][number]): Waypoint[] {
-    const run = stairRun(this.d.rooms, r, this.d.storeyHeightM); const H = this.d.storeyHeightM; const z0 = r.storey * H + (r.storey === 0 ? this.d.slabM : 0); const rise = (r.storey + 1) * H - z0;
+    const run = stairRun(this.d.rooms, r, this.d.storeyHeightM); const H = this.d.storeyHeightM; const z0 = this.floorZ(r.storey); const rise = (r.storey + 1) * H - z0;
     const mid = (s: { x: number; y: number; w: number; d: number }, up: number): Waypoint => ({ x: s.x + s.w / 2, y: s.y + s.d / 2, z: z0 + up * rise, storey: r.storey });
     const n = run.steps.length; const n1 = run.kind === 'folded' ? run.steps.findIndex((s, i) => i > 0 && run.landing && s.up > run.landing.up) : n;
     const first = run.steps.slice(0, n1), second = run.steps.slice(n1);
@@ -369,8 +375,7 @@ export class Navigator {
       if (within && (px < within.x || px > within.x + within.w || py < within.y || py > within.y + within.d)) continue;
       const d = (px - x) ** 2 + (py - y) ** 2; if (d < bd) { bd = d; best = j * this.nx + i; }
     }
-    if (best < 0) return null;
-    return { x: this.ox + ((best % this.nx) + 0.5) * STEP, y: this.oy + (Math.floor(best / this.nx) + 0.5) * STEP, z: storey * this.d.storeyHeightM + (storey === 0 ? this.d.slabM : 0), storey };
+    return best < 0 ? null : this.point(best, storey);
   }
   /** Distances on one floor from a cell (metres; Infinity where it cannot be reached), with where each cell was reached from. */
   private flood(storey: number, start: number): { dist: Float32Array; from: Int32Array } {
@@ -397,8 +402,8 @@ export class Navigator {
       const s = this.spot(from.x, from.y, from.storey), e = this.spot(to.x, to.y, to.storey); if (!s || !e) return null;
       const f = this.flood(from.storey, this.cell(s)); let i = this.cell(e); if (!Number.isFinite(f.dist[i]!)) return null;
       const cells: number[] = []; while (i >= 0) { cells.push(i); i = f.from[i]!; }
-      const z = from.storey * this.d.storeyHeightM + (from.storey === 0 ? this.d.slabM : 0);
-      return this.smooth(cells.reverse().map((c) => ({ x: this.ox + ((c % this.nx) + 0.5) * STEP, y: this.oy + (Math.floor(c / this.nx) + 0.5) * STEP, z, storey: from.storey })));
+      const z = this.floorZ(from.storey);
+      return this.smooth(cells.reverse().map((c) => this.point(c, from.storey, z)));
     };
     for (let guard = 0; cur.storey !== b.storey && guard < 12; guard++) {
       const s = goUp ? cur.storey : cur.storey - 1; let best: { p: Waypoint[]; way: Waypoint[] } | null = null;
@@ -428,8 +433,7 @@ export class Navigator {
       // To look round, stand well back from what is being looked at.
       const d = lookAt ? -Math.hypot(x - lookAt.x, y - lookAt.y) : (x - room.x - room.w / 2) ** 2 + (y - room.y - room.d / 2) ** 2; if (d < bd) { bd = d; best = i; }
     });
-    if (best < 0) return null;
-    return { x: this.ox + ((best % this.nx) + 0.5) * STEP, y: this.oy + (Math.floor(best / this.nx) + 0.5) * STEP, z: room.storey * this.d.storeyHeightM + (room.storey === 0 ? this.d.slabM : 0), storey: room.storey };
+    return best < 0 ? null : this.point(best, room.storey);
   }
   /** Straightens a grid path where a person can walk straight. */
   private smooth(p: Waypoint[]): Waypoint[] {
