@@ -17,6 +17,8 @@ import { BUILDING_TYPES, isHouse } from './building';
 import { ROOF_FINISHES, ROOF_OPTIONS, normaliseBrief, parsePlotSize, readBriefText, type DesignBrief, type Plot } from './design';
 import { TASTES, readPreferences, readRevision, routeFor, type BriefRevision, type PreferenceReading, type Route } from './preferences';
 import { HOME_ROOMS, askedRooms } from './home-rooms';
+import { removeContacts } from './feedback';
+import { plural, r2, r3 } from './num';
 
 // ---------------------------------------------------------------- text features
 
@@ -153,7 +155,7 @@ export function learnLexicon(signals: { text: string; session: string; changes: 
     const seen = termSessions.get(term)?.size ?? 0;
     const precision = seen ? p.sessions.size / seen : 0;
     if (p.sessions.size >= rules.minSessions && precision >= rules.minPrecision) {
-      out.push({ term, field: p.field, value: p.value as LexiconEntry['value'], support: p.support, sessions: p.sessions.size, precision: Math.round(precision * 100) / 100 });
+      out.push({ term, field: p.field, value: p.value as LexiconEntry['value'], support: p.support, sessions: p.sessions.size, precision: r2(precision) });
     }
   }
   // One meaning per term and field: keep the best supported.
@@ -286,12 +288,12 @@ function describe(b: Partial<DesignBrief>): string {
   const bits: string[] = [];
   const home = !b.type || isHouse(b.type);
   if (b.type && !home) bits.push(BUILDING_TYPES[b.type]?.label.toLowerCase() ?? b.type);
-  if (b.storeys && !home) bits.push(`${b.storeys} storey${b.storeys > 1 ? 's' : ''}`);
+  if (b.storeys && !home) bits.push(plural(b.storeys, 'storey'));
   if (b.bedrooms && home) bits.push(`${b.bedrooms}-bedroom`);
   if (b.storeys && home) bits.push(b.storeys === 1 ? 'bungalow' : b.storeys === 2 ? 'two-storey' : `${b.storeys}-storey`);
   if (b.kitchen === 'open') bits.push('open-plan kitchen');
   const extra = askedRooms({ study: !!b.study, store: false, features: b.features ?? [], counts: b.counts ?? {} }); for (const k of new Set(extra.map((x) => x.key))) { const n = extra.filter((x) => x.key === k).length; bits.push(`${n > 1 ? n : 'a'} ${HOME_ROOMS[k].name.toLowerCase()}${n > 1 ? (k === 'study' ? '' : 's') : ''}`.replace(/(\d) study$/, '$1 studies')); }
-  if (b.parking) bits.push(`${b.parking} parking space${b.parking > 1 ? 's' : ''}`);
+  if (b.parking) bits.push(plural(b.parking, 'parking space'));
   if (b.roof) bits.push(`${ROOF_OPTIONS[b.roof]?.label.toLowerCase() ?? b.roof} roof`);
   if (b.roofFinish) bits.push(ROOF_FINISHES[b.roofFinish]?.label.toLowerCase() ?? b.roofFinish);
   if (b.style) bits.push(`${b.style} style`);
@@ -319,22 +321,23 @@ export function respond(brain: Brain, text: string, state: AssistantState): Assi
 
   let intent: AssistantIntent = cls.intent;
   let confidence = cls.confidence;
+  const promote = (to: AssistantIntent, atLeast: number) => { intent = to; confidence = Math.max(confidence, atLeast); };
   // A bare greeting is small talk even when it starts like a question ("how far", "how are you").
-  if (!hasBrief && words(clean).length <= 5 && GREETING.test(lower)) { intent = 'greeting'; confidence = Math.max(confidence, 0.9); }
+  if (!hasBrief && words(clean).length <= 5 && GREETING.test(lower)) promote('greeting', 0.9);
   // Explicit evidence beats the classifier: a plot size or room counts mean a home brief, unless it is a question.
   // A building type BuildWise designs (a shop, a school, a hotel) counts as that evidence even when the classifier
   // leans towards other projects.
-  if (hasBrief && !looksLikeQuestion && intent !== 'shopping' && (intent !== 'other_project' || !!brief.type)) { intent = 'build_home'; confidence = Math.max(confidence, 0.9); }
+  if (hasBrief && !looksLikeQuestion && intent !== 'shopping' && (intent !== 'other_project' || !!brief.type)) promote('build_home', 0.9);
   // Small talk is short: a long message the classifier calls a greeting or thanks is its next best reading instead.
   if ((intent === 'greeting' || intent === 'thanks') && words(clean).length > 6 && !GREETING.test(lower)) {
     intent = (Object.entries(cls.scores).filter(([k]) => k !== 'greeting' && k !== 'thanks').sort((p, q) => q[1] - p[1])[0]![0]) as AssistantIntent;
   }
   // A home described by its feel ("a striking house with clean lines") is a home brief, not another kind of project.
   const aboutHome = /\b(home|house|mansion|villa|bungalow|duplex|residence)\b/.test(lower);
-  if (!!preferences.taste && aboutHome && !looksLikeQuestion && (intent === 'other_project' || intent === 'out_of_scope' || intent === 'question')) { intent = 'build_home'; confidence = Math.max(confidence, 0.85); }
-  if (hasChoices && aboutBuilding && !looksLikeQuestion && intent !== 'shopping') { intent = 'build_home'; confidence = Math.max(confidence, 0.85); }
+  if (!!preferences.taste && aboutHome && !looksLikeQuestion && (intent === 'other_project' || intent === 'out_of_scope' || intent === 'question')) promote('build_home', 0.85);
+  if (hasChoices && aboutBuilding && !looksLikeQuestion && intent !== 'shopping') promote('build_home', 0.85);
   // Shrinking the plot, the budget or the house is a change to the build, whatever the classifier leans towards.
-  if (revision && intent !== 'shopping') { intent = 'build_home'; confidence = Math.max(confidence, 0.85); }
+  if (revision && intent !== 'shopping') promote('build_home', 0.85);
   if (looksLikeQuestion && !hasBrief && intent === 'build_home' && inDomain > 0) intent = 'question';
   // A question with no word about buying, selling, hiring or finding someone is a question, not shopping.
   if (intent === 'shopping' && looksLikeQuestion && !/\b(buy|sells?|sellers?|price[sd]?|order|hire|rent|find|get|suppl\w+|need|where|who|cheap\w*|market)\b/.test(lower)) intent = 'question';
@@ -350,7 +353,7 @@ export function respond(brain: Brain, text: string, state: AssistantState): Assi
     && !(intent === 'shopping' && /\b(buy|buying|sells?|sellers?|price[sd]?|order|hire|rent|find|get|suppl\w+|need|where|who|cheap\w*|market)\b/.test(lower))
     && (looksLikeQuestion || intent !== 'build_home') && !(plot && intent === 'build_home')) intent = 'question';
 
-  const base = { intent, confidence: Math.round(confidence * 1000) / 1000, plot: intent === 'build_home' ? plot : null, brief: intent === 'build_home' ? normaliseKnown(brief) : {}, knowledgeId: null as string | null, unanswered: false, preferences, revision, route: routeFor(clean, intent, revision) };
+  const base = { intent, confidence: r3(confidence), plot: intent === 'build_home' ? plot : null, brief: intent === 'build_home' ? normaliseKnown(brief) : {}, knowledgeId: null as string | null, unanswered: false, preferences, revision, route: routeFor(clean, intent, revision) };
   const nowPlot = base.plot ?? state.plot;
   const nowBeds = (base.brief.bedrooms ?? state.brief.bedrooms) as number | undefined;
   const nowType = (base.brief.type ?? state.brief.type) as DesignBrief['type'] | undefined;
@@ -402,9 +405,4 @@ function normaliseKnown(b: Partial<DesignBrief>): Partial<DesignBrief> {
 }
 
 /** Removes phone numbers, emails and long digit runs before a message is stored for learning. */
-export function redact(text: string): string {
-  return text
-    .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[email]')
-    .replace(/\+?\d[\d\s-]{8,}\d/g, '[number]')
-    .slice(0, 1000);
-}
+export const redact = (text: string) => removeContacts(text).slice(0, 1000);

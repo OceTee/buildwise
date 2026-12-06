@@ -1,4 +1,6 @@
 import { defineMachine } from './core';
+import { max0, sumMinor } from './decimal';
+import { DAY_MS, failing } from './num';
 import type { OrderCommand, OrderState } from './procurement';
 
 /**
@@ -24,17 +26,17 @@ export type MilestoneCommand = 'ready' | 'start' | 'claim' | 'accept' | 'reject'
 const ACTIVE: MilestoneState[] = ['not_started', 'ready', 'in_progress', 'awaiting_client'];
 
 export const milestoneMachine = defineMachine<MilestoneState, MilestoneCommand>('Milestone', MILESTONE_STATES, [
-  { from: ['not_started'], command: 'ready', to: 'ready' },
-  { from: ['not_started', 'ready'], command: 'start', to: 'in_progress' },
+  ['ready', 'not_started', 'ready'],
+  ['start', ['not_started', 'ready'], 'in_progress'],
   // The provider says the milestone is done; only the client confirms it complete.
-  { from: ['in_progress'], command: 'claim', to: 'awaiting_client' },
-  { from: ['awaiting_client'], command: 'accept', to: 'complete' },
-  { from: ['awaiting_client'], command: 'reject', to: 'in_progress' },
-  { from: ACTIVE, command: 'block', to: 'blocked' },
-  { from: ['blocked'], command: 'unblock', to: 'ready' },
-  { from: [...ACTIVE, 'blocked'], command: 'dispute', to: 'disputed' },
-  { from: ['disputed'], command: 'resolve', to: 'in_progress' },
-  { from: [...ACTIVE, 'blocked', 'disputed'], command: 'cancel', to: 'cancelled' },
+  ['claim', 'in_progress', 'awaiting_client'],
+  ['accept', 'awaiting_client', 'complete'],
+  ['reject', 'awaiting_client', 'in_progress'],
+  ['block', ACTIVE, 'blocked'],
+  ['unblock', 'blocked', 'ready'],
+  ['dispute', [...ACTIVE, 'blocked'], 'disputed'],
+  ['resolve', 'disputed', 'in_progress'],
+  ['cancel', [...ACTIVE, 'blocked', 'disputed'], 'cancelled'],
 ]);
 export const MILESTONE_ACTOR: Record<MilestoneCommand, 'client' | 'provider' | 'either'> = {
   ready: 'client', start: 'provider', claim: 'provider', accept: 'client', reject: 'client', block: 'either', unblock: 'either', dispute: 'either', resolve: 'client', cancel: 'client',
@@ -45,21 +47,20 @@ export const MILESTONE_NEEDS_REASON: MilestoneCommand[] = ['reject', 'block', 'd
 export interface MilestoneInput { title: string; amountMinor: bigint; dueDate: string | null }
 export interface MilestoneRow extends MilestoneInput { id: string; state: MilestoneState; paidMinor: bigint }
 
+const liveOnes = <T extends Pick<MilestoneRow, 'state'>>(ms: T[]) => ms.filter((m) => m.state !== 'cancelled');
+const amounts = (ms: Pick<MilestoneRow, 'amountMinor'>[]) => sumMinor(ms, (m) => m.amountMinor);
+
 export function milestoneProblems(m: MilestoneInput): string[] {
-  const p: string[] = [];
-  if (m.title.trim().length < 3) p.push('Name the milestone.');
-  if (m.amountMinor <= 0n) p.push('Give the milestone an amount.');
-  return p;
+  return failing([[m.title.trim().length < 3, 'Name the milestone.'], [m.amountMinor <= 0n, 'Give the milestone an amount.']]);
 }
 
 /** Milestones never add up to more than the contract value (original award plus approved variations). */
 export function milestoneScheduleProblems(milestones: Pick<MilestoneRow, 'amountMinor' | 'state'>[], contractValueMinor: bigint, cfg: ContractsConfig): string[] {
-  const live = milestones.filter((m) => m.state !== 'cancelled');
-  const p: string[] = [];
-  if (live.length > cfg.maxMilestones) p.push(`At most ${cfg.maxMilestones} milestones.`);
-  const total = live.reduce((a, m) => a + m.amountMinor, 0n);
-  if (total > contractValueMinor) p.push('The milestones add up to more than the contract value.');
-  return p;
+  const live = liveOnes(milestones);
+  return failing([
+    [live.length > cfg.maxMilestones, `At most ${cfg.maxMilestones} milestones.`],
+    [amounts(live) > contractValueMinor, 'The milestones add up to more than the contract value.'],
+  ]);
 }
 
 /** Retention held on a completed milestone: the award's retention share, rounded down to the minor unit. */
@@ -67,22 +68,19 @@ export const retentionOf = (amountMinor: bigint, retentionPct: number) => (amoun
 
 /** What can still be recorded as paid against one milestone: complete milestones only, less retention and payments. */
 export function milestonePayable(m: Pick<MilestoneRow, 'amountMinor' | 'state' | 'paidMinor'>, retentionPct: number): bigint {
-  if (m.state !== 'complete') return 0n;
-  const due = m.amountMinor - retentionOf(m.amountMinor, retentionPct) - m.paidMinor;
-  return due > 0n ? due : 0n;
+  return m.state === 'complete' ? max0(m.amountMinor - retentionOf(m.amountMinor, retentionPct) - m.paidMinor) : 0n;
 }
 
 export interface ScheduleSummary { contractValueMinor: string; scheduledMinor: string; unscheduledMinor: string; completeMinor: string; retentionHeldMinor: string; paidMinor: string; payableMinor: string; complete: number; total: number }
 
 export function scheduleSummary(milestones: MilestoneRow[], contractValueMinor: bigint, retentionPct: number): ScheduleSummary {
-  const live = milestones.filter((m) => m.state !== 'cancelled');
-  const sum = (xs: bigint[]) => xs.reduce((a, b) => a + b, 0n);
+  const live = liveOnes(milestones);
   const done = live.filter((m) => m.state === 'complete');
-  const scheduled = sum(live.map((m) => m.amountMinor));
+  const scheduled = amounts(live);
   return {
-    contractValueMinor: String(contractValueMinor), scheduledMinor: String(scheduled), unscheduledMinor: String(contractValueMinor - scheduled > 0n ? contractValueMinor - scheduled : 0n),
-    completeMinor: String(sum(done.map((m) => m.amountMinor))), retentionHeldMinor: String(sum(done.map((m) => retentionOf(m.amountMinor, retentionPct)))),
-    paidMinor: String(sum(milestones.map((m) => m.paidMinor))), payableMinor: String(sum(done.map((m) => milestonePayable(m, retentionPct)))),
+    contractValueMinor: String(contractValueMinor), scheduledMinor: String(scheduled), unscheduledMinor: String(max0(contractValueMinor - scheduled)),
+    completeMinor: String(amounts(done)), retentionHeldMinor: String(sumMinor(done, (m) => retentionOf(m.amountMinor, retentionPct))),
+    paidMinor: String(sumMinor(milestones, (m) => m.paidMinor)), payableMinor: String(sumMinor(done, (m) => milestonePayable(m, retentionPct))),
     complete: done.length, total: live.length,
   };
 }
@@ -93,21 +91,20 @@ export function scheduleSummary(milestones: MilestoneRow[], contractValueMinor: 
  */
 export function contractFulfilmentCommand(order: OrderState, milestones: Pick<MilestoneRow, 'amountMinor' | 'state'>[], contractValueMinor: bigint): OrderCommand | null {
   if (!['confirmed', 'partially_fulfilled'].includes(order)) return null;
-  const live = milestones.filter((m) => m.state !== 'cancelled');
+  const live = liveOnes(milestones);
   const done = live.filter((m) => m.state === 'complete');
   if (!done.length) return null;
-  const covered = live.reduce((a, m) => a + m.amountMinor, 0n) >= contractValueMinor;
-  if (covered && done.length === live.length) return 'fulfil';
+  if (amounts(live) >= contractValueMinor && done.length === live.length) return 'fulfil';
   return order === 'confirmed' ? 'fulfil_part' : null;
 }
 
 /** Why a contract cannot be closed yet. */
 export function contractCloseBlockers(order: OrderState, milestones: Pick<MilestoneRow, 'state'>[], openVariations: number): string[] {
-  const out: string[] = [];
-  if (order !== 'fulfilled') out.push('Every milestone must be complete first.');
-  if (milestones.some((m) => ['awaiting_client', 'disputed', 'blocked', 'in_progress'].includes(m.state))) out.push('A milestone is still open.');
-  if (openVariations) out.push('Decide the open variations first.');
-  return out;
+  return failing([
+    [order !== 'fulfilled', 'Every milestone must be complete first.'],
+    [milestones.some((m) => ['awaiting_client', 'disputed', 'blocked', 'in_progress'].includes(m.state)), 'A milestone is still open.'],
+    [!!openVariations, 'Decide the open variations first.'],
+  ]);
 }
 
 // ---------------------------------------------------------------- variations (§9.6)
@@ -117,16 +114,16 @@ export type VariationCommand = 'assess' | 'submit' | 'return' | 'approve' | 'rej
 
 export const variationMachine = defineMachine<VariationState, VariationCommand>('Variation', VARIATION_STATES, [
   // The provider prices the change (cost and time); a priced proposal can be re-priced before review.
-  { from: ['proposed', 'impact_assessed'], command: 'assess', to: 'impact_assessed' },
-  { from: ['impact_assessed'], command: 'submit', to: 'under_review' },
+  ['assess', ['proposed', 'impact_assessed'], 'impact_assessed'],
+  ['submit', 'impact_assessed', 'under_review'],
   // The client sends it back for a new price (negotiation; every round is kept in the history).
-  { from: ['under_review'], command: 'return', to: 'proposed' },
-  { from: ['under_review'], command: 'approve', to: 'approved' },
-  { from: ['under_review'], command: 'reject', to: 'rejected' },
-  { from: ['proposed', 'impact_assessed', 'under_review'], command: 'withdraw', to: 'withdrawn' },
-  { from: ['approved'], command: 'instruct', to: 'instructed' },
-  { from: ['instructed'], command: 'execute', to: 'executed' },
-  { from: ['executed'], command: 'value', to: 'valued' },
+  ['return', 'under_review', 'proposed'],
+  ['approve', 'under_review', 'approved'],
+  ['reject', 'under_review', 'rejected'],
+  ['withdraw', ['proposed', 'impact_assessed', 'under_review'], 'withdrawn'],
+  ['instruct', 'approved', 'instructed'],
+  ['execute', 'instructed', 'executed'],
+  ['value', 'executed', 'valued'],
 ]);
 /** `proposer` means the side that proposed the variation. */
 export const VARIATION_ACTOR: Record<VariationCommand, 'client' | 'provider' | 'either' | 'proposer'> = {
@@ -139,34 +136,30 @@ export interface VariationInput { title: string; description: string; reason: st
 
 /** Lines (when given) price the variation: quantity × rate, summed. Omissions carry a negative quantity. */
 export function variationLinesTotal(lines: VariationLine[]): bigint {
-  let t = 0n;
-  for (const l of lines) {
+  return sumMinor(lines, (l) => {
     const [w, f = ''] = l.quantity.replace(/^-/, '').split('.');
-    const q = BigInt(w || '0') * 1_000_000n + BigInt((f + '000000').slice(0, 6));
-    const v = (q * l.rateMinor) / 1_000_000n;
-    t += l.quantity.startsWith('-') ? -v : v;
-  }
-  return t;
+    // Truncated towards zero per line, so an omission and its addition cancel exactly.
+    const v = ((BigInt(w || '0') * 1_000_000n + BigInt((f + '000000').slice(0, 6))) * l.rateMinor) / 1_000_000n;
+    return l.quantity.startsWith('-') ? -v : v;
+  });
 }
 
 export function variationProblems(v: VariationInput, priced: boolean, cfg: ContractsConfig): string[] {
-  const p: string[] = [];
-  if (v.title.trim().length < 3) p.push('Name the variation.');
-  if (v.description.trim().length < 10) p.push('Describe the change in scope.');
-  if (v.reason.trim().length < 5) p.push('Say why the change is needed.');
-  if (priced) {
-    if (v.costImpactMinor == null) p.push('Give the cost impact (use 0 when there is none).');
-    if (v.timeImpactDays == null) p.push('Give the time impact in days (use 0 when there is none).');
-  }
-  if (v.timeImpactDays != null && Math.abs(v.timeImpactDays) > cfg.maxTimeImpactDays) p.push(`The time impact is at most ${cfg.maxTimeImpactDays} days either way.`);
-  if (v.lines.length && v.costImpactMinor != null && variationLinesTotal(v.lines) !== v.costImpactMinor) p.push('The cost impact must equal the total of the lines.');
-  for (const l of v.lines) if (!/^-?\d+(\.\d{1,6})?$/.test(l.quantity) || l.rateMinor < 0n || l.description.trim().length < 2) { p.push('Check the variation lines.'); break; }
-  return p;
+  return failing([
+    [v.title.trim().length < 3, 'Name the variation.'],
+    [v.description.trim().length < 10, 'Describe the change in scope.'],
+    [v.reason.trim().length < 5, 'Say why the change is needed.'],
+    [priced && v.costImpactMinor == null, 'Give the cost impact (use 0 when there is none).'],
+    [priced && v.timeImpactDays == null, 'Give the time impact in days (use 0 when there is none).'],
+    [v.timeImpactDays != null && Math.abs(v.timeImpactDays) > cfg.maxTimeImpactDays, `The time impact is at most ${cfg.maxTimeImpactDays} days either way.`],
+    [v.lines.length > 0 && v.costImpactMinor != null && variationLinesTotal(v.lines) !== v.costImpactMinor, 'The cost impact must equal the total of the lines.'],
+    [v.lines.some((l) => !/^-?\d+(\.\d{1,6})?$/.test(l.quantity) || l.rateMinor < 0n || l.description.trim().length < 2), 'Check the variation lines.'],
+  ]);
 }
 
 export interface AwardRevision { number: number; valueMinor: bigint; timeDays: number; completionDate: string | null; variationId: string | null; reason: string }
 
-const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * 86_400_000).toISOString().slice(0, 10);
+const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * DAY_MS).toISOString().slice(0, 10);
 
 /** The revision an approved variation creates: value and programme move by its impacts (§9.6). */
 export function nextRevision(prev: AwardRevision, v: { id: string; title: string; costImpactMinor: bigint; timeImpactDays: number }): AwardRevision {
@@ -178,10 +171,11 @@ export function nextRevision(prev: AwardRevision, v: { id: string; title: string
 
 /** Why the client cannot approve a variation now. */
 export function approvalBlockers(order: OrderState, current: AwardRevision, original: bigint, v: { costImpactMinor: bigint | null; timeImpactDays: number | null }, cfg: ContractsConfig): string[] {
-  const out: string[] = [];
-  if (['cancelled', 'closed'].includes(order)) out.push('This award is no longer active.');
-  if (order === 'placed') out.push('The provider has not confirmed the award yet.');
-  if (v.costImpactMinor == null || v.timeImpactDays == null) out.push('The variation is not priced yet.');
-  else if (current.valueMinor + v.costImpactMinor < (original * BigInt(cfg.minValueSharePct)) / 100n) out.push(`An omission cannot take the contract below ${cfg.minValueSharePct}% of its original value.`);
-  return out;
+  const unpriced = v.costImpactMinor == null || v.timeImpactDays == null;
+  return failing([
+    [['cancelled', 'closed'].includes(order), 'This award is no longer active.'],
+    [order === 'placed', 'The provider has not confirmed the award yet.'],
+    [unpriced, 'The variation is not priced yet.'],
+    [!unpriced && current.valueMinor + v.costImpactMinor! < (original * BigInt(cfg.minValueSharePct)) / 100n, `An omission cannot take the contract below ${cfg.minValueSharePct}% of its original value.`],
+  ]);
 }

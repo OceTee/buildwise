@@ -1,5 +1,5 @@
 import { defineMachine } from './core';
-import { scanText } from './listings';
+import { scanText, textFlags } from './listings';
 import type { MarketPack } from './market';
 
 /**
@@ -15,9 +15,9 @@ export const FEEDBACK_STATES = ['open', 'triaged', 'closed'] as const;
 export type FeedbackState = (typeof FEEDBACK_STATES)[number];
 export type FeedbackCommand = 'triage' | 'close' | 'reopen';
 export const feedbackMachine = defineMachine<FeedbackState, FeedbackCommand>('Feedback', FEEDBACK_STATES, [
-  { from: ['open'], command: 'triage', to: 'triaged' },
-  { from: ['open', 'triaged'], command: 'close', to: 'closed' },
-  { from: ['triaged', 'closed'], command: 'reopen', to: 'open' },
+  ['triage', 'open', 'triaged'],
+  ['close', ['open', 'triaged'], 'closed'],
+  ['reopen', ['triaged', 'closed'], 'open'],
 ]);
 
 export const FEEDBACK_MIN_CHARS = 10;
@@ -45,21 +45,14 @@ export interface FeedbackScreen { message: string; flags: string[] }
 export function screenFeedback(text: string, pack: Pick<MarketPack, 'scamPhrases' | 'prohibitedTerms' | 'restrictedTerms' | 'paymentTerms'>): FeedbackScreen {
   // eslint-disable-next-line no-control-regex
   const clean = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim();
-  const findings = scanText(clean, pack);
-  const flags = new Set<string>();
-  for (const f of findings) {
-    if (f.code === 'contact_details_in_text' && f.detail === 'link') flags.add('link');
-    else if (f.code === 'payment_instructions') flags.add('payment_instructions');
-    else if (f.code === 'scam_signals') flags.add('scam_signals');
-  }
+  const flags = new Set(textFlags(scanText(clean, pack)));
   const redacted = removeContacts(clean);
   if (redacted !== clean) flags.add('contact_removed');
-  const message = redacted.slice(0, FEEDBACK_MAX_CHARS);
-  return { message, flags: [...flags].sort() };
+  return { message: redacted.slice(0, FEEDBACK_MAX_CHARS), flags: [...flags].sort() };
 }
 
-/** The same patterns as the assistant's `redact`, without its 1000-character cap. */
-function removeContacts(text: string): string {
+/** Emails and long digit runs (phone numbers) out; the assistant's `redact` is this with a 1000-character cap. */
+export function removeContacts(text: string): string {
   return text
     .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[email]')
     .replace(/\+?\d[\d\s-]{8,}\d/g, '[number]');

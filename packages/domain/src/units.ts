@@ -33,6 +33,10 @@ export const unitLabel = (u: string) => UNITS[u]?.label ?? u;
 
 export interface PackSize { value: number; unit: string }
 
+/** A unit that converts to its dimension's base unit; time units are never compared this way. */
+const measurable = (u: UnitDef | undefined) => (u?.toBase && u.dimension !== 'time' ? (u as UnitDef & { toBase: number }) : undefined);
+const baseUnitOf = (d: Dimension) => Object.values(UNITS).find((x) => x.dimension === d && x.toBase === 1)!.code;
+
 /**
  * The comparison key and per-base-unit price for a listing price.
  * - Same-dimension units with a base factor normalize directly (tonne → kg).
@@ -40,18 +44,10 @@ export interface PackSize { value: number; unit: string }
  * - Otherwise the price is comparable only with listings in exactly the same unit.
  */
 export function comparablePrice(priceMinor: bigint, unit: string, pack?: PackSize | null): { key: string; perBaseMinor: number | null; baseUnit: string } {
-  const u = UNITS[unit];
-  if (u?.toBase && u.dimension !== 'time') {
-    const base = Object.values(UNITS).find((x) => x.dimension === u.dimension && x.toBase === 1)!;
-    return { key: `dim:${u.dimension}`, perBaseMinor: Number(priceMinor) / u.toBase, baseUnit: base.code };
-  }
-  if (pack && pack.value > 0) {
-    const pu = UNITS[pack.unit];
-    if (pu?.toBase && pu.dimension !== 'time') {
-      const base = Object.values(UNITS).find((x) => x.dimension === pu.dimension && x.toBase === 1)!;
-      return { key: `dim:${pu.dimension}`, perBaseMinor: Number(priceMinor) / (pack.value * pu.toBase), baseUnit: base.code };
-    }
-  }
+  const u = measurable(UNITS[unit]);
+  if (u) return { key: `dim:${u.dimension}`, perBaseMinor: Number(priceMinor) / u.toBase, baseUnit: baseUnitOf(u.dimension) };
+  const pu = pack && pack.value > 0 ? measurable(UNITS[pack.unit]) : undefined;
+  if (pu) return { key: `dim:${pu.dimension}`, perBaseMinor: Number(priceMinor) / (pack!.value * pu.toBase), baseUnit: baseUnitOf(pu.dimension) };
   return { key: `unit:${unit}`, perBaseMinor: null, baseUnit: unit };
 }
 
@@ -81,10 +77,10 @@ export function unitCode(u: string): string {
 
 /** How much of one dimension a quantity is, in that dimension's base unit; a pack gives packaged units a size. */
 function measure(unit: string, amount: number, pack?: PackSize | null): { key: string; base: number } {
-  const u = UNITS[unitCode(unit)];
-  if (u?.toBase && u.dimension !== 'time') return { key: `dim:${u.dimension}`, base: amount * u.toBase };
-  const pu = pack && pack.value > 0 ? UNITS[unitCode(pack.unit)] : undefined;
-  if (pu?.toBase && pu.dimension !== 'time') return { key: `dim:${pu.dimension}`, base: amount * pack!.value * pu.toBase };
+  const u = measurable(UNITS[unitCode(unit)]);
+  if (u) return { key: `dim:${u.dimension}`, base: amount * u.toBase };
+  const pu = pack && pack.value > 0 ? measurable(UNITS[unitCode(pack.unit)]) : undefined;
+  if (pu) return { key: `dim:${pu.dimension}`, base: amount * pack!.value * pu.toBase };
   return { key: `unit:${unitCode(unit)}`, base: amount };
 }
 

@@ -1,5 +1,6 @@
-import { scanText } from './listings';
+import { scanText, textFlags } from './listings';
 import type { MarketPack } from './market';
+import { r2, unique } from './num';
 
 /**
  * The pre-launch waitlist and the launch gate (owner-only). Sign-ups come from the public `/waitlist` page and are
@@ -122,7 +123,7 @@ export type WaitlistRead = { kind: 'bot' } | { kind: 'invalid'; errors: { path: 
 /** "a; b; c" from a list of ticked boxes, keeping only the allowed ones (as the page joins them). */
 function picks(v: unknown, allowed: readonly string[]): string {
   const list = Array.isArray(v) ? v.map(String) : typeof v === 'string' ? v.split(';') : [];
-  return [...new Set(list.map((x) => x.trim()).filter((x) => allowed.includes(x)))].join('; ');
+  return unique(list.map((x) => x.trim()).filter((x) => allowed.includes(x))).join('; ');
 }
 const oneOf = (v: unknown, allowed: readonly string[]) => (typeof v === 'string' && allowed.includes(v) ? v : '');
 
@@ -135,42 +136,39 @@ const oneOf = (v: unknown, allowed: readonly string[]) => (typeof v === 'string'
 export function readWaitlistSignup(input: WaitlistInput, pack: Pick<MarketPack, 'scamPhrases' | 'prohibitedTerms' | 'restrictedTerms' | 'paymentTerms'>): WaitlistRead {
   if (typeof input.website === 'string' ? input.website.trim() : input.website) return { kind: 'bot' };
   const errors: { path: string; message: string }[] = [];
+  const fail = (bad: boolean, path: string, message: string) => { if (bad) errors.push({ path, message }); };
   const flags = new Set<string>();
   const text = (v: unknown, max = WAITLIST_TEXT_MAX) => { const c = cleanWaitlistText(v, max); if (c.formula) flags.add('formula'); return c.text; };
 
   const role = (WAITLIST_ROLES as readonly unknown[]).includes(input.role) ? (input.role as WaitlistRole) : null;
-  if (!role) errors.push({ path: 'role', message: 'Choose what describes you.' });
+  fail(!role, 'role', 'Choose what describes you.');
   const seller = role !== null && role !== 'builder';
   const name = text(input.name, 120);
-  if (name.replace(/^'/, '').length < 2) errors.push({ path: 'name', message: 'Please enter your name.' });
+  fail(name.replace(/^'/, '').length < 2, 'name', 'Please enter your name.');
   const countryRaw = text(input.country, 60);
   const country = countryRaw.replace(/^'/, '') === countryRaw ? countryRaw : '';
-  if (country.length < 2) errors.push({ path: 'country', message: 'Please choose or type your country.' });
+  fail(country.length < 2, 'country', 'Please choose or type your country.');
   const phone = waitlistPhone(input.phone, country);
-  if (!phone) errors.push({ path: 'phone', message: 'Please enter a WhatsApp number we can reach.' });
+  fail(!phone, 'phone', 'Please enter a WhatsApp number we can reach.');
   const email = cleanWaitlistText(input.email, 120).text.toLowerCase();
-  if (email && !/^[^\s@'=+]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push({ path: 'email', message: 'That email address does not look right.' });
+  fail(!!email && !/^[^\s@'=+]+@[^\s@]+\.[^\s@]+$/.test(email), 'email', 'That email address does not look right.');
   const nigeria = country === 'Nigeria';
   const state = nigeria ? oneOf(input.state, NIGERIAN_STATES) : '';
-  if (nigeria && !state) errors.push({ path: 'state', message: 'Please choose your state.' });
+  fail(nigeria && !state, 'state', 'Please choose your state.');
   const town = text(input.town, 80);
-  if (!nigeria && !town) errors.push({ path: 'town', message: 'Please enter your town or city.' });
+  fail(!nigeria && !town, 'town', 'Please enter your town or city.');
   const business = seller ? text(input.business, 160) : '';
-  if (seller && !business) errors.push({ path: 'business', message: 'Please enter your business name.' });
+  fail(seller && !business, 'business', 'Please enter your business name.');
   const offers = seller && role ? picks(input.offers, WAITLIST_OFFERS[role as Exclude<WaitlistRole, 'builder'>].items) : '';
-  if (seller && !offers) errors.push({ path: 'offers', message: 'Please tick at least one thing you offer.' });
-  if (input.consent !== true) errors.push({ path: 'consent', message: 'Please tick the box so we can contact you.' });
+  fail(seller && !offers, 'offers', 'Please tick at least one thing you offer.');
+  fail(input.consent !== true, 'consent', 'Please tick the box so we can contact you.');
   if (errors.length || !role || !phone) return { kind: 'invalid', errors };
 
   const heard = text(input.heard, 200);
   const areas = seller ? text(input.areas, 300) : '';
   const page = waitlistPagePath(input.page);
   const referrer = referrerHost(input.referrer);
-  for (const f of scanText([name, town, business, areas, heard].join('\n'), pack)) {
-    if (f.code === 'contact_details_in_text' && f.detail === 'link') flags.add('link');
-    else if (f.code === 'scam_signals') flags.add('scam_signals');
-    else if (f.code === 'payment_instructions') flags.add('payment_instructions');
-  }
+  for (const f of textFlags(scanText([name, town, business, areas, heard].join('\n'), pack))) flags.add(f);
   return {
     kind: 'ok',
     entry: {
@@ -239,14 +237,13 @@ export interface RunningCost {
 export function runningCost(i: { usage: { kind: string; calls: number }[]; unitCosts: Record<string, number>; hostingMonthly: number | null; days: number; designsStarted: number }): RunningCost {
   const lines = i.usage.filter((u) => u.calls > 0).map((u) => {
     const unit = i.unitCosts[u.kind] ?? null;
-    return { kind: u.kind, calls: u.calls, unitCost: unit, cost: unit == null ? null : round2(unit * u.calls) };
+    return { kind: u.kind, calls: u.calls, unitCost: unit, cost: unit == null ? null : r2(unit * u.calls) };
   }).sort((a, b) => a.kind.localeCompare(b.kind));
-  const aiCost = round2(lines.reduce((t, l) => t + (l.cost ?? 0), 0));
-  const hosting = i.hostingMonthly == null ? null : round2((i.hostingMonthly * i.days) / 30);
-  const total = round2(aiCost + (hosting ?? 0));
-  return { days: i.days, lines, aiCost, hosting, total, designsStarted: i.designsStarted, perDesign: i.designsStarted > 0 ? round2(total / i.designsStarted) : null, missing: lines.filter((l) => l.unitCost == null).map((l) => l.kind) };
+  const aiCost = r2(lines.reduce((t, l) => t + (l.cost ?? 0), 0));
+  const hosting = i.hostingMonthly == null ? null : r2((i.hostingMonthly * i.days) / 30);
+  const total = r2(aiCost + (hosting ?? 0));
+  return { days: i.days, lines, aiCost, hosting, total, designsStarted: i.designsStarted, perDesign: i.designsStarted > 0 ? r2(total / i.designsStarted) : null, missing: lines.filter((l) => l.unitCost == null).map((l) => l.kind) };
 }
-const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /** CSV with every cell quoted when needed and formulas neutralised, so opening it in a spreadsheet runs nothing. */
 export function toCsv(header: readonly string[], rows: readonly (readonly unknown[])[]): string {

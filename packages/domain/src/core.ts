@@ -52,7 +52,8 @@ export class InvalidTransitionError extends Error {
   }
 }
 
-export interface Transition<S extends string, C extends string> { command: C; from: readonly S[]; to: S }
+/** One transition, read as "command: from → to"; `from` is one state or several. */
+export type Transition<S extends string, C extends string> = readonly [command: C, from: S | readonly S[], to: S];
 
 export interface StateMachine<S extends string, C extends string> {
   readonly name: string;
@@ -63,7 +64,8 @@ export interface StateMachine<S extends string, C extends string> {
 }
 
 export function defineMachine<S extends string, C extends string>(name: string, states: readonly S[], transitions: readonly Transition<S, C>[]): StateMachine<S, C> {
-  const find = (s: S, c: C) => transitions.find((t) => t.command === c && t.from.includes(s));
+  const ts = transitions.map(([command, from, to]) => ({ command, from: typeof from === 'string' ? [from] : from, to }));
+  const find = (s: S, c: C) => ts.find((t) => t.command === c && t.from.includes(s));
   return {
     name, states,
     can: (s, c) => !!find(s, c),
@@ -72,7 +74,7 @@ export function defineMachine<S extends string, C extends string>(name: string, 
       if (!t) throw new InvalidTransitionError(name, s, c);
       return t.to;
     },
-    commandsFrom: (s) => [...new Set(transitions.filter((t) => t.from.includes(s)).map((t) => t.command))],
+    commandsFrom: (s) => [...new Set(ts.filter((t) => t.from.includes(s)).map((t) => t.command))],
   };
 }
 

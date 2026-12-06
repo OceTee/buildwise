@@ -30,9 +30,9 @@ export function notificationPrefs(stored: unknown): NotificationPrefs {
   const raw = (stored && typeof stored === 'object' ? stored : {}) as Record<string, Record<string, unknown> | undefined>;
   const out = {} as NotificationPrefs;
   for (const { topic } of NOTIFICATION_TOPICS) {
-    const d = DEFAULT_NOTIFICATION_PREFS[topic];
     const r = raw[topic] ?? {};
-    out[topic] = { email: typeof r.email === 'boolean' ? r.email : d.email, sms: typeof r.sms === 'boolean' ? r.sms : d.sms };
+    const pick = (c: NotificationChannel) => (typeof r[c] === 'boolean' ? r[c] : DEFAULT_NOTIFICATION_PREFS[topic][c]);
+    out[topic] = { email: pick('email'), sms: pick('sms') };
   }
   return out;
 }

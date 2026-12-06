@@ -1,5 +1,6 @@
 import { defineMachine } from './core';
-import { divRound, formatDec, parseDec, pctOf, SCALE } from './decimal';
+import { divRound, formatDec, max0, parseDec, pctOf, SCALE, sumMinor } from './decimal';
+import { DAY_MS, failing } from './num';
 import type { ProjectConfig } from './projects';
 import { isKnownUnit } from './units';
 
@@ -20,17 +21,17 @@ export type EstimateState = (typeof ESTIMATE_STATES)[number];
 export type EstimateCommand = 'submit' | 'assign' | 'request_information' | 'request_changes' | 'resume' | 'complete_review' | 'issue' | 'accept' | 'expire' | 'supersede' | 'withdraw';
 
 export const estimateMachine = defineMachine<EstimateState, EstimateCommand>('EstimateVersion', ESTIMATE_STATES, [
-  { from: ['draft'], command: 'submit', to: 'submitted' },
-  { from: ['submitted'], command: 'assign', to: 'under_review' },
-  { from: ['under_review'], command: 'request_information', to: 'information_required' },
-  { from: ['under_review'], command: 'request_changes', to: 'changes_requested' },
-  { from: ['information_required', 'changes_requested'], command: 'resume', to: 'under_review' },
-  { from: ['under_review'], command: 'complete_review', to: 'reviewed' },
-  { from: ['reviewed'], command: 'issue', to: 'issued' },
-  { from: ['issued'], command: 'accept', to: 'accepted' },
-  { from: ['issued'], command: 'expire', to: 'expired' },
-  { from: ['issued', 'accepted', 'expired'], command: 'supersede', to: 'superseded' },
-  { from: ['draft', 'submitted', 'under_review', 'information_required', 'changes_requested', 'reviewed', 'issued'], command: 'withdraw', to: 'withdrawn' },
+  ['submit', 'draft', 'submitted'],
+  ['assign', 'submitted', 'under_review'],
+  ['request_information', 'under_review', 'information_required'],
+  ['request_changes', 'under_review', 'changes_requested'],
+  ['resume', ['information_required', 'changes_requested'], 'under_review'],
+  ['complete_review', 'under_review', 'reviewed'],
+  ['issue', 'reviewed', 'issued'],
+  ['accept', 'issued', 'accepted'],
+  ['expire', 'issued', 'expired'],
+  ['supersede', ['issued', 'accepted', 'expired'], 'superseded'],
+  ['withdraw', ['draft', 'submitted', 'under_review', 'information_required', 'changes_requested', 'reviewed', 'issued'], 'withdrawn'],
 ]);
 /** Who may run each command: the client side or the assigned reviewer. */
 export const ESTIMATE_ACTOR: Record<EstimateCommand, 'client' | 'reviewer' | 'system'> = {
@@ -76,14 +77,13 @@ export const CALCULATION_VERSION = 'calc-2026.1';
 
 /** Line amount at full precision, rounded once to minor units (§8.4). Excluded lines are zero. */
 export function calcLine(l: LineInput): LineCalc {
-  const base = l.gross - l.deductions;
-  const waste = pctOf(base < 0n ? 0n : base, l.wastePct);
-  const net = (base < 0n ? 0n : base) + waste;
-  const unitRate = RATE_COMPONENTS.reduce((s, k) => s + (l.rates[k] ?? 0n), 0n); // scaled minor per unit
+  const base = max0(l.gross - l.deductions);
+  const waste = pctOf(base, l.wastePct);
+  const net = base + waste;
+  const unitRate = sumMinor(RATE_COMPONENTS, (k) => l.rates[k] ?? 0n); // scaled minor per unit
   if (l.status === 'excluded') return { net, waste, unitRate, amountMinor: 0n, taxMinor: 0n };
   const amountMinor = divRound(net * unitRate, SCALE * SCALE);
-  const taxMinor = divRound(amountMinor * BigInt(Math.round(l.taxRatePct * 10_000)), 1_000_000n);
-  return { net, waste, unitRate, amountMinor, taxMinor };
+  return { net, waste, unitRate, amountMinor, taxMinor: pctOf(amountMinor, l.taxRatePct) };
 }
 
 export interface Totals { netMinor: bigint; contingencyMinor: bigint; taxMinor: bigint; grossMinor: bigint; bySection: Record<string, bigint>; calculationVersion: string }
@@ -97,7 +97,7 @@ export function totals(lines: LineInput[], contingencyPct: number): Totals {
     net += c.amountMinor; tax += c.taxMinor;
     bySection[l.section] = (bySection[l.section] ?? 0n) + c.amountMinor;
   }
-  const contingency = divRound(net * BigInt(Math.round(contingencyPct * 10_000)), 1_000_000n);
+  const contingency = pctOf(net, contingencyPct);
   return { netMinor: net, contingencyMinor: contingency, taxMinor: tax, grossMinor: net + contingency + tax, bySection, calculationVersion: CALCULATION_VERSION };
 }
 
@@ -109,7 +109,7 @@ export interface RateObservation {
 }
 
 export function rateExpiry(o: Pick<RateObservation, 'observedAt' | 'validUntil' | 'rateCategory'>, cfg: Pick<ProjectConfig, 'rateFreshnessDays'>): Date {
-  const fresh = new Date(new Date(o.observedAt).getTime() + cfg.rateFreshnessDays[o.rateCategory] * 86_400_000);
+  const fresh = new Date(new Date(o.observedAt).getTime() + cfg.rateFreshnessDays[o.rateCategory] * DAY_MS);
   if (!o.validUntil) return fresh;
   const v = new Date(o.validUntil);
   return v < fresh ? v : fresh;
@@ -189,22 +189,19 @@ export interface DeltaRow { key: string; description: string; change: 'added' | 
 export function versionDelta(prev: (LineInput & { key: string })[], next: (LineInput & { key: string })[]): { rows: DeltaRow[]; beforeMinor: bigint; afterMinor: bigint } {
   const view = (l: LineInput) => { const c = calcLine(l); return { qty: formatDec(c.net, 3), rate: formatDec(c.unitRate, 2), amountMinor: String(c.amountMinor) }; };
   const pm = new Map(prev.map((l) => [l.key, l]));
-  const nm = new Map(next.map((l) => [l.key, l]));
   const rows: DeltaRow[] = [];
   for (const l of next) {
     const p = pm.get(l.key);
     if (!p) { rows.push({ key: l.key, description: l.description, change: 'added', before: null, after: view(l), reasons: [] }); continue; }
     const a = view(p); const b = view(l);
-    const reasons: string[] = [];
-    if (a.qty !== b.qty) reasons.push('quantity');
-    if (a.rate !== b.rate) reasons.push('rate');
-    if (p.status !== l.status) reasons.push(`status: ${p.status} → ${l.status}`);
-    if ((p.specification ?? '') !== (l.specification ?? '')) reasons.push('specification');
-    if (p.unit !== l.unit) reasons.push('unit');
+    const reasons = failing([
+      [a.qty !== b.qty, 'quantity'], [a.rate !== b.rate, 'rate'], [p.status !== l.status, `status: ${p.status} → ${l.status}`],
+      [(p.specification ?? '') !== (l.specification ?? ''), 'specification'], [p.unit !== l.unit, 'unit'],
+    ]);
     if (reasons.length) rows.push({ key: l.key, description: l.description, change: 'changed', before: a, after: b, reasons });
   }
-  for (const p of prev) if (!nm.has(p.key)) rows.push({ key: p.key, description: p.description, change: 'removed', before: view(p), after: null, reasons: [] });
-  const sum = (ls: LineInput[]) => ls.reduce((s, l) => s + calcLine(l).amountMinor, 0n);
+  for (const p of prev) if (!next.some((l) => l.key === p.key)) rows.push({ key: p.key, description: p.description, change: 'removed', before: view(p), after: null, reasons: [] });
+  const sum = (ls: LineInput[]) => sumMinor(ls, (l) => calcLine(l).amountMinor);
   return { rows, beforeMinor: sum(prev), afterMinor: sum(next) };
 }
 

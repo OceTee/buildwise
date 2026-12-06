@@ -74,14 +74,11 @@ export function scrubEvent<E extends object>(event: E): E {
   }
   if (e.user) e.user = typeof e.user.id === 'string' && /^[0-9a-f]{16}$/.test(e.user.id) ? { id: e.user.id } : {};
   if (e.message) e.message = scrubText(e.message);
-  if (e.extra) e.extra = scrubValue(e.extra) as Record<string, unknown>;
-  if (e.contexts) e.contexts = scrubValue(e.contexts) as Record<string, unknown>;
-  if (e.tags) e.tags = scrubValue(e.tags) as Record<string, unknown>;
+  for (const k of ['extra', 'contexts', 'tags'] as const) if (e[k]) e[k] = scrubValue(e[k]) as Record<string, unknown>;
   for (const v of e.exception?.values ?? []) if (v.value) v.value = scrubText(v.value);
-  if (e.breadcrumbs) e.breadcrumbs = e.breadcrumbs.map((b) => ({ ...b, ...(b.message ? { message: scrubText(b.message) } : {}), ...(b.data ? { data: scrubValue(b.data) as Record<string, unknown> } : {}) }));
+  if (e.breadcrumbs) e.breadcrumbs = e.breadcrumbs.map(scrubBreadcrumb);
   return event;
 }
-
 
 /** For `beforeBreadcrumb`: the message and data scrubbed like an event's. */
 export function scrubBreadcrumb<B extends object>(b: B): B {

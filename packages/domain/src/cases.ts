@@ -1,4 +1,5 @@
 import { defineMachine } from './core';
+import { DAY_MS } from './num';
 import type { DiscrepancyKind } from './fulfilment';
 
 /**
@@ -68,9 +69,7 @@ export const SEVERITY_LABEL: Record<Severity, string> = { S1: 'S1 · Safety', S2
 
 /** The case a contested discrepancy opens as. Staff can reclassify it at triage. */
 export function caseTypeForDiscrepancy(kind: DiscrepancyKind): CaseType {
-  if (kind === 'shortage') return 'non_delivery';
-  if (kind === 'damaged') return 'damage';
-  return 'substandard_product';
+  return kind === 'shortage' ? 'non_delivery' : kind === 'damaged' ? 'damage' : 'substandard_product';
 }
 
 export const CASE_SOURCES = ['discrepancy', 'order'] as const;
@@ -82,20 +81,20 @@ export type CaseState = (typeof CASE_STATES)[number];
 export type CaseCommand = 'triage' | 'request_info' | 'party_reply' | 'investigate' | 'propose' | 'revise' | 'decide' | 'appeal' | 'take_appeal' | 'decide_appeal' | 'close';
 
 export const caseMachine = defineMachine<CaseState, CaseCommand>('Case', CASE_STATES, [
-  { from: ['open'], command: 'triage', to: 'triaged' },
-  { from: ['triaged', 'under_investigation', 'proposed_resolution'], command: 'request_info', to: 'awaiting_party' },
+  ['triage', 'open', 'triaged'],
+  ['request_info', ['triaged', 'under_investigation', 'proposed_resolution'], 'awaiting_party'],
   // The awaited party answers: the case goes back to the investigator.
-  { from: ['awaiting_party'], command: 'party_reply', to: 'under_investigation' },
-  { from: ['triaged', 'awaiting_party'], command: 'investigate', to: 'under_investigation' },
-  { from: ['triaged', 'under_investigation'], command: 'propose', to: 'proposed_resolution' },
+  ['party_reply', 'awaiting_party', 'under_investigation'],
+  ['investigate', ['triaged', 'awaiting_party'], 'under_investigation'],
+  ['propose', ['triaged', 'under_investigation'], 'proposed_resolution'],
   // A party objects to the proposal with something new: back to investigation.
-  { from: ['proposed_resolution'], command: 'revise', to: 'under_investigation' },
-  { from: ['proposed_resolution'], command: 'decide', to: 'resolved' },
-  { from: ['resolved'], command: 'appeal', to: 'appealed' },
-  { from: ['appealed'], command: 'take_appeal', to: 'under_appeal_review' },
-  { from: ['under_appeal_review'], command: 'decide_appeal', to: 'final' },
+  ['revise', 'proposed_resolution', 'under_investigation'],
+  ['decide', 'proposed_resolution', 'resolved'],
+  ['appeal', 'resolved', 'appealed'],
+  ['take_appeal', 'appealed', 'under_appeal_review'],
+  ['decide_appeal', 'under_appeal_review', 'final'],
   // No appeal within the window: the decision is final.
-  { from: ['resolved'], command: 'close', to: 'final' },
+  ['close', 'resolved', 'final'],
 ]);
 
 export type CaseActor = 'staff' | 'party' | 'system' | 'staff_or_system';
@@ -133,24 +132,24 @@ const toMin = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); re
  */
 export function responseDueAt(openedAt: Date, severity: Severity, cfg: Pick<CasesConfig, 'responseTargets' | 'businessHours'>): Date {
   const t = cfg.responseTargets[severity];
-  if (!t.businessHours) return new Date(openedAt.getTime() + t.minutes * 60_000);
   const bh = cfg.businessHours;
-  const off = bh.utcOffsetMinutes * 60_000;
   const start = toMin(bh.start); const end = toMin(bh.end);
-  if (end <= start || !bh.days.length) return new Date(openedAt.getTime() + t.minutes * 60_000);
+  if (!t.businessHours || end <= start || !bh.days.length) return new Date(openedAt.getTime() + t.minutes * 60_000);
   // Work in "local" milliseconds (UTC shifted by the offset) so getUTC* gives local fields.
+  const off = bh.utcOffsetMinutes * 60_000;
   let local = openedAt.getTime() + off;
   let left = t.minutes;
   for (let guard = 0; guard < 3700 && left > 0; guard++) {
     const d = new Date(local);
     const dayStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
     const minute = Math.floor((local - dayStart) / 60_000);
-    if (!bh.days.includes(d.getUTCDay()) || minute >= end) { local = dayStart + 86_400_000 + start * 60_000; continue; }
-    if (minute < start) { local = dayStart + start * 60_000; continue; }
-    const avail = end - minute;
-    if (left <= avail) { local += left * 60_000; left = 0; break; }
-    left -= avail;
-    local = dayStart + 86_400_000 + start * 60_000;
+    if (minute < start && bh.days.includes(d.getUTCDay())) { local = dayStart + start * 60_000; continue; }
+    // Before closing on a business day: finish here, or use the rest of the day and carry on tomorrow.
+    if (bh.days.includes(d.getUTCDay()) && minute < end) {
+      if (left <= end - minute) return new Date(local + left * 60_000 - off);
+      left -= end - minute;
+    }
+    local = dayStart + DAY_MS + start * 60_000;
   }
   return new Date(local - off);
 }
@@ -171,7 +170,7 @@ export function caseClock(c: CaseTimes, now: Date, cfg: Pick<CasesConfig, 'appea
   const responded = c.firstResponseAt ? new Date(c.firstResponseAt) : null;
   const responseOverdue = !!due && !responded && now > due;
   const respondedLate = !!due && !!responded && responded > due;
-  const appealOpenUntil = c.decidedAt ? new Date(new Date(c.decidedAt).getTime() + cfg.appealWindowDays * 86_400_000) : null;
+  const appealOpenUntil = c.decidedAt ? new Date(new Date(c.decidedAt).getTime() + cfg.appealWindowDays * DAY_MS) : null;
   const appealOpen = c.state === 'resolved' && !c.appealedAt && !!appealOpenUntil && now <= appealOpenUntil;
   return { responseOverdue, respondedLate, responded: !!responded, appealOpenUntil: appealOpenUntil?.toISOString() ?? null, appealOpen };
 }
@@ -181,9 +180,7 @@ export function appealProblems(c: CaseTimes & { appealedBy: string | null }, isP
   if (!isParty) return ['Only the client or the supplier on this order can appeal.'];
   if (c.appealedAt || c.appealedBy) return ['This decision has already been appealed. Each case can be appealed once.'];
   if (c.state !== 'resolved') return [c.state === 'final' ? 'This decision is final.' : 'There is no decision to appeal yet.'];
-  const { appealOpen } = caseClock(c, now, cfg);
-  if (!appealOpen) return [`Appeals must be made within ${cfg.appealWindowDays} days of the decision.`];
-  return [];
+  return caseClock(c, now, cfg).appealOpen ? [] : [`Appeals must be made within ${cfg.appealWindowDays} days of the decision.`];
 }
 
 /**

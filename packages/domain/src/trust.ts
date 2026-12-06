@@ -1,22 +1,17 @@
 import { defineMachine } from './core';
 import type { MarketPack } from './market';
+import { DAY_MS } from './num';
+import { median } from './performance';
 
 // ---------- Phone numbers (§3.11) ----------
 /** Normalizes local or international input to E.164 for the pack's allowed calling codes; null if not valid. */
 export function normalizePhone(input: string, pack: Pick<MarketPack, 'phone'>): string | null {
   const raw = input.replace(/[\s().-]/g, '');
   const { defaultCallingCode, allowedCallingCodes, nationalDigits } = pack.phone;
-  let e164: string;
-  if (raw.startsWith('+')) e164 = raw;
-  else if (raw.startsWith('00')) e164 = `+${raw.slice(2)}`;
-  else if (raw.startsWith('0')) e164 = `${defaultCallingCode}${raw.slice(1)}`;
-  else e164 = `${defaultCallingCode}${raw}`;
-  if (!/^\+\d{8,15}$/.test(e164)) return null;
-  const cc = allowedCallingCodes.find((c) => e164.startsWith(c));
-  if (!cc) return null;
-  const national = e164.slice(cc.length);
-  if (national.length < nationalDigits[0] || national.length > nationalDigits[1]) return null;
-  return e164;
+  const e164 = raw.startsWith('+') ? raw : raw.startsWith('00') ? `+${raw.slice(2)}` : `${defaultCallingCode}${raw.startsWith('0') ? raw.slice(1) : raw}`;
+  const cc = /^\+\d{8,15}$/.test(e164) ? allowedCallingCodes.find((c) => e164.startsWith(c)) : undefined;
+  const digits = cc ? e164.length - cc.length : 0;
+  return cc && digits >= nationalDigits[0] && digits <= nationalDigits[1] ? e164 : null;
 }
 
 export function maskPhone(e164: string): string {
@@ -28,14 +23,13 @@ export interface ThreadStat { startedAt: Date; firstSellerReplyAt: Date | null }
 
 export function replyMetrics(threads: ThreadStat[], now: Date, windowDays: number, replyWindowHours: number, minThreads: number):
   { threads: number; replyRatePct: number | null; medianReplyMinutes: number | null; enoughData: boolean } {
-  const since = now.getTime() - windowDays * 86_400_000;
+  const since = now.getTime() - windowDays * DAY_MS;
   const inWindow = threads.filter((t) => t.startedAt.getTime() >= since);
   if (inWindow.length < minThreads) return { threads: inWindow.length, replyRatePct: null, medianReplyMinutes: null, enoughData: false };
-  const delays = inWindow.filter((t) => t.firstSellerReplyAt).map((t) => (t.firstSellerReplyAt!.getTime() - t.startedAt.getTime()) / 60_000).sort((a, b) => a - b);
+  const delays = inWindow.filter((t) => t.firstSellerReplyAt).map((t) => (t.firstSellerReplyAt!.getTime() - t.startedAt.getTime()) / 60_000);
   const inTime = delays.filter((m) => m <= replyWindowHours * 60).length;
-  const mid = Math.floor(delays.length / 2);
-  const median = !delays.length ? null : delays.length % 2 ? delays[mid]! : (delays[mid - 1]! + delays[mid]!) / 2;
-  return { threads: inWindow.length, replyRatePct: Math.round((inTime / inWindow.length) * 100), medianReplyMinutes: median == null ? null : Math.round(median), enoughData: true };
+  const mid = median(delays);
+  return { threads: inWindow.length, replyRatePct: Math.round((inTime / inWindow.length) * 100), medianReplyMinutes: mid == null ? null : Math.round(mid), enoughData: true };
 }
 
 // ---------- Reviews: interaction gate (§3.12) ----------
@@ -62,11 +56,11 @@ export function reviewEligibility(e: InteractionEvidence, now: Date, cooldownDay
 export type QuoteRequestState = 'sent' | 'viewed' | 'answered' | 'declined' | 'expired' | 'listing_unavailable';
 export const quoteRequestMachine = defineMachine<QuoteRequestState, 'view' | 'answer' | 'decline' | 'expire' | 'listing_gone'>('QuoteRequest',
   ['sent', 'viewed', 'answered', 'declined', 'expired', 'listing_unavailable'], [
-    { command: 'view', from: ['sent'], to: 'viewed' },
-    { command: 'answer', from: ['sent', 'viewed'], to: 'answered' },
-    { command: 'decline', from: ['sent', 'viewed'], to: 'declined' },
-    { command: 'expire', from: ['sent', 'viewed'], to: 'expired' },
-    { command: 'listing_gone', from: ['sent', 'viewed'], to: 'listing_unavailable' },
+    ['view', 'sent', 'viewed'],
+    ['answer', ['sent', 'viewed'], 'answered'],
+    ['decline', ['sent', 'viewed'], 'declined'],
+    ['expire', ['sent', 'viewed'], 'expired'],
+    ['listing_gone', ['sent', 'viewed'], 'listing_unavailable'],
   ]);
 
 // ---------- Promotions (§3.13) ----------
@@ -75,15 +69,15 @@ export type PromotionCommand = 'pay' | 'activate' | 'pause' | 'resume' | 'expire
 
 export const promotionMachine = defineMachine<PromotionState, PromotionCommand>('Promotion',
   ['pending_payment', 'paid', 'active', 'paused', 'expired', 'cancelled', 'refunded', 'credited', 'forfeited'], [
-    { command: 'pay', from: ['pending_payment'], to: 'paid' },
-    { command: 'cancel', from: ['pending_payment'], to: 'cancelled' },
-    { command: 'activate', from: ['paid'], to: 'active' },
-    { command: 'pause', from: ['active'], to: 'paused' },
-    { command: 'resume', from: ['paused'], to: 'active' },
-    { command: 'expire', from: ['active'], to: 'expired' },
-    { command: 'refund', from: ['paid', 'active', 'paused'], to: 'refunded' },
-    { command: 'credit', from: ['active', 'paused', 'paid'], to: 'credited' },
-    { command: 'forfeit', from: ['active', 'paused'], to: 'forfeited' },
+    ['pay', 'pending_payment', 'paid'],
+    ['cancel', 'pending_payment', 'cancelled'],
+    ['activate', 'paid', 'active'],
+    ['pause', 'active', 'paused'],
+    ['resume', 'paused', 'active'],
+    ['expire', 'active', 'expired'],
+    ['refund', ['paid', 'active', 'paused'], 'refunded'],
+    ['credit', ['active', 'paused', 'paid'], 'credited'],
+    ['forfeit', ['active', 'paused'], 'forfeited'],
   ]);
 
 /** Remaining promoted time is tracked in seconds so a pause never consumes paid time (§3.13). */

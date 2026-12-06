@@ -1,5 +1,6 @@
 import { defineMachine } from './core';
-import { divRound, formatDec, parseDec, mulDec, pctOf } from './decimal';
+import { divRound, formatDec, parseDec, mulDec, pctOf, max0, minBig, sumMinor, taxedTotals } from './decimal';
+import { DAY_MS, unique } from './num';
 import type { OrderCommand, OrderState } from './procurement';
 
 /**
@@ -46,15 +47,15 @@ export type DeliveryState = (typeof DELIVERY_STATES)[number];
 export type DeliveryCommand = 'reschedule' | 'dispatch' | 'arrive' | 'receive' | 'accept' | 'raise_discrepancy' | 'resolve' | 'cancel';
 
 export const deliveryMachine = defineMachine<DeliveryState, DeliveryCommand>('Delivery', DELIVERY_STATES, [
-  { from: ['scheduled'], command: 'reschedule', to: 'scheduled' },
-  { from: ['scheduled'], command: 'dispatch', to: 'dispatched' },
-  { from: ['dispatched'], command: 'arrive', to: 'arrived' },
+  ['reschedule', 'scheduled', 'scheduled'],
+  ['dispatch', 'scheduled', 'dispatched'],
+  ['arrive', 'dispatched', 'arrived'],
   // Proof of delivery records what arrived. It is a receipt, not an acceptance (§22.6).
-  { from: ['arrived'], command: 'receive', to: 'received' },
-  { from: ['received'], command: 'accept', to: 'inspected_ok' },
-  { from: ['received'], command: 'raise_discrepancy', to: 'discrepancy_raised' },
-  { from: ['discrepancy_raised'], command: 'resolve', to: 'resolved' },
-  { from: ['scheduled', 'dispatched'], command: 'cancel', to: 'cancelled' },
+  ['receive', 'arrived', 'received'],
+  ['accept', 'received', 'inspected_ok'],
+  ['raise_discrepancy', 'received', 'discrepancy_raised'],
+  ['resolve', 'discrepancy_raised', 'resolved'],
+  ['cancel', ['scheduled', 'dispatched'], 'cancelled'],
 ]);
 export type FulfilmentActor = 'client' | 'provider' | 'either' | 'system';
 export const DELIVERY_ACTOR: Record<DeliveryCommand, FulfilmentActor> = {
@@ -77,9 +78,9 @@ export const DISCREPANCY_STATES = ['open', 'acknowledged', 'contested', 'resolve
 export type DiscrepancyState = (typeof DISCREPANCY_STATES)[number];
 export type DiscrepancyCommand = 'acknowledge' | 'contest' | 'resolve';
 export const discrepancyMachine = defineMachine<DiscrepancyState, DiscrepancyCommand>('Discrepancy', DISCREPANCY_STATES, [
-  { from: ['open'], command: 'acknowledge', to: 'acknowledged' },
-  { from: ['open', 'acknowledged'], command: 'contest', to: 'contested' },
-  { from: ['open', 'acknowledged', 'contested'], command: 'resolve', to: 'resolved' },
+  ['acknowledge', 'open', 'acknowledged'],
+  ['contest', ['open', 'acknowledged'], 'contested'],
+  ['resolve', ['open', 'acknowledged', 'contested'], 'resolved'],
 ]);
 export const DISCREPANCY_ACTOR: Record<DiscrepancyCommand, FulfilmentActor> = { acknowledge: 'provider', contest: 'provider', resolve: 'client' };
 
@@ -96,10 +97,10 @@ export const RETURN_STATES = ['requested', 'approved', 'collected', 'rejected', 
 export type ReturnState = (typeof RETURN_STATES)[number];
 export type ReturnCommand = 'approve' | 'reject' | 'collect' | 'cancel';
 export const returnMachine = defineMachine<ReturnState, ReturnCommand>('ReturnRequest', RETURN_STATES, [
-  { from: ['requested'], command: 'approve', to: 'approved' },
-  { from: ['requested'], command: 'reject', to: 'rejected' },
-  { from: ['approved'], command: 'collect', to: 'collected' },
-  { from: ['requested', 'approved'], command: 'cancel', to: 'cancelled' },
+  ['approve', 'requested', 'approved'],
+  ['reject', 'requested', 'rejected'],
+  ['collect', 'approved', 'collected'],
+  ['cancel', ['requested', 'approved'], 'cancelled'],
 ]);
 export const RETURN_ACTOR: Record<ReturnCommand, FulfilmentActor> = { approve: 'provider', reject: 'provider', collect: 'either', cancel: 'client' };
 const OPEN_RETURNS: readonly ReturnState[] = ['requested', 'approved'];
@@ -109,11 +110,11 @@ export const INVOICE_STATES = ['submitted', 'matched', 'awaiting_approval', 'app
 export type InvoiceState = (typeof INVOICE_STATES)[number];
 export type InvoiceCommand = 'match' | 'flag' | 'approve' | 'reject' | 'withdraw';
 export const invoiceMachine = defineMachine<InvoiceState, InvoiceCommand>('SupplierInvoice', INVOICE_STATES, [
-  { from: ['submitted', 'awaiting_approval'], command: 'match', to: 'matched' },
-  { from: ['submitted', 'matched'], command: 'flag', to: 'awaiting_approval' },
-  { from: ['awaiting_approval'], command: 'approve', to: 'approved' },
-  { from: ['matched', 'awaiting_approval'], command: 'reject', to: 'rejected' },
-  { from: ['submitted', 'matched', 'awaiting_approval'], command: 'withdraw', to: 'withdrawn' },
+  ['match', ['submitted', 'awaiting_approval'], 'matched'],
+  ['flag', ['submitted', 'matched'], 'awaiting_approval'],
+  ['approve', 'awaiting_approval', 'approved'],
+  ['reject', ['matched', 'awaiting_approval'], 'rejected'],
+  ['withdraw', ['submitted', 'matched', 'awaiting_approval'], 'withdrawn'],
 ]);
 export const INVOICE_ACTOR: Record<InvoiceCommand, FulfilmentActor> = { match: 'system', flag: 'system', approve: 'client', reject: 'client', withdraw: 'provider' };
 /** Invoices that still count towards what has been billed. */
@@ -186,16 +187,11 @@ export interface FulfilmentProgress {
   openReturns: number;
 }
 
-const max0 = (n: bigint) => (n < 0n ? 0n : n);
-
 export function fulfilmentProgress(lines: OrderLine[], deliveries: DeliveryRecord[], returns: ReturnRecord[]): FulfilmentProgress {
-  const by = new Map<string, LineProgress>();
-  for (const l of lines) {
-    by.set(l.lineKey, {
-      lineKey: l.lineKey, description: l.description, unit: l.unit, priced: l.priced, ordered: l.priced ? l.quantity : 0n,
-      inTransit: 0n, received: 0n, awaitingInspection: 0n, accepted: 0n, rejected: 0n, returned: 0n, returnPending: 0n, waived: 0n, netAccepted: 0n, outstanding: 0n, complete: false,
-    });
-  }
+  const by = new Map(lines.map((l): [string, LineProgress] => [l.lineKey, {
+    lineKey: l.lineKey, description: l.description, unit: l.unit, priced: l.priced, ordered: l.priced ? l.quantity : 0n,
+    inTransit: 0n, received: 0n, awaitingInspection: 0n, accepted: 0n, rejected: 0n, returned: 0n, returnPending: 0n, waived: 0n, netAccepted: 0n, outstanding: 0n, complete: false,
+  }]));
   const discrepancies = deliveries.flatMap((d) => d.discrepancies);
   for (const d of deliveries) {
     for (const dl of d.lines) {
@@ -260,7 +256,7 @@ export function slotProblems(date: string, slot: string, today: string, cfg: Ful
   const out: string[] = [];
   if (!cfg.deliverySlots.some((s) => s.code === slot)) out.push('Choose a delivery slot.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < today) out.push('Choose a delivery date from today onwards.');
-  else if (new Date(date).getTime() - new Date(today).getTime() > cfg.maxScheduleAheadDays * 86_400_000) out.push(`Book no more than ${cfg.maxScheduleAheadDays} days ahead.`);
+  else if (new Date(date).getTime() - new Date(today).getTime() > cfg.maxScheduleAheadDays * DAY_MS) out.push(`Book no more than ${cfg.maxScheduleAheadDays} days ahead.`);
   return out;
 }
 
@@ -274,7 +270,7 @@ export function scheduleProblems(p: FulfilmentProgress, input: { date: string; s
     if (!lp || !lp.priced) { out.push('A line is not on this order.'); continue; }
     if (l.quantity > withTolerance(lp.outstanding, cfg.overDeliveryTolerancePct)) out.push(`${lp.description}: only ${qty(lp.outstanding, lp.unit)} left to book.`);
   }
-  return [...new Set(out)];
+  return unique(out);
 }
 
 /** What the supplier loaded (the consignment). It may be less than booked; more than booked needs a new booking. */
@@ -287,7 +283,7 @@ export function dispatchProblems(lines: DeliveryLineRecord[], loaded: QuantityIn
     if (l.quantity > withTolerance(dl.scheduled, cfg.overDeliveryTolerancePct)) out.push(`${descriptions[l.lineKey] ?? 'A line'}: more than was booked. Book another delivery for the rest.`);
   }
   if (!loaded.some((l) => l.quantity > 0n)) out.push('Load at least one line, or cancel the delivery.');
-  return [...new Set(out)];
+  return unique(out);
 }
 
 export interface PodInput { receivedBy: string; receivedAt: string; lines: QuantityInput[] }
@@ -300,7 +296,7 @@ export function podProblems(lines: DeliveryLineRecord[], pod: PodInput, now: Dat
   else if (at.getTime() > now.getTime() + 5 * 60_000) out.push('The receipt time cannot be in the future.');
   if (pod.lines.length !== lines.length || !lines.every((l) => pod.lines.some((x) => x.lineKey === l.lineKey))) out.push('Record a received quantity for every line on the delivery (0 if none arrived).');
   if (pod.lines.some((l) => l.quantity < 0n)) out.push('Quantities cannot be negative.');
-  return [...new Set(out)];
+  return unique(out);
 }
 
 export interface InspectionLineInput { lineKey: string; accepted: bigint; rejected: bigint; kind?: DiscrepancyKind | null; note?: string | null }
@@ -334,7 +330,7 @@ export function inspectionOutcome(lines: DeliveryLineRecord[], input: Inspection
     outLines.push({ lineKey: dl.lineKey, accepted: i.accepted, rejected: i.rejected });
   }
   if (input.some((i) => !lines.some((l) => l.lineKey === i.lineKey))) problems.push('A line is not on this delivery.');
-  return { problems: [...new Set(problems)], command: discrepancies.length ? 'raise_discrepancy' : 'accept', lines: outLines, discrepancies };
+  return { problems: unique(problems), command: discrepancies.length ? 'raise_discrepancy' : 'accept', lines: outLines, discrepancies };
 }
 
 /** Return limits: rejected goods up to the discrepancy's quantity, kept goods up to what is kept and not already on a return. */
@@ -342,7 +338,7 @@ export function returnProblems(p: FulfilmentProgress, input: { lines: QuantityIn
   const out: string[] = [];
   const lines = input.lines.filter((l) => l.quantity > 0n);
   if (!lines.length) out.push('Return at least one line.');
-  if (input.receivedAt && now.getTime() - new Date(input.receivedAt).getTime() > cfg.returnWindowDays * 86_400_000) out.push(`Returns can be requested up to ${cfg.returnWindowDays} days after receipt.`);
+  if (input.receivedAt && now.getTime() - new Date(input.receivedAt).getTime() > cfg.returnWindowDays * DAY_MS) out.push(`Returns can be requested up to ${cfg.returnWindowDays} days after receipt.`);
   for (const l of lines) {
     const lp = p.lines.find((x) => x.lineKey === l.lineKey);
     if (!lp) { out.push('A line is not on this order.'); continue; }
@@ -355,7 +351,7 @@ export function returnProblems(p: FulfilmentProgress, input: { lines: QuantityIn
       if (l.quantity > free) out.push(`${lp.description}: only ${qty(free, lp.unit)} kept and not already being returned.`);
     }
   }
-  return [...new Set(out)];
+  return unique(out);
 }
 
 // ---------------------------------------------------------------- three-way match (§10.4 step 9)
@@ -372,12 +368,8 @@ export interface InvoiceLineInput {
 export interface InvoiceInput { lines: InvoiceLineInput[]; deliveryMinor: bigint; deliveryTaxRatePct: number; statedTotalMinor: bigint }
 export interface InvoiceTotals { linesMinor: bigint; deliveryMinor: bigint; taxMinor: bigint; grossMinor: bigint }
 
-
 export function invoiceTotals(inv: Pick<InvoiceInput, 'lines' | 'deliveryMinor' | 'deliveryTaxRatePct'>): InvoiceTotals {
-  let linesMinor = 0n; let tax = 0n;
-  for (const l of inv.lines) { const a = mulDec(l.quantity, l.unitPriceMinor); linesMinor += a; tax += pctOf(a, l.taxRatePct); }
-  tax += pctOf(inv.deliveryMinor, inv.deliveryTaxRatePct);
-  return { linesMinor, deliveryMinor: inv.deliveryMinor, taxMinor: tax, grossMinor: linesMinor + inv.deliveryMinor + tax };
+  return taxedTotals(inv.lines.map((l) => ({ amount: mulDec(l.quantity, l.unitPriceMinor), taxRatePct: l.taxRatePct })), inv.deliveryMinor, inv.deliveryTaxRatePct);
 }
 
 export type VarianceKind = 'price' | 'quantity' | 'unit' | 'tax' | 'not_on_order' | 'delivery' | 'total';
@@ -429,71 +421,62 @@ export function threeWayMatch(
 ): ThreeWayMatch {
   const tol = cfg.match;
   const variances: Variance[] = [];
+  const vary = (kind: VarianceKind, lineKey: string | null, description: string, expected: string, invoiced: string, impactMinor: bigint, message: string) =>
+    variances.push({ kind, lineKey, description, expected, invoiced, impactMinor, message });
   const notes: string[] = [];
   const lines: MatchLine[] = [];
   let expected = 0n;
-  const previously = (key: string) => prior.reduce((s, p) => s + p.lines.filter((l) => l.lineKey === key).reduce((a, l) => a + l.quantity, 0n), 0n);
+  const previously = (key: string) => sumMinor(prior.flatMap((p) => p.lines).filter((l) => l.lineKey === key), (l) => l.quantity);
   const seen = new Map<string, bigint>();
   for (const il of invoice.lines) {
     const ol = il.lineKey ? order.lines.find((x) => x.lineKey === il.lineKey && x.priced) : undefined;
     const amount = mulDec(il.quantity, il.unitPriceMinor);
     if (!ol) {
-      variances.push({ kind: 'not_on_order', lineKey: il.lineKey, description: il.description, expected: '—', invoiced: qty(il.quantity, il.unit), impactMinor: amount + pctOf(amount, il.taxRatePct), message: `${il.description}: not on the order.` });
+      vary('not_on_order', il.lineKey, il.description, '—', qty(il.quantity, il.unit), amount + pctOf(amount, il.taxRatePct), `${il.description}: not on the order.`);
       lines.push({ lineKey: il.lineKey, description: il.description, unit: il.unit, ordered: 0n, received: 0n, accepted: 0n, awaitingInspection: 0n, previouslyInvoiced: 0n, invoiced: il.quantity, orderUnitPriceMinor: null, invoiceUnitPriceMinor: il.unitPriceMinor, amountMinor: amount, variances: ['not_on_order'] });
       continue;
     }
+    const name = ol.description;
     const lp = progress.lines.find((x) => x.lineKey === ol.lineKey)!;
     const kinds: VarianceKind[] = [];
+    const flag = (kind: VarianceKind, exp: string, inv: string, impact: bigint, message: string) => { kinds.push(kind); vary(kind, ol.lineKey, name, exp, inv, impact, message); };
     const before = previously(ol.lineKey) + (seen.get(ol.lineKey) ?? 0n);
     seen.set(ol.lineKey, (seen.get(ol.lineKey) ?? 0n) + il.quantity);
-    if (il.unit !== ol.unit) {
-      kinds.push('unit');
-      variances.push({ kind: 'unit', lineKey: ol.lineKey, description: ol.description, expected: ol.unit, invoiced: il.unit, impactMinor: 0n, message: `${ol.description}: billed per ${il.unit}, ordered per ${ol.unit}.` });
-    } else {
-      const allowed = withTolerance(lp.netAccepted, tol.quantityTolerancePct);
-      if (before + il.quantity > allowed) {
-        const over = before + il.quantity - lp.netAccepted;
-        kinds.push('quantity');
-        variances.push({
-          kind: 'quantity', lineKey: ol.lineKey, description: ol.description, expected: qty(max0(lp.netAccepted - before), ol.unit), invoiced: qty(il.quantity, il.unit),
-          impactMinor: mulDec(over < il.quantity ? over : il.quantity, il.unitPriceMinor),
-          message: `${ol.description}: billed ${qty(before + il.quantity, ol.unit)} in total; ${qty(lp.netAccepted, ol.unit)} received, inspected and kept.`,
-        });
+    if (il.unit !== ol.unit) flag('unit', ol.unit, il.unit, 0n, `${name}: billed per ${il.unit}, ordered per ${ol.unit}.`);
+    else {
+      const total = before + il.quantity;
+      if (total > withTolerance(lp.netAccepted, tol.quantityTolerancePct)) {
+        flag('quantity', qty(max0(lp.netAccepted - before), ol.unit), qty(il.quantity, il.unit), mulDec(minBig(total - lp.netAccepted, il.quantity), il.unitPriceMinor),
+          `${name}: billed ${qty(total, ol.unit)} in total; ${qty(lp.netAccepted, ol.unit)} received, inspected and kept.`);
       }
       const priceAllowed = withTolerance(ol.unitPriceMinor, tol.priceTolerancePct);
       if (il.unitPriceMinor > priceAllowed || il.unitPriceMinor < ol.unitPriceMinor - (priceAllowed - ol.unitPriceMinor)) {
-        kinds.push('price');
-        variances.push({
-          kind: 'price', lineKey: ol.lineKey, description: ol.description, expected: String(ol.unitPriceMinor), invoiced: String(il.unitPriceMinor),
-          impactMinor: mulDec(il.quantity, il.unitPriceMinor - ol.unitPriceMinor), message: `${ol.description}: unit price differs from the awarded quote.`,
-        });
+        flag('price', String(ol.unitPriceMinor), String(il.unitPriceMinor), mulDec(il.quantity, il.unitPriceMinor - ol.unitPriceMinor), `${name}: unit price differs from the awarded quote.`);
       }
     }
     if (Math.abs(il.taxRatePct - ol.taxRatePct) > 1e-9) {
-      kinds.push('tax');
-      variances.push({ kind: 'tax', lineKey: ol.lineKey, description: ol.description, expected: `${ol.taxRatePct}%`, invoiced: `${il.taxRatePct}%`, impactMinor: pctOf(amount, il.taxRatePct) - pctOf(amount, ol.taxRatePct), message: `${ol.description}: tax rate ${il.taxRatePct}% on the invoice, ${ol.taxRatePct}% on the order.` });
+      flag('tax', `${ol.taxRatePct}%`, `${il.taxRatePct}%`, pctOf(amount, il.taxRatePct) - pctOf(amount, ol.taxRatePct), `${name}: tax rate ${il.taxRatePct}% on the invoice, ${ol.taxRatePct}% on the order.`);
     }
     const atOrder = mulDec(il.quantity, ol.unitPriceMinor);
     expected += atOrder + pctOf(atOrder, ol.taxRatePct);
-    if (lp.awaitingInspection > 0n) notes.push(`${ol.description}: ${qty(lp.awaitingInspection, ol.unit)} received but not inspected yet, so not billable yet.`);
+    if (lp.awaitingInspection > 0n) notes.push(`${name}: ${qty(lp.awaitingInspection, ol.unit)} received but not inspected yet, so not billable yet.`);
     lines.push({
-      lineKey: ol.lineKey, description: ol.description, unit: ol.unit, ordered: ol.quantity, received: lp.received, accepted: lp.netAccepted, awaitingInspection: lp.awaitingInspection,
+      lineKey: ol.lineKey, description: name, unit: ol.unit, ordered: ol.quantity, received: lp.received, accepted: lp.netAccepted, awaitingInspection: lp.awaitingInspection,
       previouslyInvoiced: before, invoiced: il.quantity, orderUnitPriceMinor: ol.unitPriceMinor, invoiceUnitPriceMinor: il.unitPriceMinor, amountMinor: amount, variances: kinds,
     });
   }
-  const deliveryBefore = prior.reduce((s, p) => s + p.deliveryMinor, 0n);
-  const deliveryAllowed = max0(order.deliveryMinor - deliveryBefore);
+  const deliveryAllowed = max0(order.deliveryMinor - sumMinor(prior, (p) => p.deliveryMinor));
   if (invoice.deliveryMinor > deliveryAllowed) {
-    variances.push({ kind: 'delivery', lineKey: null, description: 'Delivery', expected: String(deliveryAllowed), invoiced: String(invoice.deliveryMinor), impactMinor: invoice.deliveryMinor - deliveryAllowed, message: 'The delivery charge is more than the order allows.' });
+    vary('delivery', null, 'Delivery', String(deliveryAllowed), String(invoice.deliveryMinor), invoice.deliveryMinor - deliveryAllowed, 'The delivery charge is more than the order allows.');
   }
-  const billedDelivery = invoice.deliveryMinor < deliveryAllowed ? invoice.deliveryMinor : deliveryAllowed;
+  const billedDelivery = minBig(invoice.deliveryMinor, deliveryAllowed);
   expected += billedDelivery + pctOf(billedDelivery, order.deliveryTaxRatePct);
   const totals = invoiceTotals(invoice);
   const diff = invoice.statedTotalMinor - totals.grossMinor;
   if ((diff < 0n ? -diff : diff) > BigInt(tol.totalToleranceMinor)) {
-    variances.push({ kind: 'total', lineKey: null, description: 'Invoice total', expected: String(totals.grossMinor), invoiced: String(invoice.statedTotalMinor), impactMinor: diff, message: 'The total on the invoice does not equal its lines, delivery and tax.' });
+    vary('total', null, 'Invoice total', String(totals.grossMinor), String(invoice.statedTotalMinor), diff, 'The total on the invoice does not equal its lines, delivery and tax.');
   }
-  return { status: variances.length ? 'variance' : 'matched', lines, variances, totals, statedTotalMinor: invoice.statedTotalMinor, expectedMinor: expected, notes: [...new Set(notes)] };
+  return { status: variances.length ? 'variance' : 'matched', lines, variances, totals, statedTotalMinor: invoice.statedTotalMinor, expectedMinor: expected, notes: unique(notes) };
 }
 
 /** The invoice command a (re)match calls for, if any. */
@@ -513,13 +496,15 @@ export function invoiceProblems(inv: InvoiceInput & { number: string; issuedOn: 
     if (l.unitPriceMinor < 0n) out.push(`${l.description || 'A line'}: the unit price cannot be negative.`);
   }
   if (inv.statedTotalMinor <= 0n) out.push('Enter the invoice total.');
-  return [...new Set(out)];
+  return unique(out);
 }
 
 // ---------------------------------------------------------------- record-only payment and closing (§14.1)
+const awaitingApproval = (i: { state: InvoiceState }) => i.state === 'awaiting_approval' || i.state === 'submitted';
+
 export function paymentPosition(invoices: { state: InvoiceState; grossMinor: bigint }[], paidMinor: bigint) {
-  const payable = invoices.filter((i) => PAYABLE_INVOICE_STATES.includes(i.state)).reduce((s, i) => s + i.grossMinor, 0n);
-  const pending = invoices.filter((i) => i.state === 'awaiting_approval' || i.state === 'submitted').reduce((s, i) => s + i.grossMinor, 0n);
+  const payable = sumMinor(invoices.filter((i) => PAYABLE_INVOICE_STATES.includes(i.state)), (i) => i.grossMinor);
+  const pending = sumMinor(invoices.filter(awaitingApproval), (i) => i.grossMinor);
   return { payableMinor: payable, pendingApprovalMinor: pending, recordedPaidMinor: paidMinor, balanceMinor: payable - paidMinor };
 }
 
@@ -528,12 +513,13 @@ export function closeBlockers(state: OrderState, p: FulfilmentProgress, invoices
   const blockers: string[] = [];
   const warnings: string[] = [];
   if (state !== 'fulfilled') blockers.push(state === 'disputed' ? 'Resume the order before closing it.' : 'Close the order once everything is delivered, inspected and settled.');
-  if (p.openDeliveries) blockers.push(`${p.openDeliveries} deliver${p.openDeliveries === 1 ? 'y is' : 'ies are'} still booked or on the way.`);
-  if (p.awaitingInspection) blockers.push(`${p.awaitingInspection} deliver${p.awaitingInspection === 1 ? 'y is' : 'ies are'} received but not inspected.`);
-  if (p.openDiscrepancies) blockers.push(`${p.openDiscrepancies} discrepanc${p.openDiscrepancies === 1 ? 'y is' : 'ies are'} not resolved.`);
-  if (p.openReturns) blockers.push(`${p.openReturns} return${p.openReturns === 1 ? ' is' : 's are'} still open.`);
-  const waiting = invoices.filter((i) => i.state === 'awaiting_approval' || i.state === 'submitted').length;
-  if (waiting) blockers.push(`${waiting} invoice${waiting === 1 ? ' has' : 's have'} a variance waiting for approval.`);
+  // "1 delivery is" / "2 deliveries are".
+  const count = (n: number, one: string, many: string, rest: string) => n && blockers.push(`${n} ${n === 1 ? one : many} ${rest}`);
+  count(p.openDeliveries, 'delivery is', 'deliveries are', 'still booked or on the way.');
+  count(p.awaitingInspection, 'delivery is', 'deliveries are', 'received but not inspected.');
+  count(p.openDiscrepancies, 'discrepancy is', 'discrepancies are', 'not resolved.');
+  count(p.openReturns, 'return is', 'returns are', 'still open.');
+  count(invoices.filter(awaitingApproval).length, 'invoice has', 'invoices have', 'a variance waiting for approval.');
   if (!invoices.some((i) => PAYABLE_INVOICE_STATES.includes(i.state))) warnings.push('The supplier has not sent a matched invoice yet.');
   return { blockers, warnings };
 }
