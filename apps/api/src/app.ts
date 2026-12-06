@@ -68,11 +68,12 @@ export async function syncCategories(db: Database, s: Pick<Services, 'pack'>) {
   });
 }
 
+/** Without a real provider, messages go to the log (serverless) or to an outbox file (local development). */
+const devChannel = (config: Config, name: 'sms' | 'email') => (config.messages === 'log' ? createLogChannel(name) : createFileChannel(config.outboxDir, name));
+
 function smsChannel(config: Config) {
   const p = config.providers.sms;
-  if (p.kind === 'twilio') return createTwilioSms(p);
-  if (p.kind === 'termii') return createTermiiSms(p);
-  return config.messages === 'log' ? createLogChannel('sms') : createFileChannel(config.outboxDir, 'sms');
+  return p.kind === 'twilio' ? createTwilioSms(p) : p.kind === 'termii' ? createTermiiSms(p) : devChannel(config, 'sms');
 }
 
 export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: FastifyInstance; services: Services }> {
@@ -84,8 +85,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: 
     config, db, errors, pack: getMarket(config.marketId),
     storage: await openStorage(config),
     sms: smsChannel(config),
-    email: config.providers.email.kind === 'resend' ? createResendEmail(config.providers.email)
-      : config.messages === 'log' ? createLogChannel('email') : createFileChannel(config.outboxDir, 'email'),
+    email: config.providers.email.kind === 'resend' ? createResendEmail(config.providers.email) : devChannel(config, 'email'),
     payments: config.providers.payments.kind === 'paystack' ? createPaystack(config.providers.payments) : createDevPayments(config.publicWebUrl),
     limiter: config.rateLimitStore === 'postgres' ? createPostgresLimiter(db) : createMemoryLimiter(),
     scanner: createScanner(config.malwareScanner),
