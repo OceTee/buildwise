@@ -8,6 +8,7 @@
  * Every brief and result is test data: nothing is written to the database or to any stats; results go to
  * `bench/avatars/out/` (not committed) and a summary to standard output.
  */
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -16,11 +17,33 @@ import {
   COMMON_PLOTS, LIBRARY_PATTERNS, STARTING_BRIEF, accessProblems, askFor, buildingLines, distinctDesigns, doorBetween, ideaOf, institutionalProblems,
   designPage, genuinelyDifferent, isHouse, layoutDna, layoutFamily, normaliseBrief, readBriefText, recipeFromKey, remixGallery, walkThrough, type Design, type DesignBrief, type HomeRoomKey, type Plot, type Preferences,
 } from '../../src/index';
+import {
+  DEFAULT_DESIGN_CONFIG, DEFAULT_PROJECT, billOfMaterials, conceptMetrics, engineeringPlans, furnishFloor, linkProblems, physicalScene, planLandscape, planProject, roofPlanes,
+  roofRunoff, solidsFor, structurePlan, sunHours, worldFor,
+} from '../../src/index';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2); const selfTest = argv.includes('--self-test'); const updateBaseline = argv.includes('--update-baseline');
 const onlyArg = argv.find((a) => a.startsWith('--only='))?.slice(7); const only = onlyArg ? new Set(onlyArg.split(',')) : null;
 const args = argv.filter((a) => !a.startsWith('--') || a === '--sweep'); const sweep = args[0] === '--sweep';
+// Golden output (--golden=<file> writes, --golden-check=<file> compares): a fingerprint of every page and of everything
+// drawn from each design, so a rewrite can be shown to change nothing at all.
+const goldenOut = argv.find((a) => a.startsWith('--golden='))?.slice(9); const goldenCheck = argv.find((a) => a.startsWith('--golden-check='))?.slice(15);
+const golden = new Map<string, Record<string, string>>();
+const fp = (v: unknown) => createHash('sha256').update(JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? String(x) : x)) ?? 'undefined').digest('hex').slice(0, 16);
+function goldenOf(page: ReturnType<typeof designPage>): Record<string, string> {
+  const out: Record<string, string> = { page: fp(page) };
+  page.options.forEach((o, i) => {
+    const d = o.design; const plans = planProject(d, DEFAULT_PROJECT); const land = planLandscape(d, {});
+    const part = (k: string, f: () => unknown) => { try { out[`${i}:${k}`] = fp(f()); } catch (e) { out[`${i}:${k}`] = `throws ${String((e as Error).message).slice(0, 60)}`; } };
+    part('materials', () => billOfMaterials(d, DEFAULT_DESIGN_CONFIG)); part('plans', () => plans); part('landscape', () => land);
+    part('furniture', () => Array.from({ length: d.storeys }, (_, s) => furnishFloor(d, s))); part('walk', () => walkThrough(d)); part('links', () => linkProblems(d));
+    part('metrics', () => conceptMetrics(d)); part('dna', () => layoutDna(d)); part('solids', () => solidsFor(d)); part('roof', () => roofPlanes(d));
+    part('structure', () => structurePlan(d)); part('engineering', () => engineeringPlans(d, DEFAULT_PROJECT, plans));
+    part('scene', () => physicalScene(d, { landscape: land })); part('world', () => worldFor(d, land)); part('sun', () => sunHours(d, 0, 6.5, 172, null)); part('runoff', () => roofRunoff(d));
+  });
+  return out;
+}
 
 // ---------------------------------------------------------------- briefs into the engine's terms
 
@@ -116,6 +139,7 @@ function score(id: string, kind: string, a: Asked, seed: number): Score {
   const t0 = performance.now();
   // What the Build flow shows: the page with its floor-area range and, when too few fit, the fallback ladder.
   const page = designPage(a.plot, a.brief, a.prefs as Preferences, { patterns: LIBRARY_PATTERNS, seed, avoidIds: [], count: Number(process.env.PAGE ?? 6) });
+  if (goldenOut || goldenCheck) golden.set(id, goldenOf(page));
   const ms = Math.round(performance.now() - t0);
   // Counted against the brief the page was drawn for: the ladder may have changed it, and says so.
   const ds = page.options.map((o) => o.design); const brief = normaliseBrief({ ...a.brief, ...(page.adjusted?.patch ?? {}) });
@@ -191,6 +215,12 @@ console.log('\nAsked for but not in the engine yet:'); for (const [k, v] of [...
 // ---------------------------------------------------------------- the self-test (brief section 7: nightly, and on every change)
 // The same fixed briefs every time, scored against a stored baseline: if the engine gets worse, this run fails, the old
 // version stays live (nothing is deployed from a failing run) and GitHub tells the owner.
+if (goldenOut) { writeFileSync(goldenOut, JSON.stringify(Object.fromEntries(golden), null, 1) + '\n'); console.log(`\nGolden output for ${golden.size} briefs written to ${goldenOut}: ${fp([...golden])}`); }
+if (goldenCheck) {
+  const was: Record<string, Record<string, string>> = JSON.parse(readFileSync(goldenCheck, 'utf8')); const diffs: string[] = [];
+  for (const [id, now] of golden) { const w = was[id]; if (!w) { diffs.push(`${id}: not in the golden file`); continue; } for (const k of new Set([...Object.keys(w), ...Object.keys(now)])) if (w[k] !== now[k]) diffs.push(`${id} ${k}`); }
+  if (diffs.length) { console.error(`\nGOLDEN CHECK FAILED, ${diffs.length} outputs differ:\n${diffs.slice(0, 40).join('\n')}`); process.exitCode = 1; } else console.log(`\nGolden check passed: ${golden.size} briefs, every output identical.`);
+}
 if (selfTest || updateBaseline) {
   const base = join(here, 'self-test-baseline.json');
   const mine = {
