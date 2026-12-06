@@ -1,9 +1,8 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { Database } from '../db/database.js';
-import { one } from '../db/database.js';
+import { createHmac } from 'node:crypto';
+import { one, type Database } from '../db/database.js';
 import { z } from 'zod';
 import type { AiArchitectReview, designDigest } from '@bw/domain';
-import { devScanner, type MessageChannel, type Scanner } from './platform.js';
+import { devScanner, safeEqual, type MessageChannel, type Scanner } from './platform.js';
 import type { Config } from '../config.js';
 
 /**
@@ -18,12 +17,15 @@ export class ProviderError extends Error {
   constructor(public provider: string, public status: number, message: string) { super(`${provider}: ${message}`); }
 }
 
+/** POSTs to a provider and returns its JSON answer (null when it is not JSON); an HTTP error becomes a ProviderError. */
+async function post(provider: string, fetchImpl: Fetch, url: string, headers: Record<string, string>, body: string): Promise<any> {
+  return expectOk(provider, await fetchImpl(url, { method: 'POST', headers, body }));
+}
+
 async function expectOk(provider: string, res: Response): Promise<any> {
   const text = await res.text();
-  let body: any = null;
-  try { body = text ? JSON.parse(text) : null; } catch { /* non-JSON error page */ }
   if (!res.ok) throw new ProviderError(provider, res.status, `request failed with HTTP ${res.status}`);
-  return body;
+  try { return text ? JSON.parse(text) : null; } catch { return null; }
 }
 
 // ---------------------------------------------------------------- SMS
@@ -37,12 +39,8 @@ export function createTwilioSms(cfg: TwilioSettings, fetchImpl: Fetch = fetch): 
     async send(to, text) {
       const form = new URLSearchParams({ To: to, Body: text });
       form.set(cfg.from.startsWith('MG') ? 'MessagingServiceSid' : 'From', cfg.from);
-      const res = await fetchImpl(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(cfg.accountSid)}/Messages.json`, {
-        method: 'POST',
-        headers: { authorization: `Basic ${Buffer.from(`${cfg.accountSid}:${cfg.authToken}`).toString('base64')}`, 'content-type': 'application/x-www-form-urlencoded' },
-        body: form.toString(),
-      });
-      await expectOk('twilio', res);
+      await post('twilio', fetchImpl, `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(cfg.accountSid)}/Messages.json`,
+        { authorization: `Basic ${Buffer.from(`${cfg.accountSid}:${cfg.authToken}`).toString('base64')}`, 'content-type': 'application/x-www-form-urlencoded' }, form.toString());
     },
   };
 }
@@ -57,12 +55,8 @@ export function createTermiiSms(cfg: TermiiSettings, fetchImpl: Fetch = fetch): 
   return {
     live: true,
     async send(to, text, kind) {
-      const res = await fetchImpl(`${cfg.baseUrl.replace(/\/$/, '')}/api/sms/send`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ api_key: cfg.apiKey, to: to.replace(/^\+/, ''), from: cfg.senderId, sms: text, type: 'plain', channel: kind === 'otp' ? 'dnd' : 'generic' }),
-      });
-      await expectOk('termii', res);
+      await post('termii', fetchImpl, `${cfg.baseUrl.replace(/\/$/, '')}/api/sms/send`, { 'content-type': 'application/json' },
+        JSON.stringify({ api_key: cfg.apiKey, to: to.replace(/^\+/, ''), from: cfg.senderId, sms: text, type: 'plain', channel: kind === 'otp' ? 'dnd' : 'generic' }));
     },
   };
 }
@@ -75,12 +69,8 @@ export function createResendEmail(cfg: ResendSettings, fetchImpl: Fetch = fetch)
   return {
     live: true,
     async send(to, text, kind) {
-      const res = await fetchImpl('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ from: cfg.from, to: [to], subject: kind === 'otp' ? 'Your Kọ́léNest code' : 'Kọ́léNest update', text }),
-      });
-      await expectOk('resend', res);
+      await post('resend', fetchImpl, 'https://api.resend.com/emails', { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json' },
+        JSON.stringify({ from: cfg.from, to: [to], subject: kind === 'otp' ? 'Your Kọ́léNest code' : 'Kọ́léNest update', text }));
     },
   };
 }
@@ -126,29 +116,22 @@ export function createPaystack(cfg: PaystackSettings, fetchImpl: Fetch = fetch):
   const auth = { authorization: `Bearer ${cfg.secretKey}` };
   const toEvent = (d: any): CheckoutEvent | null => {
     if (!d?.reference || d.amount === undefined || !d.currency) return null;
-    if (d.status === 'success') return { id: `paystack:${d.id}`, type: 'checkout.completed', data: { ref: String(d.reference), amountMinor: String(d.amount), currency: String(d.currency) } };
-    if (d.status === 'failed' || d.status === 'abandoned' || d.status === 'reversed') return { id: `paystack:${d.id}:${d.status}`, type: 'checkout.failed', data: { ref: String(d.reference), amountMinor: String(d.amount), currency: String(d.currency) } };
-    return null;
+    const data = { ref: String(d.reference), amountMinor: String(d.amount), currency: String(d.currency) };
+    if (d.status === 'success') return { id: `paystack:${d.id}`, type: 'checkout.completed', data };
+    return ['failed', 'abandoned', 'reversed'].includes(d.status) ? { id: `paystack:${d.id}:${d.status}`, type: 'checkout.failed', data } : null;
   };
   return {
     kind: 'paystack',
     async start(input) {
-      const res = await fetchImpl(`${base}/transaction/initialize`, {
-        method: 'POST',
-        headers: { ...auth, 'content-type': 'application/json' },
-        body: JSON.stringify({ email: input.email, amount: input.amountMinor.toString(), currency: input.currency, reference: input.ref, callback_url: input.returnUrl, metadata: { description: input.description } }),
-      });
-      const body = await expectOk('paystack', res);
+      const body = await post('paystack', fetchImpl, `${base}/transaction/initialize`, { ...auth, 'content-type': 'application/json' },
+        JSON.stringify({ email: input.email, amount: input.amountMinor.toString(), currency: input.currency, reference: input.ref, callback_url: input.returnUrl, metadata: { description: input.description } }));
       const url = body?.data?.authorization_url;
       if (typeof url !== 'string' || !url.startsWith('https://')) throw new ProviderError('paystack', 502, 'no checkout URL in the response');
       return { url };
     },
     parseWebhook(headers, rawBody) {
       const sig = headers['x-paystack-signature'];
-      if (typeof sig !== 'string') throw new InvalidSignature();
-      const expected = Buffer.from(createHmac('sha512', cfg.secretKey).update(rawBody).digest('hex'));
-      const got = Buffer.from(sig);
-      if (expected.length !== got.length || !timingSafeEqual(expected, got)) throw new InvalidSignature();
+      if (typeof sig !== 'string' || !safeEqual(createHmac('sha512', cfg.secretKey).update(rawBody).digest('hex'), sig)) throw new InvalidSignature();
       const evt = JSON.parse(rawBody);
       return evt?.event === 'charge.success' ? toEvent(evt.data) : null;
     },
@@ -230,11 +213,19 @@ export function toArchitectReview(out: z.infer<typeof ArchitectOutput>): AiArchi
   };
 }
 
+/** An Anthropic client, loaded on first use, that retries a failed call once. */
+export async function anthropicClient(apiKey: string, timeout: number) {
+  const { default: Anthropic } = await import('@anthropic-ai/sdk');
+  return new Anthropic({ apiKey, timeout, maxRetries: 1 });
+}
+
+/** On a policy decline the API retries on a fallback model inside the same call. */
+export const SERVER_FALLBACK = { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const };
+
 /** Anthropic's Claude as the AI architect. Structured output, so the reply is always a valid review or nothing. */
 export async function createClaudeArchitect(cfg: { apiKey: string; model: string }): Promise<ArchitectProvider> {
-  const { default: Anthropic } = await import('@anthropic-ai/sdk');
   const { betaZodOutputFormat } = await import('@anthropic-ai/sdk/helpers/beta/zod');
-  const client = new Anthropic({ apiKey: cfg.apiKey, timeout: 90_000, maxRetries: 1 });
+  const client = await anthropicClient(cfg.apiKey, 90_000);
   return {
     live: true,
     model: cfg.model,
@@ -242,9 +233,7 @@ export async function createClaudeArchitect(cfg: { apiKey: string; model: string
       const res = await client.beta.messages.parse({
         model: cfg.model,
         max_tokens: 16000,
-        // On a policy decline the API retries on a fallback model in the same call.
-        betas: ['server-side-fallback-2026-07-01'],
-        fallbacks: 'default',
+        ...SERVER_FALLBACK,
         output_config: { effort: 'medium', format: betaZodOutputFormat(ArchitectOutput) },
         system: ARCHITECT_SYSTEM,
         messages: [{ role: 'user', content: architectMessage(input) }],
@@ -279,8 +268,7 @@ export const noBuilder: BuilderProvider = { live: false, model: 'local', chat: a
  * model explains. The long system prompt is cached; each request carries the conversation and the project context.
  */
 export async function createClaudeBuilder(cfg: { apiKey: string; model: string }): Promise<BuilderProvider> {
-  const { default: Anthropic } = await import('@anthropic-ai/sdk');
-  const client = new Anthropic({ apiKey: cfg.apiKey, timeout: 120_000, maxRetries: 1 });
+  const client = await anthropicClient(cfg.apiKey, 120_000);
   return {
     live: true,
     model: cfg.model,
@@ -295,9 +283,7 @@ export async function createClaudeBuilder(cfg: { apiKey: string; model: string }
         const res = await client.beta.messages.create({
           model: cfg.model,
           max_tokens: 16000,
-          // On a policy decline the API retries on a fallback model inside the same call.
-          betas: ['server-side-fallback-2026-07-01'],
-          fallbacks: 'default',
+          ...SERVER_FALLBACK,
           output_config: { effort: 'medium' },
           system: [{ type: 'text', text: input.system, cache_control: { type: 'ephemeral' } }],
           tools: input.tools as never,
@@ -326,9 +312,6 @@ export async function createClaudeBuilder(cfg: { apiKey: string; model: string }
   };
 }
 
-// ---------------------------------------------------------------- rate limiting
-
-/** Fixed one-minute windows. Returns 0 when allowed, otherwise the seconds until the window resets. */
 // ---------------------------------------------------------------- malware scanning
 /**
  * The scanner that checks every uploaded document before it leaves quarantine (MALWARE_SCANNER). Only the
@@ -341,6 +324,9 @@ export function createScanner(kind: Config['malwareScanner']): Scanner {
   }
 }
 
+// ---------------------------------------------------------------- rate limiting
+
+/** Fixed one-minute windows: `hit` returns 0 when allowed, otherwise the seconds until the window resets. */
 export interface RateLimiter { hit(key: string, limit: number): Promise<number> }
 
 /** Per process. Fine for one long-running server; on serverless every instance has its own count. */

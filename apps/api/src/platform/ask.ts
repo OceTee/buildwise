@@ -21,3 +21,24 @@ export async function askModel(o: { name: string; url: string; headers: Record<s
   o.warn(`${o.name} HTTP ${res.status} (${code})`);
   return { body: null, retry: RETRY_NEXT.has(res.status) };
 }
+
+export const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+export const OPENAI_BASE = 'https://api.openai.com/v1';
+export const geminiHeaders = (apiKey: string) => ({ 'x-goog-api-key': apiKey, 'content-type': 'application/json' });
+
+/** What every model adapter takes with defaults filled in: the fetch, the base URL (no trailing slash), the warning sink. */
+export function apiOf(cfg: { fetch?: typeof globalThis.fetch; baseUrl?: string; warn?: (m: string) => void }, defaultBase: string) {
+  return { fetch: cfg.fetch ?? globalThis.fetch, base: (cfg.baseUrl ?? defaultBase).replace(/\/$/, ''), warn: cfg.warn ?? ((m: string) => console.warn(m)) };
+}
+
+/** A comma-separated model chain, best first. */
+export const modelChain = (model: string) => model.split(',').map((m) => m.trim()).filter(Boolean);
+
+/** Asks each model in turn until one answers: `next` hands over to the following model, null stops the chain. */
+export async function firstAnswer<T>(models: string[], once: (model: string) => Promise<T | 'next' | null>): Promise<T | null> {
+  for (const m of models) {
+    const r = await once(m);
+    if (r !== 'next') return r;
+  }
+  return null;
+}

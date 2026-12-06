@@ -15,9 +15,9 @@
 import { z } from 'zod';
 import { ASSISTANT_INTENTS, BUILDING_TYPE_KEYS, PRIORITY_KEYS, PURPOSES, TASTE_KEYS, normaliseBrief, validPlot, type AssistantIntent, type DesignBrief, type Priority, type Purpose, type Taste } from '@bw/domain';
 import { PERSONA } from '../ai/persona.js';
-import { geminiSchema, interactionText } from './designer.js';
+import { geminiSchema, interactionText, toolSchema } from './designer.js';
 import { ARCHITECT_SYSTEM, ArchitectOutput, architectMessage, toArchitectReview, type ArchitectProvider, type BuilderProvider } from './providers.js';
-import { askModel } from './ask.js';
+import { apiOf, askModel, GEMINI_BASE, geminiHeaders, modelChain } from './ask.js';
 
 export interface GeminiSettings {
   apiKey: string;
@@ -29,7 +29,6 @@ export interface GeminiSettings {
   warn?: (m: string) => void;
 }
 
-
 type Step = { type?: string; [k: string]: unknown };
 export interface Interaction { model: string; status: string; steps: Step[]; body: unknown }
 
@@ -38,27 +37,18 @@ export interface Interaction { model: string; status: string; steps: Step[]; bod
  * already using). Null when every model failed or declined.
  */
 export async function interact(cfg: GeminiSettings, label: string, request: Record<string, unknown>, only?: string): Promise<Interaction | null> {
-  const fetchImpl = cfg.fetch ?? globalThis.fetch;
-  const base = (cfg.baseUrl ?? 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '');
-  const warn = cfg.warn ?? ((m: string) => console.warn(m));
-  const models = only ? [only] : cfg.model.split(',').map((m) => m.trim()).filter(Boolean);
-  for (const model of models) {
-    const { body, retry } = await askModel({ name: `gemini ${label}: ${model}`, url: `${base}/interactions`, headers: { 'x-goog-api-key': cfg.apiKey, 'content-type': 'application/json' }, body: JSON.stringify({ model, store: false, ...request }), timeoutMs: cfg.timeoutMs ?? 90_000, fetch: fetchImpl, warn });
+  const api = apiOf(cfg, GEMINI_BASE);
+  for (const model of only ? [only] : modelChain(cfg.model)) {
+    const { body, retry } = await askModel({
+      ...api, name: `gemini ${label}: ${model}`, url: `${api.base}/interactions`, headers: geminiHeaders(cfg.apiKey),
+      body: JSON.stringify({ model, store: false, ...request }), timeoutMs: cfg.timeoutMs ?? 90_000,
+    });
     if (!body) { if (retry) continue; return null; }
     const status = typeof body?.status === 'string' ? body.status : 'completed';
-    if (status !== 'completed' && status !== 'requires_action') { warn(`gemini ${label}: ${model} status ${status.slice(0, 30)}`); continue; }
+    if (status !== 'completed' && status !== 'requires_action') { api.warn(`gemini ${label}: ${model} status ${status.slice(0, 30)}`); continue; }
     return { model: typeof body?.model === 'string' ? body.model : model, status, steps: Array.isArray(body?.steps) ? body.steps : [], body };
   }
   return null;
-}
-
-/** Function declarations take a JSON Schema subset: limits and open-ended objects are described, not enforced. */
-function toolSchema(schema: unknown): unknown {
-  if (Array.isArray(schema)) return schema.map(toolSchema);
-  if (!schema || typeof schema !== 'object') return schema;
-  return Object.fromEntries(Object.entries(geminiSchema(schema) as Record<string, unknown>)
-    .filter(([k]) => k !== 'additionalProperties')
-    .map(([k, v]) => [k, k === 'properties' ? Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([p, d]) => [p, toolSchema(d)])) : toolSchema(v)]));
 }
 
 const text = (t: string) => [{ type: 'text', text: t }];

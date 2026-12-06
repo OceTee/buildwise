@@ -22,6 +22,12 @@ export const tooMany = (m: string, retryAfter: number) => new ApiError(429, 'RAT
 
 export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
 
+/** Compares a computed signature with a given one in constant time. */
+export function safeEqual(expected: string, given: string): boolean {
+  const a = Buffer.from(expected), b = Buffer.from(given);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 // ---------------------------------------------------------------- audit (append-only, hash-chained, §20.4)
 export async function audit(sql: Sql, e: { actorUserId: string | null; action: string; targetType: string; targetId: string; reason?: string | null; metadata?: Record<string, unknown> }) {
   // Serialise writers so the chain never forks; the app role may append but not update audit rows, so a
@@ -176,9 +182,7 @@ export function signFileToken(secret: string, t: Omit<FileToken, 'exp'>, ttlSec:
 export function verifyFileToken(secret: string, token: string, op: FileToken['op']): FileToken | null {
   const [body, sig] = token.split('.');
   if (!body || !sig) return null;
-  const expected = Buffer.from(createHmac('sha256', secret).update(body).digest('base64url'));
-  const got = Buffer.from(sig);
-  if (expected.length !== got.length || !timingSafeEqual(expected, got)) return null;
+  if (!safeEqual(createHmac('sha256', secret).update(body).digest('base64url'), sig)) return null;
   try {
     const t = JSON.parse(Buffer.from(body, 'base64url').toString()) as FileToken;
     return t.op === op && t.exp > Date.now() / 1000 ? t : null;
@@ -283,7 +287,5 @@ export function verifyWebhook(secret: string, header: string | undefined, rawBod
   const parts = Object.fromEntries(header.split(',').map((kv) => kv.split('=') as [string, string]));
   const ts = Number(parts.t);
   if (!ts || Math.abs(Date.now() / 1000 - ts) > toleranceSec || !parts.v1) return false;
-  const expected = Buffer.from(createHmac('sha256', secret).update(`${ts}.${rawBody}`).digest('hex'));
-  const got = Buffer.from(parts.v1);
-  return expected.length === got.length && timingSafeEqual(expected, got);
+  return safeEqual(createHmac('sha256', secret).update(`${ts}.${rawBody}`).digest('hex'), parts.v1);
 }

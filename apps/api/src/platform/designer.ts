@@ -1,4 +1,5 @@
-import { askModel } from './ask.js';
+import { apiOf, askModel, firstAnswer, GEMINI_BASE, geminiHeaders, modelChain } from './ask.js';
+import { anthropicClient, SERVER_FALLBACK } from './providers.js';
 /**
  * The AI designer: a model that composes the massing and room layout of a building as structured JSON.
  * Gemini through Google's Interactions API (POST /v1beta/interactions, `response_format` JSON schema, the answer in
@@ -42,46 +43,55 @@ export function interactionText(body: unknown): string | null {
   return null;
 }
 
+const LIMITS = ['minimum', 'maximum', 'minItems', 'maxItems'];
+
+/** A JSON schema without the given keywords at any depth (property names are kept); `close` shuts every object. */
+export function stripSchema(schema: unknown, drop: readonly string[], close = false): unknown {
+  if (Array.isArray(schema)) return schema.map((x) => stripSchema(x, drop, close));
+  if (!schema || typeof schema !== 'object') return schema;
+  const out: Record<string, unknown> = Object.fromEntries(Object.entries(schema).filter(([k]) => !drop.includes(k)).map(([k, v]) => [k,
+    k === 'properties' ? Object.fromEntries(Object.entries(v as object).map(([p, d]) => [p, stripSchema(d, drop, close)])) : stripSchema(v, drop, close)]));
+  if (close && out.type === 'object') out.additionalProperties = false;
+  return out;
+}
+
 /**
  * Gemini refuses schemas whose constraints make "too many states"; numeric and array limits are the usual cause.
  * They are dropped here (BuildWise checks the layout anyway); enums and required fields stay.
  */
-export function geminiSchema(schema: unknown): unknown {
-  if (Array.isArray(schema)) return schema.map(geminiSchema);
-  if (!schema || typeof schema !== 'object') return schema;
-  return Object.fromEntries(Object.entries(schema as Record<string, unknown>)
-    .filter(([k]) => !['minimum', 'maximum', 'minItems', 'maxItems'].includes(k))
-    .map(([k, v]) => [k, k === 'properties' ? Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([p, d]) => [p, geminiSchema(d)])) : geminiSchema(v)]));
-}
+export const geminiSchema = (schema: unknown) => stripSchema(schema, LIMITS);
+
+/** Gemini function declarations take a JSON Schema subset: limits and open-ended objects are described, not enforced. */
+export const toolSchema = (schema: unknown) => stripSchema(schema, [...LIMITS, 'additionalProperties']);
 
 /**
  * `model` may be a comma-separated chain (best first): free-tier capacity varies by model and hour, so a model that
  * is busy (429/5xx), times out or stops short hands over to the next one.
  */
 export function createGeminiDesigner(cfg: GeminiDesignerSettings): DesignerProvider {
-  const fetchImpl = cfg.fetch ?? globalThis.fetch;
-  const base = (cfg.baseUrl ?? 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '');
-  const warn = cfg.warn ?? ((m: string) => console.warn(m));
-  const models = cfg.model.split(',').map((m) => m.trim()).filter(Boolean);
+  const api = apiOf(cfg, GEMINI_BASE);
+  const { warn } = api;
+  const models = modelChain(cfg.model);
   // Many quick attempts with corrections in between beat one slow one: the light models first, and no long waits.
   const quick = [...models.filter((m) => /lite/.test(m)), ...models.filter((m) => !/lite/.test(m))].slice(0, 3);
+  const content = cfg.transport === 'generateContent';
   const once = async (model: string, { system, prompt, schema, maxOutputTokens, quick: fast }: DesignerInput, image?: CritiqueInput['image']): Promise<{ value: unknown } | 'next' | null> => {
-    const content = cfg.transport === 'generateContent';
     const { body, retry } = await askModel({
-      name: `gemini designer: ${model}`, url: content ? `${base}/models/${encodeURIComponent(model)}:generateContent` : `${base}/interactions`, headers: { 'x-goog-api-key': cfg.apiKey, 'content-type': 'application/json' }, timeoutMs: fast ? 40_000 : cfg.timeoutMs ?? 180_000, fetch: fetchImpl, warn,
+      ...api, name: `gemini designer: ${model}`, url: content ? `${api.base}/models/${encodeURIComponent(model)}:generateContent` : `${api.base}/interactions`,
+      headers: geminiHeaders(cfg.apiKey), timeoutMs: fast ? 40_000 : cfg.timeoutMs ?? 180_000,
       body: JSON.stringify(content ? {
-      systemInstruction: { parts: [{ text: system }] },
-      contents: [{ role: 'user', parts: [{ text: prompt }, ...(image ? [{ inlineData: { mimeType: image.mediaType, data: image.data } }] : [])] }],
-      generationConfig: { maxOutputTokens: maxOutputTokens ?? 12_000, responseMimeType: 'application/json', responseJsonSchema: geminiSchema(schema) },
-    } : {
-      model,
-      system_instruction: system,
-      // With a picture (the critique): the prompt and the image as content parts; Gemini can see.
-      input: image ? [{ type: 'text', text: prompt }, { type: 'image', data: image.data, mime_type: image.mediaType }] : prompt,
-      store: false,
-      generation_config: { thinking_level: 'medium', max_output_tokens: maxOutputTokens ?? 60_000 },
-      response_format: { type: 'text', mime_type: 'application/json', schema: geminiSchema(schema) },
-    }),
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: 'user', parts: [{ text: prompt }, ...(image ? [{ inlineData: { mimeType: image.mediaType, data: image.data } }] : [])] }],
+        generationConfig: { maxOutputTokens: maxOutputTokens ?? 12_000, responseMimeType: 'application/json', responseJsonSchema: geminiSchema(schema) },
+      } : {
+        model,
+        system_instruction: system,
+        // With a picture (the critique): the prompt and the image as content parts; Gemini can see.
+        input: image ? [{ type: 'text', text: prompt }, { type: 'image', data: image.data, mime_type: image.mediaType }] : prompt,
+        store: false,
+        generation_config: { thinking_level: 'medium', max_output_tokens: maxOutputTokens ?? 60_000 },
+        response_format: { type: 'text', mime_type: 'application/json', schema: geminiSchema(schema) },
+      }),
     });
     if (!body) return retry ? 'next' : null;
     if (body?.status && body.status !== 'completed') { warn(`gemini designer: ${model} status ${String(body.status).slice(0, 30)}`); return 'next'; }
@@ -92,14 +102,7 @@ export function createGeminiDesigner(cfg: GeminiDesignerSettings): DesignerProvi
     if (!text) { warn(`gemini designer: ${model} gave no text`); return 'next'; }
     try { return { value: JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, '')) }; } catch { warn(`gemini designer: ${model} answer is not JSON`); return 'next'; }
   };
-  const run = async (input: DesignerInput, image?: CritiqueInput['image']) => {
-    for (const m of input.quick ? quick : models) {
-      const r = await once(m, input, image);
-      if (r === null) return null;
-      if (r !== 'next') return r.value;
-    }
-    return null;
-  };
+  const run = async (input: DesignerInput, image?: CritiqueInput['image']) => (await firstAnswer(input.quick ? quick : models, (m) => once(m, input, image)))?.value ?? null;
   return {
     live: true,
     model: models.join(','),
@@ -116,17 +119,7 @@ export function createGeminiDesigner(cfg: GeminiDesignerSettings): DesignerProvi
  * (`additionalProperties: false`). The same schema the other designers use, adjusted; the limits are still checked
  * by BuildWise when the layout comes back.
  */
-export function claudeSchema(schema: unknown): unknown {
-  if (Array.isArray(schema)) return schema.map(claudeSchema);
-  if (!schema || typeof schema !== 'object') return schema;
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(schema as Record<string, unknown>)) {
-    if (['minimum', 'maximum', 'minItems', 'maxItems', 'minLength', 'maxLength', 'multipleOf'].includes(k)) continue;
-    out[k] = k === 'properties' ? Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([p, d]) => [p, claudeSchema(d)])) : claudeSchema(v);
-  }
-  if (out.type === 'object') out.additionalProperties = false;
-  return out;
-}
+export const claudeSchema = (schema: unknown) => stripSchema(schema, [...LIMITS, 'minLength', 'maxLength', 'multipleOf'], true);
 
 /** The text of a Claude answer, parsed as JSON (null when it declined or was cut short). */
 function claudeJson(msg: { stop_reason: string | null; content: { type: string; text?: string }[] }, warn: (m: string) => void): unknown | null {
@@ -143,16 +136,14 @@ function claudeJson(msg: { stop_reason: string | null; content: { type: string; 
 
 /** Claude (Opus) composes the building as structured JSON, and can look at a 3D snapshot of it and revise it. */
 export async function createClaudeDesigner(cfg: { apiKey: string; model: string; warn?: (m: string) => void }): Promise<DesignerProvider> {
-  const { default: Anthropic } = await import('@anthropic-ai/sdk');
-  const client = new Anthropic({ apiKey: cfg.apiKey, timeout: 600_000, maxRetries: 1 });
+  const client = await anthropicClient(cfg.apiKey, 600_000);
   const warn = cfg.warn ?? ((m: string) => console.warn(m));
   const run = async (system: string, content: unknown[], schema: Record<string, unknown>) => {
     // Long structured answers (a whole building): stream, and take the final message.
     const stream = client.beta.messages.stream({
       model: cfg.model,
       max_tokens: 128_000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
+      ...SERVER_FALLBACK,
       output_config: { effort: 'medium', format: { type: 'json_schema', schema: claudeSchema(schema) as Record<string, unknown> } },
       system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
       messages: [{ role: 'user', content: content as never }],
@@ -170,6 +161,14 @@ export async function createClaudeDesigner(cfg: { apiKey: string; model: string;
   };
 }
 
+/** The first designer's answer, trying each in turn; a failure is logged by its error name and the next one asked. */
+async function firstOf(list: DesignerProvider[], failed: string, ask: (d: DesignerProvider) => Promise<unknown | null>) {
+  for (const d of list) {
+    try { const r = await ask(d); if (r) return r; } catch (err) { console.warn(`designer ${d.model} ${failed}: ${(err as Error)?.name ?? 'error'}`); }
+  }
+  return null;
+}
+
 /** Tries each designer in turn (Claude first, a free model as the fallback): the first answer wins. */
 export function chainDesigners(list: DesignerProvider[]): DesignerProvider {
   const live = list.filter((d) => d.live);
@@ -178,20 +177,8 @@ export function chainDesigners(list: DesignerProvider[]): DesignerProvider {
   return {
     live: true,
     model: live.map((d) => d.model).join(' > '),
-    async compose(input) {
-      for (const d of live) {
-        try { const r = await d.compose(input); if (r) return r; } catch (err) { console.warn(`designer ${d.model} failed: ${(err as Error)?.name ?? 'error'}`); }
-      }
-      return null;
-    },
+    compose: (input) => firstOf(live, 'failed', (d) => d.compose(input)),
     // Every designer that can see, in order: one that fails or declines hands the picture to the next.
-    ...(seers.length ? {
-      critique: async (input: CritiqueInput) => {
-        for (const d of seers) {
-          try { const r = await d.critique!(input); if (r) return r; } catch (err) { console.warn(`designer ${d.model} critique failed: ${(err as Error)?.name ?? 'error'}`); }
-        }
-        return null;
-      },
-    } : {}),
+    ...(seers.length ? { critique: (input: CritiqueInput) => firstOf(seers, 'critique failed', (d) => d.critique!(input)) } : {}),
   };
 }
