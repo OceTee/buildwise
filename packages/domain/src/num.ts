@@ -1,4 +1,4 @@
-/** Small arithmetic every module uses. */
+/** Small arithmetic and list helpers every module uses. */
 export const r1 = (n: number) => Math.round(n * 10) / 10;
 export const r2 = (n: number) => Math.round(n * 100) / 100;
 export const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -13,3 +13,5 @@ export const listed = (xs: string[], max: number) => (xs.length > max ? `${xs.sl
 export const unique = <T>(xs: Iterable<T>) => [...new Set(xs)];
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 86_400_000;
+/** The messages whose condition holds, in order: a validation table of `[problem?, message]` rows. */
+export const failing = (checks: [boolean, string][]) => checks.filter(([bad]) => bad).map(([, message]) => message);

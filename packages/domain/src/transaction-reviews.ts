@@ -1,4 +1,5 @@
 import type { OrderState } from './procurement';
+import { DAY_MS, r1 } from './num';
 
 /**
  * Transaction reviews, Release 3 third slice (spec §13.4). Only the two parties to a completed or terminated order can
@@ -62,7 +63,7 @@ export function reviewEligibilityFor(
 ): { ok: true; closesAt: string } | { ok: false; reason: string; closesAt: string | null } {
   const since = reviewableSince(o);
   if (!since) return { ok: false, reason: 'You can review once the order is delivered in full, closed or cancelled after confirmation.', closesAt: null };
-  const closesAt = new Date(new Date(since).getTime() + cfg.windowDays * 86_400_000).toISOString();
+  const closesAt = new Date(new Date(since).getTime() + cfg.windowDays * DAY_MS).toISOString();
   if (already) return { ok: false, reason: 'You have already reviewed this order. Each side reviews once.', closesAt };
   if (now.getTime() > new Date(closesAt).getTime()) return { ok: false, reason: `Reviews close ${cfg.windowDays} days after the order completes.`, closesAt };
   return { ok: true, closesAt };
@@ -81,10 +82,8 @@ export function ratingProblems(side: ReviewSide, ratings: Record<string, number>
   return out;
 }
 
-export const overallRating = (ratings: Record<string, number>) => {
-  const v = Object.values(ratings);
-  return v.length ? Math.round((v.reduce((a, b) => a + b, 0) / v.length) * 10) / 10 : 0;
-};
+const avg = (xs: number[]) => (xs.length ? r1(xs.reduce((a, b) => a + b, 0) / xs.length) : null);
+export const overallRating = (ratings: Record<string, number>) => avg(Object.values(ratings)) ?? 0;
 
 /** The other side's review shows once both have reviewed or the window has closed. Your own always shows to you. */
 export function counterpartVisible(bothSubmitted: boolean, closesAt: string | null, now: Date): boolean {
@@ -102,7 +101,6 @@ export interface ReviewSummary {
 /** Averages of the client-side dimensions over published reviews of a provider. */
 export function reviewSummary(reviews: { ratings: Record<string, number> }[], minSample: number): ReviewSummary {
   const enough = reviews.length >= minSample;
-  const avg = (xs: number[]) => (xs.length ? Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10) / 10 : null);
   return {
     count: reviews.length, enough,
     overall: enough ? avg(reviews.map((r) => overallRating(r.ratings))) : null,
