@@ -72,8 +72,11 @@ export async function publish(sql: Sql, type: EventType, payload: Record<string,
   eventPublished(id);
 }
 
+/** Each named person once, skipping blanks. */
+const people = (userIds: (string | null | undefined)[]) => new Set(userIds.filter(Boolean) as string[]);
+
 export async function notify(sql: Sql, userIds: (string | null | undefined)[], n: { kind: string; title: string; body: string; link?: string | null }) {
-  for (const u of new Set(userIds.filter(Boolean) as string[])) {
+  for (const u of people(userIds)) {
     await sql.query(`insert into notifications (id, user_id, kind, title, body, link) values ($1, $2, $3, $4, $5, $6)`, [uuidv7(), u, n.kind, n.title, n.body, n.link ?? null]);
   }
 }
@@ -84,7 +87,7 @@ export async function notify(sql: Sql, userIds: (string | null | undefined)[], n
  */
 export async function notifyCoalesced(sql: Sql, userIds: (string | null | undefined)[], group: string, n: { kind: string; title: (count: number) => string; body: string; link?: string | null }): Promise<Map<string, number>> {
   const out = new Map<string, number>();
-  for (const u of new Set(userIds.filter(Boolean) as string[])) {
+  for (const u of people(userIds)) {
     const r = await one<{ count: number }>(sql, `select app_notify_coalesced($1, $2, $3, $4, $5, $6, $7, $8) as count`,
       [uuidv7(), u, n.kind, n.title(1), n.title(1000001).replace('1000001', '{n}'), n.body, n.link ?? null, group]);
     out.set(u, Number(r!.count));
@@ -190,8 +193,7 @@ export function verifyFileToken(secret: string, token: string, op: FileToken['op
 }
 
 /** File type from magic bytes, never from the extension (§12.2). */
-export function sniffType(head: Buffer): string | null {
-  const b = head;
+export function sniffType(b: Buffer): string | null {
   const starts = (sig: number[], at = 0) => sig.every((v, i) => b[at + i] === v);
   if (starts([0x25, 0x50, 0x44, 0x46, 0x2d])) return 'application/pdf';
   if (starts([0x89, 0x50, 0x4e, 0x47])) return 'image/png';
@@ -202,9 +204,8 @@ export function sniffType(head: Buffer): string | null {
   if (b.toString('latin1', 0, 4) === 'ISO-') return 'application/x-step';    // IFC
   const text = b.toString('utf8', 0, Math.min(b.length, 512));
   // eslint-disable-next-line no-control-regex
-  if (!/[\x00-\x08\x0e-\x1f]/.test(text) && /^\s*0\s*\r?\nSECTION/.test(text)) return 'image/vnd.dxf';
-  if (!/[\x00-\x08\x0e-\x1f]/.test(text) && text.includes(',')) return 'text/csv';
-  return null;
+  if (/[\x00-\x08\x0e-\x1f]/.test(text)) return null;
+  return /^\s*0\s*\r?\nSECTION/.test(text) ? 'image/vnd.dxf' : text.includes(',') ? 'text/csv' : null;
 }
 
 /** Malware scan adapter. Development detects the EICAR test signature only; production plugs in a real scanner. */

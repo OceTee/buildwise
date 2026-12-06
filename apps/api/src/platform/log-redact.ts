@@ -16,15 +16,13 @@ const PHONE = /(?<![\w-])(\+|%2B)?\d{7,15}(?![\w-])/g;
 export function redactUrl(url: string | undefined): string {
   if (!url) return '';
   const q = url.indexOf('?');
-  let path = q === -1 ? url : url.slice(0, q);
   const query = q === -1 ? '' : url.slice(q + 1);
-  for (const [re, to] of SECRET_PATHS) path = path.replace(re, to);
-  path = redactText(path);
+  const path = redactText(SECRET_PATHS.reduce((p, [re, to]) => p.replace(re, to), q === -1 ? url : url.slice(0, q)));
   if (!query) return path;
   const parts = query.split('&').map((pair) => {
     const eq = pair.indexOf('=');
-    const name = eq === -1 ? pair : pair.slice(0, eq);
     if (eq === -1) return redactText(pair);
+    const name = pair.slice(0, eq);
     return SECRET_PARAMS.test(decodeSafe(name)) ? `${name}=[redacted]` : `${name}=${redactText(pair.slice(eq + 1))}`;
   });
   return `${path}?${parts.join('&')}`;
