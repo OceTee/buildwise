@@ -51,8 +51,8 @@ export function screenFeedback(text: string, pack: Pick<MarketPack, 'scamPhrases
   return { message: redacted.slice(0, FEEDBACK_MAX_CHARS), flags: [...flags].sort() };
 }
 
-/** The same patterns as the assistant's `redact`, without its 1000-character cap. */
-function removeContacts(text: string): string {
+/** Emails and long digit runs (phone numbers) out; the assistant's `redact` is this with a 1000-character cap. */
+export function removeContacts(text: string): string {
   return text
     .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[email]')
     .replace(/\+?\d[\d\s-]{8,}\d/g, '[number]');
