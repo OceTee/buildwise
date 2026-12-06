@@ -138,7 +138,8 @@ export async function deletionPlan(sql: Sql, userId: string) {
             (select count(*)::int from project_members x join users xu on xu.id = x.user_id where x.project_id = p.id and x.role = 'owner' and x.user_id <> $1 and xu.status = 'active') as other_owners
        from projects p join project_members pm on pm.project_id = p.id where pm.user_id = $1`, [userId]);
   // Owned alone: closed or archived. Shared: the person leaves.
-  const pick = (rows: Row[], sole: boolean) => rows.filter((r) => (r.role === 'owner' && r.other_owners === 0) === sole).map((r) => ({ id: r.id as string, name: r.name as string }));
+  const pick = (rows: Row[], sole: boolean) => rows.filter((r) => (r.role === 'owner' && r.other_owners === 0) === sole)
+    .map((r) => ({ id: r.id as string, name: r.name as string }));
   return { closesBusinesses: pick(orgs, true), leavesBusinesses: pick(orgs, false), archivesProjects: pick(projects, true), leavesProjects: pick(projects, false) };
 }
 

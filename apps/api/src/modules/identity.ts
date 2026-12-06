@@ -17,16 +17,16 @@ const codeHash = (s: Services, phone: string, code: string) => sha256(`${s.confi
 /** The number in this market's form, or a 400; `hint` names the market's calling code (forms that ask for a new number). */
 function phoneOrThrow(s: Services, raw: string, hint = false) {
   const phone = normalizePhone(raw, s.pack);
-  if (!phone) throw badRequest('INVALID_PHONE', hint ? `Enter a mobile number for this market (${s.pack.phone.defaultCallingCode}).` : 'Enter a valid mobile number.');
-  return phone;
+  if (phone) return phone;
+  throw badRequest('INVALID_PHONE', hint ? `Enter a mobile number for this market (${s.pack.phone.defaultCallingCode}).` : 'Enter a valid mobile number.');
 }
 
 const knownArea = (s: Services, code: string) => s.pack.regions.some((r) => r.areas.some((a) => a.code === code));
 
 /** Verified businesses reserve their trading name; close matches are refused (§3.11, impersonation control). */
 async function refuseReservedName(sql: Sql, name: string, exceptOrgId: string | null = null) {
-  const reserved = await one<{ name: string }>(sql,
-    `select name from organizations where reserved_name and ($2::uuid is null or id <> $2) and similarity(lower(name), lower($1)) > 0.6 limit 1`, [name, exceptOrgId]);
+  const reserved = await one<{ name: string }>(sql, `select name from organizations
+    where reserved_name and ($2::uuid is null or id <> $2) and similarity(lower(name), lower($1)) > 0.6 limit 1`, [name, exceptOrgId]);
   if (reserved) throw conflict('NAME_RESERVED', `“${reserved.name}” is a verified business name. Choose a name that clearly identifies your own business.`);
 }
 
@@ -94,7 +94,9 @@ async function issueOtp(sql: Sql, s: Services, phone: string, client: Client, pu
   if (perNumber >= (s.config.otpLimitPerHour ?? lim.otpPerNumberPerHour) || perIp >= (s.config.otpLimitPerHour ?? lim.otpPerIpPerHour)) {
     throw tooMany('Too many codes requested. Wait a while before trying again.', 3600);
   }
-  if (client.deviceId && (await lastHour('device_id', client.deviceId)) >= lim.otpPerIpPerHour) throw tooMany('Too many codes requested from this device.', 3600);
+  if (client.deviceId && (await lastHour('device_id', client.deviceId)) >= lim.otpPerIpPerHour) {
+    throw tooMany('Too many codes requested from this device.', 3600);
+  }
   // The daily SMS caps (market pack `messaging`): past one, codes by SMS pause and ops are told.
   const reserved = await reserveSms(sql, s.pack, phone);
   if (!reserved.sent) {

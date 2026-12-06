@@ -45,11 +45,15 @@ export function registerFeedback(app: FastifyInstance, s: Services) {
       const deviceHash = client.deviceId ? hashOf(s, 'device', client.deviceId) : null;
       const lastHour = async (column: 'ip_hash' | 'device_hash' | 'user_id', value: string) =>
         count(sql, `select count(*)::int as n from feedback where ${column} = $1 and created_at > now() - interval '1 hour'`, [value]);
-      if ((await lastHour('ip_hash', ipHash)) >= lim.feedbackPerIpPerHour) throw tooMany('Thanks, we have had a lot of feedback from this connection. Try again in an hour.', 3600);
+      if ((await lastHour('ip_hash', ipHash)) >= lim.feedbackPerIpPerHour) {
+        throw tooMany('Thanks, we have had a lot of feedback from this connection. Try again in an hour.', 3600);
+      }
       if (deviceHash && (await lastHour('device_hash', deviceHash)) >= lim.feedbackPerDevicePerHour) {
         throw tooMany('Thanks, we have had a lot of feedback from this device. Try again in an hour.', 3600);
       }
-      if (user && (await lastHour('user_id', user.id)) >= lim.feedbackPerDevicePerHour) throw tooMany('Thanks, we have had a lot of feedback from you this hour. Try again later.', 3600);
+      if (user && (await lastHour('user_id', user.id)) >= lim.feedbackPerDevicePerHour) {
+        throw tooMany('Thanks, we have had a lot of feedback from you this hour. Try again later.', 3600);
+      }
       const fieldError = (path: string, message: string) => badRequest('VALIDATION_FAILED', 'Check the form.', [{ path, message }]);
       const contact = feedbackContact(body.contact);
       if (contact === 'invalid') throw fieldError('contact', 'Enter an email address or a phone number, or leave it empty.');

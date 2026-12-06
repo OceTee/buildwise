@@ -219,7 +219,8 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
     handler: async ({ sql, params }) => {
       const p = await one<Record<string, any>>(sql, `select p.*, l.title from promotion_purchases p join listings l on l.id = p.listing_id where p.checkout_ref = $1`, [params.ref]);
       // Not a promotion: one of the other products' checkouts.
-      const o = p ? { status: p.status as string, gross_minor: String(p.gross_minor), currency: p.currency as string, created_at: p.created_at, productName: productName(s, p.product_code), title: p.title as string }
+      const o = p
+        ? { status: p.status as string, gross_minor: String(p.gross_minor), currency: p.currency as string, created_at: p.created_at, productName: productName(s, p.product_code), title: p.title }
         : await checkoutByRef(sql, s, params.ref);
       if (!o) throw notFound('Checkout');
       return {

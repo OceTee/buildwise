@@ -102,7 +102,8 @@ export function createGeminiDesigner(cfg: GeminiDesignerSettings): DesignerProvi
     if (!text) { warn(`gemini designer: ${model} gave no text`); return 'next'; }
     try { return { value: JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, '')) }; } catch { warn(`gemini designer: ${model} answer is not JSON`); return 'next'; }
   };
-  const run = async (input: DesignerInput, image?: CritiqueInput['image']) => (await firstAnswer(input.quick ? quick : models, (m) => once(m, input, image)))?.value ?? null;
+  const run = async (input: DesignerInput, image?: CritiqueInput['image']) =>
+    (await firstAnswer(input.quick ? quick : models, (m) => once(m, input, image)))?.value ?? null;
   return {
     live: true,
     model: models.join(','),
