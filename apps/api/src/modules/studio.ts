@@ -4,6 +4,7 @@ import { designFromLayout, findArea, listingPath, normaliseBrief, validPlot, typ
 import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
 import { ApiError, audit, badRequest, conflict, notFound } from '../platform/platform.js';
+import { plotField } from './ai-route.js';
 import { actingOrg } from './identity.js';
 import { attachPhotos, createListing, listingInput, ownerView, recordVersion, requireOwnListing, storePhoto, submitLike } from './listings.js';
 
@@ -40,7 +41,6 @@ const layoutSchema = z.object({
   elements: z.array(z.object({ kind: z.string().max(30), storey: z.number().int().min(0).max(10).default(0), x: coord, y: coord, w: coord, d: coord, heightM: z.number().optional(), material: z.string().max(40).optional(), label: z.string().max(80).optional() })).max(500).optional(),
   finishes: z.array(z.object({ block: z.string().max(40), walls: z.string().max(40), base: z.string().max(40).optional(), accent: z.string().max(40).optional() })).max(30).optional(),
 });
-const plotSchema = z.object({ widthM: z.number(), depthM: z.number() });
 const briefSchema = z.record(z.string(), z.unknown());
 const photoSchema = z.string().max(MAX_PHOTO_DATA_URL).startsWith(PNG_PREFIX, 'Send the 3D snapshot as a PNG data URL.');
 
@@ -48,7 +48,7 @@ const publishBody = z.object({
   orgId: z.uuid(),
   layout: layoutSchema,
   brief: briefSchema,
-  plot: plotSchema,
+  plot: plotField,
   title: z.string().trim().min(5).max(90),
   description: z.string().trim().max(4000).default(''),
   priceNaira: z.number().int().positive().max(1_000_000_000),
@@ -63,7 +63,7 @@ const publishBody = z.object({
 const updateBody = z.object({
   layout: layoutSchema,
   brief: briefSchema.optional(),
-  plot: plotSchema.optional(),
+  plot: plotField.optional(),
   photo: photoSchema.optional(),
   expectedVersion: z.number().int().positive().optional(),
 });

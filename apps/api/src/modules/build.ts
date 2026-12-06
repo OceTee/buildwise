@@ -10,7 +10,7 @@ import { registerBuildSources } from './build-sources.js';
 import { registerPlanLibrary } from './plan-library.js';
 import { registerPriceBook } from './price-book.js';
 import { cardsFor } from './listings.js';
-import { aiBody, aiClient, askModel, overCeiling } from './ai-route.js';
+import { PRIORITY_KEYS, PURPOSE_KEYS, TASTE_KEYS, aiBody, aiClient, askModel, overCeiling, placeField, plotField } from './ai-route.js';
 
 /**
  * The AI-first build flow's server side (the design engine is pure and runs in the browser):
@@ -48,7 +48,19 @@ export function registerBuild(app: FastifyInstance, s: Services) {
 
   route(app, s, {
     method: 'GET', url: '/v1/build/config', auth: 'public', systemContext: true,
-    handler: async ({ sql }) => { await getBrain(s, sql); return { leanings: await leanings(sql), design: s.pack.design, planning: s.pack.planning, currency: s.pack.currency, assistant: brainInfo(), liveBrain: { connected: s.brain.live, model: s.brain.live ? s.brain.model : null }, architect: { connected: s.architect.live }, builderAi: { connected: s.builder.live }, render: { connected: s.render.kind !== 'none' }, designer: { connected: s.designer.live, model: s.designer.model, critique: !!s.designer.critique, ...(s.designer.engineGeometry ? { engineGeometry: true } : {}) }, dream: { connected: s.dream.kind !== 'none', checked: s.dream.kind !== 'none' && s.checker.live }, references: { connected: s.config.providers.references?.kind === 'gemini', search: true /* plans read from the library the weekly job keeps: fast, never a web search */ } }; },
+    handler: async ({ sql }) => {
+      await getBrain(s, sql);
+      const dream = s.dream.kind !== 'none';
+      return {
+        leanings: await leanings(sql), design: s.pack.design, planning: s.pack.planning, currency: s.pack.currency, assistant: brainInfo(),
+        liveBrain: { connected: s.brain.live, model: s.brain.live ? s.brain.model : null }, architect: { connected: s.architect.live },
+        builderAi: { connected: s.builder.live }, render: { connected: s.render.kind !== 'none' },
+        designer: { connected: s.designer.live, model: s.designer.model, critique: !!s.designer.critique, ...(s.designer.engineGeometry ? { engineGeometry: true } : {}) },
+        dream: { connected: dream, checked: dream && s.checker.live },
+        // Plans are read from the library the weekly job keeps: fast, never a web search.
+        references: { connected: s.config.providers.references?.kind === 'gemini', search: true },
+      };
+    },
   });
 
   // The assistant: BuildWise's own small model reads every message at once (it is also the fallback); when the live
@@ -57,7 +69,7 @@ export function registerBuild(app: FastifyInstance, s: Services) {
   // a database transaction open (PGlite runs transactions one at a time).
   const interpretBody = z.object({
     message: z.string().trim().min(1).max(2000),
-    plot: z.object({ widthM: z.number(), depthM: z.number() }).nullable().optional(),
+    plot: plotField.nullable().optional(),
     brief: z.record(z.string(), z.unknown()).optional(),
   });
   app.post('/v1/build/interpret', async (req, reply) => {
@@ -111,9 +123,9 @@ export function registerBuild(app: FastifyInstance, s: Services) {
     body: z.object({
       chosen: choice,
       shown: z.array(choice).min(2).max(40),
-      taste: z.enum(['simple', 'modern', 'tropical', 'grand']).nullable().optional(),
-      priorities: z.array(z.enum(['garden', 'privacy', 'host'])).max(3).optional(),
-      purpose: z.enum(['family', 'tenants', 'both', 'own', 'community', 'exploring']).nullable().optional(),
+      taste: z.enum(TASTE_KEYS).nullable().optional(),
+      priorities: z.array(z.enum(PRIORITY_KEYS)).max(3).optional(),
+      purpose: z.enum(PURPOSE_KEYS).nullable().optional(),
     }),
     handler: async ({ sql, body, client }) => {
       const session = sessionOf(s, client);
@@ -191,10 +203,10 @@ export function registerBuild(app: FastifyInstance, s: Services) {
 const ARCHITECT_CACHE_DAYS = 30;
 const PLANS = 'house-plans';
 const architectBody = z.object({
-  plot: z.object({ widthM: z.number(), depthM: z.number() }),
+  plot: plotField,
   brief: briefPatch,
-  /** Town or state for the concept (letters only; no other personal details). */
-  location: z.string().trim().max(80).regex(/^[\p{L}\p{M} ,.'-]*$/u).optional(),
+  /** Town or state for the concept. */
+  location: placeField.optional(),
 });
 
 /**

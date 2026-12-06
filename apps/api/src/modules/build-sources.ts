@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { BUILDING_TYPES, isBuildingType } from '@bw/domain';
 import { clientOf, type Services } from '../http/route.js';
 import { badRequest, tooMany } from '../platform/platform.js';
+import { TASTE_KEYS } from './ai-route.js';
 import { PLANNING_PLACES, planningKey, referenceKeys, stored } from './library-job.js';
 
 export const planningLocation = z.object({ city: z.string().trim().max(60).default(''), state: z.string().trim().max(60).default(''), country: z.string().trim().max(60).default('') });
@@ -23,7 +24,7 @@ export async function discoverPlanningSources(location: z.infer<typeof planningL
   const place = planningScope(location) === 'local' && location ? [location.city, location.state, location.country].filter(Boolean).join(', ') : '';
   const type = focus?.type === 'duplex' ? 'two-storey single-family house'
     : isBuildingType(focus?.type) ? BUILDING_TYPES[focus.type].label : 'building';
-  const taste = ['simple', 'modern', 'tropical', 'grand'].find((key) => key === focus?.taste);
+  const taste = TASTE_KEYS.find((key) => key === focus?.taste);
   const { default: Exa } = await import('exa-js'); // loaded only when a search runs
   const exa = new Exa(token, {
     timeout: 12_000,

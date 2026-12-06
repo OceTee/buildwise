@@ -9,7 +9,7 @@ import { interactionText } from '../platform/designer.js';
 import { interact, type GeminiSettings, jsonOf } from '../platform/gemini.js';
 import { badRequest, loadSharp, sha256 } from '../platform/platform.js';
 import { recordAiOutcome } from './ops.js';
-import { aiBody, aiClient, noModel, overLimits } from './ai-route.js';
+import { PRIORITY_KEYS, TASTE_KEYS, aiBody, aiClient, noModel, overLimits, placeField } from './ai-route.js';
 
 /**
  * Plan references (POST /v1/build/references and /v1/build/references/upload). Real plans are read into plan
@@ -26,8 +26,6 @@ import { aiBody, aiClient, noModel, overLimits } from './ai-route.js';
  * failure answers 200 with `source: 'none'` and a reason, so the browser keeps the ideas library.
  */
 
-const TASTES = ['simple', 'modern', 'tropical', 'grand'] as const;
-const PRIORITIES = ['garden', 'privacy', 'host'] as const;
 const KITCHENS = ['wing', 'row'] as const;
 const BEDROOMS = ['gallery', 'lobby'] as const;
 const UPPERS = ['lounge', 'over-living', 'terrace'] as const;
@@ -36,10 +34,10 @@ export const referencesBody = z.object({
   type: z.enum(['bungalow', 'duplex']),
   storeys: z.number().int().min(1).max(3),
   bedrooms: z.number().int().min(1).max(8),
-  taste: z.enum(TASTES).nullable().optional(),
-  priorities: z.array(z.enum(PRIORITIES)).max(3).optional(),
-  /** Town or state (letters only; no other personal details). Shapes a fresh search, not the cache key. */
-  location: z.string().trim().max(80).regex(/^[\p{L}\p{M} ,.'-]*$/u).optional(),
+  taste: z.enum(TASTE_KEYS).nullable().optional(),
+  priorities: z.array(z.enum(PRIORITY_KEYS)).max(3).optional(),
+  /** Town or state: shapes a fresh search, not the cache key. */
+  location: placeField.optional(),
 });
 export type ReferenceBrief = z.infer<typeof referencesBody>;
 
@@ -68,7 +66,7 @@ export function queryKeyOf(b: ReferenceBrief): string {
   return [b.type, b.storeys, b.bedrooms, b.taste ?? '-', [...new Set(b.priorities ?? [])].sort().join('+') || '-'].join('|');
 }
 
-const PRIORITY_WORDS: Record<(typeof PRIORITIES)[number], string> = { garden: 'garden courtyard', privacy: 'private master suite', host: 'open plan living for entertaining' };
+const PRIORITY_WORDS: Record<(typeof PRIORITY_KEYS)[number], string> = { garden: 'garden courtyard', privacy: 'private master suite', host: 'open plan living for entertaining' };
 /** The web search for a brief, e.g. "4 bedroom two-storey duplex floor plan modern open plan family lounge". */
 export function referenceQuery(b: ReferenceBrief): string {
   const kind = b.type === 'duplex' ? `${b.storeys >= 3 ? 'three' : 'two'}-storey duplex house` : 'bungalow';
@@ -162,7 +160,7 @@ const patternProperties = {
   kitchen: { type: 'string', enum: [...KITCHENS] },
   bedrooms: { type: 'string', enum: [...BEDROOMS] },
   upper: { type: 'string', enum: [...UPPERS] },
-  taste: { type: 'string', enum: [...TASTES] },
+  taste: { type: 'string', enum: [...TASTE_KEYS] },
   tags: { type: 'array', items: { type: 'string', enum: [...PATTERN_TAGS] } },
   moves: { type: 'array', items: { type: 'string' }, description: 'Up to three short phrases in your own words.' },
 };

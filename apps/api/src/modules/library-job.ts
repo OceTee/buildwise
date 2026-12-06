@@ -1,6 +1,7 @@
 import { BUILDING_TYPE_KEYS, type BuildingType } from '@bw/domain';
 import { many, one } from '../db/database.js';
 import type { Services } from '../http/route.js';
+import { TASTE_KEYS } from './ai-route.js';
 import { discoverPlanningSources, referenceRegion } from './build-sources.js';
 import { heartbeat } from './ops.js';
 import { findPublishedPlans } from './plan-library.js';
@@ -13,7 +14,6 @@ import { learnReferences, queryKeyOf, type ReferenceBrief } from './references.j
  * daily cron), at most every `EVERY_HOURS`, within a time budget, so it fits a serverless function.
  */
 export const LIBRARY = { refreshDays: 7, everyHours: 3, perRun: 12, budgetMs: 200_000 };
-const TASTES = ['simple', 'modern', 'tropical', 'grand'] as const;
 /** Planning sources are kept for the main Nigerian cities; elsewhere a person checks with their local authority. */
 export const PLANNING_PLACES = [
   { city: 'Lagos', state: 'Lagos', country: 'Nigeria' }, { city: 'Abuja', state: 'FCT', country: 'Nigeria' }, { city: 'Port Harcourt', state: 'Rivers', country: 'Nigeria' },
@@ -26,7 +26,7 @@ const HOUSES: { type: 'bungalow' | 'duplex'; storeys: number; beds: number[] }[]
 export function libraryGrid(s: Services, web: typeof fetch = fetch): { kind: 'patterns' | 'sources' | 'plans'; key: string; run: () => Promise<unknown> }[] {
   const exa = process.env.EXA_API_KEY?.trim() ?? '';
   const out: ReturnType<typeof libraryGrid> = [];
-  for (const h of HOUSES) for (const bedrooms of h.beds) for (const taste of [null, ...TASTES]) {
+  for (const h of HOUSES) for (const bedrooms of h.beds) for (const taste of [null, ...TASTE_KEYS]) {
     const b: ReferenceBrief = { type: h.type, storeys: h.storeys, bedrooms, taste, priorities: [] };
     out.push({ kind: 'patterns', key: queryKeyOf(b), run: () => learnReferences(s, b) });
   }
@@ -35,7 +35,7 @@ export function libraryGrid(s: Services, web: typeof fetch = fetch): { kind: 'pa
     out.push({ kind: 'sources', key: sourcesKey(type, region), run: () => discoverPlanningSources(location, exa, web, { type }) });
   }
   for (const place of PLANNING_PLACES) out.push({ kind: 'sources', key: planningKey(place.city), run: () => discoverPlanningSources(place, exa, web) });
-  for (const type of BUILDING_TYPE_KEYS) for (const taste of TASTES) {
+  for (const type of BUILDING_TYPE_KEYS) for (const taste of TASTE_KEYS) {
     const house = HOUSES.find((h) => h.type === type);
     for (const bedrooms of house ? house.beds : [3]) {
       const q = { type, taste, bedrooms, storeys: house?.storeys ?? 2, priorities: [], features: [], study: false, openKitchen: false, aiOnly: false, purpose: null };

@@ -7,7 +7,7 @@ import { type Services } from '../http/route.js';
 import { badRequest, sha256 } from '../platform/platform.js';
 import { reviewPlanningSources } from './build-sources.js';
 import { DIRECTION_PROMPT, DIRECTION_PROMPT_VERSION, DIRECTION_SCHEMA, prepareDirections, prepareIdeas, realiseDirections } from '../ai/concept-directions.js';
-import { aiBody, aiClient, askModel, noModel, overLimits } from './ai-route.js';
+import { PRIORITY_KEYS, PURPOSE_KEYS, TASTE_KEYS, aiBody, aiClient, askModel, noModel, overLimits, placeField, plotField } from './ai-route.js';
 
 /**
  * The AI designer (POST /v1/build/design). The model composes the massing and room layout; BuildWise turns each
@@ -17,15 +17,14 @@ import { aiBody, aiClient, askModel, noModel, overLimits } from './ai-route.js';
  *
  * Registered without route(): the model can take minutes, and that must not hold a database transaction open.
  */
-const plotSchema = z.object({ widthM: z.number(), depthM: z.number() });
 const body = z.object({
-  plot: plotSchema.optional(),
+  plot: plotField.optional(),
   brief: z.record(z.string(), z.unknown()),
-  location: z.string().trim().max(80).regex(/^[\p{L}\p{M} ,.'-]*$/u).optional(),
+  location: placeField.optional(),
   preferences: z.object({
-    purpose: z.enum(['family', 'tenants', 'both', 'own', 'community', 'exploring']).nullable().optional(),
-    taste: z.enum(['simple', 'modern', 'tropical', 'grand']).nullable().optional(),
-    priorities: z.array(z.enum(['garden', 'privacy', 'host'])).max(3).optional(),
+    purpose: z.enum(PURPOSE_KEYS).nullable().optional(),
+    taste: z.enum(TASTE_KEYS).nullable().optional(),
+    priorities: z.array(z.enum(PRIORITY_KEYS)).max(3).optional(),
     plotUnknown: z.boolean().optional(),
     budgetMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable().optional(),
     finish: z.enum(['basic', 'standard', 'premium']).optional(),
@@ -255,7 +254,7 @@ async function saveLayouts(s: Services, cacheKey: string, layouts: AiLayout[]) {
 }
 
 const critiqueBody = body.extend({
-  plot: plotSchema,
+  plot: plotField,
   layout: z.object({ name: z.string().max(80), idea: z.string().max(400), blocks: z.array(z.any()).max(8), rooms: z.array(z.any()).max(600) }).passthrough(),
   image: z.string().max(6 * 1024 * 1024).regex(/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/),
 });

@@ -5,7 +5,7 @@ import { BUILDER_PROMPT_VERSION, BUILDER_SYSTEM_PROMPT } from '../ai/builder-pro
 import { type Services } from '../http/route.js';
 import type { BuilderTool } from '../platform/providers.js';
 import { getBrain, sessionOf } from './assistant.js';
-import { aiBody, aiClient, askModel, overLimits } from './ai-route.js';
+import { aiBody, aiClient, askModel, overLimits, plotField } from './ai-route.js';
 
 /**
  * The Builder AI conversation (POST /v1/build/chat). Every message goes to the connected model with the master
@@ -17,7 +17,6 @@ import { aiBody, aiClient, askModel, overLimits } from './ai-route.js';
  * Registered without route(): the model can take a while, and that must not hold a database transaction open.
  */
 
-const plotSchema = z.object({ widthM: z.number(), depthM: z.number() });
 const side = z.enum(['front', 'rear', 'left', 'right']);
 const editSchema: z.ZodType<DesignEdit> = z.union([
   z.object({ op: z.literal('move'), room: z.string().max(20), side, by: z.number().min(-50).max(50) }),
@@ -32,7 +31,7 @@ const chatBody = z.object({
   message: z.string().trim().min(1).max(2000),
   history: z.array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().max(4000) })).max(12).default([]),
   step: z.string().max(20).optional(),
-  plot: plotSchema.nullable().optional(),
+  plot: plotField.nullable().optional(),
   brief: z.record(z.string(), z.unknown()).optional(),
   designId: z.string().max(80).nullable().optional(),
   edits: z.array(editSchema).max(200).optional(),
