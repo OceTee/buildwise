@@ -159,7 +159,9 @@ export async function openTender(sql: Sql, s: Services, r: Row, userId: string |
   });
   const record = openingRecord({ rfqId: r.id, reference: rfqRef(r), deadline: iso(r.deadline)!, openedAt, openedBy: userId ?? 'system', bids }, s.pack.tenders);
   const hash = sha256(canonicalJson(record));
-  await insert(sql, 'tender_openings', { id: uuidv7(), rfq_id: r.id, project_id: r.project_id, opened_at: openedAt, opened_by: userId, 'record::jsonb': JSON.stringify(record), record_hash: hash });
+  await insert(sql, 'tender_openings', {
+    id: uuidv7(), rfq_id: r.id, project_id: r.project_id, opened_at: openedAt, opened_by: userId, 'record::jsonb': JSON.stringify(record), record_hash: hash,
+  });
   await publish(sql, 'TenderOpened', { rfqId: r.id, projectId: r.project_id, bids: record.bids.length, recordHash: hash });
   await audit(sql, { actorUserId: userId, action: 'tender.opened', targetType: 'Rfq', targetId: r.id, metadata: { bids: record.bids.map((b) => ({ quoteVersionId: b.quoteVersionId, snapshotHash: b.snapshotHash })), recordHash: hash, competition: record.competition } });
   await notify(sql, [r.created_by], { kind: 'rfq', title: 'Tender bids opened', body: `${r.title}: ${record.note}`, link: `/projects/${r.project_id}/rfqs/${r.id}` });
@@ -227,7 +229,9 @@ export function registerTenders(app: FastifyInstance, s: Services) {
         const qb = questionBlocker(iso(r.deadline)!, cfg);
         if (qb) throw conflict('QUESTIONS_CLOSED', qb);
         await insert(sql, 'tender_clarifications', { id, rfq_id: r.id, project_id: r.project_id, asked_side: 'provider', question: body.question });
-        await insert(sql, 'tender_clarification_askers', { clarification_id: id, rfq_id: r.id, project_id: r.project_id, org_id: side.orgId, user_id: user.id });
+        await insert(sql, 'tender_clarification_askers', {
+          clarification_id: id, rfq_id: r.id, project_id: r.project_id, org_id: side.orgId, user_id: user.id,
+        });
         await notify(sql, [r.created_by], { kind: 'rfq', title: 'A bidder asked a question', body: r.title, link: `/projects/${r.project_id}/rfqs/${r.id}` });
         await publish(sql, 'TenderQuestionAsked', { rfqId: r.id, clarificationId: id });
         return { id, warning: null };
@@ -305,7 +309,9 @@ export function registerTenders(app: FastifyInstance, s: Services) {
       tenderOnly(r);
       if (body.conflict && (!body.details || body.details.length < 5)) throw badRequest('VALIDATION_FAILED', 'Describe the conflict of interest.', [{ path: 'details', message: 'Required.' }]);
       if (await one(sql, `select 1 from tender_declarations where rfq_id = $1 and user_id = $2`, [r.id, user.id])) throw conflict('ALREADY_DECLARED', 'You have already declared your interests for this tender.');
-      await insert(sql, 'tender_declarations', { id: uuidv7(), rfq_id: r.id, project_id: r.project_id, user_id: user.id, conflict: body.conflict, details: body.details ?? null });
+      await insert(sql, 'tender_declarations', {
+        id: uuidv7(), rfq_id: r.id, project_id: r.project_id, user_id: user.id, conflict: body.conflict, details: body.details ?? null,
+      });
       await audit(sql, { actorUserId: user.id, action: body.conflict ? 'tender.conflict_declared' : 'tender.no_conflict_declared', targetType: 'Rfq', targetId: r.id, reason: body.details ?? null });
       return { declared: true, canScore: !body.conflict };
     },

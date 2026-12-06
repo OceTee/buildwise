@@ -79,8 +79,9 @@ export function registerTransactionReviews(app: FastifyInstance, s: Services) {
       const r = (await one<Row>(sql, `select category_slug, area_code from rfqs where id = $1`, [o.rfq_id]))!;
       const id = uuidv7();
       await insert(sql, 'transaction_reviews', {
-        id, order_id: o.id, project_id: o.project_id, provider_org_id: o.provider_org_id, author_user_id: user.id, author_side: side.side, category_slug: r.category_slug, area_code: r.area_code,
-        'ratings::jsonb': JSON.stringify(body.ratings), overall: overallRating(body.ratings), body: body.body, status, 'hold_reasons::jsonb': JSON.stringify(findings), window_closes_at: elig.closesAt,
+        id, order_id: o.id, project_id: o.project_id, provider_org_id: o.provider_org_id, author_user_id: user.id, author_side: side.side,
+        category_slug: r.category_slug, area_code: r.area_code, 'ratings::jsonb': JSON.stringify(body.ratings), overall: overallRating(body.ratings),
+        body: body.body, status, 'hold_reasons::jsonb': JSON.stringify(findings), window_closes_at: elig.closesAt,
       });
       const n = { kind: 'review', title: `The ${side.side === 'client' ? 'client' : 'supplier'} reviewed your order`, body: 'Leave your own review to see theirs. Reviews close on the date shown on the order.' };
       if (side.side === 'client') await notifyOrg(sql, o.provider_org_id, { ...n, link: `/provider/orders/${o.id}#reviews` });

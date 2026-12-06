@@ -283,11 +283,16 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
       const id = uuidv7();
       const n = await nextNumber(sql, 'deliveries', 'order_id', o.id);
       const own = { order_id: o.id, project_id: o.project_id, provider_org_id: o.provider_org_id };
-      await insert(sql, 'deliveries', { id, ...own, number: n, scheduled_date: body.date, slot_code: body.slot, instructions: body.instructions ?? null, scheduled_by: user.id });
+      await insert(sql, 'deliveries', {
+        id, ...own, number: n, scheduled_date: body.date, slot_code: body.slot, instructions: body.instructions ?? null, scheduled_by: user.id,
+      });
       let position = 0;
       for (const l of lines) {
         const ol = lineOf(f, l.lineKey)!;
-        await insert(sql, 'delivery_lines', { id: uuidv7(), delivery_id: id, ...own, line_key: l.lineKey, position: ++position, description: ol.description, unit: ol.unit, scheduled_qty: formatDec(l.quantity) });
+        await insert(sql, 'delivery_lines', {
+          id: uuidv7(), delivery_id: id, ...own, line_key: l.lineKey, position: ++position,
+          description: ol.description, unit: ol.unit, scheduled_qty: formatDec(l.quantity),
+        });
       }
       await tellProvider(sql, o, 'Delivery booked', `${ref('PO', o.number)} ${ref('DEL', n)}: ${body.date}, ${slotLabel(body.slot)}.`);
       await publish(sql, 'DeliveryScheduled', { orderId: o.id, deliveryId: id, date: body.date, slot: body.slot });
@@ -415,7 +420,8 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
       for (const l of out.lines) await sql.query(`update delivery_lines set accepted_qty = $3, rejected_qty = $4 where delivery_id = $1 and line_key = $2`, [d.id, l.lineKey, formatDec(l.accepted), formatDec(l.rejected)]);
       for (const x of out.discrepancies) {
         await insert(sql, 'delivery_discrepancies', {
-          id: uuidv7(), delivery_id: d.id, order_id: o.id, project_id: o.project_id, provider_org_id: o.provider_org_id, line_key: x.lineKey, kind: x.kind, quantity: formatDec(x.quantity), note: x.note, raised_by: user.id,
+          id: uuidv7(), delivery_id: d.id, order_id: o.id, project_id: o.project_id, provider_org_id: o.provider_org_id,
+          line_key: x.lineKey, kind: x.kind, quantity: formatDec(x.quantity), note: x.note, raised_by: user.id,
         });
       }
       const to = deliveryMachine.next(d.state, out.command);
@@ -501,10 +507,14 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
       const id = uuidv7();
       const n = await nextNumber(sql, 'return_requests', 'order_id', o.id);
       const own = { order_id: o.id, project_id: o.project_id, provider_org_id: o.provider_org_id };
-      await insert(sql, 'return_requests', { id, ...own, number: n, delivery_id: disc?.deliveryId ?? null, discrepancy_id: disc?.id ?? null, reason: body.reason, requested_by: user.id });
+      await insert(sql, 'return_requests', {
+        id, ...own, number: n, delivery_id: disc?.deliveryId ?? null, discrepancy_id: disc?.id ?? null, reason: body.reason, requested_by: user.id,
+      });
       for (const l of lines) {
         const ol = lineOf(f, l.lineKey)!;
-        await insert(sql, 'return_lines', { id: uuidv7(), return_id: id, ...own, line_key: l.lineKey, description: ol.description, unit: ol.unit, quantity: formatDec(l.quantity) });
+        await insert(sql, 'return_lines', {
+          id: uuidv7(), return_id: id, ...own, line_key: l.lineKey, description: ol.description, unit: ol.unit, quantity: formatDec(l.quantity),
+        });
       }
       await tellProvider(sql, o, 'Return requested', `${ref('PO', o.number)} ${ref('RET', n)}: ${body.reason}. Approve or reject it.`);
       await publish(sql, 'ReturnRequested', { orderId: o.id, returnId: id, discrepancyId: disc?.id ?? null });
@@ -581,14 +591,16 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
       const state = invoiceMachine.next('submitted', matchCommand('submitted', m)!);
       const own = { order_id: o.id, project_id: o.project_id, provider_org_id: o.provider_org_id };
       await insert(sql, 'supplier_invoices', {
-        id, ...own, invoice_number: body.invoiceNumber, issued_on: body.issuedOn, due_on: body.dueOn ?? null, currency: o.currency, delivery_minor: String(input.deliveryMinor),
-        delivery_tax_rate_pct: input.deliveryTaxRatePct, stated_total_minor: String(input.statedTotalMinor), 'totals::jsonb': JSON.stringify(totalStrings(m.totals)),
-        'match::jsonb': JSON.stringify(matchJson(m)), match_status: m.status, state, notes: body.notes ?? null, snapshot_hash: hash, submitted_by: user.id,
+        id, ...own, invoice_number: body.invoiceNumber, issued_on: body.issuedOn, due_on: body.dueOn ?? null, currency: o.currency,
+        delivery_minor: String(input.deliveryMinor), delivery_tax_rate_pct: input.deliveryTaxRatePct, stated_total_minor: String(input.statedTotalMinor),
+        'totals::jsonb': JSON.stringify(totalStrings(m.totals)), 'match::jsonb': JSON.stringify(matchJson(m)), match_status: m.status, state,
+        notes: body.notes ?? null, snapshot_hash: hash, submitted_by: user.id,
       });
       let position = 0;
       for (const l of input.lines) {
         await insert(sql, 'supplier_invoice_lines', {
-          id: uuidv7(), invoice_id: id, ...own, line_key: l.lineKey, position: ++position, description: l.description, unit: l.unit, quantity: formatDec(l.quantity), unit_price_minor: String(l.unitPriceMinor), tax_rate_pct: l.taxRatePct,
+          id: uuidv7(), invoice_id: id, ...own, line_key: l.lineKey, position: ++position, description: l.description,
+          unit: l.unit, quantity: formatDec(l.quantity), unit_price_minor: String(l.unitPriceMinor), tax_rate_pct: l.taxRatePct,
         });
       }
       const matched = m.status === 'matched';
@@ -647,8 +659,9 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
       const org = await one<Row>(sql, `select name from organizations where id = $1`, [o.provider_org_id]);
       const id = uuidv7();
       await insert(sql, 'payment_records', {
-        id, project_id: o.project_id, payee: org?.name ?? 'Supplier', description: `${orderRef(o)}${inv ? `, invoice ${inv.invoice_number}` : ''}${ms ? `, milestone ${ms.title}` : ''}`,
-        amount_minor: String(minor), currency: o.currency, paid_on: body.paidOn, method: body.method, reference: body.reference ?? null, proof_revision_id: body.proofRevisionId ?? null,
+        id, project_id: o.project_id, payee: org?.name ?? 'Supplier',
+        description: `${orderRef(o)}${inv ? `, invoice ${inv.invoice_number}` : ''}${ms ? `, milestone ${ms.title}` : ''}`, amount_minor: String(minor),
+        currency: o.currency, paid_on: body.paidOn, method: body.method, reference: body.reference ?? null, proof_revision_id: body.proofRevisionId ?? null,
         recorded_by: user.id, order_id: o.id, supplier_invoice_id: inv?.id ?? null, milestone_id: ms?.id ?? null,
       });
       await tellProvider(sql, o, 'The client recorded a payment', `${ref('PO', o.number)}: ${money(minor, o.currency).display} on ${body.paidOn}. Confirm when you have received it.`);

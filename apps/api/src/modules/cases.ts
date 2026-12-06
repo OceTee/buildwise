@@ -42,7 +42,10 @@ async function tellSide(sql: Sql, c: Row, side: 'client' | 'provider' | 'both', 
 }
 
 async function logMessage(sql: Sql, c: Row, m: { author: string | null; role: 'client' | 'provider' | 'staff' | 'system'; body: string; internal?: boolean }) {
-  await insert(sql, 'case_messages', { id: uuidv7(), case_id: c.id, project_id: c.project_id, provider_org_id: c.provider_org_id, author_user_id: m.author, author_role: m.role, body: m.body, internal: !!m.internal });
+  await insert(sql, 'case_messages', {
+    id: uuidv7(), case_id: c.id, project_id: c.project_id, provider_org_id: c.provider_org_id,
+    author_user_id: m.author, author_role: m.role, body: m.body, internal: !!m.internal,
+  });
 }
 
 // ---------------------------------------------------------------- opening a case
@@ -238,8 +241,8 @@ export function registerCases(app: FastifyInstance, s: Services) {
       if (await one(sql, `select 1 from case_evidence where case_id = $1 and document_revision_id = $2`, [c.id, r.id])) throw conflict('ALREADY_ATTACHED', 'That document is already attached.');
       const id = uuidv7();
       await insert(sql, 'case_evidence', {
-        id, case_id: c.id, project_id: c.project_id, provider_org_id: c.provider_org_id, document_revision_id: r.id, document_title: r.title, revision_label: r.revision_label,
-        file_name: r.original_name, sha256: r.sha256, added_by: user.id, added_side: 'client', note: body.note ?? null,
+        id, case_id: c.id, project_id: c.project_id, provider_org_id: c.provider_org_id, document_revision_id: r.id, document_title: r.title,
+        revision_label: r.revision_label, file_name: r.original_name, sha256: r.sha256, added_by: user.id, added_side: 'client', note: body.note ?? null,
       });
       await logMessage(sql, c, { author: null, role: 'system', body: `The client attached evidence: ${r.original_name}.` });
       await sql.query(`update cases set updated_at = now() where id = $1`, [c.id]);

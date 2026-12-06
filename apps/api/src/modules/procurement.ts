@@ -112,8 +112,9 @@ const rfqLines = async (sql: Sql, versionId: string | null) =>
 async function insertLines(sql: Sql, rfqId: string, projectId: string, versionId: string, lines: RfqLine[]) {
   for (const l of lines) {
     await insert(sql, 'rfq_lines', {
-      id: uuidv7(), rfq_version_id: versionId, rfq_id: rfqId, project_id: projectId, line_key: l.lineKey, position: l.position, section: l.section, description: l.description,
-      specification: l.specification, unit: l.unit, quantity: formatDec(l.quantity), pack_value: l.pack?.value ?? null, pack_unit: l.pack?.unit ?? null, 'provenance::jsonb': JSON.stringify(l.provenance),
+      id: uuidv7(), rfq_version_id: versionId, rfq_id: rfqId, project_id: projectId, line_key: l.lineKey, position: l.position,
+      section: l.section, description: l.description, specification: l.specification, unit: l.unit, quantity: formatDec(l.quantity),
+      pack_value: l.pack?.value ?? null, pack_unit: l.pack?.unit ?? null, 'provenance::jsonb': JSON.stringify(l.provenance),
     });
   }
 }
@@ -218,7 +219,10 @@ async function runMatch(sql: Sql, s: Services, rfq: Row, user: Actor, deadline?:
   const result = matchProviders(candidates, { ...req, deadline: at }, s.pack.procurement,
     { screen: sourcingScreen(policy, s.pack.sourcing), extraChecks: pkg?.required_checks ?? [], sourcingMode: rfq.sourcing_mode as SourcingMode });
   const id = uuidv7();
-  await insert(sql, 'rfq_match_runs', { id, rfq_id: rfq.id, project_id: rfq.project_id, ranking_version: result.rankingVersion, deadline: at, 'result::jsonb': JSON.stringify(result), created_by: user.id });
+  await insert(sql, 'rfq_match_runs', {
+    id, rfq_id: rfq.id, project_id: rfq.project_id, ranking_version: result.rankingVersion,
+    deadline: at, 'result::jsonb': JSON.stringify(result), created_by: user.id,
+  });
   return { id, result };
 }
 
@@ -241,7 +245,8 @@ export async function invite(sql: Sql, s: Services, rfq: Row, user: Actor, orgId
     }
     const match = { rank: m.rank, score: m.score, factors: m.factors, why: m.why, promoted: m.promoted, labels: m.labels, warnings: m.warnings, rankingVersion: run.result.rankingVersion, sourcingMode: run.result.sourcingMode };
     await insert(sql, 'rfq_invitations', {
-      id: uuidv7(), rfq_id: rfq.id, project_id: rfq.project_id, provider_org_id: orgId, source, quote_request_id: quoteRequestId, match_run_id: run.id, 'match::jsonb': JSON.stringify(match), invited_by: user.id,
+      id: uuidv7(), rfq_id: rfq.id, project_id: rfq.project_id, provider_org_id: orgId, source,
+      quote_request_id: quoteRequestId, match_run_id: run.id, 'match::jsonb': JSON.stringify(match), invited_by: user.id,
     });
     invited.push(orgId);
   }
@@ -522,12 +527,16 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       const scope = rfqScopeLabel(lines);
       const at = deadline.toISOString(); const notes = body.notes ?? null;
       await insert(sql, 'rfqs', {
-        id, project_id: params.id, number: n, title: body.title, rfq_type: tender ? 'trade' : cat.rfqType, category_slug: cat.slug, area_code: p.area_code,
-        region_code: p.region_code ?? findArea(s.pack, p.area_code)?.region.code, sourcing_mode: body.sourcingMode, sealed: tender || cfg.sealedByDefault[body.sourcingMode],
-        deadline: at, needed_by: body.neededBy ?? null, notes, scope_maturity: scope.maturity, source_estimate_id: source.estimateId ?? null, source_estimate_version_id: source.versionId ?? null,
+        id, project_id: params.id, number: n, title: body.title, rfq_type: tender ? 'trade' : cat.rfqType, category_slug: cat.slug,
+        area_code: p.area_code, region_code: p.region_code ?? findArea(s.pack, p.area_code)?.region.code, sourcing_mode: body.sourcingMode,
+        sealed: tender || cfg.sealedByDefault[body.sourcingMode], deadline: at, needed_by: body.neededBy ?? null, notes,
+        scope_maturity: scope.maturity, source_estimate_id: source.estimateId ?? null, source_estimate_version_id: source.versionId ?? null,
         source_quote_request_id: qr?.id ?? null, currency: p.currency, current_version_id: vid, created_by: user.id, kind: body.kind,
       });
-      await insert(sql, 'rfq_versions', { id: vid, rfq_id: id, project_id: params.id, number: 1, change_reason: null, deadline: at, notes, snapshot_hash: linesHash(lines, at, notes), created_by: user.id });
+      await insert(sql, 'rfq_versions', {
+        id: vid, rfq_id: id, project_id: params.id, number: 1, change_reason: null,
+        deadline: at, notes, snapshot_hash: linesHash(lines, at, notes), created_by: user.id,
+      });
       await insertLines(sql, id, params.id, vid, lines);
       if (tender) await createPackage(sql, s, { id, project_id: params.id }, body.package as PackageBody, user.id);
       await publish(sql, tender ? 'TenderCreated' : 'RfqCreated', { rfqId: id, projectId: params.id });
@@ -730,7 +739,8 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       if (!changes.length) throw unprocessable('NO_CHANGES', 'Nothing changed.');
       const vid = uuidv7(); const number = r.current_version_number + 1; const at = deadline.toISOString();
       await insert(sql, 'rfq_versions', {
-        id: vid, rfq_id: r.id, project_id: r.project_id, number, change_reason: body.changeReason, 'changes::jsonb': JSON.stringify(changes), deadline: at, notes, snapshot_hash: linesHash(next, at, notes), created_by: user.id,
+        id: vid, rfq_id: r.id, project_id: r.project_id, number, change_reason: body.changeReason,
+        'changes::jsonb': JSON.stringify(changes), deadline: at, notes, snapshot_hash: linesHash(next, at, notes), created_by: user.id,
       });
       await insertLines(sql, r.id, r.project_id, vid, next);
       await sql.query(`update rfqs set current_version_id = $2, current_version_number = $3, deadline = $4, notes = $5, version = version + 1, updated_at = now() where id = $1`, [r.id, vid, number, at, notes]);
@@ -830,9 +840,10 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       const tender = r.kind === 'tender';
       const pkg = tender ? await packageOf(sql, r.id) : null;
       await insert(sql, 'orders', {
-        id: orderId, project_id: r.project_id, number: n, rfq_id: r.id, quote_id: q.id, quote_version_id: v.id, provider_org_id: v.provider_org_id, currency: v.currency, total_minor: gross,
-        'terms::jsonb': JSON.stringify(json<Row>(v.snapshot)), terms_hash: v.snapshot_hash, award_reason: body.reason ?? null, awarded_by: user.id, kind: tender ? 'contract' : 'supply',
-        retention_pct: pkg?.retentionPct ?? 0, contract_value_minor: gross,
+        id: orderId, project_id: r.project_id, number: n, rfq_id: r.id, quote_id: q.id, quote_version_id: v.id,
+        provider_org_id: v.provider_org_id, currency: v.currency, total_minor: gross,
+        'terms::jsonb': JSON.stringify(json<Row>(v.snapshot)), terms_hash: v.snapshot_hash, award_reason: body.reason ?? null,
+        awarded_by: user.id, kind: tender ? 'contract' : 'supply', retention_pct: pkg?.retentionPct ?? 0, contract_value_minor: gross,
       });
       await createFirstRevision(sql, { orderId, projectId: r.project_id, providerOrgId: v.provider_org_id, valueMinor: BigInt(gross!), termsHash: v.snapshot_hash, completionDate: pkg?.finishDate ?? null, userId: user.id });
       await sql.query(`update rfqs set state = $2, awarded_quote_version_id = $3, order_id = $4, version = version + 1, updated_at = now() where id = $1`, [r.id, rfqMachine.next(r.state, 'award'), v.id, orderId]);
@@ -894,7 +905,9 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       let quoteId = (await one<Row>(sql, `select id from quotes where rfq_id = $1 and provider_org_id = $2`, [r.id, side.orgId]))?.id as string | undefined;
       if (!quoteId) {
         quoteId = uuidv7();
-        await insert(sql, 'quotes', { id: quoteId, rfq_id: r.id, project_id: r.project_id, provider_org_id: side.orgId, invitation_id: side.invitation.id, created_by: user.id });
+        await insert(sql, 'quotes', {
+          id: quoteId, rfq_id: r.id, project_id: r.project_id, provider_org_id: side.orgId, invitation_id: side.invitation.id, created_by: user.id,
+        });
       }
       const draft = await one<Row>(sql, `select id from quote_versions where quote_id = $1 and state = 'draft'`, [quoteId]);
       if (draft) return { quoteId, versionId: draft.id };
@@ -905,20 +918,24 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       const vid = uuidv7();
       const tax = s.pack.tax.ratePercent;
       await insert(sql, 'quote_versions', {
-        id: vid, quote_id: quoteId, rfq_id: r.id, project_id: r.project_id, provider_org_id: side.orgId, number: (prev?.number ?? 0) + 1, rfq_version_number: r.current_version_number,
-        currency: r.currency, delivery_minor: prev?.delivery_minor ?? 0, delivery_tax_rate_pct: prev?.delivery_tax_rate_pct ?? tax,
-        valid_until: new Date(Date.now() + cfg.defaultQuoteValidityDays * DAY).toISOString().slice(0, 10), payment_terms: prev?.payment_terms ?? null, warranty: prev?.warranty ?? null,
-        lead_time_days: prev?.lead_time_days ?? null, 'exclusions::jsonb': JSON.stringify(prev ? json(prev.exclusions) : []), notes: prev?.notes ?? null, created_by: user.id,
+        id: vid, quote_id: quoteId, rfq_id: r.id, project_id: r.project_id, provider_org_id: side.orgId,
+        number: (prev?.number ?? 0) + 1, rfq_version_number: r.current_version_number, currency: r.currency,
+        delivery_minor: prev?.delivery_minor ?? 0, delivery_tax_rate_pct: prev?.delivery_tax_rate_pct ?? tax,
+        valid_until: new Date(Date.now() + cfg.defaultQuoteValidityDays * DAY).toISOString().slice(0, 10),
+        payment_terms: prev?.payment_terms ?? null, warranty: prev?.warranty ?? null, lead_time_days: prev?.lead_time_days ?? null,
+        'exclusions::jsonb': JSON.stringify(prev ? json(prev.exclusions) : []), notes: prev?.notes ?? null, created_by: user.id,
         'tender_response::jsonb': r.kind === 'tender' ? JSON.stringify(prev?.tender_response ? json(prev.tender_response) : EMPTY_TENDER_RESPONSE) : null,
       });
       let position = 0;
       for (const l of lines) {
         const p = prevLines.find((x) => x.rfq_line_key === l.lineKey);
         await insert(sql, 'quote_lines', {
-          id: uuidv7(), quote_version_id: vid, quote_id: quoteId, project_id: r.project_id, provider_org_id: side.orgId, rfq_line_key: l.lineKey, position: ++position,
-          status: p?.status ?? 'priced', offered: p?.offered ?? null, is_substitution: p?.is_substitution ?? false, substitution_note: p?.substitution_note ?? null, unit: p?.unit ?? l.unit,
-          quantity: p && p.unit !== l.unit ? String(p.quantity) : formatDec(l.quantity), pack_value: p?.pack_value ?? l.pack?.value ?? null, pack_unit: p?.pack_unit ?? l.pack?.unit ?? null,
-          unit_price_minor: p?.unit_price_minor ?? 0, tax_rate_pct: p?.tax_rate_pct ?? tax, availability: p?.availability ?? null, lead_time_days: p?.lead_time_days ?? null,
+          id: uuidv7(), quote_version_id: vid, quote_id: quoteId, project_id: r.project_id, provider_org_id: side.orgId,
+          rfq_line_key: l.lineKey, position: ++position, status: p?.status ?? 'priced', offered: p?.offered ?? null,
+          is_substitution: p?.is_substitution ?? false, substitution_note: p?.substitution_note ?? null, unit: p?.unit ?? l.unit,
+          quantity: p && p.unit !== l.unit ? String(p.quantity) : formatDec(l.quantity), pack_value: p?.pack_value ?? l.pack?.value ?? null,
+          pack_unit: p?.pack_unit ?? l.pack?.unit ?? null, unit_price_minor: p?.unit_price_minor ?? 0, tax_rate_pct: p?.tax_rate_pct ?? tax,
+          availability: p?.availability ?? null, lead_time_days: p?.lead_time_days ?? null,
         });
       }
       return { quoteId, versionId: vid };
@@ -988,9 +1005,10 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       let position = 0;
       for (const l of parsed) {
         await insert(sql, 'quote_lines', {
-          id: uuidv7(), quote_version_id: v.id, quote_id: v.quote_id, project_id: v.project_id, provider_org_id: v.provider_org_id, rfq_line_key: l.rfqLineKey, position: ++position,
-          status: l.status, offered: l.offered ?? null, is_substitution: l.isSubstitution, substitution_note: l.substitutionNote ?? null, unit: l.unit, quantity: l.quantity,
-          pack_value: l.packValue ?? null, pack_unit: l.packUnit ?? null, unit_price_minor: String(l.price), tax_rate_pct: l.taxRatePct, availability: l.availability ?? null, lead_time_days: l.leadTimeDays ?? null,
+          id: uuidv7(), quote_version_id: v.id, quote_id: v.quote_id, project_id: v.project_id, provider_org_id: v.provider_org_id,
+          rfq_line_key: l.rfqLineKey, position: ++position, status: l.status, offered: l.offered ?? null, is_substitution: l.isSubstitution,
+          substitution_note: l.substitutionNote ?? null, unit: l.unit, quantity: l.quantity, pack_value: l.packValue ?? null, pack_unit: l.packUnit ?? null,
+          unit_price_minor: String(l.price), tax_rate_pct: l.taxRatePct, availability: l.availability ?? null, lead_time_days: l.leadTimeDays ?? null,
         });
       }
       const response = r.kind === 'tender' ? JSON.stringify({ ...EMPTY_TENDER_RESPONSE, ...(json<TenderResponse>(v.tender_response) ?? {}), ...(body.tenderResponse ?? {}) }) : null;
@@ -1082,7 +1100,10 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       if (side.side === 'client' && !manages(side.access)) throw forbidden();
       if (side.side === 'client' && q.status === 'draft') throw notFound('Quote');
       const id = uuidv7();
-      await insert(sql, 'quote_clarifications', { id, quote_id: q.id, rfq_id: r.id, project_id: r.project_id, provider_org_id: q.provider_org_id, side: side.side, body: body.body, author_user_id: user.id });
+      await insert(sql, 'quote_clarifications', {
+        id, quote_id: q.id, rfq_id: r.id, project_id: r.project_id,
+        provider_org_id: q.provider_org_id, side: side.side, body: body.body, author_user_id: user.id,
+      });
       if (side.side === 'client') await notifyOrg(sql, q.provider_org_id, { kind: 'rfq', title: 'Question about your quote', body: r.title, link: `/provider/rfqs/${r.id}` });
       else await notify(sql, [r.created_by], { kind: 'rfq', title: 'A supplier replied about their quote', body: r.title, link: `/projects/${r.project_id}/rfqs/${r.id}` });
       await publish(sql, 'ClarificationRaised', { rfqId: r.id, quoteId: q.id, side: side.side });

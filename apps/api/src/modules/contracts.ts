@@ -17,8 +17,9 @@ import { fresh, fulfilOrder, insert, moneyOf, nextNumber, orderRef, ref, require
 export async function createFirstRevision(sql: Sql, a: { orderId: string; projectId: string; providerOrgId: string; valueMinor: bigint; termsHash: string; completionDate: string | null; userId: string }) {
   const snapshot = { kind: 'AwardRevision', orderId: a.orderId, number: 1, valueMinor: String(a.valueMinor), timeDays: 0, completionDate: a.completionDate, termsHash: a.termsHash, reason: 'Award' };
   await insert(sql, 'award_revisions', {
-    id: uuidv7(), order_id: a.orderId, project_id: a.projectId, provider_org_id: a.providerOrgId, number: 1, value_minor: String(a.valueMinor), time_days: 0,
-    completion_date: a.completionDate, reason: 'Award', 'snapshot::jsonb': JSON.stringify(snapshot), snapshot_hash: sha256(canonicalJson(snapshot)), created_by: a.userId,
+    id: uuidv7(), order_id: a.orderId, project_id: a.projectId, provider_org_id: a.providerOrgId, number: 1,
+    value_minor: String(a.valueMinor), time_days: 0, completion_date: a.completionDate, reason: 'Award',
+    'snapshot::jsonb': JSON.stringify(snapshot), snapshot_hash: sha256(canonicalJson(snapshot)), created_by: a.userId,
   });
 }
 
@@ -143,8 +144,14 @@ export function registerContracts(app: FastifyInstance, s: Services) {
       const ids: string[] = [];
       for (const m of parsed) {
         const id = uuidv7(); ids.push(id);
-        await insert(sql, 'order_milestones', { id, ...owner(o), position: ++position, title: m.title, description: m.description ?? null, amount_minor: String(m.minor), due_date: m.dueDate ?? null, created_by: user.id });
-        await insert(sql, 'milestone_events', { id: uuidv7(), milestone_id: id, ...owner(o), command: 'create', from_state: null, to_state: 'not_started', actor_user_id: user.id, actor_side: 'client' });
+        await insert(sql, 'order_milestones', {
+          id, ...owner(o), position: ++position, title: m.title, description: m.description ?? null,
+          amount_minor: String(m.minor), due_date: m.dueDate ?? null, created_by: user.id,
+        });
+        await insert(sql, 'milestone_events', {
+          id: uuidv7(), milestone_id: id, ...owner(o), command: 'create', from_state: null,
+          to_state: 'not_started', actor_user_id: user.id, actor_side: 'client',
+        });
       }
       await tellOther(sql, side, 'Payment milestones set', `${orderRef(o)}: ${parsed.length} milestone${parsed.length === 1 ? '' : 's'} added.`);
       await publish(sql, 'MilestonesSet', { orderId: o.id, count: parsed.length });
@@ -173,8 +180,8 @@ export function registerContracts(app: FastifyInstance, s: Services) {
           completed_at = case when $5 then now() else completed_at end, completed_by = case when $5 then $6::uuid else completed_by end, version = version + 1, updated_at = now() where id = $1`,
         [m.id, to, body.evidenceNote ?? null, cmd === 'claim', cmd === 'accept', user.id]);
       await insert(sql, 'milestone_events', {
-        id: uuidv7(), milestone_id: m.id, order_id: m.order_id, project_id: m.project_id, provider_org_id: m.provider_org_id, command: cmd, from_state: m.state, to_state: to,
-        reason: body.reason ?? body.evidenceNote ?? null, actor_user_id: user.id, actor_side: side.side,
+        id: uuidv7(), milestone_id: m.id, order_id: m.order_id, project_id: m.project_id, provider_org_id: m.provider_org_id, command: cmd,
+        from_state: m.state, to_state: to, reason: body.reason ?? body.evidenceNote ?? null, actor_user_id: user.id, actor_side: side.side,
       });
       const title = ({ claim: 'A milestone is ready for sign-off', accept: 'A milestone was signed off', reject: 'A milestone was sent back', dispute: 'A milestone is disputed', block: 'A milestone is blocked', cancel: 'A milestone was cancelled' } as Partial<Record<MilestoneCommand, string>>)[cmd];
       if (title) await tellOther(sql, side, title, `${orderRef(side.o)}: ${m.title}${body.reason ? `: ${body.reason}` : ''}`);
@@ -200,8 +207,8 @@ export function registerContracts(app: FastifyInstance, s: Services) {
   };
   const variationEvent = (sql: Sql, variationId: string, o: Row, e: { command: string; from: string | null; to: string; cost: bigint | null; time: number | null; note: string | null; userId: string; side: string }) =>
     insert(sql, 'variation_events', {
-      id: uuidv7(), variation_id: variationId, ...owner(o), command: e.command, from_state: e.from, to_state: e.to, cost_impact_minor: minorOrNull(e.cost), time_impact_days: e.time,
-      note: e.note, actor_user_id: e.userId, actor_side: e.side,
+      id: uuidv7(), variation_id: variationId, ...owner(o), command: e.command, from_state: e.from, to_state: e.to,
+      cost_impact_minor: minorOrNull(e.cost), time_impact_days: e.time, note: e.note, actor_user_id: e.userId, actor_side: e.side,
     });
 
   route(app, s, {
@@ -278,8 +285,9 @@ export function registerContracts(app: FastifyInstance, s: Services) {
         };
         revisionId = uuidv7();
         await insert(sql, 'award_revisions', {
-          id: revisionId, ...owner(o), number: next.number, variation_id: v.id, value_minor: String(next.valueMinor), time_days: next.timeDays, completion_date: next.completionDate,
-          reason: next.reason, 'snapshot::jsonb': JSON.stringify(snapshot), snapshot_hash: sha256(canonicalJson(snapshot)), created_by: user.id,
+          id: revisionId, ...owner(o), number: next.number, variation_id: v.id, value_minor: String(next.valueMinor),
+          time_days: next.timeDays, completion_date: next.completionDate, reason: next.reason,
+          'snapshot::jsonb': JSON.stringify(snapshot), snapshot_hash: sha256(canonicalJson(snapshot)), created_by: user.id,
         });
         await sql.query(`update orders set contract_value_minor = $2, revision_number = $3, version = version + 1, updated_at = now() where id = $1`, [o.id, String(next.valueMinor), next.number]);
         await publish(sql, 'VariationApproved', { orderId: o.id, variationId: v.id, revision: next.number, valueMinor: String(next.valueMinor) });

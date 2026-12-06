@@ -99,7 +99,8 @@ export function registerSupplierLists(app: FastifyInstance, s: Services) {
       }
       const id = uuidv7();
       await insert(sql, 'supplier_lists', {
-        id, owner_org_id: p.owner_org_id, provider_org_id: org.id, kind: body.kind, category_slugs: body.categorySlugs, valid_from: body.validFrom ?? null, valid_until: validUntil, reason: body.reason ?? null, created_by: user.id,
+        id, owner_org_id: p.owner_org_id, provider_org_id: org.id, kind: body.kind, category_slugs: body.categorySlugs,
+        valid_from: body.validFrom ?? null, valid_until: validUntil, reason: body.reason ?? null, created_by: user.id,
       });
       await audit(sql, { actorUserId: user.id, action: `supplier_list.${body.kind}_added`, targetType: 'Organization', targetId: org.id, reason: body.reason ?? null, metadata: { ownerOrgId: p.owner_org_id, entryId: id, categorySlugs: body.categorySlugs, validUntil } });
       return { id };

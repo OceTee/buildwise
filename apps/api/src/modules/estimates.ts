@@ -199,9 +199,12 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
         areaM2: r.areaM2, classLabel: r.classLabel, contingencyPct: r.contingencyPct, benchmark: { source: r.benchmark.source, observedAt: r.benchmark.observedAt, includes: r.benchmark.includes, excludes: r.benchmark.excludes },
         inputs: { floors: brief.floors, finishBand: brief.finishBand, areaCode: brief.areaCode },
       };
-      await insert(sql, 'estimates', { id: eid, project_id: params.id, maturity: 'indicative', title: 'Indicative range', current_version_id: vid, created_by: user.id });
+      await insert(sql, 'estimates', {
+        id: eid, project_id: params.id, maturity: 'indicative', title: 'Indicative range', current_version_id: vid, created_by: user.id,
+      });
       await insert(sql, 'estimate_versions', {
-        id: vid, estimate_id: eid, project_id: params.id, number: 1, state: 'generated', currency: p.currency, jurisdiction_pack_version: s.pack.id, 'indicative::jsonb': JSON.stringify(indicative), created_by: user.id,
+        id: vid, estimate_id: eid, project_id: params.id, number: 1, state: 'generated', currency: p.currency,
+        jurisdiction_pack_version: s.pack.id, 'indicative::jsonb': JSON.stringify(indicative), created_by: user.id,
       });
       return { estimateId: eid, versionId: vid, indicative };
     },
@@ -215,7 +218,9 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       await projectAccess(sql, user, params.id, body.maturity === 'reviewed_cost_plan' ? 'estimate.request_review' : 'estimate.edit_client');
       const p = await projectRow(sql, params.id);
       const eid = uuidv7(); const vid = uuidv7();
-      await insert(sql, 'estimates', { id: eid, project_id: params.id, maturity: body.maturity, title: body.title, current_version_id: vid, created_by: user.id });
+      await insert(sql, 'estimates', {
+        id: eid, project_id: params.id, maturity: body.maturity, title: body.title, current_version_id: vid, created_by: user.id,
+      });
       await insert(sql, 'estimate_versions', {
         id: vid, estimate_id: eid, project_id: params.id, number: 1, state: 'draft', currency: p.currency,
         contingency_pct: body.maturity === 'reviewed_cost_plan' ? cfg.review.minContingencyPct : 0, jurisdiction_pack_version: s.pack.id, created_by: user.id,
@@ -280,8 +285,9 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       const id = uuidv7();
       const pos = (await one<{ n: number }>(sql, `select coalesce(max(position), 0)::int + 1 as n from estimate_lines where version_id = $1`, [v.id]))!.n;
       await insert(sql, 'estimate_lines', {
-        id, version_id: v.id, project_id: v.project_id, line_key: uuidv7(), position: pos, section: body.section, description: body.description, specification: body.specification ?? null,
-        unit: f.unit, gross: formatDec(f.gross), deductions: formatDec(f.deductions), waste_pct: body.wastePct ?? 0, 'rates::jsonb': JSON.stringify(f.rates), tax_rate_pct: s.pack.tax.ratePercent,
+        id, version_id: v.id, project_id: v.project_id, line_key: uuidv7(), position: pos, section: body.section, description: body.description,
+        specification: body.specification ?? null, unit: f.unit, gross: formatDec(f.gross), deductions: formatDec(f.deductions),
+        waste_pct: body.wastePct ?? 0, 'rates::jsonb': JSON.stringify(f.rates), tax_rate_pct: s.pack.tax.ratePercent,
         status: body.status ?? (v.maturity === 'client_specified' ? 'provisional' : 'measured'), quantity_source: f.quantitySource,
         'rate_source::jsonb': f.manualRateChanged ? JSON.stringify({ sourceClass: 'manual_estimate', reference: 'Entered manually', observedAt: new Date().toISOString(), validUntil: null }) : null,
         rate_category: body.rateCategory ?? 'general', 'measurement_ids::uuid[]': f.measurementIds, notes: body.notes ?? null, updated_by: user.id,
@@ -365,9 +371,9 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       for (const r of rows) {
         pos += 1;
         await insert(sql, 'estimate_lines', {
-          id: uuidv7(), version_id: v.id, project_id: v.project_id, line_key: uuidv7(), position: pos, section: known.has(r.section) ? r.section : 'other', description: r.description,
-          specification: r.specification, unit: r.unit, original_unit: r.originalUnit, gross: formatDec(r.quantity), tax_rate_pct: s.pack.tax.ratePercent, status: 'provisional',
-          quantity_source: 'imported', notes: r.notes, updated_by: user.id,
+          id: uuidv7(), version_id: v.id, project_id: v.project_id, line_key: uuidv7(), position: pos, section: known.has(r.section) ? r.section : 'other',
+          description: r.description, specification: r.specification, unit: r.unit, original_unit: r.originalUnit, gross: formatDec(r.quantity),
+          tax_rate_pct: s.pack.tax.ratePercent, status: 'provisional', quantity_source: 'imported', notes: r.notes, updated_by: user.id,
         });
       }
       return { imported: rows.length, errors };
@@ -402,8 +408,9 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       if (!SETTLED.includes(cur.state)) throw conflict('VERSION_OPEN', 'The current version is still open.');
       const vid = uuidv7();
       await insert(sql, 'estimate_versions', {
-        id: vid, estimate_id: e.id, project_id: e.project_id, number: cur.number + 1, state: 'draft', currency: cur.currency, contingency_pct: cur.contingency_pct,
-        'assumptions::jsonb': JSON.stringify(json(cur.assumptions)), 'exclusions::jsonb': JSON.stringify(json(cur.exclusions)), change_reason: body.changeReason,
+        id: vid, estimate_id: e.id, project_id: e.project_id, number: cur.number + 1, state: 'draft', currency: cur.currency,
+        contingency_pct: cur.contingency_pct, 'assumptions::jsonb': JSON.stringify(json(cur.assumptions)),
+        'exclusions::jsonb': JSON.stringify(json(cur.exclusions)), change_reason: body.changeReason,
         jurisdiction_pack_version: s.pack.id, created_from_version_id: cur.id, created_by: user.id,
       });
       await sql.query(`insert into estimate_lines (id, version_id, project_id, line_key, position, section, description, specification, unit, original_unit, gross, deductions, waste_pct, rates, tax_rate_pct, status, quantity_source, rate_source, rate_category, catalog_item_id, measurement_ids, notes, updated_by)
@@ -612,7 +619,9 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
         if (primary?.reviewer_user_id === reviewer.id) throw conflict('SAME_REVIEWER', 'The second reviewer must be a different person.');
       }
       await sql.query(`update review_assignments set status = 'released' where version_id = $1 and kind = $2 and status = 'active'`, [v.id, body.kind]);
-      await insert(sql, 'review_assignments', { id: uuidv7(), version_id: v.id, project_id: v.project_id, reviewer_user_id: reviewer.id, kind: body.kind, assigned_by: user.id });
+      await insert(sql, 'review_assignments', {
+        id: uuidv7(), version_id: v.id, project_id: v.project_id, reviewer_user_id: reviewer.id, kind: body.kind, assigned_by: user.id,
+      });
       await sql.query(`insert into project_members (project_id, user_id, role, added_by) values ($1, $2, 'reviewer', $3) on conflict (project_id, user_id) do nothing`, [v.project_id, reviewer.id, user.id]);
       await notify(sql, [reviewer.id], { kind: 'review', title: body.kind === 'primary' ? 'Estimate assigned to you' : 'Second review assigned to you', body: v.title, link: `/projects/${v.project_id}/estimates/${v.estimate_id}` });
       await publish(sql, 'EstimateReviewAssigned', { projectId: v.project_id, versionId: v.id, reviewerUserId: reviewer.id, kind: body.kind });
@@ -636,7 +645,9 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       if (user.staffRole !== 'ops_admin') throw forbidden('Only operations admins record reviewer qualifications.');
       if (!s.pack.projects.classes.some((c) => c.code === body.classCode)) throw badRequest('VALIDATION_FAILED', 'Unknown project class.');
       const id = uuidv7();
-      await insert(sql, 'reviewer_qualifications', { id, user_id: body.userId, class_code: body.classCode, credential: body.credential, valid_until: body.validUntil ?? null, recorded_by: user.id });
+      await insert(sql, 'reviewer_qualifications', {
+        id, user_id: body.userId, class_code: body.classCode, credential: body.credential, valid_until: body.validUntil ?? null, recorded_by: user.id,
+      });
       await audit(sql, { actorUserId: user.id, action: 'reviewer.qualification_recorded', targetType: 'User', targetId: body.userId, metadata: { classCode: body.classCode } });
       return { id };
     },
@@ -686,7 +697,10 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       if (user.staffRole !== 'ops_admin') throw forbidden('Only operations admins manage the catalog.');
       if (await one(sql, `select 1 from catalog_items where code = $1`, [body.code])) throw conflict('CODE_EXISTS', 'That code is already used.');
       const id = uuidv7();
-      await insert(sql, 'catalog_items', { id, code: body.code, name: body.name, section: body.section, unit: body.unit, rate_category: body.rateCategory, specification: body.specification ?? null, created_by: user.id });
+      await insert(sql, 'catalog_items', {
+        id, code: body.code, name: body.name, section: body.section, unit: body.unit,
+        rate_category: body.rateCategory, specification: body.specification ?? null, created_by: user.id,
+      });
       await audit(sql, { actorUserId: user.id, action: 'catalog.item_created', targetType: 'CatalogItem', targetId: id });
       return { id };
     },
@@ -707,8 +721,9 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       if (new Date(body.observedAt) > new Date()) throw badRequest('VALIDATION_FAILED', 'The observation date cannot be in the future.');
       const id = uuidv7();
       await insert(sql, 'rate_observations', {
-        id, catalog_item_id: item.id, region_code: body.regionCode, unit: item.unit, source_class: body.sourceClass, rate_minor: String(minor), currency: s.pack.currency, observed_at: body.observedAt,
-        valid_until: body.validUntil ?? null, includes_delivery: body.includesDelivery, includes_tax: body.includesTax, reference: body.reference, recorded_by: user.id,
+        id, catalog_item_id: item.id, region_code: body.regionCode, unit: item.unit, source_class: body.sourceClass,
+        rate_minor: String(minor), currency: s.pack.currency, observed_at: body.observedAt, valid_until: body.validUntil ?? null,
+        includes_delivery: body.includesDelivery, includes_tax: body.includesTax, reference: body.reference, recorded_by: user.id,
       });
       await publish(sql, 'RateObserved', { catalogItemId: item.id, observationId: id, sourceClass: body.sourceClass });
       return { id };
@@ -736,8 +751,9 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
         const ref = `Listing ${l.id}`;
         if (await one(sql, `select 1 from rate_observations where catalog_item_id = $1 and reference = $2 and observed_at = $3`, [item.id, ref, l.price_confirmed_at])) continue;
         await insert(sql, 'rate_observations', {
-          id: uuidv7(), catalog_item_id: item.id, region_code: l.region_code, unit: item.unit, source_class: 'advertised_listing_price', rate_minor: formatDec(rateMinor),
-          currency: s.pack.currency, observed_at: l.price_confirmed_at, includes_delivery: false, includes_tax: true, reference: ref, recorded_by: user.id,
+          id: uuidv7(), catalog_item_id: item.id, region_code: l.region_code, unit: item.unit,
+          source_class: 'advertised_listing_price', rate_minor: formatDec(rateMinor), currency: s.pack.currency,
+          observed_at: l.price_confirmed_at, includes_delivery: false, includes_tax: true, reference: ref, recorded_by: user.id,
         });
         added += 1;
       }
@@ -779,8 +795,8 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       if (body.proofRevisionId && !(await one(sql, `select 1 from document_revisions where id = $1 and project_id = $2`, [body.proofRevisionId, params.id]))) throw badRequest('INVALID_REFERENCE', 'That proof is not in this project.');
       const id = uuidv7();
       await insert(sql, 'payment_records', {
-        id, project_id: params.id, payee: body.payee, description: body.description, amount_minor: String(minor), currency: s.pack.currency, paid_on: body.paidOn, method: body.method,
-        reference: body.reference ?? null, proof_revision_id: body.proofRevisionId ?? null, recorded_by: user.id,
+        id, project_id: params.id, payee: body.payee, description: body.description, amount_minor: String(minor), currency: s.pack.currency,
+        paid_on: body.paidOn, method: body.method, reference: body.reference ?? null, proof_revision_id: body.proofRevisionId ?? null, recorded_by: user.id,
       });
       await publish(sql, 'PaymentRecorded', { projectId: params.id, paymentRecordId: id });
       await audit(sql, { actorUserId: user.id, action: 'payment.recorded', targetType: 'PaymentRecord', targetId: id });
