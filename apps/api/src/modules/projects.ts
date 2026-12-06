@@ -7,6 +7,8 @@ import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Actor, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, forbidden, notFound, notify, publish } from '../platform/platform.js';
 import { actingOrg } from './identity.js';
+import { json, type Row } from './rows.js';
+import { rowOr404 } from './shared.js';
 
 /** Projects, membership, invitations and staff access (spec §7, §10.1). */
 
@@ -28,11 +30,7 @@ export async function projectAccess(sql: Sql, user: Actor, projectId: string, ac
   return { projectId, role: role!, viaStaffSession };
 }
 
-export async function projectRow(sql: Sql, id: string) {
-  const p = await one<Record<string, any>>(sql, `select * from projects where id = $1`, [id]);
-  if (!p) throw notFound('Project');
-  return p;
-}
+export const projectRow = (sql: Sql, id: string) => rowOr404(sql, 'projects', id, 'Project');
 
 const briefSchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
@@ -52,21 +50,28 @@ const briefSchema = z.object({
 
 function validateBrief(s: Services, b: z.infer<typeof briefSchema>) {
   const cfg = s.pack.projects;
-  const errs: { path: string; message: string }[] = [];
-  if (b.buildingUse && !cfg.buildingUses.some((u) => u.code === b.buildingUse)) errs.push({ path: 'buildingUse', message: 'Choose a building use from the list.' });
-  if (b.areaCode && !findArea(s.pack, b.areaCode)) errs.push({ path: 'areaCode', message: 'Choose an area in this market.' });
-  if (b.finishBand && !cfg.finishBands.some((x) => x.code === b.finishBand)) errs.push({ path: 'finishBand', message: 'Choose a finish level.' });
-  if (b.siteStatus && !cfg.siteStatuses.some((x) => x.code === b.siteStatus)) errs.push({ path: 'siteStatus', message: 'Choose a site status.' });
-  if (b.designStage && !cfg.designStages.some((x) => x.code === b.designStage)) errs.push({ path: 'designStage', message: 'Choose a design stage.' });
+  const listed = (list: { code: string }[]) => (v: string) => list.some((x) => x.code === v);
+  const rules: [keyof typeof b, (v: string) => boolean, string][] = [
+    ['buildingUse', listed(cfg.buildingUses), 'Choose a building use from the list.'],
+    ['areaCode', (v) => !!findArea(s.pack, v), 'Choose an area in this market.'],
+    ['finishBand', listed(cfg.finishBands), 'Choose a finish level.'],
+    ['siteStatus', listed(cfg.siteStatuses), 'Choose a site status.'],
+    ['designStage', listed(cfg.designStages), 'Choose a design stage.'],
+  ];
+  const errs = rules.filter(([k, ok]) => b[k] && !ok(b[k] as string)).map(([path, , message]) => ({ path, message }));
   if (errs.length) throw badRequest('VALIDATION_FAILED', 'Check the form.', errs);
 }
 
-function briefOf(p: Record<string, any>): Brief {
-  const b = (typeof p.brief === 'string' ? JSON.parse(p.brief) : p.brief) ?? {};
-  return { ...b, name: p.name, buildingUse: p.building_use, areaCode: p.area_code, regionCode: p.region_code };
+const briefOf = (p: Row): Brief => ({ ...(json<Row>(p.brief) ?? {}), name: p.name, buildingUse: p.building_use, areaCode: p.area_code, regionCode: p.region_code });
+
+/** A member's project role, or a 404. */
+async function memberRole(sql: Sql, projectId: string, userId: string) {
+  const m = await one<{ role: ProjectRole }>(sql, `select role from project_members where project_id = $1 and user_id = $2`, [projectId, userId]);
+  if (!m) throw notFound('Member');
+  return m.role;
 }
 
-export async function projectSummary(sql: Sql, s: Services, p: Record<string, any>, access: ProjectAccess) {
+export async function projectSummary(sql: Sql, s: Services, p: Row, access: ProjectAccess) {
   const brief = briefOf(p);
   const docs = await many<{ discipline: string; doc_type: string }>(sql,
     `select d.discipline, d.doc_type from documents d join document_revisions r on r.id = d.current_revision_id where d.project_id = $1 and r.state = 'available'`, [p.id]);
@@ -118,7 +123,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'GET', url: '/v1/projects', auth: 'user',
     handler: async ({ sql, user }) => {
-      const rows = await many<Record<string, any>>(sql,
+      const rows = await many<Row>(sql,
         `select p.*, m.role, (select count(*)::int from rfis r where r.project_id = p.id and r.status = 'open') as open_rfis
            from projects p join project_members m on m.project_id = p.id and m.user_id = $1 where p.status = 'active' order by p.updated_at desc`, [user.id]);
       return { items: rows.map((p) => ({ id: p.id, name: p.name, role: p.role, areaCode: p.area_code, buildingUse: p.building_use, openRfis: p.open_rfis, updatedAt: iso(p.updated_at) })) };
@@ -144,7 +149,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
       const p = await projectRow(sql, params.id);
       if (p.version !== body.expectedVersion) throw conflict('STALE_VERSION', 'Someone else changed this project. Reload to see their changes.', { currentVersion: p.version });
       const { expectedVersion: _v, name, buildingUse, areaCode, ...rest } = body;
-      const brief = { ...((typeof p.brief === 'string' ? JSON.parse(p.brief) : p.brief) ?? {}), ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)) };
+      const brief = { ...(json<Row>(p.brief) ?? {}), ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)) };
       const area = areaCode !== undefined ? (areaCode ? findArea(s.pack, areaCode) : null) : undefined;
       await sql.query(`update projects set name = coalesce($2, name), building_use = case when $3::boolean then $4 else building_use end,
           area_code = case when $5::boolean then $6 else area_code end, region_code = case when $5::boolean then $7 else region_code end,
@@ -172,8 +177,8 @@ export function registerProjects(app: FastifyInstance, s: Services) {
     params: z.object({ id: z.uuid() }),
     handler: async ({ sql, params, user }) => {
       const a = await projectAccess(sql, user, params.id, 'members.read');
-      const members = await many<Record<string, any>>(sql, `select m.*, u.display_name from project_members m join users u on u.id = m.user_id where m.project_id = $1 order by m.created_at`, [params.id]);
-      const invites = can(a.role, 'members.manage') ? await many<Record<string, any>>(sql, `select * from project_invitations where project_id = $1 and status = 'pending' and expires_at > now() order by created_at`, [params.id]) : [];
+      const members = await many<Row>(sql, `select m.*, u.display_name from project_members m join users u on u.id = m.user_id where m.project_id = $1 order by m.created_at`, [params.id]);
+      const invites = can(a.role, 'members.manage') ? await many<Row>(sql, `select * from project_invitations where project_id = $1 and status = 'pending' and expires_at > now() order by created_at`, [params.id]) : [];
       return {
         members: members.map((m) => ({ userId: m.user_id, name: m.display_name, role: m.role, you: m.user_id === user.id, since: iso(m.created_at) })),
         invitations: invites.map((i) => ({ id: i.id, phoneMasked: `${i.phone_e164.slice(0, 4)}••••${i.phone_e164.slice(-3)}`, role: i.role, expiresAt: iso(i.expires_at) })),
@@ -217,9 +222,8 @@ export function registerProjects(app: FastifyInstance, s: Services) {
   // Invitations are addressed to a phone number, so they are looked up in system context and matched to the caller.
   route(app, s, {
     method: 'GET', url: '/v1/me/project-invitations', auth: 'user',
-    handler: async ({ sql, user }) => {
-      const rows = await many<Record<string, any>>(sql, `select * from my_project_invitations()`);
-      void user;
+    handler: async ({ sql }) => {
+      const rows = await many<Row>(sql, `select * from my_project_invitations()`);
       return { items: rows.map((i) => ({ id: i.id, projectName: i.project_name, role: i.role, invitedBy: i.invited_by_name, expiresAt: iso(i.expires_at) })) };
     },
   });
@@ -242,12 +246,12 @@ export function registerProjects(app: FastifyInstance, s: Services) {
     body: z.object({ role: z.enum(PROJECT_ROLES) }),
     handler: async ({ sql, params, body, user }) => {
       const a = await projectAccess(sql, user, params.id, 'members.manage');
-      const m = await one<{ role: ProjectRole }>(sql, `select role from project_members where project_id = $1 and user_id = $2`, [params.id, params.userId]);
-      if (!m) throw notFound('Member');
-      if (m.role === 'owner' || m.role === 'reviewer' || !grantableRoles(a.role).includes(body.role) || !grantableRoles(a.role).includes(m.role)) throw forbidden("You can't change this person's role.");
+      const role = await memberRole(sql, params.id, params.userId);
+      const grantable = grantableRoles(a.role);
+      if (role === 'owner' || role === 'reviewer' || !grantable.includes(body.role) || !grantable.includes(role)) throw forbidden("You can't change this person's role.");
       await sql.query(`update project_members set role = $3 where project_id = $1 and user_id = $2`, [params.id, params.userId, body.role]);
       await publish(sql, 'MembershipChanged', { projectId: params.id, userId: params.userId, role: body.role });
-      await audit(sql, { actorUserId: user.id, action: 'project.member_role_changed', targetType: 'Project', targetId: params.id, metadata: { userId: params.userId, from: m.role, to: body.role } });
+      await audit(sql, { actorUserId: user.id, action: 'project.member_role_changed', targetType: 'Project', targetId: params.id, metadata: { userId: params.userId, from: role, to: body.role } });
       return { role: body.role };
     },
   });
@@ -258,10 +262,9 @@ export function registerProjects(app: FastifyInstance, s: Services) {
     handler: async ({ sql, params, user }) => {
       const self = params.userId === user.id;
       const a = await projectAccess(sql, user, params.id, self ? 'project.read' : 'members.manage');
-      const m = await one<{ role: ProjectRole }>(sql, `select role from project_members where project_id = $1 and user_id = $2`, [params.id, params.userId]);
-      if (!m) throw notFound('Member');
-      if (m.role === 'owner') throw forbidden('The owner cannot be removed.');
-      if (!self && (m.role === 'reviewer' || !grantableRoles(a.role).includes(m.role))) throw forbidden("You can't remove this person.");
+      const role = await memberRole(sql, params.id, params.userId);
+      if (role === 'owner') throw forbidden('The owner cannot be removed.');
+      if (!self && (role === 'reviewer' || !grantableRoles(a.role).includes(role))) throw forbidden("You can't remove this person.");
       await sql.query(`delete from project_members where project_id = $1 and user_id = $2`, [params.id, params.userId]);
       await publish(sql, 'MembershipChanged', { projectId: params.id, userId: params.userId, role: null });
       await audit(sql, { actorUserId: user.id, action: 'project.member_removed', targetType: 'Project', targetId: params.id, metadata: { userId: params.userId } });
