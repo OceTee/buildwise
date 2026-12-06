@@ -1,7 +1,7 @@
 /** The room programme: what a brief asks for, floor by floor and band by band, before anything is laid out. */
 
 import { isHouse, needsLift, needsTwoStairs, type BuildingType, type FeatureKey } from '../building';
-import { flatFrontM } from '../flats';
+import { flatFrontM } from '../flat-front';
 import { HOME_ROOMS, askedRooms, gardenRooms, roomCount, type HomeRoomKey } from '../home-rooms';
 import { CELLS, INSTITUTIONAL } from '../institutional';
 import { round } from '../num';
