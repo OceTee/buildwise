@@ -1,5 +1,6 @@
 /** How rooms connect: through a door, an arch, an opening, or no wall at all. */
 import type { Design, Opening, Room, RoomKind } from './design';
+import { lap } from './geom';
 
 export type LinkKind = 'door' | 'arch' | 'opening' | 'open' | 'stair';
 export interface RoomLink { a: string; b: string; kind: LinkKind }
@@ -31,7 +32,7 @@ export function linkBetween(d: Pick<Design, 'openings' | 'walls'>, a: Room, b: R
   const e = sharedEdge(a, b); if (!e) return null;
   const on = (o: Opening) => o.kind === 'door' && o.storey === a.storey && o.dir === e.dir && Math.abs(o.at - e.at) < 0.02 && Math.min(o.to, e.to) - Math.max(o.from, e.from) > 0.35;
   const doors = d.openings.filter(on); if (doors.length) return doors.some((o) => o.passage === 'arch') ? 'arch' : doors.some((o) => o.passage === 'open') ? 'opening' : 'door';
-  const wall = d.walls.filter((w) => w.storey === a.storey && w.dir === e.dir && Math.abs(w.at - e.at) < 0.02).reduce((s, w) => s + Math.max(0, Math.min(w.to, e.to) - Math.max(w.from, e.from)), 0);
+  const wall = d.walls.filter((w) => w.storey === a.storey && w.dir === e.dir && Math.abs(w.at - e.at) < 0.02).reduce((s, w) => s + lap(w.from, w.to, e.from, e.to), 0);
   return e.to - e.from - wall >= 0.75 ? 'open' : null;
 }
 export function roomLinks(d: Design): RoomLink[] {

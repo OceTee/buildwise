@@ -9,6 +9,7 @@ import { BUILDING_TYPES, isHouse } from './building';
 import { DEFAULT_MEP_CONFIG, DEFAULT_PLANNING_CONFIG, type Calc, type CompassPoint, type FixtureKind, type MepConfig, type PlanningConfig, type RoomServices, type WaterPlan } from './planning';
 import type { StructurePlan } from './structure';
 import { areaOf as area, listed, plural, r1, r2, sumOf as sum } from './num';
+import { lap } from './geom';
 
 const r0 = Math.round;
 const pick = (sizes: readonly number[], need: number) => sizes.find((s) => s >= need - 1e-9) ?? sizes[sizes.length - 1]!;
@@ -60,7 +61,6 @@ export const facingOf = (side: PlanSide, front: CompassPoint): CompassPoint => C
 const near = (a: number, b: number) => Math.abs(a - b) < 0.03;
 const cx = (r: Room) => r.x + r.w / 2;
 const cy = (r: Room) => r.y + r.d / 2;
-const lap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
 const overlap = (a: { x: number; y: number; w: number; d: number }, b: { x: number; y: number; w: number; d: number }) => lap(a.x, a.x + a.w, b.x, b.x + b.w) * lap(a.y, a.y + a.d, b.y, b.y + b.d);
 const toRect = (r: Room, x: number, y: number) => Math.hypot(Math.max(r.x - x, 0, x - r.x - r.w), Math.max(r.y - y, 0, y - r.y - r.d));
 const sideOf = (r: Room, dir: 'h' | 'v', at: number): PlanSide | null =>

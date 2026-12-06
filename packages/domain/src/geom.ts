@@ -14,6 +14,9 @@ export function boundsOf(rs: readonly Box[]): { x0: number; y0: number; x1: numb
   };
 }
 
+/** How far two spans [a0, a1] and [b0, b1] overlap (0 when apart). */
+export const lap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
+
 /** The ground-floor front door (or main entrance) in an outside wall. */
 export const frontDoor = (d: Pick<Design, 'openings'>): Opening | undefined =>
   d.openings.find((o) => o.storey === 0 && o.kind === 'door' && o.external && /front door|main entrance/i.test(o.label));

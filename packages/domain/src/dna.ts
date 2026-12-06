@@ -16,7 +16,7 @@ import type { Design, Rect } from './design';
 import { groundRects } from './shape';
 import { mainBedrooms } from './links';
 import { isHouse } from './building';
-import { boundsOf, frontDoor, houseBlocks } from './geom';
+import { boundsOf, frontDoor, houseBlocks, lap } from './geom';
 
 export type FootprintShape = 'rectangle' | 'compact' | 'linear' | 'L' | 'T' | 'U' | 'courtyard' | 'two-wings' | 'two-blocks' | 'stepped' | 'round' | 'triangle' | 'cluster';
 export type EntranceKind = 'front-centre' | 'front-side' | 'side' | 'court';
@@ -172,7 +172,7 @@ export function layoutDna(d: Design): LayoutDna {
     const separate = [...bedBlocks].every((b) => !pubBlocks.has(b));
     const pubSpan = pub.length ? [Math.min(...pub.map((r) => r.x)), Math.max(...pub.map((r) => r.x + r.w))] : [x0, x1];
     const bedSpan = [Math.min(...beds.map((r) => r.x)), Math.max(...beds.map((r) => r.x + r.w))];
-    const overlapX = Math.max(0, Math.min(pubSpan[1]!, bedSpan[1]!) - Math.max(pubSpan[0]!, bedSpan[0]!)) / Math.max(1, bedSpan[1]! - bedSpan[0]!);
+    const overlapX = lap(pubSpan[0]!, pubSpan[1]!, bedSpan[0]!, bedSpan[1]!) / Math.max(1, bedSpan[1]! - bedSpan[0]!);
     const apart = [...bedBlocks].some((b) => { const bb = blockOf(b); return !!bb && !house.some((o) => o !== bb && !bedBlocks.has(o.id) && !/gallery|link/i.test(o.name) && shares(o, bb, 1.2)); });
     priv = separate && (apart || overlapX < 0.35) ? 'own-wing' : yBeds - yPub >= 2.5 ? 'back' : 'beside';
   }

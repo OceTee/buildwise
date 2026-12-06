@@ -8,6 +8,7 @@ import { loggias, type Block, type Design, type Room, type RoomKind } from './de
 import { isHouse } from './building';
 import { DEFAULT_PLANNING_CONFIG, DEFAULT_STRUCTURE_CONFIG, type Calc, type PlanningConfig, type StructureConfig } from './planning';
 import { listed, r1, r2, sumOf as sum } from './num';
+import { lap } from './geom';
 
 const up = (n: number, step: number) => Math.ceil(n / step - 1e-9) * step;
 
@@ -57,7 +58,7 @@ function supportLines(d: Design, b: Block, dir: 'h' | 'v', c: StructureConfig): 
   const at = new Map<number, number>();
   for (const w of d.walls) {
     if (w.storey !== 0 || w.dir !== dir || w.at < start + 0.2 || w.at > end - 0.2) continue;
-    const len = Math.max(0, Math.min(w.to, hi) - Math.max(w.from, lo));
+    const len = lap(w.from, w.to, lo, hi);
     const k = Math.round(w.at * 10) / 10;
     if (len > 0) at.set(k, (at.get(k) ?? 0) + len);
   }
@@ -219,7 +220,7 @@ export function structurePlan(d: Design, opts: Partial<StructureOptions> = {}, c
 
   // What to watch.
   const span = [...d.rooms.filter((r) => main.some((b) => b.id === r.block))].map((r) => ({ r, s: Math.min(r.w, r.d) })).sort((p, q) => q.s - p.s)[0];
-  const doubles = d.rooms.filter((r) => r.kind === 'hall' && r.storey < S - 1 && sum(d.rooms.filter((x) => x.storey === r.storey + 1), (x) => Math.max(0, Math.min(x.x + x.w, r.x + r.w) - Math.max(x.x, r.x)) * Math.max(0, Math.min(x.y + x.d, r.y + r.d) - Math.max(x.y, r.y))) < r.w * r.d * 0.5);
+  const doubles = d.rooms.filter((r) => r.kind === 'hall' && r.storey < S - 1 && sum(d.rooms.filter((x) => x.storey === r.storey + 1), (x) => lap(x.x, x.x + x.w, r.x, r.x + r.w) * lap(x.y, x.y + x.d, r.y, r.y + r.d)) < r.w * r.d * 0.5);
   const hallsUnder = d.rooms.filter((r) => ['hall', 'warehouse'].includes(r.kind) && Math.min(r.w, r.d) > c.slab.ribbedMaxM && d.rooms.some((x) => x.storey === r.storey + 1 && x.x < r.x + r.w - 0.2 && x.x + x.w > r.x + 0.2 && x.y < r.y + r.d - 0.2 && x.y + x.d > r.y + 0.2));
   const outT = transfers.filter((x) => x.external); const inT = transfers.filter((x) => !x.external);
   const gridLong = grids.filter((g) => g.maxSpanM > c.slab.ribbedMaxM && (main.find((b) => b.name === g.block)!.storeys > 1 || flatRoof));
