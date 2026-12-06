@@ -1,0 +1,62 @@
+import { formatMoney, orderMachine, type OrderCommand } from '@bw/domain';
+import { one, type Sql } from '../db/database.js';
+import type { Services } from '../http/route.js';
+import { audit, badRequest, conflict, notFound, publish } from '../platform/platform.js';
+import { type Row } from './rows.js';
+
+/** Small helpers shared by the project, estimate, procurement, fulfilment and trust modules. */
+
+/** `insert into table (…) values (…)` from a column → value map; a `::type` suffix on a column casts its parameter. */
+export async function insert(sql: Sql, table: string, row: Record<string, unknown>) {
+  const cols = Object.keys(row).map((k) => k.split('::'));
+  const values = cols.map(([, cast], i) => `$${i + 1}${cast ? `::${cast}` : ''}`);
+  await sql.query(`insert into ${table} (${cols.map(([c]) => c).join(', ')}) values (${values.join(', ')})`, Object.values(row));
+}
+
+/** The row with this id, or a 404 naming `what`. */
+export async function rowOr404(sql: Sql, table: string, id: string, what: string): Promise<Row> {
+  const r = await one<Row>(sql, `select * from ${table} where id = $1`, [id]);
+  if (!r) throw notFound(what);
+  return r;
+}
+
+/** The next number of a sequence kept per parent (RFQ-001, DEL-002, …). */
+export async function nextNumber(sql: Sql, table: string, parentColumn: string, parentId: string) {
+  return (await one<{ n: number }>(sql, `select coalesce(max(number), 0)::int + 1 as n from ${table} where ${parentColumn} = $1`, [parentId]))!.n;
+}
+
+export const ref = (prefix: string, n: number, width = 3) => `${prefix}-${String(n).padStart(width, '0')}`;
+export const orderRef = (o: Row) => ref(o.kind === 'contract' ? 'CT' : 'PO', o.number);
+
+export const moneyOf = (s: Services) => (minor: bigint | string | number, currency = s.pack.currency) =>
+  ({ amountMinor: String(minor), currency, display: formatMoney({ amountMinor: String(minor), currency }, s.pack.locale) });
+
+const TOTALS = ['linesMinor', 'deliveryMinor', 'taxMinor', 'grossMinor'] as const;
+type Totals = Record<(typeof TOTALS)[number], bigint | string | number>;
+/** Line, delivery, tax and gross totals as minor-unit strings (their stored form). */
+export const totalStrings = (t: Totals) => Object.fromEntries(TOTALS.map((k) => [k, String(t[k])])) as Record<(typeof TOTALS)[number], string>;
+/** The same totals as money shown to people. */
+export const totalDisplays = (s: Services, t: Totals, currency: string) => {
+  const money = moneyOf(s);
+  return { lines: money(t.linesMinor, currency).display, delivery: money(t.deliveryMinor, currency).display, tax: money(t.taxMinor, currency).display, gross: money(t.grossMinor, currency).display };
+};
+
+/** Optimistic concurrency: 409 STALE when the row changed since the caller read it. */
+export function fresh(row: Row, expected: number, message: string) {
+  if (row.version !== expected) throw conflict('STALE', message);
+}
+
+/** A 400 for a field the action needs. */
+export const required = (path: string, message = 'Give a reason.') => badRequest('VALIDATION_FAILED', message, [{ path, message: 'Required.' }]);
+
+/** Owners and managers run a project's procurement; staff on an access session only read. */
+export const manages = (a: { role: string; viaStaffSession: boolean }) => !a.viaStaffSession && ['owner', 'manager'].includes(a.role);
+
+/** Moves an order on by a system command (`fulfil_part` / `fulfil`) with its event and audit entry; returns the new state. */
+export async function fulfilOrder(sql: Sql, o: Row, cmd: OrderCommand, metadata: Record<string, unknown> = {}) {
+  const to = orderMachine.next(o.state, cmd);
+  await sql.query(`update orders set state = $2, fulfilled_at = case when $3 then now() else fulfilled_at end, version = version + 1, updated_at = now() where id = $1`, [o.id, to, cmd === 'fulfil']);
+  await publish(sql, cmd === 'fulfil' ? 'OrderFulfilled' : 'OrderPartiallyFulfilled', { orderId: o.id, orgId: o.provider_org_id });
+  await audit(sql, { actorUserId: null, action: `order.${cmd}`, targetType: 'Order', targetId: o.id, metadata: { from: o.state, to, ...metadata } });
+  return to;
+}
