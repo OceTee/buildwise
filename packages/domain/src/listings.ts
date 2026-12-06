@@ -140,6 +140,10 @@ export function scanText(text: string, pack: Pick<MarketPack, 'scamPhrases' | 'p
   return out;
 }
 
+/** What a free-text form (feedback, waitlist) flags for staff without refusing it: links, payment instructions, scam phrases. */
+export const textFlags = (findings: TextFinding[]): string[] => findings.flatMap((f) =>
+  f.code === 'contact_details_in_text' ? (f.detail === 'link' ? ['link'] : []) : f.code === 'payment_instructions' || f.code === 'scam_signals' ? [f.code] : []);
+
 /** Price far outside observed listings for the same category, comparable unit and region; cold start skips (§3.8). */
 export function priceOutlier(
   price: { priceMinor: bigint; unit: string; pack: PackSize | null },
