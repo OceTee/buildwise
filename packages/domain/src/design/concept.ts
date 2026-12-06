@@ -3,7 +3,7 @@
 import type { BuildingType } from '../building';
 import { r1, round } from '../num';
 import { typeOf } from './brief';
-import { key } from './geometry';
+import { windowWalls } from './geometry';
 import { ROOF_COLOURS, ROOF_FINISHES, ROOF_OPTIONS, STYLE_COLOUR, type Design, type DesignBrief } from './types';
 
 /** What an AI architect returns: an order (best first) and its notes per design. Geometry is never its to change. */
@@ -27,7 +27,8 @@ export interface DesignConcept {
 
 const CONCEPT_NOUN: Record<BuildingType, string> = {
   bungalow: 'Bungalow', duplex: 'Residence', terrace: 'Terraces', apartments: 'Residences', shops: 'Plaza', office: 'Offices',
-  'mixed-use': 'Court', warehouse: 'Logistics Hub', hotel: 'Hotel', 'event-hall': 'Event Centre', school: 'Academy', clinic: 'Medical Centre', worship: 'Sanctuary',
+  'mixed-use': 'Court', warehouse: 'Logistics Hub', hotel: 'Hotel', 'event-hall': 'Event Centre', school: 'Academy', clinic: 'Medical Centre',
+  worship: 'Sanctuary',
 };
 const STYLE_WORD: Record<DesignBrief['style'], string> = { modern: 'Modern', classic: 'Classic', tropical: 'Tropical' };
 const PALETTES: Record<DesignBrief['style'], { walls: string; accents: string }> = {
@@ -40,9 +41,10 @@ const PALETTES: Record<DesignBrief['style'], { walls: string; accents: string }>
 export function conceptFor(d: Design): DesignConcept {
   const b = d.brief;
   const colour = b.roofColour === 'auto' ? STYLE_COLOUR[b.style] : b.roofColour;
+  const finish = ROOF_FINISHES[b.roofFinish].label.toLowerCase(); const hue = ROOF_COLOURS[colour].label.toLowerCase();
   const roof = d.roof.kind === 'flat' || d.roof.kind === 'hidden'
-    ? `${d.roof.kind === 'flat' ? 'Flat roof' : 'Roof hidden behind a parapet'}, ${ROOF_FINISHES[b.roofFinish].label.toLowerCase()} in ${ROOF_COLOURS[colour].label.toLowerCase()}`
-    : `${ROOF_OPTIONS[d.roof.kind].label} roof in ${ROOF_COLOURS[colour].label.toLowerCase()} ${ROOF_FINISHES[b.roofFinish].label.toLowerCase()}`;
+    ? `${d.roof.kind === 'flat' ? 'Flat roof' : 'Roof hidden behind a parapet'}, ${finish} in ${hue}`
+    : `${ROOF_OPTIONS[d.roof.kind].label} roof in ${hue} ${finish}`;
   const tall = d.storeys > 1 ? ` on ${d.storeys} floors` : '';
   const story = `${d.summary.split('. ')[0]}${tall && !d.summary.includes('storey') ? tall : ''}. ${d.blurb} ${d.review.highlights[0] ?? ''}`.trim();
   return {
@@ -68,7 +70,10 @@ export function designDigest(d: Design) {
     buildingType: typeOf(d.brief).label,
     summary: d.summary,
     layout: d.typology,
-    ...(d.storeys > 2 ? { upperFloorsRepeatFirstFloor: d.storeys - 2, roomsPerFloor: Array.from({ length: d.storeys }, (_, s) => d.rooms.filter((r) => r.storey === s && r.kind !== 'corridor').length) } : {}),
+    ...(d.storeys > 2 ? {
+      upperFloorsRepeatFirstFloor: d.storeys - 2,
+      roomsPerFloor: Array.from({ length: d.storeys }, (_, s) => d.rooms.filter((r) => r.storey === s && r.kind !== 'corridor').length),
+    } : {}),
     storeys: d.storeys,
     grossFloorM2: d.metrics.grossFloorM2,
     coveragePct: d.metrics.coveragePct,
@@ -80,7 +85,7 @@ export function designDigest(d: Design) {
       floor: d.blocks.find((b) => b.id === r.block)?.kind === 'outbuilding' ? 'outbuilding' : floorName(r.storey),
       size: `${r1(r.w)} x ${r1(r.d)} m`,
       areaM2: r1(r.w * r.d),
-      windowWalls: new Set(d.openings.filter((o) => o.roomId === r.id && o.kind === 'window').map((o) => `${o.dir}:${key(o.at)}`)).size,
+      windowWalls: windowWalls(d.openings, r.id),
       outsideDoor: d.openings.some((o) => o.roomId === r.id && o.kind === 'door' && o.external),
       metresFromStreet: r1(r.y), // the front boundary is y = 0
     })),
@@ -99,7 +104,8 @@ export function applyAiReview(designs: Design[], ai: AiArchitectReview): Design[
   const reviewed = designs.map((d) => {
     const r = ai.reviews[d.id];
     if (!r || !r.highlights.length) return d;
-    return { ...d, review: { score: Math.max(0, Math.min(100, Math.round(r.score))), highlights: clean(r.highlights), considerations: clean(r.considerations), source: 'ai' as const } };
+    const score = Math.max(0, Math.min(100, Math.round(r.score)));
+    return { ...d, review: { score, highlights: clean(r.highlights), considerations: clean(r.considerations), source: 'ai' as const } };
   });
   const rank = new Map(ai.order.filter((id) => byId.has(id)).map((id, i) => [id, i]));
   const c = ai.concept;
