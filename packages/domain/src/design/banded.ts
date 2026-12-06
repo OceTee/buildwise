@@ -68,13 +68,20 @@ export function twinPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, axis
   const court = 8;
   const depth = env.y + env.d - fy0;
   const zones: Rect[] = axis === 'depth'
-    ? [{ x: env.x, y: fy0, w: env.w, d: round((depth - court) / 2, 2) }, { x: env.x, y: round(fy0 + (depth + court) / 2, 2), w: env.w, d: round((depth - court) / 2, 2) }]
-    : [{ x: env.x, y: fy0, w: round((env.w - court) / 2, 2), d: round(depth, 2) }, { x: round(env.x + (env.w + court) / 2, 2), y: fy0, w: round((env.w - court) / 2, 2), d: round(depth, 2) }];
+    ? [
+      { x: env.x, y: fy0, w: env.w, d: round((depth - court) / 2, 2) },
+      { x: env.x, y: round(fy0 + (depth + court) / 2, 2), w: env.w, d: round((depth - court) / 2, 2) },
+    ]
+    : [
+      { x: env.x, y: fy0, w: round((env.w - court) / 2, 2), d: round(depth, 2) },
+      { x: round(env.x + (env.w + court) / 2, 2), y: fy0, w: round((env.w - court) / 2, 2), d: round(depth, 2) },
+    ];
   if (zones.some((z) => z.w < 8 || z.d < 8)) return null;
   const parts: Design[] = [];
   for (const [i, z] of zones.entries()) {
     const b = normaliseBrief({ ...brief, units: i ? u2 : u, site: z, parking: i ? 0 : brief.parking, features: i ? [] : brief.features });
-    const tries = [...typeVariants(brief.type).map((v) => layout(plot, b, cfg, v))].filter((d): d is Design => !!d && d.checks.every((c) => c.status !== 'fail'));
+    const tries = typeVariants(brief.type).map((v) => layout(plot, b, cfg, v))
+      .filter((d): d is Design => !!d && d.checks.every((c) => c.status !== 'fail'));
     const best = tries.sort((p, q) => q.review.score - p.review.score)[0]; if (!best) return null;
     parts.push(best);
   }
@@ -85,8 +92,11 @@ export function twinPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, axis
     for (const r of d.rooms) rooms.push({ ...r, id: `${tag}${r.id}`, block: `${tag}${r.block}` });
   });
   const name = axis === 'depth' ? 'Two blocks round a court' : 'Two blocks side by side';
-  const blurb = axis === 'depth' ? 'Two buildings, one behind the other, round a shared court: each with its own entrance, stair and toilets.' : 'Two buildings side by side with a court between them, each with its own entrance, stair and toilets.';
-  const d = assemble(plot, brief, cfg, env, blocks, rooms, { id: `${brief.type}-twin-${axis}-${brief.storeys}s-${brief.units}u`, name, blurb, typology: 'core', edits: 0 });
+  const blurb = axis === 'depth'
+    ? 'Two buildings, one behind the other, round a shared court: each with its own entrance, stair and toilets.'
+    : 'Two buildings side by side with a court between them, each with its own entrance, stair and toilets.';
+  const d = assemble(plot, brief, cfg, env, blocks, rooms,
+    { id: `${brief.type}-twin-${axis}-${brief.storeys}s-${brief.units}u`, name, blurb, typology: 'core', edits: 0 });
   return d.checks.some((c) => c.status === 'fail') ? null : d;
 }
 
@@ -131,12 +141,19 @@ export function layout(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Var
     const cut = fl.some((f) => {
       // The lounge goes where the longest stretch of corridor, as laid out, is nearest its middle.
       const main = v.single || f.front.length < 2 ? f.rear : f.front;
-      const laid = layBand(main, { a: 0, b: 0, la: L, lb: main === f.rear ? Dr : Df }, 'start', cfg, P.filler);
+      const lay = (xs: Item[]) => layBand(xs, { a: 0, b: 0, la: L, lb: xs === f.rear ? Dr : Df }, 'start', cfg, P.filler);
+      const laid = lay(main);
       const stops = laid.filter((x) => x.item.name === pause).map((x) => [x.r.a, x.r.a + x.r.la] as const);
-      const runs = [0, ...stops.map((x) => x[1])].map((from, k) => [from, k < stops.length ? stops[k]![0] : L] as const).sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]));
+      const runs = [0, ...stops.map((x) => x[1])].map((from, k) => [from, k < stops.length ? stops[k]![0] : L] as const)
+        .sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]));
       const [from, to] = runs[0]!; const other = main === f.rear ? f.front : f.rear;
-      if (!prisonHall(to - from, [...laid.filter((x) => x.r.a >= from - 0.1 && x.r.a < to), ...(other.length ? layBand(other, { a: 0, b: 0, la: L, lb: other === f.rear ? Dr : Df }, 'start', cfg, P.filler) : []).filter((x) => x.r.a + x.r.la > from && x.r.a < to)].map((x) => x.item.kind))) return false;
-      const at = laid.map((x) => ({ k: main.indexOf(x.item), off: Math.abs(x.r.a - (from + to) / 2) })).filter((x) => x.k > 0 && main[x.k]!.name !== pause && main[x.k - 1]!.name !== pause).sort((p, q) => p.off - q.off)[0];
+      const along = [
+        ...laid.filter((x) => x.r.a >= from - 0.1 && x.r.a < to),
+        ...(other.length ? lay(other) : []).filter((x) => x.r.a + x.r.la > from && x.r.a < to),
+      ];
+      if (!prisonHall(to - from, along.map((x) => x.item.kind))) return false;
+      const at = laid.map((x) => ({ k: main.indexOf(x.item), off: Math.abs(x.r.a - (from + to) / 2) }))
+        .filter((x) => x.k > 0 && main[x.k]!.name !== pause && main[x.k - 1]!.name !== pause).sort((p, q) => p.off - q.off)[0];
       if (!at) return false;
       main.splice(at.k, 0, pauseItem(cfg, pause, true)); return true;
     });
@@ -148,29 +165,35 @@ export function layout(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Var
   if (L > AL + 1e-6 || Dt > BL + 1e-6) return null;
   const a0 = round(A0, 2), b0 = round(B0, 2);
   const toPlan = (r: Local): Rect => (across ? { x: r.a, y: r.b, w: r.la, d: r.lb } : { x: r.b, y: r.a, w: r.lb, d: r.la });
-  const block: Block = { id: 'b1', name: typeOf(brief).label, kind: 'house', storeys: fl.length, ...roundRect(toPlan({ a: a0, b: b0, la: L, lb: Dt })), ridge: 'x' };
-  block.ridge = block.w >= block.d ? 'x' : 'y';
+  const box = roundRect(toPlan({ a: a0, b: b0, la: L, lb: Dt }));
+  const block: Block = { id: 'b1', name: typeOf(brief).label, kind: 'house', storeys: fl.length, ...box, ridge: box.w >= box.d ? 'x' : 'y' };
 
   const rooms: Placed[] = [];
-  const place = (kind: RoomKind, name: string, storey: number, r: Local) => rooms.push({ kind, name, storey, block: block.id, ...roundRect(toPlan(r)) });
+  const place = (kind: RoomKind, name: string, storey: number, r: Local) =>
+    rooms.push({ kind, name, storey, block: block.id, ...roundRect(toPlan(r)) });
   fl.forEach((f, s) => {
     let b = b0; const open: [number, number][] = [];
     if (!v.single) {
       for (const x of layBand(f.front, { a: a0, b, la: L, lb: Df }, 'end', cfg, P.filler)) {
-        if (corr && x.item.name === pause) { open.push([x.r.a, x.r.la]); place('lobby', x.item.name, s, { ...x.r, b: x.r.b, lb: round(Df + corr, 3) }); } else place(x.item.kind, x.item.name, s, x.r);
+        if (corr && x.item.name === pause) { open.push([x.r.a, x.r.la]); place('lobby', x.item.name, s, { ...x.r, lb: round(Df + corr, 3) }); }
+        else place(x.item.kind, x.item.name, s, x.r);
       }
       b = round(b + Df, 3);
     }
     const rear = layBand(f.rear, { a: a0, b: round(b + corr, 3), la: L, lb: Dr }, 'start', cfg, P.filler);
     if (corr) for (const x of rear) if (x.item.name === pause) open.push([x.r.a, x.r.la]);
     if (corr) {
-      let at = a0; const hall = (to: number) => { if (to - at > 0.3) place('corridor', s === 0 ? P.corridorNames[0] : P.corridorNames[1], s, { a: at, b, la: round(to - at, 3), lb: corr }); };
+      let at = a0;
+      const hall = (to: number) => { if (to - at > 0.3) place('corridor', P.corridorNames[s === 0 ? 0 : 1], s, { a: at, b, la: round(to - at, 3), lb: corr }); };
       for (const [x, w] of open.sort((p, q) => p[0] - q[0])) { hall(x); at = round(x + w, 3); }
       hall(round(a0 + L, 3));
       b = round(b + corr, 3);
     }
     for (const x of rear) {
-      if (corr && x.item.name === pause) { place('lobby', x.item.name, s, { ...x.r, b: round(x.r.b - corr, 3), lb: round(x.r.lb + corr, 3) }); continue; }
+      if (corr && x.item.name === pause) {
+        place('lobby', x.item.name, s, { ...x.r, b: round(x.r.b - corr, 3), lb: round(x.r.lb + corr, 3) });
+        continue;
+      }
       place(x.item.kind, x.item.name, s, x.r);
       if (x.ensuite) place('ensuite', ensuiteName(x.item), s, x.ensuite);
     }
@@ -196,7 +219,8 @@ export function lPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig): Design
   const wc = prog!.front.filter((i) => i.kind === 'wc');
   // The living room must reach past the bedroom wing's hallway so the hallway opens off it.
   const reach = round(D + c + 0.3, 2);
-  const pub = prog!.front.filter((i) => i.kind !== 'wc').map((i) => (i.kind === 'living' || i.kind === 'living-kitchen' ? { ...i, minDim: Math.max(i.minDim, reach) } : i));
+  const pub = prog!.front.filter((i) => i.kind !== 'wc')
+    .map((i) => (i.kind === 'living' || i.kind === 'living-kitchen' ? { ...i, minDim: Math.max(i.minDim, reach) } : i));
   // The master goes to the far end of the bedroom wing: the quietest spot, with the wing's back wall for light.
   const priv = [...wc, ...prog!.rear.filter((i) => i.kind !== 'master'), ...prog!.rear.filter((i) => i.kind === 'master')];
   const bands0 = balance({ front: priv, rear: [] }, D, D);
@@ -214,8 +238,9 @@ export function lPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig): Design
   if (Lp > envelope.w + 1e-6 || Dp + Lb > envelope.y + envelope.d - fy0 + 1e-6) return null;
 
   const x0 = envelope.x;
-  const pubBlock: Block = { id: 'b1', name: 'Living wing', kind: 'house', storeys: 1, ...roundRect({ x: x0, y: fy0, w: Lp, d: Dp }), ridge: 'x' };
-  const bedBlock: Block = { id: 'b2', name: 'Bedroom wing', kind: 'house', storeys: 1, ...roundRect({ x: x0, y: fy0 + Dp, w: Wb, d: Lb }), ridge: 'y' };
+  const wing = (id: string, name: string, r: Rect, ridge: Block['ridge']): Block => ({ id, name, kind: 'house', storeys: 1, ...roundRect(r), ridge });
+  const pubBlock = wing('b1', 'Living wing', { x: x0, y: fy0, w: Lp, d: Dp }, 'x');
+  const bedBlock = wing('b2', 'Bedroom wing', { x: x0, y: fy0 + Dp, w: Wb, d: Lb }, 'y');
   const rooms: Placed[] = [];
   for (const x of layBand(pub, { a: x0, b: fy0, la: Lp, lb: Dp }, 'end', cfg)) {
     rooms.push({ kind: x.item.kind, name: x.item.name, storey: 0, block: pubBlock.id, ...roundRect({ x: x.r.a, y: x.r.b, w: x.r.la, d: x.r.lb }) });
@@ -232,5 +257,6 @@ export function lPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig): Design
   putBand(bands.front, x0, 'end');
   rooms.push({ kind: 'corridor', name: 'Hallway', storey: 0, block: bedBlock.id, ...roundRect({ x: x0 + D, y: y1, w: c, d: Lb }) });
   putBand(bands.rear, round(x0 + D + c, 3), 'start');
-  return finish(plot, brief, cfg, envelope, { key: 'l-plan', name: 'L-plan', typology: 'l-plan', blurb: 'Living rooms across the front and the bedrooms in their own wing behind, around a private garden.' }, [pubBlock, bedBlock], rooms);
+  const blurb = 'Living rooms across the front and the bedrooms in their own wing behind, around a private garden.';
+  return finish(plot, brief, cfg, envelope, { key: 'l-plan', name: 'L-plan', typology: 'l-plan', blurb }, [pubBlock, bedBlock], rooms);
 }
