@@ -8,7 +8,7 @@ import { route, type Actor, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, forbidden, notFound, notify, publish } from '../platform/platform.js';
 import { actingOrg } from './identity.js';
 import { json, type Row } from './rows.js';
-import { rowOr404 } from './shared.js';
+import { idParams, rowOr404 } from './shared.js';
 
 /** Projects, membership, invitations and staff access (spec §7, §10.1). */
 
@@ -131,8 +131,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'GET', url: '/v1/projects/:id', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/projects/:id', auth: 'user', params: idParams,
     handler: async ({ sql, params, user }) => {
       const access = await projectAccess(sql, user, params.id, 'project.read');
       return projectSummary(sql, s, await projectRow(sql, params.id), access);
@@ -140,8 +139,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'PATCH', url: '/v1/projects/:id', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'PATCH', url: '/v1/projects/:id', auth: 'user', params: idParams,
     body: briefSchema.extend({ expectedVersion: z.number().int().positive() }),
     handler: async ({ sql, params, body, user }) => {
       const access = await projectAccess(sql, user, params.id, 'project.edit');
@@ -160,8 +158,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/projects/:id/archive', auth: 'user', successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/projects/:id/archive', auth: 'user', successStatus: 200, params: idParams,
     handler: async ({ sql, params, user }) => {
       const a = await projectAccess(sql, user, params.id, 'members.manage');
       if (a.role !== 'owner') throw forbidden('Only the project owner can archive it.');
@@ -173,8 +170,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
 
   // ---------------------------------------------------------------- members and invitations
   route(app, s, {
-    method: 'GET', url: '/v1/projects/:id/members', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/projects/:id/members', auth: 'user', params: idParams,
     handler: async ({ sql, params, user }) => {
       const a = await projectAccess(sql, user, params.id, 'members.read');
       const members = await many<Row>(sql, `select m.*, u.display_name from project_members m join users u on u.id = m.user_id where m.project_id = $1 order by m.created_at`, [params.id]);
@@ -188,8 +184,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/projects/:id/invitations', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/projects/:id/invitations', auth: 'user', params: idParams,
     body: z.object({ phone: z.string().min(6).max(24), role: z.enum(['manager', 'collaborator', 'viewer']) }),
     handler: async ({ sql, params, body, user }) => {
       const a = await projectAccess(sql, user, params.id, 'members.manage');
@@ -229,8 +224,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/project-invitations/:id/respond', auth: 'user', successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/project-invitations/:id/respond', auth: 'user', successStatus: 200, params: idParams,
     body: z.object({ accept: z.boolean() }),
     handler: async ({ sql, params, body, user }) => {
       const r = await one<{ project_id: string | null }>(sql, `select respond_project_invitation($1, $2) as project_id`, [params.id, body.accept]);

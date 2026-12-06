@@ -6,7 +6,7 @@ import { route, type Services } from '../http/route.js';
 import { audit, conflict, forbidden, notify, publish, unprocessable } from '../platform/platform.js';
 import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { json, type Row } from './rows.js';
-import { insert, rowOr404 } from './shared.js';
+import { idParams, insert, rowOr404 } from './shared.js';
 
 /**
  * Transaction reviews, R3 third slice (spec §13.4). After a completed or terminated order each side reviews the other
@@ -38,7 +38,7 @@ export function registerTransactionReviews(app: FastifyInstance, s: Services) {
   const cfg = s.pack.reviews;
 
   route(app, s, {
-    method: 'GET', url: '/v1/orders/:id/reviews', auth: 'user', params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/orders/:id/reviews', auth: 'user', params: idParams,
     handler: async ({ sql, params, user }) => {
       const side = await orderSide(sql, user, params.id);
       const rows = await reviewsOf(sql, side.o.id);
@@ -62,7 +62,7 @@ export function registerTransactionReviews(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/orders/:id/reviews', auth: 'user', params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/orders/:id/reviews', auth: 'user', params: idParams,
     body: z.object({ ratings: z.record(z.string(), z.number().int()), body: z.string().trim().min(cfg.minBodyChars).max(cfg.maxBodyChars) }),
     handler: async ({ sql, params, body, user }) => {
       const side = await orderSide(sql, user, params.id);
@@ -96,7 +96,7 @@ export function registerTransactionReviews(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/transaction-reviews/:id/reply', auth: 'user', params: z.object({ id: z.uuid() }), successStatus: 200,
+    method: 'POST', url: '/v1/transaction-reviews/:id/reply', auth: 'user', params: idParams, successStatus: 200,
     body: z.object({ body: z.string().trim().min(2).max(cfg.maxReplyChars) }),
     handler: async ({ sql, params, body, user }) => {
       const r = await rowOr404(sql, 'transaction_reviews', params.id, 'Review');
@@ -131,7 +131,7 @@ export function registerTransactionReviews(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/moderation/transaction-reviews/:id/decide', auth: 'staff', staffRoles: STAFF_ACCESS.moderation, systemContext: true, successStatus: 200, params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/moderation/transaction-reviews/:id/decide', auth: 'staff', staffRoles: STAFF_ACCESS.moderation, systemContext: true, successStatus: 200, params: idParams,
     body: z.object({ publish: z.boolean(), reasonCode: removalReason.optional(), note: z.string().trim().min(3).max(500) }),
     handler: async ({ sql, params, body, user }) => {
       const r = await rowOr404(sql, 'transaction_reviews', params.id, 'Review');

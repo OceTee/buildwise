@@ -9,7 +9,7 @@ import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { milestonePaymentCheck } from './contracts.js';
 import { orderFilesOf } from './order-files.js';
 import { day, dec, json, q3, today, type Row } from './rows.js';
-import { fresh, fulfilOrder, insert, moneyOf, nextNumber, orderRef, ref, required, rowOr404, totalStrings } from './shared.js';
+import { fresh, fulfilOrder, idParams, insert, invalid, moneyOf, nextNumber, orderRef, ref, required, rowOr404, totalStrings } from './shared.js';
 
 /**
  * Fulfilment, R3 second slice (spec §9.4, §10.4 steps 7–9, §14.1, §22.6): deliveries booked into slots, consignments
@@ -22,7 +22,6 @@ const decOrNull = (v: unknown) => (v == null ? null : dec(v));
 const qtyField = z.string().trim().regex(/^\d+(\.\d{1,6})?$/, 'Enter a quantity.');
 const lineQty = z.object({ lineKey: z.uuid(), quantity: qtyField });
 const version = { expectedVersion: z.number().int() };
-const idParams = z.object({ id: z.uuid() });
 const ACTIVE = ['confirmed', 'partially_fulfilled', 'fulfilled', 'disputed'];
 
 // ---------------------------------------------------------------- loading
@@ -649,8 +648,8 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
       if (side.side !== 'client' || !side.canManage) throw forbidden();
       const o = side.o;
       const minor = parseMajor(body.amount, o.currency);
-      if (minor == null || minor <= 0n) throw badRequest('VALIDATION_FAILED', 'Enter the amount paid.', [{ path: 'amount', message: 'Enter the amount paid.' }]);
-      if (body.paidOn > today()) throw badRequest('VALIDATION_FAILED', 'The payment date cannot be in the future.', [{ path: 'paidOn', message: 'The payment date cannot be in the future.' }]);
+      if (minor == null || minor <= 0n) throw invalid('Enter the amount paid.', 'amount');
+      if (body.paidOn > today()) throw invalid('The payment date cannot be in the future.', 'paidOn');
       const inv = body.invoiceId ? await one<Row>(sql, `select * from supplier_invoices where id = $1 and order_id = $2`, [body.invoiceId, o.id]) : null;
       if (body.invoiceId && !inv) throw badRequest('INVALID_REFERENCE', 'That invoice is not on this order.');
       await checkProof(sql, body.proofRevisionId, o.project_id);

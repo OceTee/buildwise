@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { formatMoney, orderMachine, type OrderCommand } from '@bw/domain';
 import { one, type Sql } from '../db/database.js';
 import type { Services } from '../http/route.js';
@@ -46,8 +47,12 @@ export function fresh(row: Row, expected: number, message: string) {
   if (row.version !== expected) throw conflict('STALE', message);
 }
 
+/** A 400 VALIDATION_FAILED naming the field at fault. */
+export const invalid = (message: string, path: string, detail = message) => badRequest('VALIDATION_FAILED', message, [{ path, message: detail }]);
 /** A 400 for a field the action needs. */
-export const required = (path: string, message = 'Give a reason.') => badRequest('VALIDATION_FAILED', message, [{ path, message: 'Required.' }]);
+export const required = (path: string, message = 'Give a reason.') => invalid(message, path, 'Required.');
+
+export const idParams = z.object({ id: z.uuid() });
 
 /** Owners and managers run a project's procurement; staff on an access session only read. */
 export const manages = (a: { role: string; viaStaffSession: boolean }) => !a.viaStaffSession && ['owner', 'manager'].includes(a.role);

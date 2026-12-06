@@ -6,7 +6,7 @@ import { route, type Actor, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, forbidden, notFound, notify, publish, unprocessable } from '../platform/platform.js';
 import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { type Row } from './rows.js';
-import { insert, fresh, ref, required, rowOr404 } from './shared.js';
+import { fresh, idParams, insert, ref, required, rowOr404 } from './shared.js';
 
 /**
  * Trust and safety cases, R3 third slice (spec §9.10, §13.3). A contested discrepancy or a disputed order becomes a
@@ -162,7 +162,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
   const cfg = s.pack.cases;
 
   route(app, s, {
-    method: 'GET', url: '/v1/orders/:id/cases', auth: 'user', params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/orders/:id/cases', auth: 'user', params: idParams,
     handler: async ({ sql, params, user }) => {
       const side = await orderSide(sql, user, params.id);
       const rows = await many<Row>(sql, `select * from cases where order_id = $1 order by created_at desc`, [side.o.id]);
@@ -182,7 +182,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/orders/:id/cases', auth: 'user', params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/orders/:id/cases', auth: 'user', params: idParams,
     body: z.object({ type: caseType, summary: z.string().trim().min(10).max(2000), discrepancyId: z.uuid().optional() }),
     handler: async ({ sql, params, body, user }) => {
       const side = await orderSide(sql, user, params.id);
@@ -196,7 +196,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'GET', url: '/v1/cases/:id', auth: 'user', params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/cases/:id', auth: 'user', params: idParams,
     handler: async ({ sql, params, user }) => {
       const { c, side } = await partyCase(sql, user, params.id);
       return partyView(sql, s, c, side, user);
@@ -204,7 +204,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/cases/:id/messages', auth: 'user', params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/cases/:id/messages', auth: 'user', params: idParams,
     body: z.object({ body: z.string().trim().min(2).max(4000) }),
     handler: async ({ sql, params, body, user }) => {
       const { c, side } = await partyCase(sql, user, params.id);
@@ -229,7 +229,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/cases/:id/evidence', auth: 'user', params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/cases/:id/evidence', auth: 'user', params: idParams,
     body: z.object({ revisionId: z.uuid(), note: z.string().trim().max(500).optional() }),
     handler: async ({ sql, params, body, user }) => {
       const { c, side } = await partyCase(sql, user, params.id);
@@ -252,7 +252,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/cases/:id/appeal', auth: 'user', params: z.object({ id: z.uuid() }), successStatus: 200,
+    method: 'POST', url: '/v1/cases/:id/appeal', auth: 'user', params: idParams, successStatus: 200,
     body: z.object({ statement: z.string().trim().min(10).max(2000), expectedVersion: z.number().int() }),
     handler: async ({ sql, params, body, user }) => {
       const { c, side } = await partyCase(sql, user, params.id);
@@ -298,7 +298,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'GET', url: '/v1/moderation/cases/:id', auth: 'staff', staffRoles: STAFF_ACCESS.cases, systemContext: true, params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/moderation/cases/:id', auth: 'staff', staffRoles: STAFF_ACCESS.cases, systemContext: true, params: idParams,
     handler: async ({ sql, params, user }) => {
       const c = await rowOr404(sql, 'cases', params.id, 'Case');
       const o = (await one<Row>(sql, `select o.*, r.title as rfq_title, r.area_code from orders o join rfqs r on r.id = o.rfq_id where o.id = $1`, [c.order_id]))!;
@@ -324,7 +324,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/moderation/cases/:id/messages', auth: 'staff', staffRoles: STAFF_ACCESS.cases, systemContext: true, params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/moderation/cases/:id/messages', auth: 'staff', staffRoles: STAFF_ACCESS.cases, systemContext: true, params: idParams,
     body: z.object({ body: z.string().trim().min(2).max(4000), internal: z.boolean().default(false) }),
     handler: async ({ sql, params, body, user }) => {
       const c = await rowOr404(sql, 'cases', params.id, 'Case');

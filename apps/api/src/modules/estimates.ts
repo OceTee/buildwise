@@ -6,7 +6,7 @@ import { route, type Actor, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, forbidden, notFound, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { projectAccess, projectRow } from './projects.js';
 import { day, dec, json, type Row } from './rows.js';
-import { insert, moneyOf, nextNumber, rowOr404 } from './shared.js';
+import { idParams, insert, invalid, moneyOf, nextNumber, rowOr404 } from './shared.js';
 
 /** Estimates, review workflow, catalog and rates, and record-only payments (spec §9.1, §10.3, §11, §14.1). */
 
@@ -165,8 +165,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
 
   // ---------------------------------------------------------------- estimates and versions
   route(app, s, {
-    method: 'GET', url: '/v1/projects/:id/estimates', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/projects/:id/estimates', auth: 'user', params: idParams,
     handler: async ({ sql, params, user }) => {
       await projectAccess(sql, user, params.id, 'estimate.read');
       const rows = await many<Row>(sql,
@@ -182,8 +181,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
 
   // An indicative range is saved as its own estimate so it can be referred back to; a new one supersedes the old.
   route(app, s, {
-    method: 'POST', url: '/v1/projects/:id/estimates/indicative', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/projects/:id/estimates/indicative', auth: 'user', params: idParams,
     handler: async ({ sql, params, user }) => {
       await projectAccess(sql, user, params.id, 'estimate.edit_client');
       const p = await projectRow(sql, params.id);
@@ -211,8 +209,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/projects/:id/estimates', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/projects/:id/estimates', auth: 'user', params: idParams,
     body: z.object({ maturity: z.enum(['client_specified', 'reviewed_cost_plan']), title: z.string().trim().min(2).max(120) }),
     handler: async ({ sql, params, body, user }) => {
       await projectAccess(sql, user, params.id, body.maturity === 'reviewed_cost_plan' ? 'estimate.request_review' : 'estimate.edit_client');
@@ -231,8 +228,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'GET', url: '/v1/estimates/:id', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/estimates/:id', auth: 'user', params: idParams,
     handler: async ({ sql, params, user }) => {
       const e = await rowOr404(sql, 'estimates', params.id, 'Estimate');
       const a = await projectAccess(sql, user, e.project_id, 'estimate.read');
@@ -247,8 +243,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'GET', url: '/v1/estimate-versions/:id', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/estimate-versions/:id', auth: 'user', params: idParams,
     handler: async ({ sql, params, user }) => {
       const v = await loadVersion(sql, params.id);
       const a = await projectAccess(sql, user, v.project_id, 'estimate.read');
@@ -257,8 +252,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'PATCH', url: '/v1/estimate-versions/:id', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'PATCH', url: '/v1/estimate-versions/:id', auth: 'user', params: idParams,
     body: z.object({
       expectedVersion: z.number().int().positive(), contingencyPct: z.number().min(0).max(50).optional(),
       assumptions: z.array(z.string().trim().min(2).max(300)).max(50).optional(), exclusions: z.array(z.string().trim().min(2).max(300)).max(50).optional(),
@@ -276,8 +270,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
 
   // ---------------------------------------------------------------- lines (each line has its own optimistic concurrency, §11.2)
   route(app, s, {
-    method: 'POST', url: '/v1/estimate-versions/:id/lines', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/estimate-versions/:id/lines', auth: 'user', params: idParams,
     body: lineFields,
     handler: async ({ sql, params, body, user }) => {
       const v = await editableVersion(sql, user, params.id);
@@ -297,8 +290,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'PATCH', url: '/v1/estimate-lines/:id', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'PATCH', url: '/v1/estimate-lines/:id', auth: 'user', params: idParams,
     body: lineFields.partial().extend({ rowVersion: z.number().int().positive(), rateSourceReference: z.string().max(200).optional() }),
     handler: async ({ sql, params, body, user }) => {
       const l = await rowOr404(sql, 'estimate_lines', params.id, 'Line');
@@ -318,8 +310,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'DELETE', url: '/v1/estimate-lines/:id', auth: 'user', successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    method: 'DELETE', url: '/v1/estimate-lines/:id', auth: 'user', successStatus: 200, params: idParams,
     handler: async ({ sql, params, user }) => {
       const l = await rowOr404(sql, 'estimate_lines', params.id, 'Line');
       await editableVersion(sql, user, l.version_id);
@@ -330,8 +321,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
 
   // Rates come from the catalog with source class and date, by the precedence rules (§11.3).
   route(app, s, {
-    method: 'POST', url: '/v1/estimate-lines/:id/apply-rate', auth: 'user', successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/estimate-lines/:id/apply-rate', auth: 'user', successStatus: 200, params: idParams,
     body: z.object({ catalogItemId: z.uuid(), component: z.enum(RATE_COMPONENTS), rowVersion: z.number().int().positive(), observationId: z.uuid().optional(), reconfirm: z.boolean().default(false) }),
     handler: async ({ sql, params, body, user }) => {
       const l = await rowOr404(sql, 'estimate_lines', params.id, 'Line');
@@ -360,8 +350,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
 
   // Quantity lists come in as client-specified (or reviewer draft) lines, keeping the original unit (§12.1).
   route(app, s, {
-    method: 'POST', url: '/v1/estimate-versions/:id/import', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/estimate-versions/:id/import', auth: 'user', params: idParams,
     body: z.object({ csv: z.string().min(1).max(2_000_000), defaultSection: z.string().max(30).default('other') }),
     handler: async ({ sql, params, body, user }) => {
       const v = await editableVersion(sql, user, params.id);
@@ -382,8 +371,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
 
   // ---------------------------------------------------------------- client-specified: share; new versions
   route(app, s, {
-    method: 'POST', url: '/v1/estimate-versions/:id/share', auth: 'user', successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/estimate-versions/:id/share', auth: 'user', successStatus: 200, params: idParams,
     handler: async ({ sql, params, user }) => {
       const v = await loadVersion(sql, params.id);
       const a = await projectAccess(sql, user, v.project_id, 'estimate.edit_client');
@@ -396,8 +384,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/estimates/:id/versions', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/estimates/:id/versions', auth: 'user', params: idParams,
     body: z.object({ changeReason: z.string().trim().min(3).max(500) }),
     handler: async ({ sql, params, body, user }) => {
       const e = await one<Row>(sql, `select * from estimates where id = $1`, [params.id]);
@@ -423,8 +410,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'GET', url: '/v1/estimate-versions/:id/delta', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/estimate-versions/:id/delta', auth: 'user', params: idParams,
     query: z.object({ against: z.uuid().optional() }),
     handler: async ({ sql, params, query, user }) => {
       const v = await loadVersion(sql, params.id);
@@ -517,8 +503,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/estimate-versions/:id/qa-acknowledgements', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/estimate-versions/:id/qa-acknowledgements', auth: 'user', params: idParams,
     body: z.object({ key: z.string().max(120), reason: z.string().trim().min(5).max(500) }),
     handler: async ({ sql, params, body, user }) => {
       const v = await loadVersion(sql, params.id);
@@ -532,8 +517,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/estimate-versions/:id/second-review', auth: 'user', successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/estimate-versions/:id/second-review', auth: 'user', successStatus: 200, params: idParams,
     body: z.object({ approve: z.boolean(), note: z.string().trim().min(5).max(2000) }),
     handler: async ({ sql, params, body, user }) => {
       const v = await loadVersion(sql, params.id);
@@ -548,8 +532,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
 
   // Customer report: what the client sees and can download (MVP §5 labels).
   route(app, s, {
-    method: 'GET', url: '/v1/estimate-versions/:id/report', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/estimate-versions/:id/report', auth: 'user', params: idParams,
     handler: async ({ sql, params, user }) => {
       const v = await loadVersion(sql, params.id);
       const a = await projectAccess(sql, user, v.project_id, 'estimate.read');
@@ -674,8 +657,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'GET', url: '/v1/catalog/:id/rates', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/catalog/:id/rates', auth: 'user', params: idParams,
     handler: async ({ sql, params }) => {
       const item = await rowOr404(sql, 'catalog_items', params.id, 'Catalog item');
       const obs = await many<Row>(sql, `select * from rate_observations where catalog_item_id = $1 order by observed_at desc limit 200`, [item.id]);
@@ -717,7 +699,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       const item = await rowOr404(sql, 'catalog_items', body.catalogItemId, 'Catalog item');
       if (!s.pack.regions.some((r) => r.code === body.regionCode)) throw badRequest('VALIDATION_FAILED', 'Unknown region.');
       const minor = parseMajor(body.rate, s.pack.currency);
-      if (minor == null || minor <= 0n) throw badRequest('VALIDATION_FAILED', 'Enter the rate.', [{ path: 'rate', message: 'Enter the rate.' }]);
+      if (minor == null || minor <= 0n) throw invalid('Enter the rate.', 'rate');
       if (new Date(body.observedAt) > new Date()) throw badRequest('VALIDATION_FAILED', 'The observation date cannot be in the future.');
       const id = uuidv7();
       await insert(sql, 'rate_observations', {
@@ -763,8 +745,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
 
   // ---------------------------------------------------------------- record-only payments (§14.1)
   route(app, s, {
-    method: 'GET', url: '/v1/projects/:id/payments', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/projects/:id/payments', auth: 'user', params: idParams,
     handler: async ({ sql, params, user }) => {
       const a = await projectAccess(sql, user, params.id, 'payments.read');
       const rows = await many<Row>(sql, `select r.*, u.display_name as recorder, k.display_name as acknowledger from payment_records r join users u on u.id = r.recorded_by left join users k on k.id = r.acknowledged_by where r.project_id = $1 order by r.paid_on desc, r.created_at desc`, [params.id]);
@@ -784,14 +765,13 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/projects/:id/payments', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/projects/:id/payments', auth: 'user', params: idParams,
     body: z.object({ payee: z.string().trim().min(2).max(160), description: z.string().trim().min(2).max(300), amount: z.string().max(24), paidOn: z.iso.date(), method: z.enum(['bank_transfer', 'cash', 'card', 'mobile_money', 'cheque', 'other']), reference: z.string().trim().max(120).optional(), proofRevisionId: z.uuid().optional() }),
     handler: async ({ sql, params, body, user }) => {
       await projectAccess(sql, user, params.id, 'payments.record');
       const minor = parseMajor(body.amount, s.pack.currency);
-      if (minor == null || minor <= 0n) throw badRequest('VALIDATION_FAILED', 'Enter the amount paid.', [{ path: 'amount', message: 'Enter the amount paid.' }]);
-      if (new Date(body.paidOn) > new Date()) throw badRequest('VALIDATION_FAILED', 'The payment date cannot be in the future.', [{ path: 'paidOn', message: 'The payment date cannot be in the future.' }]);
+      if (minor == null || minor <= 0n) throw invalid('Enter the amount paid.', 'amount');
+      if (new Date(body.paidOn) > new Date()) throw invalid('The payment date cannot be in the future.', 'paidOn');
       if (body.proofRevisionId && !(await one(sql, `select 1 from document_revisions where id = $1 and project_id = $2`, [body.proofRevisionId, params.id]))) throw badRequest('INVALID_REFERENCE', 'That proof is not in this project.');
       const id = uuidv7();
       await insert(sql, 'payment_records', {

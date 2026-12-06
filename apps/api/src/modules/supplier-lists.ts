@@ -3,10 +3,10 @@ import { z } from 'zod';
 import { listEntryProblems, relatedGroups, SOURCING_MODE_LABELS, SUPPLIER_LIST_KINDS, SUPPLIER_LIST_LABELS, uuidv7, type ConflictFacts, type ProviderCandidate, type SourcingPolicy, type SupplierListEntry, type SupplierListKind } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
-import { audit, badRequest, conflict, forbidden, notFound, unprocessable } from '../platform/platform.js';
+import { audit, conflict, forbidden, notFound, unprocessable } from '../platform/platform.js';
 import { projectAccess } from './projects.js';
 import { day, today, type Row } from './rows.js';
-import { insert, manages } from './shared.js';
+import { idParams, insert, invalid, manages } from './shared.js';
 
 /**
  * Client supplier lists (spec §13.1.5): preferred, blocked, approved (framework) and declared conflicts of interest,
@@ -52,7 +52,7 @@ export function registerSupplierLists(app: FastifyInstance, s: Services) {
   const cfg = s.pack.sourcing;
 
   route(app, s, {
-    method: 'GET', url: '/v1/projects/:id/supplier-lists', auth: 'user', params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/projects/:id/supplier-lists', auth: 'user', params: idParams,
     handler: async ({ sql, params, user }) => {
       const a = await projectAccess(sql, user, params.id, 'rfq.read');
       const p = (await one<Row>(sql, `select p.owner_org_id, o.name from projects p join organizations o on o.id = p.owner_org_id where p.id = $1`, [params.id]))!;
@@ -72,7 +72,7 @@ export function registerSupplierLists(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/projects/:id/supplier-lists', auth: 'user', params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/projects/:id/supplier-lists', auth: 'user', params: idParams,
     body: z.object({
       handle: z.string().trim().min(2).max(80), kind: z.enum(SUPPLIER_LIST_KINDS as [SupplierListKind, ...SupplierListKind[]]),
       categorySlugs: z.array(z.string().max(60)).max(20).default([]), validFrom: z.iso.date().optional(), validUntil: z.iso.date().optional(), reason: z.string().trim().max(500).optional(),
@@ -82,9 +82,9 @@ export function registerSupplierLists(app: FastifyInstance, s: Services) {
       if (a.viaStaffSession) throw forbidden();
       const p = (await one<{ owner_org_id: string }>(sql, `select owner_org_id from projects where id = $1`, [params.id]))!;
       const org = await one<Row>(sql, `select id, name from organizations where handle = $1`, [body.handle.replace(/^@/, '')]);
-      if (!org) throw badRequest('VALIDATION_FAILED', 'No supplier has that handle.', [{ path: 'handle', message: 'Use the handle from the supplier’s profile page.' }]);
+      if (!org) throw invalid('No supplier has that handle.', 'handle', 'Use the handle from the supplier’s profile page.');
       if (org.id === p.owner_org_id) throw unprocessable('OWN_ORGANIZATION', 'Your own organization cannot go on your supplier lists.');
-      for (const c of body.categorySlugs) if (!(await one(sql, `select 1 from categories where slug = $1`, [c]))) throw badRequest('VALIDATION_FAILED', 'Unknown category.', [{ path: 'categorySlugs', message: `Unknown category ${c}.` }]);
+      for (const c of body.categorySlugs) if (!(await one(sql, `select 1 from categories where slug = $1`, [c]))) throw invalid('Unknown category.', 'categorySlugs', `Unknown category ${c}.`);
       const validUntil = body.validUntil ?? (body.kind === 'approved' ? new Date(Date.now() + cfg.approvedDefaultMonths * 30.44 * 86_400_000).toISOString().slice(0, 10) : null);
       const entry = { kind: body.kind, reason: body.reason ?? null, validFrom: body.validFrom ?? null, validUntil, categorySlugs: body.categorySlugs };
       const problems = listEntryProblems(entry, today());
@@ -108,7 +108,7 @@ export function registerSupplierLists(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/supplier-lists/:id/remove', auth: 'user', params: z.object({ id: z.uuid() }), successStatus: 200,
+    method: 'POST', url: '/v1/supplier-lists/:id/remove', auth: 'user', params: idParams, successStatus: 200,
     body: z.object({ projectId: z.uuid(), reason: z.string().trim().min(3).max(500) }),
     handler: async ({ sql, params, body, user }) => {
       const a = await projectAccess(sql, user, body.projectId, 'suppliers.manage');

@@ -14,7 +14,7 @@ import { clientPolicy } from './supplier-lists.js';
 import { contractCloseCheck, createFirstRevision } from './contracts.js';
 import { createPackage, packageOf, packageInput, openTender, tenderClientExtras, tenderComparisonExtras, tenderProviderExtras, type PackageBody } from './tenders.js';
 import { day, dec, json, today, type Row } from './rows.js';
-import { fresh, insert, manages, moneyOf, nextNumber, orderRef, ref, required, rowOr404, totalDisplays, totalStrings } from './shared.js';
+import { fresh, idParams, insert, invalid, manages, moneyOf, nextNumber, orderRef, ref, required, rowOr404, totalDisplays, totalStrings } from './shared.js';
 import { toLine } from './estimates.js';
 
 /**
@@ -26,9 +26,8 @@ import { toLine } from './estimates.js';
 const DAY = 86_400_000;
 const STALE_RFQ = 'Someone else changed this request. Reload and try again.';
 const STALE_DRAFT = 'This draft changed in another window. Reload and try again.';
-const idParams = z.object({ id: z.uuid() });
 const sourcingMode = z.enum(SOURCING_MODES as [SourcingMode, ...SourcingMode[]]);
-const tenderNotOpen = () => badRequest('VALIDATION_FAILED', 'A tender goes to invited bidders.', [{ path: 'sourcingMode', message: 'Choose invited, approved or named suppliers.' }]);
+const tenderNotOpen = () => invalid('A tender goes to invited bidders.', 'sourcingMode', 'Choose invited, approved or named suppliers.');
 
 /** Shortest response window: the pack's days, or a development-only override in minutes (e2e runs a real deadline). */
 const minResponseMs = (s: Services, days: number) => (s.config.minResponseMinutes != null ? s.config.minResponseMinutes * 60_000 : days * DAY - 3_600_000);
@@ -80,7 +79,7 @@ async function closeAtDeadline(sql: Sql, rfqId?: string): Promise<number> {
     await publish(sql, 'RfqClosed', { rfqId: r.id, reason: 'deadline' });
     const quoted = await many<{ provider_org_id: string }>(sql, `select provider_org_id from quotes where rfq_id = $1 and status = any($2::text[])`, [r.id, LIVE_QUOTE_STATES]);
     const n = quoted.length;
-    await notify(sql, [r.created_by], { kind: 'rfq', title: n ? 'Deadline reached: compare your quotes' : 'Deadline reached with no quotes', body: `${r.title}: ${n} quote${n === 1 ? '' : 's'} to compare.`, link: `/projects/${r.project_id}/rfqs/${r.id}` });
+    await tellRfqOwner(sql, r, n ? 'Deadline reached: compare your quotes' : 'Deadline reached with no quotes', `${r.title}: ${n} quote${n === 1 ? '' : 's'} to compare.`);
     for (const q of quoted) await notifyOrg(sql, q.provider_org_id, { kind: 'rfq', title: 'Quoting has closed', body: `${r.title}: the client is now comparing quotes.`, link: `/provider/rfqs/${r.id}` });
   }
   return closed.length;
@@ -119,6 +118,10 @@ async function insertLines(sql: Sql, rfqId: string, projectId: string, versionId
   }
 }
 
+/** Tells the person who raised the RFQ, with a link to it. */
+export const tellRfqOwner = (sql: Sql, r: Row, title: string, body: string) =>
+  notify(sql, [r.created_by], { kind: 'rfq', title, body, link: `/projects/${r.project_id}/rfqs/${r.id}` });
+
 const linesHash = (lines: RfqLine[], deadline: string, notes: string | null) => sha256(canonicalJson({ lines: lines.map((l) => ({ ...l, quantity: formatDec(l.quantity) })), deadline, notes }));
 
 /** Organizations invited to an RFQ (not revoked; with `exceptDeclined`, still in the running). */
@@ -141,7 +144,7 @@ export async function sideOf(sql: Sql, user: Actor, rfq: Row): Promise<Side> {
 
 async function categoryInfo(sql: Sql, slug: string) {
   const def = await categoryDef(sql, slug).catch(() => null);
-  if (!def) throw badRequest('VALIDATION_FAILED', 'Choose a marketplace category.', [{ path: 'categorySlug', message: 'Unknown category.' }]);
+  if (!def) throw invalid('Choose a marketplace category.', 'categorySlug', 'Unknown category.');
   const children = (await many<{ slug: string }>(sql, `select slug from categories where parent_slug = $1 and status = 'active'`, [slug])).map((r) => r.slug);
   return { slug, name: def.name, listingType: def.listingType, slugs: [slug, ...children], rfqType: rfqTypeFor(slug, def.listingType) };
 }
@@ -503,8 +506,8 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       const tender = body.kind === 'tender';
       const deadline = new Date(body.deadline);
       const { win, outside } = responseWindow(s, body.kind, deadline);
-      if (outside) throw badRequest('VALIDATION_FAILED', 'Check the deadline.', [{ path: 'deadline', message: `Give ${tender ? 'bidders' : 'providers'} between ${win.minResponseDays} and ${win.maxResponseDays} days to respond.` }]);
-      if (tender && !body.package) throw badRequest('VALIDATION_FAILED', 'Describe the package.', [{ path: 'package', message: 'Required for a tender.' }]);
+      if (outside) throw invalid('Check the deadline.', 'deadline', `Give ${tender ? 'bidders' : 'providers'} between ${win.minResponseDays} and ${win.maxResponseDays} days to respond.`);
+      if (tender && !body.package) throw invalid('Describe the package.', 'package', 'Required for a tender.');
       if (tender && body.sourcingMode === 'open') throw tenderNotOpen();
       const qr = body.quoteRequestId
         ? await one<Row>(sql, `select q.*, l.title from quote_requests q join listings l on l.id = q.listing_id where q.id = $1 and q.buyer_user_id = $2`, [body.quoteRequestId, user.id])
@@ -520,7 +523,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       } else if (qr) {
         lines = [rfqLineFromQuoteRequest({ id: qr.id, listingTitle: qr.title, quantity: dec(qr.quantity), unit: qr.unit, notes: qr.notes }, uuidv7())];
       } else {
-        throw badRequest('VALIDATION_FAILED', 'Choose the estimate lines to request quotes for.', [{ path: 'estimateVersionId', message: 'Required.' }]);
+        throw required('estimateVersionId', 'Choose the estimate lines to request quotes for.');
       }
       const id = uuidv7(); const vid = uuidv7();
       const n = await nextNumber(sql, 'rfqs', 'project_id', params.id);
@@ -586,7 +589,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       const deadline = body.deadline ? new Date(body.deadline) : null;
       if (deadline) {
         const { win, outside } = responseWindow(s, r.kind, deadline);
-        if (outside) throw badRequest('VALIDATION_FAILED', 'Check the deadline.', [{ path: 'deadline', message: `Between ${win.minResponseDays} and ${win.maxResponseDays} days from now.` }]);
+        if (outside) throw invalid('Check the deadline.', 'deadline', `Between ${win.minResponseDays} and ${win.maxResponseDays} days from now.`);
       }
       if (r.kind === 'tender' && body.sourcingMode === 'open') throw tenderNotOpen();
       await sql.query(`update rfqs set title = coalesce($2, title), deadline = coalesce($3, deadline), needed_by = case when $4::boolean then $5::date else needed_by end, notes = case when $6::boolean then $7 else notes end,
@@ -731,7 +734,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       if (!next.length) throw unprocessable('NO_LINES', 'A request needs at least one line. Cancel it instead.');
       if (next.some((l) => l.quantity <= 0n)) throw badRequest('VALIDATION_FAILED', 'Quantities must be above zero.');
       const deadline = new Date(body.deadline ?? String(r.deadline));
-      if (deadline.getTime() <= Date.now()) throw badRequest('VALIDATION_FAILED', 'Check the deadline.', [{ path: 'deadline', message: 'The deadline must be in the future.' }]);
+      if (deadline.getTime() <= Date.now()) throw invalid('Check the deadline.', 'deadline', 'The deadline must be in the future.');
       const notes = body.notes !== undefined ? body.notes : r.notes;
       const changes = rfqChanges(prev, next);
       if (deadline.getTime() !== new Date(String(r.deadline)).getTime()) changes.push(`Deadline moved to ${deadline.toLocaleString('en-GB', { timeZone: s.pack.timeZone })}`);
@@ -890,7 +893,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       const { r, side } = await asProvider(sql, user, params.id);
       if (!invitationMachine.can(side.invitation.state, 'decline')) throw conflict('INVALID_TRANSITION', 'You have already answered this request. Withdraw your quote instead.');
       await sql.query(`update rfq_invitations set state = 'declined', decline_reason = $2, responded_at = now() where id = $1`, [side.invitation.id, body.reason]);
-      await notify(sql, [r.created_by], { kind: 'rfq', title: 'A provider declined to quote', body: `${r.title}: ${body.reason}`, link: `/projects/${r.project_id}/rfqs/${r.id}` });
+      await tellRfqOwner(sql, r, 'A provider declined to quote', `${r.title}: ${body.reason}`);
       await publish(sql, 'QuoteDeclined', { rfqId: r.id, orgId: side.orgId });
       return { state: 'declined' };
     },
@@ -1056,7 +1059,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       await sql.query(`update quotes set status = 'submitted', current_version_id = $2, updated_at = now() where id = $1`, [v.quote_id, v.id]);
       const inv = side.invitation;
       if (invitationMachine.can(inv.state, 'quote')) await sql.query(`update rfq_invitations set state = 'quoted', responded_at = coalesce(responded_at, now()) where id = $1`, [inv.id]);
-      await notify(sql, [r.created_by], { kind: 'rfq', title: v.number > 1 ? 'A supplier revised their quote' : 'New quote received', body: `${org?.name ?? 'A supplier'} for ${r.title}`, link: `/projects/${r.project_id}/rfqs/${r.id}` });
+      await tellRfqOwner(sql, r, v.number > 1 ? 'A supplier revised their quote' : 'New quote received', `${org?.name ?? 'A supplier'} for ${r.title}`);
       await publish(sql, 'QuoteSubmitted', { rfqId: r.id, quoteId: v.quote_id, versionId: v.id, orgId: v.provider_org_id, number: v.number });
       await audit(sql, { actorUserId: user.id, action: 'quote.submitted', targetType: 'QuoteVersion', targetId: v.id, metadata: { snapshotHash: hash } });
       return { state: 'submitted', snapshotHash: hash, total: money(t.grossMinor, v.currency) };
@@ -1075,7 +1078,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       const q = (await one<Row>(sql, `select current_version_id from quotes where id = $1`, [v.quote_id]))!;
       if (q.current_version_id === v.id || v.state === 'draft') await sql.query(`update quotes set status = case when current_version_id = $2 then 'withdrawn' else status end, updated_at = now() where id = $1`, [v.quote_id, v.id]);
       if (v.state !== 'draft') {
-        await notify(sql, [r.created_by], { kind: 'rfq', title: 'A supplier withdrew their quote', body: `${r.title}: ${body.reason}`, link: `/projects/${r.project_id}/rfqs/${r.id}` });
+        await tellRfqOwner(sql, r, 'A supplier withdrew their quote', `${r.title}: ${body.reason}`);
         await publish(sql, 'QuoteWithdrawn', { rfqId: r.id, versionId: v.id, reason: body.reason });
       }
       return { state: 'withdrawn' };
@@ -1105,7 +1108,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
         provider_org_id: q.provider_org_id, side: side.side, body: body.body, author_user_id: user.id,
       });
       if (side.side === 'client') await notifyOrg(sql, q.provider_org_id, { kind: 'rfq', title: 'Question about your quote', body: r.title, link: `/provider/rfqs/${r.id}` });
-      else await notify(sql, [r.created_by], { kind: 'rfq', title: 'A supplier replied about their quote', body: r.title, link: `/projects/${r.project_id}/rfqs/${r.id}` });
+      else await tellRfqOwner(sql, r, 'A supplier replied about their quote', r.title);
       await publish(sql, 'ClarificationRaised', { rfqId: r.id, quoteId: q.id, side: side.side });
       return { id };
     },

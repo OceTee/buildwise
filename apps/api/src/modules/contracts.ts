@@ -6,7 +6,7 @@ import { route, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, forbidden, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { notifyOrg, orderSide, type OrderSide } from './parties.js';
 import { day, json, type Row } from './rows.js';
-import { fresh, fulfilOrder, insert, moneyOf, nextNumber, orderRef, ref, required, rowOr404 } from './shared.js';
+import { fresh, fulfilOrder, idParams, insert, invalid, moneyOf, nextNumber, orderRef, ref, required, rowOr404 } from './shared.js';
 
 /**
  * Milestones, variations and award revisions (spec §9.5, §9.6, §10.5 steps 6–7, §14.1). Every award (supply order
@@ -116,13 +116,13 @@ export function registerContracts(app: FastifyInstance, s: Services) {
   }
 
   route(app, s, {
-    method: 'GET', url: '/v1/orders/:id/contract', auth: 'user', params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/orders/:id/contract', auth: 'user', params: idParams,
     handler: async ({ sql, params, user }) => view(sql, await orderSide(sql, user, params.id)),
   });
 
   // ---------------------------------------------------------------- milestones (§9.5)
   route(app, s, {
-    method: 'POST', url: '/v1/orders/:id/milestones', auth: 'user', params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/orders/:id/milestones', auth: 'user', params: idParams,
     body: z.object({ milestones: z.array(z.object({ title: z.string().trim().max(160), description: z.string().trim().max(1000).optional(), amount: z.string().max(24), dueDate: z.iso.date().optional() })).min(1).max(20) }),
     handler: async ({ sql, params, body, user }) => {
       const side = await orderSide(sql, user, params.id);
@@ -131,7 +131,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
       if (['cancelled', 'closed'].includes(o.state)) throw conflict('INACTIVE', 'This award is no longer active.');
       const parsed = body.milestones.map((m, i) => {
         const minor = parseMajor(m.amount, o.currency);
-        if (minor == null) throw badRequest('VALIDATION_FAILED', 'Enter each amount like 250000.', [{ path: `milestones.${i}.amount`, message: 'Enter an amount.' }]);
+        if (minor == null) throw invalid('Enter each amount like 250000.', `milestones.${i}.amount`, 'Enter an amount.');
         const p = milestoneProblems({ title: m.title, amountMinor: minor, dueDate: m.dueDate ?? null });
         if (p.length) throw badRequest('VALIDATION_FAILED', p[0]!, [{ path: `milestones.${i}`, message: p[0]! }]);
         return { ...m, minor };
@@ -174,7 +174,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
       if (['cancelled', 'closed'].includes(side.o.state)) throw conflict('INACTIVE', 'This award is no longer active.');
       if (side.o.state === 'placed' && ['start', 'claim'].includes(cmd)) throw conflict('NOT_CONFIRMED', 'Confirm the award before starting work.');
       if (MILESTONE_NEEDS_REASON.includes(cmd) && !body.reason) throw required('reason');
-      if (cmd === 'claim' && !body.evidenceNote) throw badRequest('VALIDATION_FAILED', 'Say what was done.', [{ path: 'evidenceNote', message: 'Describe the work completed for this milestone.' }]);
+      if (cmd === 'claim' && !body.evidenceNote) throw invalid('Say what was done.', 'evidenceNote', 'Describe the work completed for this milestone.');
       const to = milestoneMachine.next(m.state, cmd);
       await sql.query(`update order_milestones set state = $2, evidence_note = coalesce($3, evidence_note), claimed_at = case when $4 then now() else claimed_at end,
           completed_at = case when $5 then now() else completed_at end, completed_by = case when $5 then $6::uuid else completed_by end, version = version + 1, updated_at = now() where id = $1`,
@@ -195,14 +195,14 @@ export function registerContracts(app: FastifyInstance, s: Services) {
   function parseLines(lines: z.infer<typeof lineSchema>[], currency: string): VariationLine[] {
     return lines.map((l, i) => {
       const rate = parseMajor(l.rate, currency);
-      if (rate == null) throw badRequest('VALIDATION_FAILED', 'Check the line rates.', [{ path: `lines.${i}.rate`, message: 'Enter a rate.' }]);
+      if (rate == null) throw invalid('Check the line rates.', `lines.${i}.rate`, 'Enter a rate.');
       return { description: l.description, quantity: l.quantity, unit: l.unit, rateMinor: rate };
     });
   }
   const signed = (v: string | undefined | null, currency: string): bigint | null => {
     if (v == null || v === '') return null;
     const m = parseMajor(v.trim().replace(/^-/, ''), currency);
-    if (m == null) throw badRequest('VALIDATION_FAILED', 'Enter the cost impact like 150000 or -20000 for an omission.', [{ path: 'costImpact', message: 'Enter an amount.' }]);
+    if (m == null) throw invalid('Enter the cost impact like 150000 or -20000 for an omission.', 'costImpact', 'Enter an amount.');
     return v.trim().startsWith('-') ? -m : m;
   };
   const variationEvent = (sql: Sql, variationId: string, o: Row, e: { command: string; from: string | null; to: string; cost: bigint | null; time: number | null; note: string | null; userId: string; side: string }) =>
@@ -212,7 +212,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
     });
 
   route(app, s, {
-    method: 'POST', url: '/v1/orders/:id/variations', auth: 'user', params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/orders/:id/variations', auth: 'user', params: idParams,
     body: z.object({
       title: z.string().trim().max(160), description: z.string().trim().max(4000), reason: z.string().trim().max(1000),
       costImpact: z.string().max(24).optional(), timeImpactDays: z.number().int().optional(), lines: z.array(lineSchema).max(50).default([]), submit: z.boolean().default(false),
