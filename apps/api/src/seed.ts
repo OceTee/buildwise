@@ -68,11 +68,20 @@ async function photo(label: string) {
 async function upload(token: string, orgId: string, label: string, n: number) {
   const ids: string[] = [];
   for (let i = 0; i < n; i++) {
-    const res = await app.inject({ method: 'POST', url: `/v1/photos?orgId=${orgId}&alt=${encodeURIComponent(`${label} photo ${i + 1}`)}`, payload: await photo(`${label} ${i + 1}`), headers: { authorization: `Bearer ${token}`, 'content-type': 'image/jpeg' } });
-    if (res.statusCode >= 400) throw new Error(`photo upload -> ${res.statusCode} ${res.body}`);
-    ids.push(res.json().id);
+    const url = `/v1/photos?orgId=${orgId}&alt=${encodeURIComponent(`${label} photo ${i + 1}`)}`;
+    ids.push((await call(token, 'POST', url, await photo(`${label} ${i + 1}`), { 'content-type': 'image/jpeg' })).id);
   }
   return ids;
+}
+
+const system = (q: string, params: unknown[]) => s.db.tx({ kind: 'system' }, (sql) => sql.query(q, params));
+/** An established business: its owner joined long ago (outside the new-account posting limits) and its registration check passed. */
+async function business(phone: string, displayName: string, details: Json) {
+  const owner = await signIn(phone, displayName);
+  await system(`update users set created_at = now() - interval '400 days' where id = $1`, [owner.userId]);
+  const biz = await call(owner.token, 'POST', '/v1/businesses', details);
+  await call(moderator.token, 'POST', `/v1/moderation/sellers/${biz.id}/checks`, { checkType: 'business_registration', state: 'passed', source: 'Demo registry lookup', reserveName: true });
+  return { owner, biz };
 }
 
 const moderator = await signIn('+2348000000001', 'Ada (moderator)');
@@ -83,25 +92,15 @@ await s.db.tx({ kind: 'system' }, async (sql) => {
   await sql.query(`update users set is_staff = true, staff_role = 'ops_admin' where id = $1`, [opsAdmin.userId]);
 });
 
-const supplier = await signIn('+2348011111111', 'Grace Okafor');
-// The demo supplier is an established business, outside the new-account posting limits.
-await s.db.tx({ kind: 'system' }, (sql) => sql.query(`update users set created_at = now() - interval '400 days' where id = $1`, [supplier.userId]));
-const biz = await call(supplier.token, 'POST', '/v1/businesses', { name: 'Hilltop Building Supplies', email: 'sales@hilltop.example', areaCode: 'hilltop' });
-await call(moderator.token, 'POST', `/v1/moderation/sellers/${biz.id}/checks`, { checkType: 'business_registration', state: 'passed', source: 'Demo registry lookup', reserveName: true });
+const { owner: supplier, biz } = await business('+2348011111111', 'Grace Okafor', { name: 'Hilltop Building Supplies', email: 'sales@hilltop.example', areaCode: 'hilltop' });
 // A second established cement supplier, so a request for quotes in Hilltop has two eligible providers (Release 3).
-const supplier2 = await signIn('+2348077777777', 'Kemi Bello');
-await s.db.tx({ kind: 'system' }, (sql) => sql.query(`update users set created_at = now() - interval '400 days' where id = $1`, [supplier2.userId]));
-const biz2 = await call(supplier2.token, 'POST', '/v1/businesses', { name: 'Old Town Cement Depot', email: 'orders@oldtowncement.example', areaCode: 'old-town' });
-await call(moderator.token, 'POST', `/v1/moderation/sellers/${biz2.id}/checks`, { checkType: 'business_registration', state: 'passed', source: 'Demo registry lookup', reserveName: true });
+const { owner: supplier2, biz: biz2 } = await business('+2348077777777', 'Kemi Bello', { name: 'Old Town Cement Depot', email: 'orders@oldtowncement.example', areaCode: 'old-town' });
 const individual = await signIn('+2348022222222', 'Musa Ibrahim');
 const mason = await signIn('+2348033333333', 'Tunde Adeyemi');
 const plant = await signIn('+2348044444444', 'Riverside Plant Hire');
 const buyer = await signIn('+2348055555555', 'Ngozi Eze');
 // A design studio selling ready-made house plans (shown in the build flow when a plan fits the plot).
-const architect = await signIn('+2348066666666', 'Amaka Obi (architect)');
-await s.db.tx({ kind: 'system' }, (sql) => sql.query(`update users set created_at = now() - interval '400 days' where id = $1`, [architect.userId]));
-const studio = await call(architect.token, 'POST', '/v1/businesses', { name: 'Demo Design Studio', email: 'plans@studio.example', areaCode: 'old-town' });
-await call(moderator.token, 'POST', `/v1/moderation/sellers/${studio.id}/checks`, { checkType: 'business_registration', state: 'passed', source: 'Demo registry lookup', reserveName: true });
+const { owner: architect, biz: studio } = await business('+2348066666666', 'Amaka Obi (architect)', { name: 'Demo Design Studio', email: 'plans@studio.example', areaCode: 'old-town' });
 // A passed professional credential makes the studio a certified architect: it can publish designs from the Design Studio.
 await call(moderator.token, 'POST', `/v1/moderation/sellers/${studio.id}/checks`, { checkType: 'professional_credential', state: 'passed', source: 'Demo architects register lookup (DEMO-ARC-0001)' });
 const plan = (title: string, description: string, bedrooms: number, storeys: '1' | '2', area: number, w: number, d: number, price: string) => ({
@@ -142,13 +141,12 @@ const pending = await call(individual.token, 'POST', '/v1/listings', { orgId: in
 await call(individual.token, 'POST', `/v1/listings/${pending.id}/submit`, { expectedVersion: pending.version });
 
 // A buyer conversation and a quote request.
-const thread = await call(buyer.token, 'POST', `/v1/listings/${created[0]}/threads`, { body: 'Hello, can you deliver 60 bags to Old Town on Friday?' });
+await call(buyer.token, 'POST', `/v1/listings/${created[0]}/threads`, { body: 'Hello, can you deliver 60 bags to Old Town on Friday?' });
 await call(buyer.token, 'POST', `/v1/listings/${created[2]}/quote-requests`, { quantity: '2', unit: 'tonne', deliveryArea: 'old-town', notes: 'Need cut to 6 m lengths.' });
-void thread;
 
 // ---------------------------------------------------------------- Release 2: reviewer, catalog and rates, a demo project
 const qs = await signIn('+2348000000004', 'Dayo (QS reviewer)');
-await s.db.tx({ kind: 'system' }, (sql) => sql.query(`update users set is_staff = true, staff_role = 'qs_reviewer' where id = $1`, [qs.userId]));
+await system(`update users set is_staff = true, staff_role = 'qs_reviewer' where id = $1`, [qs.userId]);
 await call(opsAdmin.token, 'POST', '/v1/admin/reviewer-qualifications', { userId: qs.userId, classCode: 'residential_lowrise', credential: 'Registered quantity surveyor (demo)', validUntil: '2030-12-31' });
 const today = new Date().toISOString().slice(0, 10);
 const catalog: [string, string, string, string, 'volatile' | 'general' | 'labour', [string, string, string][]][] = [
