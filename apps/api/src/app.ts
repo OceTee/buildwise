@@ -156,12 +156,12 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: 
   });
 
   app.addHook('onSend', async (req, reply, payload) => {
-    reply.header('x-content-type-options', 'nosniff');
-    reply.header('x-frame-options', 'DENY');
-    reply.header('referrer-policy', 'strict-origin-when-cross-origin');
-    // The API answers JSON and files, never pages: nothing it serves may run scripts or be framed.
-    reply.header('content-security-policy', "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; sandbox");
-    reply.header('cross-origin-resource-policy', 'same-site');
+    reply.headers({
+      'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'strict-origin-when-cross-origin',
+      // The API answers JSON and files, never pages: nothing it serves may run scripts or be framed.
+      'content-security-policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; sandbox",
+      'cross-origin-resource-policy': 'same-site',
+    });
     if (config.env === 'staging' || config.env === 'production') reply.header('strict-transport-security', 'max-age=31536000; includeSubDomains');
     reply.header('x-correlation-id', req.id);
     if (!reply.hasHeader('cache-control')) reply.header('cache-control', 'private, no-store');
@@ -169,17 +169,18 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: 
   });
 
   app.setErrorHandler((err, req, reply) => {
-    if (err instanceof ApiError) return reply.code(err.status).send(errorEnvelope(err, req.id));
+    const send = (e: ApiError) => reply.code(e.status).send(errorEnvelope(e, req.id));
+    if (err instanceof ApiError) return send(err);
     const e = err as { statusCode?: number; code?: string; message?: string };
-    if (e.statusCode === 413 || e.code === 'FST_ERR_CTP_BODY_TOO_LARGE') return reply.code(413).send(errorEnvelope(new ApiError(413, 'TOO_LARGE', 'The upload is too large.'), req.id));
-    if (e.statusCode === 415 || e.code === 'FST_ERR_CTP_INVALID_MEDIA_TYPE') return reply.code(415).send(errorEnvelope(new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Unsupported content type.'), req.id));
-    if (e.statusCode && e.statusCode >= 400 && e.statusCode < 500) return reply.code(e.statusCode).send(errorEnvelope(new ApiError(e.statusCode, 'BAD_REQUEST', 'The request could not be processed.'), req.id));
+    if (e.statusCode === 413 || e.code === 'FST_ERR_CTP_BODY_TOO_LARGE') return send(new ApiError(413, 'TOO_LARGE', 'The upload is too large.'));
+    if (e.statusCode === 415 || e.code === 'FST_ERR_CTP_INVALID_MEDIA_TYPE') return send(new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Unsupported content type.'));
+    if (e.statusCode && e.statusCode >= 400 && e.statusCode < 500) return send(new ApiError(e.statusCode, 'BAD_REQUEST', 'The request could not be processed.'));
     const u = (req as { bwUserId?: string }).bwUserId;
     const userHash = u ? userHashOf(config.authSecret, u) : null;
     req.log.error({ err, correlationId: req.id, route: req.routeOptions.url ?? null, userHash }, 'unhandled error');
     services.errors.capture(err, { correlationId: req.id, route: req.routeOptions.url ?? null, userHash, status: 500 });
     if (config.env === 'test') console.error(err);
-    return reply.code(500).send(errorEnvelope(new ApiError(500, 'INTERNAL', 'Something went wrong. Try again.'), req.id));
+    return send(new ApiError(500, 'INTERNAL', 'Something went wrong. Try again.'));
   });
   // Without an in-process worker (serverless), ordinary requests keep time-based state and the outbox moving.
   const catchUp = catchUpAfterRequests(services, (config.catchUpSeconds ?? (config.runWorkerInProcess || config.env === 'test' ? 0 : 60)) * 1000, (m, e) => app.log.error({ err: e }, m));

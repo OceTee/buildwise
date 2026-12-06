@@ -61,6 +61,11 @@ function promptFor(s: Services, plot: { widthM: number; depthM: number }, brief:
   });
 }
 
+/** The options in a model's answer (none when it is not the expected shape). */
+const optionsOf = (answer: unknown): unknown[] => (Array.isArray((answer as { options?: unknown })?.options) ? (answer as { options: unknown[] }).options : []);
+/** The failing attempt with the fewest problems. */
+const closest = <T extends { problems: string[] }>(tried: T[]) => tried.filter((t) => t.problems.length).sort((a, b) => a.problems.length - b.problems.length)[0] ?? null;
+
 /** Problems first, as a short numbered list the model can act on. */
 const problemList = (ps: string[]) => ps.slice(0, 14).map((p, i) => `${i + 1}. ${p}`).join('\n');
 
@@ -127,7 +132,7 @@ export function registerAiDesign(app: FastifyInstance, s: Services) {
       return layouts.length ? fresh(layouts) : engine('unusable');
     }
     // The engine walks through every AI layout as the family would; what nobody could live with goes back to the model.
-    const check = (opts: unknown) => (Array.isArray((opts as { options?: unknown })?.options) ? (opts as { options: AiLayout[] }).options : [])
+    const check = (answer: unknown) => (optionsOf(answer) as AiLayout[])
       .filter((o) => o && Array.isArray(o.blocks) && Array.isArray(o.rooms))
       .map((o, i) => {
         const id = `ai-${cacheKey.slice(0, 8)}-${i + 1}`;
@@ -150,7 +155,7 @@ export function registerAiDesign(app: FastifyInstance, s: Services) {
     const more = (round: number) => (explore ? good.length < EXPLORE.want && round < EXPLORE.rounds && Date.now() - started < EXPLORE.ms : !good.length && round < MAX_REPAIRS);
     let best: (typeof options)[number] | null = null; let stuck = 0;
     for (let round = 0; more(round); round++) {
-      const now = [...options].filter((o) => o.problems.length).sort((a, b) => a.problems.length - b.problems.length)[0] ?? null;
+      const now = closest(options);
       stuck = now && best && now.problems.length >= best.problems.length ? stuck + 1 : 0;
       if (now && (!best || now.problems.length < best.problems.length)) best = now;
       const again = !best || stuck > 2 || (good.length > 0 && round % 2 === 1);
@@ -197,14 +202,13 @@ async function framedDesigns(s: Services, log: { warn: (o: object, m: string) =>
   const base = `${FRAME_INSTRUCTIONS}\n\n${JSON.stringify({ ...(a.preferences ? { preferences: a.preferences } : {}), site: designerBrief(a.plot, a.brief, s.pack.design), ...framesPrompt(frames, a.brief, s.pack.design) })}`
     + (a.shown?.length ? `\n\nThe person has already seen designs called: ${a.shown.join('; ')}. Arrange the rooms another way.` : '');
   type Tried = { choice: unknown; layout: AiLayout; design: Design | null; problems: string[] };
-  const check = (answer: unknown): Tried[] => (Array.isArray((answer as { options?: unknown })?.options) ? (answer as { options: unknown[] }).options : [])
-    .flatMap((choice, i) => {
-      const layout = fillFrame(frames, choice as object, s.pack.design);
-      if (!layout) return [];
-      const r = lived(designFromLayout(a.plot, a.brief, layout, `ai-${a.cacheKey.slice(0, 8)}-f${i + 1}`, s.pack.design));
-      // A failing answer goes back with what it did wrong strip by strip first: light models fix that best.
-      return [{ choice, layout: r.layout, design: r.design, problems: r.problems.length ? [...frameAnswerProblems(frames, choice as object, s.pack.design), ...r.problems] : [] }];
-    });
+  const check = (answer: unknown): Tried[] => optionsOf(answer).flatMap((choice, i) => {
+    const layout = fillFrame(frames, choice as object, s.pack.design);
+    if (!layout) return [];
+    const r = lived(designFromLayout(a.plot, a.brief, layout, `ai-${a.cacheKey.slice(0, 8)}-f${i + 1}`, s.pack.design));
+    // A failing answer goes back with what it did wrong strip by strip first: light models fix that best.
+    return [{ choice, layout: r.layout, design: r.design, problems: r.problems.length ? [...frameAnswerProblems(frames, choice as object, s.pack.design), ...r.problems] : [] }];
+  });
   const good: Tried[] = [];
   // A passing arrangement that only renames the frame's rooms is no new design: it goes back with that as its problem.
   const fresh = (t: Tried) => !frames.some((f) => planDistance(t.design!, f.design) < FRAME_NEW) && !good.some((g) => planDistance(g.design!, t.design!) < FRAME_NEW);
@@ -229,7 +233,7 @@ async function framedDesigns(s: Services, log: { warn: (o: object, m: string) =>
       () => s.designer.compose({ system: DESIGNER_SYSTEM_PROMPT, prompt, schema: frameSchema(2), quick: a.explore }), (x) => x != null);
     const tried = check(answer);
     keep(tried);
-    const failing = tried.filter((t) => t.problems.length).sort((x, y) => x.problems.length - y.problems.length)[0] ?? null;
+    const failing = closest(tried);
     // Correct the closest attempt; when it stops getting closer, ask afresh.
     best = failing && (!best || failing.problems.length < best.problems.length) ? failing : null;
   }

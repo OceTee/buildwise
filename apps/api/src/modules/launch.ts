@@ -158,6 +158,9 @@ async function exportCsv(s: Services, sql: Sql, what: (typeof EXPORTS)[number]):
   return { rows: lines.length, csv: toCsv([`estimate, last ${c.days} days, USD`, 'calls', 'unit_cost', 'cost'], lines) };
 }
 
+/** The launch gate's staff routes: operations admins only, in system context (every table here is server-only). */
+const STAFF = { auth: 'staff', staffRoles: STAFF_ACCESS.launch, systemContext: true } as const;
+
 export function registerLaunch(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'POST', url: '/v1/waitlist', auth: 'public', systemContext: true, successStatus: 200,
@@ -210,12 +213,12 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'GET', url: '/v1/moderation/launch', auth: 'staff', staffRoles: STAFF_ACCESS.launch, systemContext: true,
+    method: 'GET', url: '/v1/moderation/launch', ...STAFF,
     handler: async ({ sql }) => launchView(s, sql),
   });
 
   route(app, s, {
-    method: 'PUT', url: '/v1/moderation/launch/targets', auth: 'staff', staffRoles: STAFF_ACCESS.launch, systemContext: true,
+    method: 'PUT', url: '/v1/moderation/launch/targets', ...STAFF,
     body: z.object({ metric: z.enum(LAUNCH_METRICS), place: z.string().trim().max(80).default(''), target: z.number().int().min(0).max(10_000_000) }),
     handler: async ({ sql, body, user }) => {
       const place = targetPlace(body.metric, body.place);
@@ -229,7 +232,7 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/moderation/launch/qs-checks', auth: 'staff', staffRoles: STAFF_ACCESS.launch, systemContext: true,
+    method: 'POST', url: '/v1/moderation/launch/qs-checks', ...STAFF,
     body: z.object({
       checkedBy: z.string().trim().min(2, 'Name the quantity surveyor who checked.').max(120),
       checkedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give the date of the check.'),
@@ -246,7 +249,7 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/moderation/launch/waitlist/remove', auth: 'staff', staffRoles: STAFF_ACCESS.launch, systemContext: true, successStatus: 200,
+    method: 'POST', url: '/v1/moderation/launch/waitlist/remove', ...STAFF, successStatus: 200,
     body: z.object({ phone: z.string().max(60), country: z.string().trim().max(60).default('Nigeria') }),
     handler: async ({ sql, body, user }) => {
       const p = waitlistPhone(body.phone, body.country);
@@ -259,7 +262,7 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'GET', url: '/v1/moderation/launch/export', auth: 'staff', staffRoles: STAFF_ACCESS.launch, systemContext: true,
+    method: 'GET', url: '/v1/moderation/launch/export', ...STAFF,
     query: z.object({ what: z.enum(EXPORTS) }),
     handler: async ({ sql, query, user, reply }) => {
       const out = await exportCsv(s, sql, query.what);
