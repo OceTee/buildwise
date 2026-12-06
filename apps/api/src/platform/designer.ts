@@ -1,4 +1,4 @@
-import { apiOf, askModel, firstAnswer, GEMINI_BASE, geminiHeaders, modelChain } from './ask.js';
+import { apiOf, askModel, firstAnswer, GEMINI_BASE, geminiHeaders, modelChain, type ModelSettings } from './ask.js';
 import { anthropicClient, SERVER_FALLBACK } from './providers.js';
 /**
  * The AI designer: a model that composes the massing and room layout of a building as structured JSON.
@@ -21,15 +21,7 @@ export interface DesignerProvider {
 
 export const noDesigner: DesignerProvider = { live: false, model: 'engine', compose: async () => null };
 
-export interface GeminiDesignerSettings {
-  apiKey: string;
-  model: string;
-  fetch?: typeof globalThis.fetch;
-  baseUrl?: string;
-  timeoutMs?: number;
-  warn?: (m: string) => void;
-  transport?: 'interactions' | 'generateContent';
-}
+export interface GeminiDesignerSettings extends ModelSettings { transport?: 'interactions' | 'generateContent' }
 
 /** Text of the first model_output step (thought steps are skipped). */
 export function interactionText(body: unknown): string | null {

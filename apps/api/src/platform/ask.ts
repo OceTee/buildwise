@@ -22,12 +22,26 @@ export async function askModel(o: { name: string; url: string; headers: Record<s
   return { body: null, retry: RETRY_NEXT.has(res.status) };
 }
 
+/** What a model adapter is configured with. `fetch` is injectable for tests; the key is never logged. */
+export interface ModelSettings {
+  apiKey: string;
+  /** One model or a comma-separated chain, best first. */
+  model: string;
+  fetch?: typeof globalThis.fetch;
+  baseUrl?: string;
+  timeoutMs?: number;
+  /** Short warnings: the model, HTTP status and error code only. */
+  warn?: (m: string) => void;
+}
+/** OpenAI's image adapters choose their own model when none is set. */
+export type OpenAiSettings = Omit<ModelSettings, 'model'> & { model?: string };
+
 export const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 export const OPENAI_BASE = 'https://api.openai.com/v1';
 export const geminiHeaders = (apiKey: string) => ({ 'x-goog-api-key': apiKey, 'content-type': 'application/json' });
 
 /** What every model adapter takes with defaults filled in: the fetch, the base URL (no trailing slash), the warning sink. */
-export function apiOf(cfg: { fetch?: typeof globalThis.fetch; baseUrl?: string; warn?: (m: string) => void }, defaultBase: string) {
+export function apiOf(cfg: Pick<ModelSettings, 'fetch' | 'baseUrl' | 'warn'>, defaultBase: string) {
   return { fetch: cfg.fetch ?? globalThis.fetch, base: (cfg.baseUrl ?? defaultBase).replace(/\/$/, ''), warn: cfg.warn ?? ((m: string) => console.warn(m)) };
 }
 

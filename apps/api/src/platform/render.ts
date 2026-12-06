@@ -1,5 +1,4 @@
-import type { Fetch } from './providers.js';
-import { apiOf, askModel, OPENAI_BASE } from './ask.js';
+import { apiOf, askModel, OPENAI_BASE, type OpenAiSettings } from './ask.js';
 
 /**
  * Photoreal render provider: turns a PNG snapshot of the browser's 3D model into a photorealistic exterior
@@ -19,21 +18,11 @@ export const RENDER_SIZE = '1536x1024';
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 export const isPng = (b: Buffer) => b.length > PNG_MAGIC.length && b.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC);
 
-export interface OpenAiRenderSettings {
-  apiKey: string;
-  model?: string;
-  fetch?: Fetch;
-  baseUrl?: string;
-  timeoutMs?: number;
-  /** Short warnings (HTTP status and error code only). */
-  warn?: (message: string) => void;
-}
-
 /**
  * OpenAI Images "create image edit" (POST /v1/images/edits, multipart/form-data) with the snapshot as the input
  * image. GPT image models always answer with base64 (`data[0].b64_json`); `response_format` is not sent.
  */
-export function createOpenAiRender(cfg: OpenAiRenderSettings): RenderProvider {
+export function createOpenAiRender(cfg: OpenAiSettings): RenderProvider {
   const model = cfg.model || DEFAULT_RENDER_MODEL;
   const api = apiOf(cfg, OPENAI_BASE);
   // High input fidelity keeps the snapshot's geometry; only the gpt-image-1 / 1.5 family accepts the parameter.

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { RENDER_SIZE, b64Image, createOpenAiRender, isPng } from './render.js';
-import { apiOf, askModel, firstAnswer, GEMINI_BASE, geminiHeaders, modelChain, OPENAI_BASE } from './ask.js';
-import { anthropicClient, clip, SERVER_FALLBACK, type Fetch } from './providers.js';
+import { apiOf, askModel, firstAnswer, GEMINI_BASE, geminiHeaders, modelChain, OPENAI_BASE, type ModelSettings, type OpenAiSettings } from './ask.js';
+import { anthropicClient, clip, SERVER_FALLBACK } from './providers.js';
 
 /**
  * "Dream renders": AI-painted photoreal impressions of a design, and Claude as the art director who checks each
@@ -48,14 +48,6 @@ export const DEFAULT_GEMINI_DREAM_MODELS = 'gemini-nano-banana-2.1,gemini-3.1-fl
 /** Landscape, the shape of an architectural view. */
 export const DREAM_ASPECT = '16:9';
 
-export interface GeminiDreamSettings {
-  apiKey: string;
-  model: string;
-  fetch?: Fetch;
-  baseUrl?: string;
-  timeoutMs?: number;
-  warn?: (m: string) => void;
-}
 
 /**
  * The last image in the interaction's `model_output` steps (thought steps may hold draft images and are skipped),
@@ -76,7 +68,7 @@ export function interactionImage(body: unknown): DreamImage | null {
   return mimeType ? { data: buf, mimeType } : null;
 }
 
-export function createGeminiDream(cfg: GeminiDreamSettings): DreamProvider {
+export function createGeminiDream(cfg: ModelSettings): DreamProvider {
   const api = apiOf(cfg, GEMINI_BASE);
   const models = modelChain(cfg.model || DEFAULT_GEMINI_DREAM_MODELS);
   const once = async (model: string, { prompt, image }: DreamInput): Promise<DreamImage | 'next' | null> => {
@@ -99,13 +91,11 @@ export function createGeminiDream(cfg: GeminiDreamSettings): DreamProvider {
 
 // ---------------------------------------------------------------- OpenAI (Images API)
 
-export interface OpenAiDreamSettings { apiKey: string; model?: string; fetch?: Fetch; baseUrl?: string; timeoutMs?: number; warn?: (m: string) => void }
-
 /**
  * OpenAI images: with a snapshot, the existing photoreal render path (POST /v1/images/edits); without one,
  * POST /v1/images/generations (JSON; GPT image models answer with base64 in `data[0].b64_json`).
  */
-export function createOpenAiDream(cfg: OpenAiDreamSettings): DreamProvider {
+export function createOpenAiDream(cfg: OpenAiSettings): DreamProvider {
   const model = cfg.model || 'gpt-image-1.5';
   const api = apiOf(cfg, OPENAI_BASE);
   const edits = createOpenAiRender({ ...cfg, model, warn: (m) => api.warn(m.replace('openai render', 'openai dream')) });

@@ -17,17 +17,9 @@ import { ASSISTANT_INTENTS, BUILDING_TYPE_KEYS, PRIORITY_KEYS, PURPOSES, TASTE_K
 import { PERSONA } from '../ai/persona.js';
 import { geminiSchema, interactionText, toolSchema } from './designer.js';
 import { ARCHITECT_SYSTEM, ArchitectOutput, architectMessage, toArchitectReview, type ArchitectProvider, type BuilderProvider } from './providers.js';
-import { apiOf, askModel, GEMINI_BASE, geminiHeaders, modelChain } from './ask.js';
+import { apiOf, askModel, GEMINI_BASE, geminiHeaders, modelChain, type ModelSettings } from './ask.js';
 
-export interface GeminiSettings {
-  apiKey: string;
-  /** One model or a comma-separated chain, best first. */
-  model: string;
-  fetch?: typeof globalThis.fetch;
-  baseUrl?: string;
-  timeoutMs?: number;
-  warn?: (m: string) => void;
-}
+export type GeminiSettings = ModelSettings;
 
 type Step = { type?: string; [k: string]: unknown };
 export interface Interaction { model: string; status: string; steps: Step[]; body: unknown }
