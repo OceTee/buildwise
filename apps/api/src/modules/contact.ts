@@ -2,9 +2,11 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { findArea, formatMoney, listingPath, listingStatusAt, messageNotificationTitle, maskPhone, parseMajor, quoteRequestMachine, reviewEligibility, scanText, unitLabel, uuidv7, isKnownUnit } from '@bw/domain';
 import { iso, many, one, str, type Sql } from '../db/database.js';
-import { route, type Actor, type Client, type Services } from '../http/route.js';
+import { idParams, route, type Actor, type Client, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, forbidden, notFound, notifyCoalesced, publish, readGroup, sha256, tooMany, unprocessable } from '../platform/platform.js';
+import { isMember, memberRole } from './identity.js';
 import { photoUrls } from './listings.js';
+import { type Row } from './rows.js';
 import { orgUsers } from './parties.js';
 import { recordLeadCharge } from './monetisation.js';
 
@@ -19,8 +21,12 @@ async function liveListing(sql: Sql, id: string) {
 export const threadGroup = (threadId: string) => `thread:${threadId}`;
 const quoteGroup = (threadId: string) => `quotes:${threadId}`;
 
-async function isSellerMember(sql: Sql, orgId: string, userId: string) {
-  return !!(await one(sql, `select 1 from org_members where org_id = $1 and user_id = $2`, [orgId, userId]));
+/** A thread the person is in, as buyer or as a member of the selling organization; otherwise "not found". */
+async function myThread(sql: Sql, id: string, userId: string) {
+  const t = await one<Row>(sql, `select * from threads where id = $1`, [id]);
+  const asBuyer = t?.buyer_user_id === userId;
+  if (!t || (!asBuyer && !(await isMember(sql, t.seller_org_id, userId)))) throw notFound('Conversation');
+  return { t, asBuyer };
 }
 
 async function requirePhoneVerified(sql: Sql, user: Actor) {
@@ -126,15 +132,15 @@ export async function createQuoteRequest(sql: Sql, s: Services, user: Actor, lis
   await requirePhoneVerified(sql, user);
   if (await chatRestricted(sql, user.id)) throw forbidden('Your account cannot send quote requests right now.');
   const l = await liveListing(sql, listingId);
-  if (await isSellerMember(sql, l.seller_org_id, user.id)) throw badRequest('OWN_LISTING', 'This is your own listing.');
+  if (await isMember(sql, l.seller_org_id, user.id)) throw badRequest('OWN_LISTING', 'This is your own listing.');
   if (!isKnownUnit(body.unit)) throw badRequest('VALIDATION_FAILED', 'Choose a unit.');
-  if (!findArea(s.pack, body.deliveryArea)) throw badRequest('INVALID_AREA', 'Choose a delivery area.');
+  const area = findArea(s.pack, body.deliveryArea);
+  if (!area) throw badRequest('INVALID_AREA', 'Choose a delivery area.');
   const threadId = await ensureThread(sql, l, user.id);
   const id = uuidv7();
   await sql.query(`insert into quote_requests (id, listing_id, listing_version, buyer_user_id, seller_org_id, thread_id, quantity, unit, delivery_area, needed_by, notes, expires_at, share_phone)
                    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + make_interval(days => $12), $13)`,
     [id, l.id, l.version, user.id, l.seller_org_id, threadId, body.quantity, body.unit, body.deliveryArea, body.neededBy ?? null, body.notes ?? null, s.pack.policy.quoteRequestExpiryDays, body.sharePhone]);
-  const area = findArea(s.pack, body.deliveryArea)!;
   await postMessage(sql, s, threadId, user.id, `Quote request: ${body.quantity} ${unitLabel(body.unit)}, delivery to ${area.label}${body.neededBy ? ` by ${body.neededBy}` : ''}.${body.notes ? ` ${body.notes}` : ''}`, { quiet: true });
   await notifyCoalesced(sql, await orgUsers(sql, l.seller_org_id), quoteGroup(threadId), { kind: 'quote_request', title: (n) => (n === 1 ? 'New quote request' : `${n} new quote requests`), body: `${body.quantity} ${unitLabel(body.unit)} for ${l.title}, delivery to ${area.label}`, link: `/messages/${threadId}` });
   await publish(sql, 'QuoteRequested', { quoteRequestId: id, listingId: l.id, sellerOrgId: l.seller_org_id });
@@ -143,17 +149,19 @@ export async function createQuoteRequest(sql: Sql, s: Services, user: Actor, lis
   return { id, threadId, sellerOrgId: l.seller_org_id as string };
 }
 
+const messageBody = z.object({ body: z.string().trim().min(1).max(2000) });
+
 export function registerContact(app: FastifyInstance, s: Services) {
   // ---------------------------------------------------------------- chat
   route(app, s, {
     method: 'POST', url: '/v1/listings/:id/threads', auth: 'user',
-    params: z.object({ id: z.uuid() }),
-    body: z.object({ body: z.string().trim().min(1).max(2000) }),
+    params: idParams,
+    body: messageBody,
     handler: async ({ sql, params, body, user }) => {
       await requirePhoneVerified(sql, user);
       if (await chatRestricted(sql, user.id)) throw forbidden('Your account cannot start conversations right now.');
       const l = await liveListing(sql, params.id);
-      if (await isSellerMember(sql, l.seller_org_id, user.id)) throw badRequest('OWN_LISTING', 'This is your own listing.');
+      if (await isMember(sql, l.seller_org_id, user.id)) throw badRequest('OWN_LISTING', 'This is your own listing.');
       const fresh = !(await one(sql, `select 1 from threads where listing_id = $1 and buyer_user_id = $2`, [l.id, user.id]));
       if (fresh) {
         const u = await one<{ created_at: unknown }>(sql, `select created_at from users where id = $1`, [user.id]);
@@ -162,8 +170,7 @@ export function registerContact(app: FastifyInstance, s: Services) {
         if (young && (today?.n ?? 0) >= s.pack.limits.chatsPerNewAccountPerDay) throw tooMany('New accounts can start a limited number of conversations a day.', 86_400);
       }
       const threadId = await ensureThread(sql, l, user.id);
-      const msg = await postMessage(sql, s, threadId, user.id, body.body);
-      return { threadId, message: msg };
+      return { threadId, message: await postMessage(sql, s, threadId, user.id, body.body) };
     },
   });
 
@@ -191,10 +198,9 @@ export function registerContact(app: FastifyInstance, s: Services) {
 
   route(app, s, {
     method: 'GET', url: '/v1/threads/:id', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    params: idParams,
     handler: async ({ sql, params, user }) => {
-      const t = await one<Record<string, any>>(sql, `select * from threads where id = $1`, [params.id]);
-      if (!t || (t.buyer_user_id !== user.id && !(await isSellerMember(sql, t.seller_org_id, user.id)))) throw notFound('Conversation');
+      const { t } = await myThread(sql, params.id, user.id);
       await sql.query(`insert into thread_reads (thread_id, user_id) values ($1, $2) on conflict (thread_id, user_id) do update set read_at = now()`, [t.id, user.id]);
       await readGroup(sql, user.id, threadGroup(t.id));
       await readGroup(sql, user.id, quoteGroup(t.id));
@@ -205,11 +211,10 @@ export function registerContact(app: FastifyInstance, s: Services) {
 
   route(app, s, {
     method: 'POST', url: '/v1/threads/:id/messages', auth: 'user',
-    params: z.object({ id: z.uuid() }),
-    body: z.object({ body: z.string().trim().min(1).max(2000) }),
+    params: idParams,
+    body: messageBody,
     handler: async ({ sql, params, body, user }) => {
-      const t = await one<Record<string, any>>(sql, `select * from threads where id = $1`, [params.id]);
-      if (!t || (t.buyer_user_id !== user.id && !(await isSellerMember(sql, t.seller_org_id, user.id)))) throw notFound('Conversation');
+      const { t } = await myThread(sql, params.id, user.id);
       if (t.buyer_blocked || t.seller_blocked) throw forbidden('This conversation is blocked.');
       if (await chatRestricted(sql, user.id)) throw forbidden('Your account cannot send messages right now.');
       return postMessage(sql, s, t.id, user.id, body.body);
@@ -218,13 +223,10 @@ export function registerContact(app: FastifyInstance, s: Services) {
 
   route(app, s, {
     method: 'POST', url: '/v1/threads/:id/block', auth: 'user', successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    params: idParams,
     body: z.object({ blocked: z.boolean() }),
     handler: async ({ sql, params, body, user }) => {
-      const t = await one<Record<string, any>>(sql, `select * from threads where id = $1`, [params.id]);
-      if (!t) throw notFound('Conversation');
-      const asBuyer = t.buyer_user_id === user.id;
-      if (!asBuyer && !(await isSellerMember(sql, t.seller_org_id, user.id))) throw notFound('Conversation');
+      const { t, asBuyer } = await myThread(sql, params.id, user.id);
       await sql.query(`update threads set ${asBuyer ? 'buyer_blocked' : 'seller_blocked'} = $2 where id = $1`, [t.id, body.blocked]);
       await audit(sql, { actorUserId: user.id, action: body.blocked ? 'thread.blocked' : 'thread.unblocked', targetType: 'Thread', targetId: t.id });
       return { blocked: body.blocked };
@@ -234,7 +236,7 @@ export function registerContact(app: FastifyInstance, s: Services) {
   // ---------------------------------------------------------------- phone reveal (§3.10)
   route(app, s, {
     method: 'POST', url: '/v1/listings/:id/reveal', auth: 'user', successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    params: idParams,
     handler: async ({ sql, params, user, client }) => {
       await requirePhoneVerified(sql, user);
       const l = await liveListing(sql, params.id);
@@ -271,7 +273,7 @@ export function registerContact(app: FastifyInstance, s: Services) {
 
   route(app, s, {
     method: 'POST', url: '/v1/reveals/:id/confirm', auth: 'user', successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    params: idParams,
     body: z.object({ dealt: z.boolean() }),
     handler: async ({ sql, params, body, user }) => {
       const r = await one<{ viewer_user_id: string }>(sql, `select viewer_user_id from contact_reveals where id = $1`, [params.id]);
@@ -284,7 +286,7 @@ export function registerContact(app: FastifyInstance, s: Services) {
   // ---------------------------------------------------------------- quote requests (§3.10)
   route(app, s, {
     method: 'POST', url: '/v1/listings/:id/quote-requests', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    params: idParams,
     body: z.object({
       quantity: z.string().regex(/^\d+(\.\d+)?$/), unit: z.string().max(20), deliveryArea: z.string().max(40),
       neededBy: z.iso.date().optional(), notes: z.string().trim().max(1000).optional(),
@@ -295,21 +297,19 @@ export function registerContact(app: FastifyInstance, s: Services) {
   for (const action of ['answer', 'decline'] as const) {
     route(app, s, {
       method: 'POST', url: `/v1/quote-requests/:id/${action}`, auth: 'user', successStatus: 200,
-      params: z.object({ id: z.uuid() }),
+      params: idParams,
       body: z.object({ price: z.string().max(20).optional(), note: z.string().trim().max(1000).optional() }),
       handler: async ({ sql, params, body, user }) => {
-        const q = await one<Record<string, any>>(sql, `select * from quote_requests where id = $1`, [params.id]);
-        if (!q || !(await isSellerMember(sql, q.seller_org_id, user.id))) throw notFound('Quote request');
+        const q = await one<Row>(sql, `select * from quote_requests where id = $1`, [params.id]);
+        if (!q || !(await isMember(sql, q.seller_org_id, user.id))) throw notFound('Quote request');
         if (!quoteRequestMachine.can(q.status, action)) throw conflict('INVALID_TRANSITION', `This quote request is ${q.status.replace('_', ' ')}.`);
-        let price: bigint | null = null;
-        if (action === 'answer') {
-          price = body.price ? parseMajor(body.price, s.pack.currency) : null;
-          if (price == null || price <= 0n) throw badRequest('VALIDATION_FAILED', 'Enter your price.', [{ path: 'price', message: 'Enter your price.' }]);
-        }
+        const price = action === 'answer' && body.price ? parseMajor(body.price, s.pack.currency) : null;
+        if (action === 'answer' && (price == null || price <= 0n)) throw badRequest('VALIDATION_FAILED', 'Enter your price.', [{ path: 'price', message: 'Enter your price.' }]);
         await sql.query(`update quote_requests set status = $2, answer_price_minor = $3, answer_note = $4, answered_at = now() where id = $1`,
           [q.id, quoteRequestMachine.next(q.status, action), price == null ? null : String(price), body.note ?? null]);
         const fmt = price != null ? formatMoney({ amountMinor: String(price), currency: s.pack.currency }, s.pack.locale) : null;
-        await postMessage(sql, s, q.thread_id, user.id, action === 'answer' ? `Quote: ${fmt} for ${str(q.quantity)} ${unitLabel(q.unit)}.${body.note ? ` ${body.note}` : ''}` : `I can't quote for this request.${body.note ? ` ${body.note}` : ''}`, { quiet: true });
+        const note = body.note ? ` ${body.note}` : '';
+        await postMessage(sql, s, q.thread_id, user.id, action === 'answer' ? `Quote: ${fmt} for ${str(q.quantity)} ${unitLabel(q.unit)}.${note}` : `I can't quote for this request.${note}`, { quiet: true });
         await notifyCoalesced(sql, [q.buyer_user_id], quoteGroup(q.thread_id), { kind: 'quote_request', title: (n) => (n > 1 ? `${n} updates on your quote requests` : action === 'answer' ? `Quote received: ${fmt}` : 'The seller could not quote'), body: `${str(q.quantity)} ${unitLabel(q.unit)}`, link: `/messages/${q.thread_id}` });
         await publish(sql, 'QuoteRequestAnswered', { quoteRequestId: q.id, outcome: action, buyerUserId: q.buyer_user_id });
         return { status: quoteRequestMachine.next(q.status, action) };
@@ -344,13 +344,12 @@ export function registerContact(app: FastifyInstance, s: Services) {
 
   route(app, s, {
     method: 'POST', url: '/v1/reviews/:id/reply', auth: 'user', successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    params: idParams,
     body: z.object({ body: z.string().trim().min(2).max(1000) }),
     handler: async ({ sql, params, body, user }) => {
-      const r = await one<Record<string, any>>(sql, `select * from reviews where id = $1`, [params.id]);
+      const r = await one<Row>(sql, `select * from reviews where id = $1`, [params.id]);
       if (!r) throw notFound('Review');
-      const m = await one<{ role: string }>(sql, `select role from org_members where org_id = $1 and user_id = $2`, [r.seller_org_id, user.id]);
-      if (!m || !['owner', 'admin'].includes(m.role)) throw forbidden('Only the seller can reply.');
+      if (!['owner', 'admin'].includes((await memberRole(sql, r.seller_org_id, user.id)) ?? '')) throw forbidden('Only the seller can reply.');
       if (r.reply_body) throw conflict('ALREADY_REPLIED', 'You can reply to a review once.');
       await sql.query(`update reviews set reply_body = $2, reply_at = now() where id = $1`, [r.id, body.body]);
       return { replied: true };
@@ -363,10 +362,9 @@ export function registerContact(app: FastifyInstance, s: Services) {
     params: z.object({ listingId: z.uuid() }),
     body: z.object({ saved: z.boolean() }),
     handler: async ({ sql, params, body, user }) => {
-      if (body.saved) {
-        await liveListing(sql, params.listingId);
-        await sql.query(`insert into favourites (user_id, listing_id) values ($1, $2) on conflict do nothing`, [user.id, params.listingId]);
-      } else await sql.query(`delete from favourites where user_id = $1 and listing_id = $2`, [user.id, params.listingId]);
+      if (body.saved) await liveListing(sql, params.listingId);
+      await sql.query(body.saved ? `insert into favourites (user_id, listing_id) values ($1, $2) on conflict do nothing` : `delete from favourites where user_id = $1 and listing_id = $2`,
+        [user.id, params.listingId]);
       return { saved: body.saved };
     },
   });
@@ -402,7 +400,7 @@ export function registerContact(app: FastifyInstance, s: Services) {
 
   route(app, s, {
     method: 'PATCH', url: '/v1/saved-searches/:id', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    params: idParams,
     body: z.object({ frequency: z.enum(['instant', 'daily', 'off']) }),
     handler: async ({ sql, params, body, user }) => {
       await sql.query(`update saved_searches set frequency = $3 where id = $1 and user_id = $2`, [params.id, user.id, body.frequency]);
@@ -412,13 +410,13 @@ export function registerContact(app: FastifyInstance, s: Services) {
 
   route(app, s, {
     method: 'DELETE', url: '/v1/saved-searches/:id', auth: 'user', successStatus: 204,
-    params: z.object({ id: z.uuid() }),
+    params: idParams,
     handler: async ({ sql, params, user }) => { await sql.query(`delete from saved_searches where id = $1 and user_id = $2`, [params.id, user.id]); return null; },
   });
 }
 
 async function eligibility(sql: Sql, s: Services, orgId: string, userId: string) {
-  const sameOrg = !!(await one(sql, `select 1 from org_members where org_id = $1 and user_id = $2`, [orgId, userId]));
+  const sameOrg = await isMember(sql, orgId, userId);
   const chat = await one(sql, `select 1 from threads t where t.seller_org_id = $1 and t.buyer_user_id = $2 and t.first_seller_reply_at is not null and exists (select 1 from messages m where m.thread_id = t.id and m.sender_user_id = $2)`, [orgId, userId]);
   const quote = await one(sql, `select 1 from quote_requests where seller_org_id = $1 and buyer_user_id = $2 and status = 'answered'`, [orgId, userId]);
   const reveal = await one(sql, `select 1 from contact_reveals where seller_org_id = $1 and viewer_user_id = $2 and confirmed`, [orgId, userId]);

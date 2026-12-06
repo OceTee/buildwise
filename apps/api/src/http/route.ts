@@ -82,6 +82,9 @@ export interface RouteDef<B extends ZodType | undefined, Q extends ZodType | und
 /** Public, user-independent answers from the market pack: browsers keep them 5 minutes, shared caches too. */
 export const PUBLIC_PACK_CACHE = 'public, max-age=300, s-maxage=300, stale-while-revalidate=600';
 
+/** The `:id` path parameter most routes take. */
+export const idParams = z.object({ id: z.uuid() });
+
 export const registry: { method: string; url: string; auth: string }[] = [];
 
 // ---------------------------------------------------------------- sessions

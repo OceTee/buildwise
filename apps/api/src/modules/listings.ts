@@ -6,11 +6,12 @@ import {
   type CategoryDef, type ListingCommand, type ReasonCode,
 } from '@bw/domain';
 import { iso, many, one, str, type Sql } from '../db/database.js';
-import { route, type Actor, type Services } from '../http/route.js';
+import { idParams, route, type Actor, type Services } from '../http/route.js';
 import {
   ApiError, PHOTO_SIZES, PhotoError, audit, badRequest, conflict, forbidden, notFound, processPhoto, publish, tooMany, unprocessable, type PhotoSize,
 } from '../platform/platform.js';
-import { actingOrg } from './identity.js';
+import { actingOrg, isMember, memberRole } from './identity.js';
+import { json, type Row } from './rows.js';
 import { applyListingStatus, settleListing, settleListings } from './effects.js';
 
 // ---------------------------------------------------------------- categories
@@ -19,7 +20,7 @@ export async function categoryDef(sql: Sql, slug: string, version?: number): Pro
     version ? `select definition, version from category_versions where slug = $1 and version = $2` : `select v.definition, v.version from categories c join category_versions v on v.slug = c.slug and v.version = c.current_version where c.slug = $1 and c.status = 'active'`,
     version ? [slug, version] : [slug]);
   if (!row) throw badRequest('INVALID_CATEGORY', 'Choose a category.');
-  return { ...(typeof row.definition === 'string' ? JSON.parse(row.definition) : row.definition), version: row.version };
+  return { ...json<CategoryDef>(row.definition), version: row.version };
 }
 
 // ---------------------------------------------------------------- reputation and seller card (§3.12)
@@ -37,13 +38,11 @@ export async function sellerCard(sql: Sql, s: Services, orgId: string) {
     `select created_at, first_seller_reply_at from seller_thread_times($1, $2)`, [orgId, s.pack.policy.reputationWindowDays]);
   const m = replyMetrics(threads.map((t) => ({ startedAt: new Date(String(t.created_at)), firstSellerReplyAt: t.first_seller_reply_at ? new Date(String(t.first_seller_reply_at)) : null })),
     new Date(), s.pack.policy.reputationWindowDays, s.pack.policy.replyWindowHours, s.pack.policy.reputationMinThreads);
-  const rv = { n: o.review_n as number, avg: o.review_avg as number | null };
-  const checks = (typeof o.passed_checks === 'string' ? JSON.parse(o.passed_checks) : o.passed_checks) as Record<string, any>[];
   return {
     id: o.id, name: o.name, handle: o.handle, kind: o.kind, memberSince: iso(o.created_at), areaCode: o.area_code, chatOnly: o.chat_only,
     businessHours: o.business_hours, businessAddress: o.publish_address ? o.business_address : null,
-    reputation: { threads: m.threads, replyRatePct: m.replyRatePct, medianReplyMinutes: m.medianReplyMinutes, enoughData: m.enoughData, reviewCount: rv?.n ?? 0, averageRating: rv?.avg ? Math.round(rv.avg * 10) / 10 : null },
-    checks: checks.map((c) => ({ type: c.check_type, checkedAt: iso(c.checked_at), expiresAt: iso(c.expires_at) })),
+    reputation: { threads: m.threads, replyRatePct: m.replyRatePct, medianReplyMinutes: m.medianReplyMinutes, enoughData: m.enoughData, reviewCount: o.review_n ?? 0, averageRating: o.review_avg ? Math.round(o.review_avg * 10) / 10 : null },
+    checks: json<Row[]>(o.passed_checks).map((c) => ({ type: c.check_type, checkedAt: iso(c.checked_at), expiresAt: iso(c.expires_at) })),
   };
 }
 
@@ -78,12 +77,16 @@ function cardView(l: Record<string, any>, photo: { urls: Record<PhotoSize, strin
   };
 }
 
+/** Each listing's first photo, by listing id (no query when there are no listings). */
+async function firstPhotos(sql: Sql, listingIds: string[]) {
+  const rows = listingIds.length ? await many<{ listing_id: string; id: string; alt_text: string | null }>(sql,
+    `select distinct on (listing_id) listing_id, id, alt_text from listing_photos where listing_id = any($1::uuid[]) and status = 'ready' order by listing_id, position`, [listingIds]) : [];
+  return new Map(rows.map((ph) => [ph.listing_id, { urls: photoUrls(ph.id), alt: ph.alt_text }]));
+}
+
 /** Public cards for listing rows (selected with the seller's name and verification), with each first photo. */
 export async function cardsFor(sql: Sql, s: Services, rows: Record<string, any>[]) {
-  if (!rows.length) return [];
-  const firstPhotos = await many<{ listing_id: string; id: string; alt_text: string | null }>(sql,
-    `select distinct on (listing_id) listing_id, id, alt_text from listing_photos where listing_id = any($1::uuid[]) and status = 'ready' order by listing_id, position`, [rows.map((r) => r.id)]);
-  const photoOf = new Map(firstPhotos.map((ph) => [ph.listing_id, { urls: photoUrls(ph.id), alt: ph.alt_text }]));
+  const photoOf = await firstPhotos(sql, rows.map((r) => r.id));
   return rows.map((l) => ({ ...cardView(l, photoOf.get(l.id) ?? null, s), verified: !!l.verified }));
 }
 
@@ -128,20 +131,20 @@ async function normalizeInput(sql: Sql, s: Services, input: ListingInput) {
   const area = findArea(s.pack, input.areaCode);
   if (!area) throw badRequest('INVALID_AREA', 'Choose an area in this market.');
   if (input.serviceAreas.some((a) => !findArea(s.pack, a))) throw badRequest('INVALID_AREA', 'One of the service areas is not in this market.');
+  const fieldError = (path: string, message: string) => badRequest('VALIDATION_FAILED', 'Check the form.', [{ path, message }]);
   const unitErr = validatePriceUnit(cat, input.unit);
-  if (unitErr) throw new ApiError(400, 'VALIDATION_FAILED', 'Check the form.', undefined, [{ path: 'unit', message: unitErr }]);
-  let priceMinor: bigint | null = null;
-  if (input.quoteOnRequest) priceMinor = null;
-  else {
-    if (!input.price) throw new ApiError(400, 'VALIDATION_FAILED', 'Check the form.', undefined, [{ path: 'price', message: 'Enter a price, or choose "quote on request".' }]);
-    priceMinor = parseMajor(input.price, s.pack.currency);
-    if (priceMinor == null || priceMinor <= 0n) throw new ApiError(400, 'VALIDATION_FAILED', 'Check the form.', undefined, [{ path: 'price', message: 'Enter a valid price.' }]);
-  }
+  if (unitErr) throw fieldError('unit', unitErr);
+  if (!input.quoteOnRequest && !input.price) throw fieldError('price', 'Enter a price, or choose "quote on request".');
+  const priceMinor = input.quoteOnRequest ? null : parseMajor(input.price!, s.pack.currency);
+  if (!input.quoteOnRequest && (priceMinor == null || priceMinor <= 0n)) throw fieldError('price', 'Enter a valid price.');
+  // Valid attributes are stored cleaned, others as typed (submission checks them); an edit moves to the current category version (§3.3).
+  const att = validateAttributes(cat, input.attributes as Record<string, unknown>);
+  const attrs = att.ok ? att.clean : input.attributes;
   const pack = packSizeOf(cat, input.attributes as Record<string, unknown>);
   const cmp = priceMinor != null ? comparablePrice(priceMinor, input.unit, pack) : null;
   const filled = cat.attributes.filter((a) => input.attributes[a.key] != null && input.attributes[a.key] !== '').length;
   const completeness = Math.round(((filled / Math.max(1, cat.attributes.length)) * 50) + Math.min(input.photoIds.length, 5) * 6 + Math.min(input.description.length, 400) / 20);
-  return { cat, area, priceMinor, pack, cmp, completeness };
+  return { cat, area, priceMinor, pack, cmp, completeness, attrs };
 }
 
 export async function attachPhotos(sql: Sql, listingId: string, orgId: string, ids: string[], alts: Record<string, string>) {
@@ -153,26 +156,28 @@ export async function attachPhotos(sql: Sql, listingId: string, orgId: string, i
   for (const [i, id] of ids.entries()) await sql.query(`update listing_photos set listing_id = $2, position = $3, alt_text = coalesce($4, alt_text) where id = $1`, [id, listingId, i, alts[id] ?? null]);
 }
 
+const listingRow = async (sql: Sql, id: string) => (await one<Row>(sql, `select * from listings where id = $1`, [id]))!;
+/** The owner's view of a listing as it is now in the database. */
+const freshOwnerView = async (sql: Sql, s: Services, id: string) => ownerView(sql, s, await listingRow(sql, id));
+
 async function snapshot(sql: Sql, listingId: string) {
-  const l = await one<Record<string, any>>(sql, `select * from listings where id = $1`, [listingId]);
+  const l = await listingRow(sql, listingId);
   const hashes = (await many<{ dhash: string }>(sql, `select dhash from listing_photos where listing_id = $1 and status = 'ready'`, [listingId])).map((p) => p.dhash);
-  return { l: l!, snap: { title: l!.title, description: l!.description, categorySlug: l!.category_slug, priceMinor: l!.price_minor == null ? null : BigInt(l!.price_minor), unit: l!.unit, photoHashes: hashes } };
+  return { l, snap: { title: l.title, description: l.description, categorySlug: l.category_slug, priceMinor: l.price_minor == null ? null : BigInt(l.price_minor), unit: l.unit, photoHashes: hashes } };
 }
 
 export async function recordVersion(sql: Sql, listingId: string, userId: string, material: boolean) {
-  const l = await one<Record<string, any>>(sql, `select * from listings where id = $1`, [listingId]);
+  const l = await listingRow(sql, listingId);
   await sql.query(`insert into listing_versions (listing_id, version, snapshot, material, created_by) values ($1, $2, $3::jsonb, $4, $5)`,
-    [listingId, l!.version, JSON.stringify({ ...l, search: undefined, price_minor: str(l!.price_minor) }), material, userId]);
+    [listingId, l.version, JSON.stringify({ ...l, search: undefined, price_minor: str(l.price_minor) }), material, userId]);
 }
 
 async function requireOwnListing(sql: Sql, userId: string, id: string) {
-  let l = await one<Record<string, any>>(sql, `select * from listings where id = $1`, [id]);
-  if (!l) throw notFound('Listing');
-  const m = await one<{ role: string }>(sql, `select role from org_members where org_id = $1 and user_id = $2`, [l.seller_org_id, userId]);
-  if (!m || m.role === 'billing') throw notFound('Listing');
+  const l = await one<Row>(sql, `select * from listings where id = $1`, [id]);
+  const role = l && await memberRole(sql, l.seller_org_id, userId);
+  if (!role || role === 'billing') throw notFound('Listing');
   // The seller sees (and acts on) the listing as it is now: one past its end date is expired here and then.
-  if (await settleListing(sql, l)) l = (await one<Record<string, any>>(sql, `select * from listings where id = $1`, [id]))!;
-  return l;
+  return (await settleListing(sql, l!)) ? listingRow(sql, id) : l!;
 }
 
 // ---------------------------------------------------------------- submission checks (§3.8)
@@ -189,9 +194,9 @@ async function evaluate(sql: Sql, s: Services, l: Record<string, any>, user: Act
   // Free listing allowance per category (§3.13): live + in-review listings count; packages raise it.
   const pkgCodes = await many<{ product_code: string }>(sql,
     `select product_code from promotion_purchases where org_id = $1 and kind = 'package' and status = 'active'`, [l.seller_org_id]);
-  const pkgExtra = { extra: pkgCodes.reduce((n, x) => n + (s.pack.promotionProducts.find((p) => p.code === x.product_code)?.extraAllowance ?? 0), 0) };
+  const pkgExtra = pkgCodes.reduce((n, x) => n + (s.pack.promotionProducts.find((p) => p.code === x.product_code)?.extraAllowance ?? 0), 0);
   const orgKind = (await one<{ kind: string }>(sql, `select kind from organizations where id = $1`, [l.seller_org_id]))!.kind;
-  const allowance = (orgKind === 'business' ? cat.freeAllowance.business : cat.freeAllowance.individual) + (pkgExtra?.extra ?? 0);
+  const allowance = (orgKind === 'business' ? cat.freeAllowance.business : cat.freeAllowance.individual) + pkgExtra;
   const used = await one<{ n: number }>(sql, `select count(*)::int as n from listings where seller_org_id = $1 and category_slug = $2 and (status = 'in_review' or (status = 'live' and expires_at > now())) and id <> $3`, [l.seller_org_id, l.category_slug, l.id]);
   if ((used?.n ?? 0) >= allowance) throw unprocessable('ALLOWANCE_REACHED', s.config.paymentsOn ? `You have ${allowance} live listing(s) in ${cat.name}, the free allowance. Close one, or buy a visibility package to list more.` : `You have ${allowance} live listing(s) in ${cat.name}, the most one seller can list in it. Close one to list another.`, { allowance });
 
@@ -270,9 +275,8 @@ export async function storePhoto(sql: Sql, s: Services, orgId: string, userId: s
 export async function createListing(sql: Sql, s: Services, user: Actor, body: ListingInput, auditMetadata?: Record<string, unknown>) {
   const org = await actingOrg(sql, user.id, body.orgId);
   const n = await normalizeInput(sql, s, body);
+  const { attrs } = n;
   const id = uuidv7();
-  const att = validateAttributes(n.cat, body.attributes as Record<string, unknown>);
-  const attrs = att.ok ? att.clean : body.attributes;
   // Test accounts make test listings; a real seller's listing before launch (payments still off) is a founding seller's.
   const testData = (await one<{ t: boolean }>(sql, `select (coalesce((select is_test from organizations where id = $1), false) or coalesce((select is_test from users where id = $2), false)) as t`, [org.id, user.id]))?.t === true;
   await sql.query(
@@ -430,18 +434,19 @@ export async function searchMany(sql: Sql, s: Services, searches: ({ q: SearchQu
     });
   });
 
-  const firstPhotos = shown.size ? await many<{ listing_id: string; id: string; alt_text: string | null }>(sql,
-    `select distinct on (listing_id) listing_id, id, alt_text from listing_photos where listing_id = any($1::uuid[]) and status = 'ready' order by listing_id, position`, [[...shown]]) : [];
-  const photoOf = new Map(firstPhotos.map((ph) => [ph.listing_id, { urls: photoUrls(ph.id), alt: ph.alt_text }]));
+  const photoOf = await firstPhotos(sql, [...shown]);
   const card = (l: Record<string, any>) => ({ ...cardView(l, photoOf.get(l.id) ?? null, s), verified: l.verified as boolean });
   return builds.map((build, i) => ({
     result: build(card),
-    attributes: new Map(rowsOf[i]!.map((r) => [r.id as string, (typeof r.attributes === 'string' ? JSON.parse(r.attributes) : r.attributes) ?? {}])),
+    attributes: new Map(rowsOf[i]!.map((r) => [r.id as string, json<Record<string, unknown>>(r.attributes) ?? {}])),
     rows: new Map(rowsOf[i]!.map((r) => [r.id as string, r])),
   }));
 }
 
 // ---------------------------------------------------------------- routes
+/** Scraping-prone public pages share a tighter per-IP limit. */
+const BROWSE = { bucket: 'browse', perMinute: (c: Services['config']) => c.rateLimit.browsePerMinute };
+
 export function registerListings(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'GET', url: '/v1/categories', auth: 'public',
@@ -452,7 +457,7 @@ export function registerListings(app: FastifyInstance, s: Services) {
         `select category_slug, count(*)::int as n from listings where status = 'live' and expires_at > now() and ($1::text is null or area_code = $1 or $1 = any(service_areas)) group by category_slug`, [query.area ?? null]);
       const count = new Map(counts.map((c) => [c.category_slug, c.n]));
       const defs = rows.map((r) => {
-        const d = typeof r.definition === 'string' ? JSON.parse(r.definition) : r.definition;
+        const d = json<CategoryDef>(r.definition);
         return { slug: r.slug, parent: r.parent_slug, name: r.name, version: r.current_version, listingType: d.listingType, priceUnits: d.priceUnits, minPhotos: d.minPhotos, attributes: d.attributes, seoText: d.seoText ?? null, liveCount: count.get(r.slug) ?? 0 };
       });
       // The same for everyone; the live counts may be a minute old.
@@ -481,9 +486,7 @@ export function registerListings(app: FastifyInstance, s: Services) {
         `select p.listing_id, p.owner_org_id, p.status, (l.status = 'live') as live from listing_photos p left join listings l on l.id = p.listing_id where p.id = $1`, [params.photoId]);
       if (!ph || ph.status !== 'ready') throw notFound('Photo');
       // Only photos on live listings are public; owners and staff can see their own drafts.
-      let allowed = !!ph.live;
-      if (!allowed && user) allowed = user.isStaff || !!(await one(sql, `select 1 from org_members where org_id = $1 and user_id = $2`, [ph.owner_org_id, user.id]));
-      if (!allowed) throw notFound('Photo');
+      if (!ph.live && !(user && (user.isStaff || await isMember(sql, ph.owner_org_id, user.id)))) throw notFound('Photo');
       const file = await s.storage.stream(`photos/${params.photoId}/${params.file}`);
       if (!file) throw notFound('Photo');
       return { __raw: { contentType: 'image/webp', body: file.body, cache: ph.live ? 'public, max-age=86400' : 'private, no-store' } };
@@ -494,14 +497,13 @@ export function registerListings(app: FastifyInstance, s: Services) {
     method: 'POST', url: '/v1/listings', auth: 'user',
     body: listingInput,
     handler: async ({ sql, body, user }) => {
-      const { id } = await createListing(sql, s, user, body);
-      return ownerView(sql, s, (await one(sql, `select * from listings where id = $1`, [id]))!);
+      return freshOwnerView(sql, s, (await createListing(sql, s, user, body)).id);
     },
   });
 
   route(app, s, {
     method: 'PATCH', url: '/v1/listings/:id', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    params: idParams,
     body: listingInput.omit({ orgId: true }).extend({ expectedVersion: z.number().int().positive() }),
     handler: async ({ sql, params, body, user }) => {
       const before = await requireOwnListing(sql, user.id, params.id);
@@ -509,9 +511,7 @@ export function registerListings(app: FastifyInstance, s: Services) {
       if (before.version !== body.expectedVersion) throw conflict('STALE_VERSION', 'This listing changed since you opened it. Reload and try again.', { currentVersion: before.version });
       const { snap: snapBefore } = await snapshot(sql, params.id);
       const n = await normalizeInput(sql, s, { ...body, orgId: undefined });
-      // Editing migrates the listing to the current category version (§3.3).
-      const att = validateAttributes(n.cat, body.attributes as Record<string, unknown>);
-      const attrs = att.ok ? att.clean : body.attributes;
+      const { attrs } = n;
       await sql.query(
         `update listings set category_slug = $2, category_version = $3, listing_type = $4, title = $5, description = $6, attributes = $7::jsonb, price_minor = $8, unit = $9, negotiable = $10, quote_on_request = $11,
            pack_value = $12, pack_unit = $13, compare_key = $14, per_base_minor = $15, region_code = $16, area_code = $17, service_areas = $18, lat = $19, lng = $20, delivery_offered = $21,
@@ -522,39 +522,33 @@ export function registerListings(app: FastifyInstance, s: Services) {
       await attachPhotos(sql, params.id, before.seller_org_id, body.photoIds, body.photoAlts);
       const { l: after, snap: snapAfter } = await snapshot(sql, params.id);
       let outcome: 'saved' | 'published' | 'resubmitted' = 'saved';
-      let material = false;
-      if (before.status === 'live') {
-        const m = isMaterialEdit(snapBefore, snapAfter, s.pack.moderation.materialPriceChangePct);
-        material = m.material;
-        if (material) {
-          // Material edits go back through checks (§3.8); minor ones publish straight away as a new version.
-          const r = await submitLike(sql, s, { ...after, status: 'live' }, user, 'material_edit');
-          outcome = r.autoPublished ? 'published' : 'resubmitted';
-        } else outcome = 'published';
-      }
+      const material = before.status === 'live' && isMaterialEdit(snapBefore, snapAfter, s.pack.moderation.materialPriceChangePct).material;
+      // Material edits go back through checks (§3.8); minor ones publish straight away as a new version.
+      if (material) outcome = (await submitLike(sql, s, { ...after, status: 'live' }, user, 'material_edit')).autoPublished ? 'published' : 'resubmitted';
+      else if (before.status === 'live') outcome = 'published';
       await recordVersion(sql, params.id, user.id, material);
-      return { outcome, listing: await ownerView(sql, s, (await one(sql, `select * from listings where id = $1`, [params.id]))!) };
+      return { outcome, listing: await freshOwnerView(sql, s, params.id) };
     },
   });
 
   for (const command of ['submit', 'resubmit', 'renew', 'reopen'] as const) {
     route(app, s, {
       method: 'POST', url: `/v1/listings/:id/${command}`, auth: 'user', successStatus: 200,
-      params: z.object({ id: z.uuid() }),
+      params: idParams,
       body: z.object({ expectedVersion: z.number().int().positive(), confirmPrice: z.boolean().optional() }),
       handler: async ({ sql, params, body, user }) => {
         const l = await requireOwnListing(sql, user.id, params.id);
         if (l.version !== body.expectedVersion) throw conflict('STALE_VERSION', 'This listing changed since you opened it.', { currentVersion: l.version });
         if (command === 'renew' && !body.confirmPrice) throw badRequest('CONFIRM_PRICE', 'Confirm the price and availability are still correct to renew.');
         const r = await submitLike(sql, s, l, user, command);
-        return { ...r, listing: await ownerView(sql, s, (await one(sql, `select * from listings where id = $1`, [params.id]))!) };
+        return { ...r, listing: await freshOwnerView(sql, s, params.id) };
       },
     });
   }
 
   route(app, s, {
     method: 'POST', url: '/v1/listings/:id/close', auth: 'user', successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    params: idParams,
     body: z.object({ reason: z.enum(CLOSE_REASONS) }),
     handler: async ({ sql, params, body, user }) => {
       const l = await requireOwnListing(sql, user.id, params.id);
@@ -562,7 +556,7 @@ export function registerListings(app: FastifyInstance, s: Services) {
       await sql.query(`update listings set closed_at = now(), close_reason = $2 where id = $1`, [params.id, body.reason]);
       await applyListingStatus(sql, params.id, 'closed', user.id, 'close', null, body.reason);
       await audit(sql, { actorUserId: user.id, action: 'listing.closed', targetType: 'Listing', targetId: params.id, metadata: { reason: body.reason } });
-      return ownerView(sql, s, (await one(sql, `select * from listings where id = $1`, [params.id]))!);
+      return freshOwnerView(sql, s, params.id);
     },
   });
 
@@ -579,14 +573,14 @@ export function registerListings(app: FastifyInstance, s: Services) {
 
   route(app, s, {
     method: 'GET', url: '/v1/listings/:id', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    params: idParams,
     handler: async ({ sql, params, user }) => ownerView(sql, s, await requireOwnListing(sql, user.id, params.id)),
   });
 
   // ---------------------------------------------------------------- public pages
   route(app, s, {
     method: 'GET', url: '/v1/public/listings/:shortId', auth: 'public',
-    rateLimit: { bucket: 'browse', perMinute: (c) => c.rateLimit.browsePerMinute },
+    rateLimit: BROWSE,
     params: z.object({ shortId: z.string().regex(/^[0-9a-f]{12}$/) }),
     handler: async ({ sql, params, user }) => {
       const l = await one<Record<string, any>>(sql, `select l.*, o.name as seller_name, o.kind as seller_kind from listings l join organizations o on o.id = l.seller_org_id where l.short_id = $1`, [params.shortId]);
@@ -599,9 +593,7 @@ export function registerListings(app: FastifyInstance, s: Services) {
         if (Date.now() - since > s.pack.policy.goneAfterDays * 86_400_000) throw new ApiError(410, 'GONE', 'This listing is no longer available.');
         return { available: false, title: l.title, path: listingPath(l.title, l.id), categorySlug: l.category_slug, similar: await similar() };
       }
-      if (!user || !(await one(sql, `select 1 from org_members where org_id = $1 and user_id = $2`, [l.seller_org_id, user.id]))) {
-        await sql.query(`select listing_count_view($1)`, [l.id]);
-      }
+      if (!user || !(await isMember(sql, l.seller_org_id, user.id))) await sql.query(`select listing_count_view($1)`, [l.id]);
       const cat = await categoryDef(sql, l.category_slug, l.category_version);
       const fav = user ? !!(await one(sql, `select 1 from favourites where user_id = $1 and listing_id = $2`, [user.id, l.id])) : false;
       return {
@@ -624,14 +616,14 @@ export function registerListings(app: FastifyInstance, s: Services) {
 
   route(app, s, {
     method: 'GET', url: '/v1/search', auth: 'public',
-    rateLimit: { bucket: 'browse', perMinute: (c) => c.rateLimit.browsePerMinute },
+    rateLimit: BROWSE,
     query: searchQuery,
     handler: async ({ sql, query }) => searchListings(sql, s, query),
   });
 
   route(app, s, {
     method: 'GET', url: '/v1/public/sellers/:handle', auth: 'public',
-    rateLimit: { bucket: 'browse', perMinute: (c) => c.rateLimit.browsePerMinute },
+    rateLimit: BROWSE,
     params: z.object({ handle: z.string().max(80) }),
     handler: async ({ sql, params }) => {
       const o = await one<{ id: string }>(sql, `select id from organizations where handle = $1`, [params.handle]);
@@ -639,8 +631,7 @@ export function registerListings(app: FastifyInstance, s: Services) {
       const card = await sellerCard(sql, s, o.id);
       const reviews = await many<Record<string, any>>(sql, `select r.*, u.display_name from reviews r join users u on u.id = r.author_user_id where r.seller_org_id = $1 and r.status = 'published' order by r.created_at desc limit 50`, [o.id]);
       const listings = await many<Record<string, any>>(sql, `select l.*, o.name as seller_name, o.kind as seller_kind from listings l join organizations o on o.id = l.seller_org_id where l.seller_org_id = $1 and l.status = 'live' and l.expires_at > now() order by l.published_at desc limit 100`, [o.id]);
-      const photos = listings.length ? await many<{ listing_id: string; id: string; alt_text: string | null }>(sql, `select distinct on (listing_id) listing_id, id, alt_text from listing_photos where listing_id = any($1::uuid[]) and status = 'ready' order by listing_id, position`, [listings.map((l) => l.id)]) : [];
-      const ph = new Map(photos.map((x) => [x.listing_id, { urls: photoUrls(x.id), alt: x.alt_text }]));
+      const ph = await firstPhotos(sql, listings.map((l) => l.id));
       const serviceAreas = [...new Set(listings.flatMap((l) => [l.area_code, ...(l.service_areas as string[])]))].map((c) => findArea(s.pack, c)?.label).filter(Boolean);
       return {
         seller: card, serviceAreas,

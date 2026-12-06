@@ -110,6 +110,12 @@ async function checkOtp(sql: Sql, s: Services, phone: string, code: string, purp
   return otp.id;
 }
 
+/** The person's role in an organization, or null when they are not a member. */
+export async function memberRole(sql: Sql, orgId: string, userId: string): Promise<string | null> {
+  return (await one<{ role: string }>(sql, `select role from org_members where org_id = $1 and user_id = $2`, [orgId, userId]))?.role ?? null;
+}
+export const isMember = async (sql: Sql, orgId: string, userId: string) => (await memberRole(sql, orgId, userId)) !== null;
+
 /** Which org a seller acts for: the requested one if they are a member with a posting role, else their personal org. */
 export async function actingOrg(sql: Sql, userId: string, orgId?: string | null): Promise<{ id: string; kind: string; role: string; name: string }> {
   const rows = await many<{ id: string; kind: string; role: string; name: string; closed_at: unknown }>(sql,
