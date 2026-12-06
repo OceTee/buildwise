@@ -173,11 +173,11 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
       const lim = s.pack.limits;
       const ipHash = hashOf(s, 'ip', client.ip);
       const deviceHash = client.deviceId ? hashOf(s, 'device', client.deviceId) : null;
-      const perIp = await one<{ n: number }>(sql, `select count(*)::int as n from waitlist where ip_hash = $1 and created_at > now() - interval '1 hour'`, [ipHash]);
-      if ((perIp?.n ?? 0) >= lim.waitlistPerIpPerHour) throw tooMany('Thank you. We have had a lot of sign-ups from this connection; try again in an hour.', 3600);
-      if (deviceHash) {
-        const perDevice = await one<{ n: number }>(sql, `select count(*)::int as n from waitlist where device_hash = $1 and created_at > now() - interval '1 hour'`, [deviceHash]);
-        if ((perDevice?.n ?? 0) >= lim.waitlistPerDevicePerHour) throw tooMany('Thank you. We have had a lot of sign-ups from this device; try again in an hour.', 3600);
+      const lastHour = async (column: 'ip_hash' | 'device_hash', hash: string) =>
+        (await one<{ n: number }>(sql, `select count(*)::int as n from waitlist where ${column} = $1 and created_at > now() - interval '1 hour'`, [hash]))?.n ?? 0;
+      if (await lastHour('ip_hash', ipHash) >= lim.waitlistPerIpPerHour) throw tooMany('Thank you. We have had a lot of sign-ups from this connection; try again in an hour.', 3600);
+      if (deviceHash && await lastHour('device_hash', deviceHash) >= lim.waitlistPerDevicePerHour) {
+        throw tooMany('Thank you. We have had a lot of sign-ups from this device; try again in an hour.', 3600);
       }
       if (read.kind === 'invalid') throw badRequest('VALIDATION_FAILED', read.errors[0]?.message ?? 'Check the form.', read.errors);
       const e = read.entry;

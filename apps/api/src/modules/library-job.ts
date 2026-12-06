@@ -1,4 +1,4 @@
-import { BUILDING_TYPE_KEYS, isHouse, type BuildingType } from '@bw/domain';
+import { BUILDING_TYPE_KEYS, type BuildingType } from '@bw/domain';
 import { many, one } from '../db/database.js';
 import type { Services } from '../http/route.js';
 import { discoverPlanningSources, referenceRegion } from './build-sources.js';
@@ -90,4 +90,3 @@ export async function stored<T>(s: Services, kind: 'sources' | 'plans', keys: st
 export function referenceKeys(type: BuildingType | string, country?: string) {
   return [sourcesKey(type, referenceRegion(country ? { city: '', state: '', country } : undefined)), sourcesKey(type, 'west-africa')];
 }
-export const housePlans = (type: string) => isHouse(type as BuildingType);
