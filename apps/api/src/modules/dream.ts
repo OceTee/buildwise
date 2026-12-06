@@ -2,11 +2,9 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { redact } from '@bw/domain';
 import { type Services } from '../http/route.js';
-import { badRequest } from '../platform/platform.js';
 import type { CheckResult, DreamFacts, DreamImage } from '../platform/dream.js';
-import { isPng } from '../platform/render.js';
 import { recordAiOutcome } from './ops.js';
-import { aiBody, aiClient, overCeiling } from './ai-route.js';
+import { PNG_DATA_URL, aiBody, aiClient, noModel, overLimits, pngFrom } from './ai-route.js';
 
 /**
  * Dream renders (POST /v1/build/dream): an image model paints a photoreal impression of the design from one of four
@@ -17,11 +15,9 @@ import { aiBody, aiClient, overCeiling } from './ai-route.js';
  * Registered without route(): the models take up to a few minutes, and that must not hold a database transaction.
  */
 
-const DATA_URL_PREFIX = 'data:image/png;base64,';
 /** The snapshot data URL as sent. Note: Vercel's serverless functions cap request bodies at 4.5 MB. */
 export const MAX_DREAM_SNAPSHOT = 5.5 * 1024 * 1024;
 export const DREAM_BODY_LIMIT = 6 * 1024 * 1024;
-const MAX_PNG_BYTES = Math.floor((MAX_DREAM_SNAPSHOT - DATA_URL_PREFIX.length) * 3 / 4);
 
 export const DREAM_VIEWS = ['street', 'aerial', 'garden', 'interior'] as const;
 export type DreamView = (typeof DREAM_VIEWS)[number];
@@ -30,7 +26,7 @@ const SAFE = /^[\p{L}\p{M}\p{N} ,.'&()/;:!?-]*$/u;
 const label = z.string().trim().max(40).regex(SAFE, 'Use letters, numbers and simple punctuation.');
 const phrase = z.string().trim().max(110).regex(SAFE, 'Use letters, numbers and simple punctuation.');
 const dreamBody = z.object({
-  snapshot: z.string().max(MAX_DREAM_SNAPSHOT).startsWith(DATA_URL_PREFIX, 'Send a PNG data URL.').optional(),
+  snapshot: z.string().max(MAX_DREAM_SNAPSHOT).startsWith(PNG_DATA_URL, 'Send a PNG data URL.').optional(),
   view: z.enum(DREAM_VIEWS),
   facts: z.object({
     type: label.min(1),
@@ -95,40 +91,22 @@ export function registerDream(app: FastifyInstance, s: Services) {
   app.post('/v1/build/dream', { bodyLimit: DREAM_BODY_LIMIT }, async (req, reply) => {
     const client = await aiClient(req, reply, s);
     const b = aiBody(req, dreamBody, 'Check the request.');
-    let snapshot: DreamImage | undefined;
-    if (b.snapshot) {
-      const png = Buffer.from(b.snapshot.slice(DATA_URL_PREFIX.length), 'base64');
-      if (png.length > MAX_PNG_BYTES || !isPng(png)) throw badRequest('NOT_PNG', 'The snapshot must be a PNG image under 4 MB.');
-      snapshot = { data: png, mimeType: 'image/png' };
-    }
+    const snapshot: DreamImage | undefined = b.snapshot
+      ? { data: pngFrom(b.snapshot, MAX_DREAM_SNAPSHOT, 'The snapshot must be a PNG image under 4 MB.'), mimeType: 'image/png' } : undefined;
     reply.header('cache-control', 'private, no-store');
 
-    const none = (reason: 'not_connected' | 'busy' | 'unavailable') => ({ source: 'none' as const, reason });
-    if (s.dream.kind === 'none') return none('not_connected');
-    if (await s.limiter.hit(`dream:${client.ip}`, s.config.dreamLimits.perMinute)) return none('busy');
-    if (await overCeiling(s, 'dream', s.config.dreamLimits.perDay)) return none('busy');
+    if (s.dream.kind === 'none') return noModel('not_connected');
+    if (await overLimits(s, `dream:${client.ip}`, 'dream', s.config.dreamLimits)) return noModel('busy');
 
-    const paint = async (fix?: string) => {
-      try {
-        return await s.dream.dream({ prompt: dreamPrompt(b, !!snapshot, fix), image: snapshot });
-      } catch (err) {
-        req.log.warn({ err: (err as Error)?.name ?? 'error' }, 'Dream render failed');
-        return null;
-      }
-    };
+    // A failed painting or check answers null; only the error's name is logged.
+    const quietly = <T>(p: Promise<T>, what: string) => p.catch((err) => { req.log.warn({ err: (err as Error)?.name ?? 'error' }, what); return null; });
+    const paint = (fix?: string) => quietly(s.dream.dream({ prompt: dreamPrompt(b, !!snapshot, fix), image: snapshot }), 'Dream render failed');
     const facts: DreamFacts = { type: b.facts.type, style: b.facts.style, storeys: b.facts.storeys, roof: b.facts.roof, blocks: b.facts.blocks, ...(b.facts.summary ? { summary: prose(b.facts.summary, 300) } : {}) };
-    const check = async (generated: DreamImage): Promise<CheckResult | null> => {
-      try {
-        return await s.checker.check({ generated, snapshot: snapshot!, facts, view: b.view });
-      } catch (err) {
-        req.log.warn({ err: (err as Error)?.name ?? 'error' }, 'Dream check failed');
-        return null;
-      }
-    };
+    const check = (generated: DreamImage) => quietly(s.checker.check({ generated, snapshot: snapshot!, facts, view: b.view }), 'Dream check failed');
 
     let image = await paint();
     await recordAiOutcome(s, 'dream', !!image, image ? undefined : 'no answer');
-    if (!image) return none('unavailable');
+    if (!image) return noModel('unavailable');
     // An interior cannot be compared with the exterior massing model, so only exterior views are checked.
     let verdict: CheckResult | null = null;
     if (s.checker.live && snapshot && b.view !== 'interior') {

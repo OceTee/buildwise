@@ -1,8 +1,8 @@
 import Fastify, { LogController, type FastifyInstance } from 'fastify';
 import { getMarket } from '@bw/domain';
-import { loadConfig, paidAiJobs, type Config } from './config.js';
-import { createPgDatabase, createPgliteDatabase, many, migrate, type Database } from './db/database.js';
-import { errorEnvelope, newCorrelationId, platformIp, secretEquals, type Services } from './http/route.js';
+import { loadConfig, openDatabase, openStorage, type Config } from './config.js';
+import { many, migrate, type Database } from './db/database.js';
+import { errorEnvelope, newCorrelationId, secretEquals, type Services } from './http/route.js';
 import { redactUrl } from './platform/log-redact.js';
 import { registerBuild } from './modules/build.js';
 import { registerContact } from './modules/contact.js';
@@ -34,7 +34,7 @@ import { registerModeration } from './modules/moderation.js';
 import { registerPromotions } from './modules/promotions.js';
 import { registerMonetisation } from './modules/monetisation.js';
 import { registerStudio } from './modules/studio.js';
-import { ApiError, MAX_PHOTO_BYTES, createBlobStorage, createFileChannel, createLocalStorage, createLogChannel } from './platform/platform.js';
+import { ApiError, MAX_PHOTO_BYTES, createFileChannel, createLogChannel } from './platform/platform.js';
 import { createClaudeArchitect, createClaudeBuilder, createDevPayments, createScanner, noBuilder, createMemoryLimiter, noArchitect, createPaystack, createPostgresLimiter, createResendEmail, createTermiiSms, createTwilioSms } from './platform/providers.js';
 import { createOpenAiRender, noRender } from './platform/render.js';
 import { registerRender } from './modules/render.js';
@@ -68,24 +68,24 @@ export async function syncCategories(db: Database, s: Pick<Services, 'pack'>) {
   });
 }
 
+/** Without a real provider, messages go to the log (serverless) or to an outbox file (local development). */
+const devChannel = (config: Config, name: 'sms' | 'email') => (config.messages === 'log' ? createLogChannel(name) : createFileChannel(config.outboxDir, name));
+
 function smsChannel(config: Config) {
   const p = config.providers.sms;
-  if (p.kind === 'twilio') return createTwilioSms(p);
-  if (p.kind === 'termii') return createTermiiSms(p);
-  return config.messages === 'log' ? createLogChannel('sms') : createFileChannel(config.outboxDir, 'sms');
+  return p.kind === 'twilio' ? createTwilioSms(p) : p.kind === 'termii' ? createTermiiSms(p) : devChannel(config, 'sms');
 }
 
 export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: FastifyInstance; services: Services }> {
   const config = loadConfig(overrides);
   const errors: ErrorTracker = config.errorTracking.kind === 'sentry' ? await createSentryTracker(config.errorTracking) : noTracker;
-  const db = config.databaseUrl ? await createPgDatabase(config.databaseUrl) : await createPgliteDatabase(config.pgliteDir);
+  const db = await openDatabase(config);
   await migrate(db);
   const services: Services = {
     config, db, errors, pack: getMarket(config.marketId),
-    storage: config.storage === 'blob' ? await createBlobStorage() : createLocalStorage(config.storageDir),
+    storage: await openStorage(config),
     sms: smsChannel(config),
-    email: config.providers.email.kind === 'resend' ? createResendEmail(config.providers.email)
-      : config.messages === 'log' ? createLogChannel('email') : createFileChannel(config.outboxDir, 'email'),
+    email: config.providers.email.kind === 'resend' ? createResendEmail(config.providers.email) : devChannel(config, 'email'),
     payments: config.providers.payments.kind === 'paystack' ? createPaystack(config.providers.payments) : createDevPayments(config.publicWebUrl),
     limiter: config.rateLimitStore === 'postgres' ? createPostgresLimiter(db) : createMemoryLimiter(),
     scanner: createScanner(config.malwareScanner),
@@ -156,12 +156,12 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: 
   });
 
   app.addHook('onSend', async (req, reply, payload) => {
-    reply.header('x-content-type-options', 'nosniff');
-    reply.header('x-frame-options', 'DENY');
-    reply.header('referrer-policy', 'strict-origin-when-cross-origin');
-    // The API answers JSON and files, never pages: nothing it serves may run scripts or be framed.
-    reply.header('content-security-policy', "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; sandbox");
-    reply.header('cross-origin-resource-policy', 'same-site');
+    reply.headers({
+      'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'strict-origin-when-cross-origin',
+      // The API answers JSON and files, never pages: nothing it serves may run scripts or be framed.
+      'content-security-policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; sandbox",
+      'cross-origin-resource-policy': 'same-site',
+    });
     if (config.env === 'staging' || config.env === 'production') reply.header('strict-transport-security', 'max-age=31536000; includeSubDomains');
     reply.header('x-correlation-id', req.id);
     if (!reply.hasHeader('cache-control')) reply.header('cache-control', 'private, no-store');
@@ -169,17 +169,18 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: 
   });
 
   app.setErrorHandler((err, req, reply) => {
-    if (err instanceof ApiError) return reply.code(err.status).send(errorEnvelope(err, req.id));
+    const send = (e: ApiError) => reply.code(e.status).send(errorEnvelope(e, req.id));
+    if (err instanceof ApiError) return send(err);
     const e = err as { statusCode?: number; code?: string; message?: string };
-    if (e.statusCode === 413 || e.code === 'FST_ERR_CTP_BODY_TOO_LARGE') return reply.code(413).send(errorEnvelope(new ApiError(413, 'TOO_LARGE', 'The upload is too large.'), req.id));
-    if (e.statusCode === 415 || e.code === 'FST_ERR_CTP_INVALID_MEDIA_TYPE') return reply.code(415).send(errorEnvelope(new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Unsupported content type.'), req.id));
-    if (e.statusCode && e.statusCode >= 400 && e.statusCode < 500) return reply.code(e.statusCode).send(errorEnvelope(new ApiError(e.statusCode, 'BAD_REQUEST', 'The request could not be processed.'), req.id));
+    if (e.statusCode === 413 || e.code === 'FST_ERR_CTP_BODY_TOO_LARGE') return send(new ApiError(413, 'TOO_LARGE', 'The upload is too large.'));
+    if (e.statusCode === 415 || e.code === 'FST_ERR_CTP_INVALID_MEDIA_TYPE') return send(new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Unsupported content type.'));
+    if (e.statusCode && e.statusCode >= 400 && e.statusCode < 500) return send(new ApiError(e.statusCode, 'BAD_REQUEST', 'The request could not be processed.'));
     const u = (req as { bwUserId?: string }).bwUserId;
     const userHash = u ? userHashOf(config.authSecret, u) : null;
     req.log.error({ err, correlationId: req.id, route: req.routeOptions.url ?? null, userHash }, 'unhandled error');
     services.errors.capture(err, { correlationId: req.id, route: req.routeOptions.url ?? null, userHash, status: 500 });
     if (config.env === 'test') console.error(err);
-    return reply.code(500).send(errorEnvelope(new ApiError(500, 'INTERNAL', 'Something went wrong. Try again.'), req.id));
+    return send(new ApiError(500, 'INTERNAL', 'Something went wrong. Try again.'));
   });
   // Without an in-process worker (serverless), ordinary requests keep time-based state and the outbox moving.
   const catchUp = catchUpAfterRequests(services, (config.catchUpSeconds ?? (config.runWorkerInProcess || config.env === 'test' ? 0 : 60)) * 1000, (m, e) => app.log.error({ err: e }, m));
@@ -187,56 +188,19 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: 
 
   app.setNotFoundHandler((req, reply) => reply.code(404).send(errorEnvelope(new ApiError(404, 'NOT_FOUND', 'Not found.'), req.id)));
 
-  // Liveness for anyone (rate-limited); the provider configuration only with the cron secret (or locally, when none is set).
-  app.get('/health', async (req, reply) => {
-    const wait = await services.limiter.hit(`health:${platformIp(req)}`, config.rateLimit.healthPerMinute);
-    if (wait) return reply.code(429).header('retry-after', String(wait)).send(errorEnvelope(new ApiError(429, 'RATE_LIMITED', 'Too many requests. Try again shortly.'), req.id));
-    const detailed = config.cronSecret ? secretEquals(req.headers.authorization, `Bearer ${config.cronSecret}`) : config.env === 'development' || config.env === 'test';
-    if (!detailed) return { ok: true };
-    return { ok: true, market: services.pack.id, db: db.driver, env: config.env, storage: config.storage, malwareScanner: config.malwareScanner,
-      providers: { sms: config.providers.sms.kind, email: config.providers.email.kind, payments: config.providers.payments.kind, architect: config.providers.architect.kind, builder: config.providers.builder.kind, brain: config.providers.brain?.kind ?? 'none', render: config.providers.render.kind, designer: config.providers.designer.kind === 'chain' ? config.providers.designer.list.map((d) => d.kind).join(',') : config.providers.designer.kind, critique: config.providers.critique?.kind ?? 'designer', dream: config.providers.dream?.kind ?? 'none', checker: services.checker.live ? 'anthropic' : 'none' }, paidAi: paidAiJobs(config.providers), rateLimit: config.rateLimitStore };
-  });
-
   // Scheduled background work on serverless hosts (Vercel Cron sends `Authorization: Bearer $CRON_SECRET`).
   app.get('/v1/internal/cron', async (req, reply) => {
     if (!config.cronSecret || !secretEquals(req.headers.authorization, `Bearer ${config.cronSecret}`)) return reply.code(401).send({ error: { code: 'UNAUTHENTICATED', message: 'Not allowed.' } });
     return runWorkerCycle(services, req.log);
   });
 
-  registerOps(app, services);
-  registerIdentity(app, services);
-  registerPrivacy(app, services);
-  registerStaff(app, services);
-  registerListings(app, services);
-  registerContact(app, services);
-  registerNotifications(app, services);
-  registerModeration(app, services);
-  registerPromotions(app, services);
-  registerMonetisation(app, services);
-  registerStudio(app, services);
-  registerProjects(app, services);
-  registerDocuments(app, services);
-  registerEstimates(app, services);
-  registerProcurement(app, services);
-  registerFulfilment(app, services);
-  registerCases(app, services);
-  registerTenders(app, services);
-  registerContracts(app, services);
-  registerSupplierLists(app, services);
-  registerOrderFiles(app, services);
-  registerTransactionReviews(app, services);
-  registerLiquidity(app, services);
-  registerFeedback(app, services);
-  registerLaunch(app, services);
-  registerEngineJobs(app, services);
-  registerPolicies(app, services);
-  registerBuild(app, services);
-  registerRender(app, services);
-  registerExplain(app, services);
-  registerDream(app, services);
-  registerAiDesign(app, services);
-  registerCritique(app, services);
-  registerReferences(app, services);
+  for (const register of [
+    registerOps, registerIdentity, registerPrivacy, registerStaff, registerListings, registerContact, registerNotifications, registerModeration,
+    registerPromotions, registerMonetisation, registerStudio, registerProjects, registerDocuments, registerEstimates, registerProcurement,
+    registerFulfilment, registerCases, registerTenders, registerContracts, registerSupplierLists, registerOrderFiles, registerTransactionReviews,
+    registerLiquidity, registerFeedback, registerLaunch, registerEngineJobs, registerPolicies, registerBuild, registerRender, registerExplain,
+    registerDream, registerAiDesign, registerCritique, registerReferences,
+  ]) register(app, services);
 
   app.addHook('onClose', async () => { await drainBackground(); await db.close(); });
   return { app, services };

@@ -7,8 +7,7 @@ import { type Services } from '../http/route.js';
 import { badRequest, sha256 } from '../platform/platform.js';
 import { reviewPlanningSources } from './build-sources.js';
 import { DIRECTION_PROMPT, DIRECTION_PROMPT_VERSION, DIRECTION_SCHEMA, prepareDirections, prepareIdeas, realiseDirections } from '../ai/concept-directions.js';
-import { recordAiOutcome } from './ops.js';
-import { aiBody, aiClient, overCeiling } from './ai-route.js';
+import { PRIORITY_KEYS, PURPOSE_KEYS, TASTE_KEYS, aiBody, aiClient, askModel, noModel, overLimits, placeField, plotField } from './ai-route.js';
 
 /**
  * The AI designer (POST /v1/build/design). The model composes the massing and room layout; BuildWise turns each
@@ -18,15 +17,14 @@ import { aiBody, aiClient, overCeiling } from './ai-route.js';
  *
  * Registered without route(): the model can take minutes, and that must not hold a database transaction open.
  */
-const plotSchema = z.object({ widthM: z.number(), depthM: z.number() });
 const body = z.object({
-  plot: plotSchema.optional(),
+  plot: plotField.optional(),
   brief: z.record(z.string(), z.unknown()),
-  location: z.string().trim().max(80).regex(/^[\p{L}\p{M} ,.'-]*$/u).optional(),
+  location: placeField.optional(),
   preferences: z.object({
-    purpose: z.enum(['family', 'tenants', 'both', 'own', 'community', 'exploring']).nullable().optional(),
-    taste: z.enum(['simple', 'modern', 'tropical', 'grand']).nullable().optional(),
-    priorities: z.array(z.enum(['garden', 'privacy', 'host'])).max(3).optional(),
+    purpose: z.enum(PURPOSE_KEYS).nullable().optional(),
+    taste: z.enum(TASTE_KEYS).nullable().optional(),
+    priorities: z.array(z.enum(PRIORITY_KEYS)).max(3).optional(),
     plotUnknown: z.boolean().optional(),
     budgetMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable().optional(),
     finish: z.enum(['basic', 'standard', 'premium']).optional(),
@@ -62,6 +60,12 @@ function promptFor(s: Services, plot: { widthM: number; depthM: number }, brief:
   });
 }
 
+/** The options in a model's answer (none when it is not the expected shape). */
+const optionsOf = (answer: unknown): unknown[] => (Array.isArray((answer as { options?: unknown })?.options) ? (answer as { options: unknown[] }).options : []);
+/** The failing attempt with the fewest problems. */
+const closest = <T extends { problems: string[] }>(tried: T[]) =>
+  tried.filter((t) => t.problems.length).sort((a, b) => a.problems.length - b.problems.length)[0] ?? null;
+
 /** Problems first, as a short numbered list the model can act on. */
 const problemList = (ps: string[]) => ps.slice(0, 14).map((p, i) => `${i + 1}. ${p}`).join('\n');
 
@@ -95,48 +99,40 @@ export function registerAiDesign(app: FastifyInstance, s: Services) {
     const cacheKey = sha256(JSON.stringify({ p: guided ? DIRECTION_PROMPT_VERSION : DESIGNER_PROMPT_VERSION, v: DESIGN_ENGINE_VERSION, model: s.designer.model, market: s.pack.id, plot: { w: Math.round(plot.widthM * 100), d: Math.round(plot.depthM * 100) }, brief, preferences, planningSources, ...(guided || explore ? { seed } : {}), ...(explore ? { explore, shown: input.shown } : {}) }));
     const hit = await s.db.tx({ kind: 'system' }, (sql) => one<{ layouts: AiLayout[] }>(sql,
       `select layouts from ai_designs where cache_key = $1 and created_at > now() - make_interval(days => $2)`, [cacheKey, CACHE_DAYS]));
-    if (hit) return { source: 'ai' as const, composition, model: s.designer.model, cached: true, layouts: hit.layouts, conceptSite, planningSources };
+    const ai = (layouts: AiLayout[], cached = false, how: string = composition) =>
+      ({ source: 'ai' as const, composition: how, model: s.designer.model, cached, layouts, conceptSite, planningSources });
+    if (hit) return ai(hit.layouts, true);
+    const fresh = async (layouts: AiLayout[], how?: string) => { await saveLayouts(s, cacheKey, layouts); return ai(layouts, false, how); };
 
-    if (await s.limiter.hit(`designer:${client.ip}`, s.config.designerLimits.perMinute)) return engine('busy');
-    if (await overCeiling(s, 'designer', s.config.designerLimits.perDay)) return engine('busy');
+    if (await overLimits(s, `designer:${client.ip}`, 'designer', s.config.designerLimits)) return engine('busy');
 
     // A building of two or more storeys other than a home: the engine's halls and stairs, the model's rooms (frames.ts).
     // Light models lose the stair and leave rooms with no hall when they draw such buildings from scratch.
     if (!isHouse(brief.type) && brief.storeys >= 2) {
       const framed = await framedDesigns(s, req.log, { plot, brief, cacheKey, explore, started, shown: input.shown, preferences });
-      if (framed.length) {
-        await saveLayouts(s, cacheKey, framed);
-        return { source: 'ai' as const, composition: 'engine-frame', model: s.designer.model, cached: false, layouts: framed, conceptSite, planningSources };
-      }
+      if (framed.length) return fresh(framed, 'engine-frame');
     }
     // Exploring a larger building: one that passes shows the model how rooms tile and connect; its own must be another building.
     const drawn = explore && !isHouse(brief.type) ? generateDesigns(plot, brief, s.pack.design).designs : [];
     const example = drawn.find((d) => d.typology === 'wings') ?? drawn[0];
-    const lesson = example ? `\n\nA layout for this brief that passes every check, to learn how blocks tile, how halls, lobbies and the stair meet and how each room gets its door (JSON):\n${JSON.stringify({ blocks: layoutFromDesign(example).blocks, rooms: layoutFromDesign(example).rooms.map(({ name, kind, block, storey, x, y, w, d }) => ({ name, kind, block, storey, x, y, w, d })) })}\nDo not return it. Draw a different building as carefully: turn or mirror the wings, change their lengths and widths, put the court elsewhere, gather the rooms another way.` : '';
+    const shown = example && layoutFromDesign(example);
+    const lesson = shown ? `\n\nA layout for this brief that passes every check, to learn how blocks tile, how halls, lobbies and the stair meet and how each room gets its door (JSON):\n${JSON.stringify({ blocks: shown.blocks, rooms: shown.rooms.map(({ name, kind, block, storey, x, y, w, d }) => ({ name, kind, block, storey, x, y, w, d })) })}\nDo not return it. Draw a different building as carefully: turn or mirror the wings, change their lengths and widths, put the court elsewhere, gather the rooms another way.` : '';
     const prompt = promptFor(s, plot, brief, preferences, planningSources) + lesson + (explore && input.shown?.length ? `\n\nThe person has already seen designs called: ${input.shown.join('; ')}. Draw something they have not seen: another massing and another arrangement.` : '');
     if (guided) {
       const viable = prepareDirections(plot, brief, s.pack.design);
       const ideas = prepareIdeas(plot, brief, s.pack.design, seed, { taste: preferences?.taste ?? null, priorities: preferences?.priorities ?? [], purpose: preferences?.purpose ?? null });
       if (!viable.length && !ideas.length) return engine('unusable');
-      let answer: unknown;
-      try {
-        answer = await s.designer.compose({ system: DIRECTION_PROMPT, prompt: JSON.stringify({
-          ...JSON.parse(promptFor(s, plot, brief, preferences, planningSources)),
-          availableIdeas: ideas.map(({ idea }) => ({ idea: idea.key, title: idea.title, story: idea.story, suits: idea.suits })),
-          availableDirections: viable.map((entry) => entry.direction),
-        }), schema: DIRECTION_SCHEMA, maxOutputTokens: 2_048 });
-      } catch (err) {
-        req.log.warn({ err: String(err) }, 'AI planning failed; using the engine');
-      }
-      await recordAiOutcome(s, 'designer', !!answer, answer ? undefined : 'no answer');
+      const answer = await askModel(s, req.log, 'designer', 'AI planning failed; using the engine', () => s.designer.compose({ system: DIRECTION_PROMPT, prompt: JSON.stringify({
+        ...JSON.parse(promptFor(s, plot, brief, preferences, planningSources)),
+        availableIdeas: ideas.map(({ idea }) => ({ idea: idea.key, title: idea.title, story: idea.story, suits: idea.suits })),
+        availableDirections: viable.map((entry) => entry.direction),
+      }), schema: DIRECTION_SCHEMA, maxOutputTokens: 2_048 }));
       if (!answer) return engine('unavailable');
       const layouts = realiseDirections(answer, viable, ideas).map((entry) => entry.layout);
-      if (!layouts.length) return engine('unusable');
-      await saveLayouts(s, cacheKey, layouts);
-      return { source: 'ai' as const, composition, model: s.designer.model, cached: false, layouts, conceptSite, planningSources };
+      return layouts.length ? fresh(layouts) : engine('unusable');
     }
     // The engine walks through every AI layout as the family would; what nobody could live with goes back to the model.
-    const check = (opts: unknown) => (Array.isArray((opts as { options?: unknown })?.options) ? (opts as { options: AiLayout[] }).options : [])
+    const check = (answer: unknown) => (optionsOf(answer) as AiLayout[])
       .filter((o) => o && Array.isArray(o.blocks) && Array.isArray(o.rooms))
       .map((o, i) => {
         const id = `ai-${cacheKey.slice(0, 8)}-${i + 1}`;
@@ -148,23 +144,22 @@ export function registerAiDesign(app: FastifyInstance, s: Services) {
         const repaired = lived(designFromLayout(plot, brief, { ...original.layout, rooms }, id, s.pack.design));
         return repaired.problems.length < original.problems.length ? repaired : original;
       });
-    let answer: unknown = null;
-    try {
-      answer = await s.designer.compose({ system: DESIGNER_SYSTEM_PROMPT, prompt, schema: aiLayoutSchema(2), quick: explore });
-    } catch (err) {
-      req.log.warn({ err: String(err) }, 'AI designer failed; using the engine');
-    }
-    await recordAiOutcome(s, 'designer', answer != null, answer != null ? undefined : 'no answer');
+    let answer = await askModel(s, req.log, 'designer', 'AI designer failed; using the engine',
+      () => s.designer.compose({ system: DESIGNER_SYSTEM_PROMPT, prompt, schema: aiLayoutSchema(2), quick: explore }), (a) => a != null);
     let options = check(answer);
     if (!options.length && !explore) return engine('unavailable');
-    const good: typeof options = []; const keep = () => { for (const o of options) if (o.design && !o.problems.length && !drawn.some((d) => !distinctDesigns(d, o.design!)) && !good.some((g) => !distinctDesigns(g.design!, o.design!))) good.push(o); };
+    const good: typeof options = [];
+    // A passing option is kept when it differs from the engine's example and from every option kept before it.
+    const keep = () => {
+      for (const o of options) if (o.design && !o.problems.length && [...drawn, ...good.map((g) => g.design!)].every((d) => distinctDesigns(d, o.design!))) good.push(o);
+    };
     keep();
     // Rounds of corrections: the model gets its best attempt back with the engine's list of problems. Exploring goes on
     // until there are enough designs, the rounds run out or the time does; an attempt that stops improving starts again.
     const more = (round: number) => (explore ? good.length < EXPLORE.want && round < EXPLORE.rounds && Date.now() - started < EXPLORE.ms : !good.length && round < MAX_REPAIRS);
     let best: (typeof options)[number] | null = null; let stuck = 0;
     for (let round = 0; more(round); round++) {
-      const now = [...options].filter((o) => o.problems.length).sort((a, b) => a.problems.length - b.problems.length)[0] ?? null;
+      const now = closest(options);
       stuck = now && best && now.problems.length >= best.problems.length ? stuck + 1 : 0;
       if (now && (!best || now.problems.length < best.problems.length)) best = now;
       const again = !best || stuck > 2 || (good.length > 0 && round % 2 === 1);
@@ -185,9 +180,7 @@ export function registerAiDesign(app: FastifyInstance, s: Services) {
     }
     if (!good.length && !options.length && !best) return engine('unavailable');
     if (!good.length) return engine('unusable', (best ?? [...options].sort((a, b) => a.problems.length - b.problems.length)[0])?.problems ?? []);
-    const layouts = good.slice(0, 4).map((o) => o.layout);
-    await saveLayouts(s, cacheKey, layouts);
-    return { source: 'ai' as const, composition, model: s.designer.model, cached: false, layouts, conceptSite, planningSources };
+    return fresh(good.slice(0, 4).map((o) => o.layout));
   });
 }
 
@@ -213,14 +206,13 @@ async function framedDesigns(s: Services, log: { warn: (o: object, m: string) =>
   const base = `${FRAME_INSTRUCTIONS}\n\n${JSON.stringify({ ...(a.preferences ? { preferences: a.preferences } : {}), site: designerBrief(a.plot, a.brief, s.pack.design), ...framesPrompt(frames, a.brief, s.pack.design) })}`
     + (a.shown?.length ? `\n\nThe person has already seen designs called: ${a.shown.join('; ')}. Arrange the rooms another way.` : '');
   type Tried = { choice: unknown; layout: AiLayout; design: Design | null; problems: string[] };
-  const check = (answer: unknown): Tried[] => (Array.isArray((answer as { options?: unknown })?.options) ? (answer as { options: unknown[] }).options : [])
-    .flatMap((choice, i) => {
-      const layout = fillFrame(frames, choice as object, s.pack.design);
-      if (!layout) return [];
-      const r = lived(designFromLayout(a.plot, a.brief, layout, `ai-${a.cacheKey.slice(0, 8)}-f${i + 1}`, s.pack.design));
-      // A failing answer goes back with what it did wrong strip by strip first: light models fix that best.
-      return [{ choice, layout: r.layout, design: r.design, problems: r.problems.length ? [...frameAnswerProblems(frames, choice as object, s.pack.design), ...r.problems] : [] }];
-    });
+  const check = (answer: unknown): Tried[] => optionsOf(answer).flatMap((choice, i) => {
+    const layout = fillFrame(frames, choice as object, s.pack.design);
+    if (!layout) return [];
+    const r = lived(designFromLayout(a.plot, a.brief, layout, `ai-${a.cacheKey.slice(0, 8)}-f${i + 1}`, s.pack.design));
+    // A failing answer goes back with what it did wrong strip by strip first: light models fix that best.
+    return [{ choice, layout: r.layout, design: r.design, problems: r.problems.length ? [...frameAnswerProblems(frames, choice as object, s.pack.design), ...r.problems] : [] }];
+  });
   const good: Tried[] = [];
   // A passing arrangement that only renames the frame's rooms is no new design: it goes back with that as its problem.
   const fresh = (t: Tried) => !frames.some((f) => planDistance(t.design!, f.design) < FRAME_NEW) && !good.some((g) => planDistance(g.design!, t.design!) < FRAME_NEW);
@@ -241,16 +233,11 @@ async function framedDesigns(s: Services, log: { warn: (o: object, m: string) =>
     const prompt = best
       ? `${base}\n\nYour previous answer failed Kọ́léNest's checks:\n${problemList(best.problems)}\n\nPrevious answer (JSON):\n${JSON.stringify({ options: [best.choice] })}\n\nReturn corrected options that fix every problem while keeping the idea.`
       : `${base}${good.length ? `\n\nAlready drawn: ${good.map((g) => g.layout.name).join('; ')}. Arrange the rooms differently.` : ''}`;
-    let answer: unknown = null;
-    try {
-      answer = await s.designer.compose({ system: DESIGNER_SYSTEM_PROMPT, prompt, schema: frameSchema(2), quick: a.explore });
-    } catch (err) {
-      log.warn({ err: String(err) }, 'AI frame filling failed');
-    }
-    await recordAiOutcome(s, 'designer', answer != null, answer != null ? undefined : 'no answer');
+    const answer = await askModel(s, log, 'designer', 'AI frame filling failed',
+      () => s.designer.compose({ system: DESIGNER_SYSTEM_PROMPT, prompt, schema: frameSchema(2), quick: a.explore }), (x) => x != null);
     const tried = check(answer);
     keep(tried);
-    const failing = tried.filter((t) => t.problems.length).sort((x, y) => x.problems.length - y.problems.length)[0] ?? null;
+    const failing = closest(tried);
     // Correct the closest attempt; when it stops getting closer, ask afresh.
     best = failing && (!best || failing.problems.length < best.problems.length) ? failing : null;
   }
@@ -272,7 +259,7 @@ async function saveLayouts(s: Services, cacheKey: string, layouts: AiLayout[]) {
 }
 
 const critiqueBody = body.extend({
-  plot: plotSchema,
+  plot: plotField,
   layout: z.object({ name: z.string().max(80), idea: z.string().max(400), blocks: z.array(z.any()).max(8), rooms: z.array(z.any()).max(600) }).passthrough(),
   image: z.string().max(6 * 1024 * 1024).regex(/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/),
 });
@@ -299,10 +286,8 @@ export function registerCritique(app: FastifyInstance, s: Services) {
     if (!validPlot(plot)) throw badRequest('INVALID_PLOT', 'Enter a plot between 6 m and 200 m on each side.');
     const brief = normaliseBrief(input.brief as Partial<DesignBrief>);
     reply.header('cache-control', 'private, no-store');
-    const none = (reason: 'not_connected' | 'busy' | 'unavailable') => ({ source: 'none' as const, reason });
-    if (!s.designer.live || !s.designer.critique || (s.designer.engineGeometry && isHouse(brief.type))) return none('not_connected');
-    if (await s.limiter.hit(`critique:${client.ip}`, s.config.designerLimits.perMinute)) return none('busy');
-    if (await overCeiling(s, 'critique', s.config.designerLimits.perDay)) return none('busy');
+    if (!s.designer.live || !s.designer.critique || (s.designer.engineGeometry && isHouse(brief.type))) return noModel('not_connected');
+    if (await overLimits(s, `critique:${client.ip}`, 'critique', s.config.designerLimits)) return noModel('busy');
 
     const [, mediaType, data] = image.match(/^data:(image\/(?:png|jpeg));base64,(.+)$/)!;
     const before = designFromLayout(plot, brief, input.layout as unknown as AiLayout, 'ai-before', s.pack.design);
@@ -314,15 +299,10 @@ export function registerCritique(app: FastifyInstance, s: Services) {
       ...before.problems.slice(0, 6).map((p) => `Problem: ${p}`),
     ].join('\n') : 'Kọ́léNest could not read this layout.';
     const prompt = `${promptFor(s, plot, brief, input.preferences)}\n\n${CRITIQUE_INSTRUCTIONS}\n\nThe layout you composed (JSON):\n${JSON.stringify(input.layout)}\n\nKọ́léNest's reading of the plan:\n${analysis}`;
-    let answer: unknown = null;
-    try {
-      answer = await s.designer.critique({ system: DESIGNER_SYSTEM_PROMPT, prompt, schema: critiqueSchema(), image: { mediaType: mediaType as 'image/png' | 'image/jpeg', data: data! } });
-    } catch (err) {
-      req.log.warn({ err: String(err) }, 'AI designer critique failed');
-    }
-    const a = answer as { options?: AiLayout[]; review?: { notes?: string[]; improved?: boolean } } | null;
-    await recordAiOutcome(s, 'critique', !!a, a ? undefined : 'no answer');
-    if (!a) return none('unavailable');
+    const a = await askModel(s, req.log, 'critique', 'AI designer critique failed', () => s.designer.critique!(
+      { system: DESIGNER_SYSTEM_PROMPT, prompt, schema: critiqueSchema(), image: { mediaType: mediaType as 'image/png' | 'image/jpeg', data: data! } }),
+    ) as { options?: AiLayout[]; review?: { notes?: string[]; improved?: boolean } } | null;
+    if (!a) return noModel('unavailable');
     const notes = (a.review?.notes ?? []).map((n) => String(n).slice(0, 240)).slice(0, 5);
     const option = a.options?.[0];
     if (!a.review?.improved || !option) return { source: 'ai' as const, improved: false, notes };

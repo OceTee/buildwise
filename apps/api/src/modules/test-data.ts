@@ -40,6 +40,8 @@ export async function foreignKeys(sql: Sql): Promise<Fk[]> {
   return rows.map((r) => ({ child: r.child, parent: r.parent, childCols: r.child_cols, parentCols: r.parent_cols }));
 }
 
+/** The child's and the parent's columns of a reference, as `c.` and `p.` column lists. */
+const joinCols = (fk: Fk) => ({ cc: fk.childCols.map((c) => `c.${ident(c)}`).join(', '), pc: fk.parentCols.map((c) => `p.${ident(c)}`).join(', ') });
 const count = async (sql: Sql, q: string, p: unknown[] = []) => Number(((await sql.query(q, p)).rows[0] as { n: number | string }).n);
 
 export async function resetTestData(s: Pick<Services, 'db' | 'storage'>, opts: { dryRun?: boolean; approvedBy?: string } = {}): Promise<ResetReport> {
@@ -53,8 +55,7 @@ export async function resetTestData(s: Pick<Services, 'db' | 'storage'>, opts: {
     for (let round = 0; round < 50; round++) {
       const before = await count(sql, `select count(*) as n from reset_doom`);
       for (const fk of fks) {
-        const cc = fk.childCols.map((c) => `c.${ident(c)}`).join(', ');
-        const pc = fk.parentCols.map((c) => `p.${ident(c)}`).join(', ');
+        const { cc, pc } = joinCols(fk);
         await sql.query(`insert into reset_doom select '${fk.child}', c.ctid from ${ident(fk.child)} c
           where (${cc}) in (select ${pc} from ${ident(fk.parent)} p where p.ctid in (select rid from reset_doom where tbl = '${fk.parent}'))
           on conflict do nothing`);
@@ -70,8 +71,7 @@ export async function resetTestData(s: Pick<Services, 'db' | 'storage'>, opts: {
       if (n) problems.push(`${n} real ${t} row${n === 1 ? '' : 's'} would go (they belong to test data)`);
     }
     for (const fk of fks.filter((f) => (TEST_ROOTS as readonly string[]).includes(f.parent) && f.child !== f.parent)) {
-      const cc = fk.childCols.map((c) => `c.${ident(c)}`).join(', ');
-      const pc = fk.parentCols.map((c) => `p.${ident(c)}`).join(', ');
+      const { cc, pc } = joinCols(fk);
       const realOwner = `not p.is_test${fk.parent === 'users' ? ' and not p.is_staff' : ''}`;
       const n = await count(sql, `select count(*) as n from ${ident(fk.child)} c
         where c.ctid in (select rid from reset_doom where tbl = '${fk.child}') and (${cc}) in (select ${pc} from ${ident(fk.parent)} p where ${realOwner})`);

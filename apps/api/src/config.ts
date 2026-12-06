@@ -1,6 +1,8 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { PAID_PRODUCT_CODES, getMarket, isPaidProductCode, parseUnitCosts } from '@bw/domain';
+import { createPgDatabase, createPgliteDatabase } from './db/database.js';
+import { createBlobStorage, createLocalStorage } from './platform/platform.js';
 
 /** A comma-separated variable as a list (blank entries dropped). */
 const list = (v: string | undefined) => (v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -144,88 +146,77 @@ export interface Config {
   };
 }
 
-/** Reads a provider's settings; every listed variable must be present once the provider is chosen. */
-function need(provider: string, names: string[]): Record<string, string> {
+/** Reads a provider's settings, in order; every listed variable must be present once the provider is chosen. */
+function need<N extends string[]>(provider: string, ...names: N): { [K in keyof N]: string } {
   const missing = names.filter((n) => !process.env[n]);
   if (missing.length) throw new Error(`${provider} is selected but ${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} not set`);
-  return Object.fromEntries(names.map((n) => [n, process.env[n]!]));
+  return names.map((n) => process.env[n]!) as { [K in keyof N]: string };
 }
 
+/** A provider variable: its value (else `fallback`) picks one of `choices`, given "NAME=value"; any other value is refused. */
+function pick<T>(name: string, fallback: string, choices: Record<string, (provider: string) => T>): T {
+  const kind = process.env[name] || fallback;
+  const kinds = Object.keys(choices);
+  if (!Object.hasOwn(choices, kind)) throw new Error(`Unknown ${name} "${kind}" (use ${kinds.slice(0, -1).join(', ')} or ${kinds.at(-1)})`);
+  return choices[kind]!(`${name}=${kind}`);
+}
+const none = () => ({ kind: 'none' as const });
+/** An AI provider's key and model (`modelVar`, else `model`). */
+const ai = <K extends string>(kind: K, keyVar: string, model: string) => (provider: string, modelVar: string, fallback = model) =>
+  ({ kind, apiKey: need(provider, keyVar)[0], model: process.env[modelVar] || fallback });
+const claude = ai('anthropic', 'ANTHROPIC_API_KEY', 'claude-opus-5-5');
+const gemini = ai('gemini', 'GEMINI_API_KEY', DEFAULT_GEMINI_TEXT_MODELS);
+const openai = ai('openai', 'OPENAI_API_KEY', 'gpt-image-1.5');
+
 export function loadProviders(): Config['providers'] {
-  const smsKind = process.env.SMS_PROVIDER || 'none';
-  let sms: Config['providers']['sms'];
-  if (smsKind === 'twilio') { const v = need('SMS_PROVIDER=twilio', ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_FROM']); sms = { kind: 'twilio', accountSid: v.TWILIO_ACCOUNT_SID!, authToken: v.TWILIO_AUTH_TOKEN!, from: v.TWILIO_FROM! }; }
-  else if (smsKind === 'termii') { const v = need('SMS_PROVIDER=termii', ['TERMII_API_KEY', 'TERMII_SENDER_ID']); sms = { kind: 'termii', apiKey: v.TERMII_API_KEY!, senderId: v.TERMII_SENDER_ID!, baseUrl: process.env.TERMII_BASE_URL || 'https://v3.api.termii.com' }; }
-  else if (smsKind === 'none') sms = { kind: 'none' };
-  else throw new Error(`Unknown SMS_PROVIDER "${smsKind}" (use twilio, termii or none)`);
-
-  const emailKind = process.env.EMAIL_PROVIDER || 'none';
-  let email: Config['providers']['email'];
-  if (emailKind === 'resend') { const v = need('EMAIL_PROVIDER=resend', ['RESEND_API_KEY', 'EMAIL_FROM']); email = { kind: 'resend', apiKey: v.RESEND_API_KEY!, from: v.EMAIL_FROM! }; }
-  else if (emailKind === 'none') email = { kind: 'none' };
-  else throw new Error(`Unknown EMAIL_PROVIDER "${emailKind}" (use resend or none)`);
-
-  const payKind = process.env.PAYMENT_PROVIDER || 'dev';
-  let payments: Config['providers']['payments'];
-  if (payKind === 'paystack') payments = { kind: 'paystack', secretKey: need('PAYMENT_PROVIDER=paystack', ['PAYSTACK_SECRET_KEY']).PAYSTACK_SECRET_KEY! };
-  else if (payKind === 'dev') payments = { kind: 'dev' };
-  else throw new Error(`Unknown PAYMENT_PROVIDER "${payKind}" (use paystack or dev)`);
-
-  const archKind = process.env.ARCHITECT_PROVIDER || 'none';
-  let architect: Config['providers']['architect'];
-  if (archKind === 'anthropic') architect = { kind: 'anthropic', apiKey: need('ARCHITECT_PROVIDER=anthropic', ['ANTHROPIC_API_KEY']).ANTHROPIC_API_KEY!, model: process.env.ARCHITECT_MODEL || 'claude-opus-5-5' };
-  else if (archKind === 'gemini') architect = { kind: 'gemini', apiKey: need('ARCHITECT_PROVIDER=gemini', ['GEMINI_API_KEY']).GEMINI_API_KEY!, model: process.env.ARCHITECT_MODEL || DEFAULT_GEMINI_REVIEW_MODELS };
-  else if (archKind === 'none') architect = { kind: 'none' };
-  else throw new Error(`Unknown ARCHITECT_PROVIDER "${archKind}" (use anthropic, gemini or none)`);
-
-  const builderKind = process.env.BUILDER_AI_PROVIDER || 'none';
-  let builder: Config['providers']['builder'];
-  if (builderKind === 'anthropic') builder = { kind: 'anthropic', apiKey: need('BUILDER_AI_PROVIDER=anthropic', ['ANTHROPIC_API_KEY']).ANTHROPIC_API_KEY!, model: process.env.BUILDER_AI_MODEL || 'claude-opus-5-5' };
-  else if (builderKind === 'gemini') builder = { kind: 'gemini', apiKey: need('BUILDER_AI_PROVIDER=gemini', ['GEMINI_API_KEY']).GEMINI_API_KEY!, model: process.env.BUILDER_AI_MODEL || DEFAULT_GEMINI_TEXT_MODELS };
-  else if (builderKind === 'none') builder = { kind: 'none' };
-  else throw new Error(`Unknown BUILDER_AI_PROVIDER "${builderKind}" (use anthropic, gemini or none)`);
-
+  type P = Config['providers'];
+  const sms = pick<P['sms']>('SMS_PROVIDER', 'none', {
+    twilio: (p) => {
+      const [accountSid, authToken, from] = need(p, 'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_FROM');
+      return { kind: 'twilio', accountSid, authToken, from };
+    },
+    termii: (p) => {
+      const [apiKey, senderId] = need(p, 'TERMII_API_KEY', 'TERMII_SENDER_ID');
+      return { kind: 'termii', apiKey, senderId, baseUrl: process.env.TERMII_BASE_URL || 'https://v3.api.termii.com' };
+    },
+    none,
+  });
+  const email = pick<P['email']>('EMAIL_PROVIDER', 'none', {
+    resend: (p) => { const [apiKey, from] = need(p, 'RESEND_API_KEY', 'EMAIL_FROM'); return { kind: 'resend', apiKey, from }; },
+    none,
+  });
+  const payments = pick<P['payments']>('PAYMENT_PROVIDER', 'dev', {
+    paystack: (p) => ({ kind: 'paystack', secretKey: need(p, 'PAYSTACK_SECRET_KEY')[0] }), dev: () => ({ kind: 'dev' }),
+  });
+  const architect = pick<P['architect']>('ARCHITECT_PROVIDER', 'none', {
+    anthropic: (p) => claude(p, 'ARCHITECT_MODEL'), gemini: (p) => gemini(p, 'ARCHITECT_MODEL', DEFAULT_GEMINI_REVIEW_MODELS), none,
+  });
+  const builder = pick<P['builder']>('BUILDER_AI_PROVIDER', 'none', {
+    anthropic: (p) => claude(p, 'BUILDER_AI_MODEL'), gemini: (p) => gemini(p, 'BUILDER_AI_MODEL'), none,
+  });
   // ASSISTANT_PROVIDER: the live brain behind the build assistant (Gemini's free tier), or none (the local model alone).
-  const brainKind = process.env.ASSISTANT_PROVIDER || 'none';
-  let brain: NonNullable<Config['providers']['brain']>;
-  if (brainKind === 'gemini') brain = { kind: 'gemini', apiKey: need('ASSISTANT_PROVIDER=gemini', ['GEMINI_API_KEY']).GEMINI_API_KEY!, model: process.env.ASSISTANT_MODEL || DEFAULT_GEMINI_TEXT_MODELS };
-  else if (brainKind === 'none') brain = { kind: 'none' };
-  else throw new Error(`Unknown ASSISTANT_PROVIDER "${brainKind}" (use gemini or none)`);
-
+  const brain = pick<NonNullable<P['brain']>>('ASSISTANT_PROVIDER', 'none', { gemini: (p) => gemini(p, 'ASSISTANT_MODEL'), none });
   // REFERENCES_PROVIDER: Gemini reads plan references (web plans found with Exa, uploaded pictures) into plan patterns.
-  const refKind = process.env.REFERENCES_PROVIDER || 'none';
-  let references: NonNullable<Config['providers']['references']>;
-  if (refKind === 'gemini') references = { kind: 'gemini', apiKey: need('REFERENCES_PROVIDER=gemini', ['GEMINI_API_KEY']).GEMINI_API_KEY!, model: process.env.REFERENCES_MODEL || DEFAULT_GEMINI_TEXT_MODELS, exaApiKey: process.env.EXA_API_KEY?.trim() || null };
-  else if (refKind === 'none') references = { kind: 'none' };
-  else throw new Error(`Unknown REFERENCES_PROVIDER "${refKind}" (use gemini or none)`);
-
-  const renderKind = process.env.RENDER_PROVIDER || 'none';
-  let render: Config['providers']['render'];
-  if (renderKind === 'openai') render = { kind: 'openai', apiKey: need('RENDER_PROVIDER=openai', ['OPENAI_API_KEY']).OPENAI_API_KEY!, model: process.env.RENDER_MODEL || 'gpt-image-1.5' };
-  else if (renderKind === 'none') render = { kind: 'none' };
-  else throw new Error(`Unknown RENDER_PROVIDER "${renderKind}" (use openai or none)`);
+  const references = pick<NonNullable<P['references']>>('REFERENCES_PROVIDER', 'none', {
+    gemini: (p) => ({ ...gemini(p, 'REFERENCES_MODEL'), exaApiKey: process.env.EXA_API_KEY?.trim() || null }), none,
+  });
+  const render = pick<P['render']>('RENDER_PROVIDER', 'none', { openai: (p) => openai(p, 'RENDER_MODEL'), none });
 
   // DESIGNER_PROVIDER: one of anthropic | gemini | none, or a chain such as "anthropic,gemini" (first answer wins).
-  const designerKinds = (process.env.DESIGNER_PROVIDER || 'none').split(',').map((k) => k.trim()).filter(Boolean);
-  const specs: DesignerSpec[] = designerKinds.filter((k) => k !== 'none').map((k) => {
-    if (k === 'anthropic') return { kind: 'anthropic', apiKey: need('DESIGNER_PROVIDER=anthropic', ['ANTHROPIC_API_KEY']).ANTHROPIC_API_KEY!, model: process.env.DESIGNER_CLAUDE_MODEL || 'claude-opus-5-5' };
-    if (k === 'gemini') return { kind: 'gemini', apiKey: need('DESIGNER_PROVIDER=gemini', ['GEMINI_API_KEY']).GEMINI_API_KEY!, model: process.env.DESIGNER_MODEL || DEFAULT_GEMINI_TEXT_MODELS };
+  const specs: DesignerSpec[] = list(process.env.DESIGNER_PROVIDER || 'none').filter((k) => k !== 'none').map((k) => {
+    if (k === 'anthropic') return claude('DESIGNER_PROVIDER=anthropic', 'DESIGNER_CLAUDE_MODEL');
+    if (k === 'gemini') return gemini('DESIGNER_PROVIDER=gemini', 'DESIGNER_MODEL');
     throw new Error(`Unknown DESIGNER_PROVIDER "${k}" (use anthropic, gemini, a comma-separated chain of them, or none)`);
   });
-  const designer: Config['providers']['designer'] = specs.length === 0 ? { kind: 'none' } : specs.length === 1 ? specs[0]! : { kind: 'chain', list: specs };
+  const designer: P['designer'] = specs.length === 0 ? { kind: 'none' } : specs.length === 1 ? specs[0]! : { kind: 'chain', list: specs };
   // CRITIQUE_PROVIDER: designer (the chain's first model that can see) or gemini (always Gemini, whatever composes).
-  const critiqueKind = process.env.CRITIQUE_PROVIDER || 'designer';
-  let critique: NonNullable<Config['providers']['critique']>;
-  if (critiqueKind === 'gemini') critique = { kind: 'gemini', apiKey: need('CRITIQUE_PROVIDER=gemini', ['GEMINI_API_KEY']).GEMINI_API_KEY!, model: process.env.CRITIQUE_MODEL || process.env.DESIGNER_MODEL || DEFAULT_GEMINI_REVIEW_MODELS };
-  else if (critiqueKind === 'designer') critique = { kind: 'designer' };
-  else throw new Error(`Unknown CRITIQUE_PROVIDER "${critiqueKind}" (use designer or gemini)`);
-
-  const dreamKind = process.env.DREAM_PROVIDER || 'none';
-  let dream: NonNullable<Config['providers']['dream']>;
-  if (dreamKind === 'gemini') dream = { kind: 'gemini', apiKey: need('DREAM_PROVIDER=gemini', ['GEMINI_API_KEY']).GEMINI_API_KEY!, model: process.env.DREAM_MODEL || 'gemini-nano-banana-2.1,gemini-3.1-flash-image,gemini-3.1-flash-lite-image' };
-  else if (dreamKind === 'openai') dream = { kind: 'openai', apiKey: need('DREAM_PROVIDER=openai', ['OPENAI_API_KEY']).OPENAI_API_KEY!, model: process.env.DREAM_MODEL || 'gpt-image-1.5' };
-  else if (dreamKind === 'none') dream = { kind: 'none' };
-  else throw new Error(`Unknown DREAM_PROVIDER "${dreamKind}" (use gemini, openai or none)`);
+  const critique = pick<NonNullable<P['critique']>>('CRITIQUE_PROVIDER', 'designer', {
+    designer: () => ({ kind: 'designer' }), gemini: (p) => gemini(p, 'CRITIQUE_MODEL', process.env.DESIGNER_MODEL || DEFAULT_GEMINI_REVIEW_MODELS),
+  });
+  const dream = pick<NonNullable<P['dream']>>('DREAM_PROVIDER', 'none', {
+    gemini: (p) => gemini(p, 'DREAM_MODEL', 'gemini-nano-banana-2.1,gemini-3.1-flash-image,gemini-3.1-flash-lite-image'),
+    openai: (p) => openai(p, 'DREAM_MODEL'), none,
+  });
 
   const providers = { sms, email, payments, architect, builder, brain, render, designer, critique, dream, references, receiptEmailDomain: process.env.RECEIPT_EMAIL_DOMAIN || 'receipts.kolenest.invalid' };
   // PAID_AI=off: refuse to start with any AI job on a paid provider, so a free-tier setup cannot drift back to one.
@@ -267,78 +258,87 @@ function logLevelOf(v: string | undefined, fallback: Config['logLevel']): Config
   throw new Error(`Unknown LOG_LEVEL "${v}" (use ${LOG_LEVELS.join(', ')})`);
 }
 
+/** A number variable (an empty value reads as 0). */
+const num = (name: string, fallback: number) => Number(process.env[name] ?? fallback);
+/** A number variable, or undefined when unset or empty. */
+const optionalNum = (name: string) => (process.env[name] ? Number(process.env[name]) : undefined);
+/** Per-IP and daily AI limits from `<PREFIX>_PER_MINUTE` and `<PREFIX>_DAILY_LIMIT`. */
+const aiLimits = (prefix: string, perMinute: number, perDay: number) =>
+  ({ perMinute: num(`${prefix}_PER_MINUTE`, perMinute), perDay: num(`${prefix}_DAILY_LIMIT`, perDay) });
+/** A directory variable, relative to the repository root, else a folder of the local data directory. */
+const dir = (name: string, sub: string) => (process.env[name] ? resolve(ROOT, process.env[name]) : join(DATA_DIR, sub));
+
 export function loadConfig(overrides: Partial<Config> = {}): Config {
-  const raw = process.env.NODE_ENV;
+  const e = process.env;
+  const raw = e.NODE_ENV;
   // Unknown values ("staging", "prod") get the production checks; unset means local development.
-  const appEnv = process.env.APP_ENV;
-  const env: Config['env'] = appEnv === 'staging' ? 'staging' : raw === 'development' || raw === 'test' || raw === 'production' ? raw : raw ? 'production' : 'development';
+  const env: Config['env'] = e.APP_ENV === 'staging' ? 'staging' : raw === 'development' || raw === 'test' || raw === 'production' ? raw : raw ? 'production' : 'development';
   const deployed = env === 'staging' || env === 'production';
+  const local = env === 'development' || env === 'test';
   const providers = overrides.providers ?? loadProviders();
   const cfg: Config = {
     env,
-    storage: (process.env.STORAGE as Config['storage']) ?? (process.env.BLOB_STORE_ID || process.env.BLOB_READ_WRITE_TOKEN ? 'blob' : 'local'),
-    messages: process.env.VERCEL ? 'log' : 'file',
-    port: Number(process.env.PORT ?? 4000),
-    databaseUrl: process.env.DATABASE_URL || undefined,
-    pgliteDir: process.env.PGLITE_DIR ?? join(DATA_DIR, 'pglite'),
-    authSecret: process.env.AUTH_SECRET ?? 'dev-only-auth-secret-change-me-0123456789abcdef',
-    internalSecret: process.env.INTERNAL_API_SECRET ?? 'dev-only-internal-secret',
+    storage: (e.STORAGE as Config['storage']) ?? (e.BLOB_STORE_ID || e.BLOB_READ_WRITE_TOKEN ? 'blob' : 'local'),
+    messages: e.VERCEL ? 'log' : 'file',
+    port: num('PORT', 4000),
+    databaseUrl: e.DATABASE_URL || undefined,
+    pgliteDir: e.PGLITE_DIR ?? join(DATA_DIR, 'pglite'),
+    authSecret: e.AUTH_SECRET ?? 'dev-only-auth-secret-change-me-0123456789abcdef',
+    internalSecret: e.INTERNAL_API_SECRET ?? 'dev-only-internal-secret',
     // Codes are shown on screen only while no SMS provider is connected (local development and staging).
-    exposeOtp: (process.env.EXPOSE_OTP ?? (env === 'production' || providers.sms.kind !== 'none' ? 'false' : 'true')) === 'true',
-    staffMfa: (process.env.STAFF_MFA as Config['staffMfa']) ?? (env === 'development' ? 'off' : 'required'),
-    paymentsOn: (process.env.PAYMENTS_ENABLED ?? (env === 'development' || env === 'test' ? 'on' : 'off')) === 'on',
-    exposeStaffCode: env === 'development' || env === 'test',
-    paidProducts: list(process.env.PAID_PRODUCTS),
-    testApprovedPrices: list(process.env.TEST_APPROVED_PRICES),
-    publicWebUrl: process.env.PUBLIC_WEB_URL ?? 'http://localhost:3000',
-    publicApiUrl: process.env.PUBLIC_API_URL ?? `http://localhost:${process.env.PORT ?? 4000}`,
-    storageDir: process.env.STORAGE_DIR ? resolve(ROOT, process.env.STORAGE_DIR) : join(DATA_DIR, 'objects'),
-    outboxDir: process.env.OUTBOX_DIR ? resolve(ROOT, process.env.OUTBOX_DIR) : join(DATA_DIR, 'outbox'),
-    marketId: process.env.MARKET_PACK ?? 'demo-2026.1',
-    checkoutWebhookSecret: process.env.CHECKOUT_WEBHOOK_SECRET ?? 'dev-only-checkout-webhook-secret',
+    exposeOtp: (e.EXPOSE_OTP ?? (env === 'production' || providers.sms.kind !== 'none' ? 'false' : 'true')) === 'true',
+    staffMfa: (e.STAFF_MFA as Config['staffMfa']) ?? (env === 'development' ? 'off' : 'required'),
+    paymentsOn: (e.PAYMENTS_ENABLED ?? (local ? 'on' : 'off')) === 'on',
+    exposeStaffCode: local,
+    paidProducts: list(e.PAID_PRODUCTS),
+    testApprovedPrices: list(e.TEST_APPROVED_PRICES),
+    publicWebUrl: e.PUBLIC_WEB_URL ?? 'http://localhost:3000',
+    publicApiUrl: e.PUBLIC_API_URL ?? `http://localhost:${e.PORT ?? 4000}`,
+    storageDir: dir('STORAGE_DIR', 'objects'),
+    outboxDir: dir('OUTBOX_DIR', 'outbox'),
+    marketId: e.MARKET_PACK ?? 'demo-2026.1',
+    checkoutWebhookSecret: e.CHECKOUT_WEBHOOK_SECRET ?? 'dev-only-checkout-webhook-secret',
     rateLimit: {
-      perMinute: Number(process.env.RATE_LIMIT_PER_MINUTE ?? 600),
-      browsePerMinute: Number(process.env.BROWSE_PER_MINUTE ?? 120),
-      filesPerMinute: Number(process.env.FILES_PER_MINUTE ?? 120),
-      healthPerMinute: Number(process.env.HEALTH_PER_MINUTE ?? 60),
+      perMinute: num('RATE_LIMIT_PER_MINUTE', 600), browsePerMinute: num('BROWSE_PER_MINUTE', 120),
+      filesPerMinute: num('FILES_PER_MINUTE', 120), healthPerMinute: num('HEALTH_PER_MINUTE', 60),
     },
-    cronSecret: process.env.CRON_SECRET || null,
-    malwareScanner: scannerKind(process.env.MALWARE_SCANNER),
-    runWorkerInProcess: (process.env.RUN_WORKER_IN_PROCESS ?? 'true') === 'true',
-    dispatchAfterCommit: (process.env.DISPATCH_AFTER_COMMIT ?? 'true') === 'true',
-    catchUpSeconds: process.env.CATCH_UP_SECONDS ? Number(process.env.CATCH_UP_SECONDS) : undefined,
-    otpLimitPerHour: process.env.OTP_LIMIT_PER_HOUR ? Number(process.env.OTP_LIMIT_PER_HOUR) : undefined,
-    minResponseMinutes: process.env.MIN_RESPONSE_MINUTES ? Number(process.env.MIN_RESPONSE_MINUTES) : undefined,
-    assistantPerMinute: Number(process.env.ASSISTANT_PER_MINUTE ?? 30),
-    assistantDailyLimit: Number(process.env.ASSISTANT_DAILY_LIMIT ?? 1000),
-    architectLimits: { perMinute: Number(process.env.ARCHITECT_PER_MINUTE ?? 3), perDay: Number(process.env.ARCHITECT_DAILY_LIMIT ?? 300) },
-    builderLimits: { perMinute: Number(process.env.BUILDER_AI_PER_MINUTE ?? 8), perDay: Number(process.env.BUILDER_AI_DAILY_LIMIT ?? 2000) },
-    renderLimits: { perMinute: Number(process.env.RENDER_PER_MINUTE ?? 2), perDay: Number(process.env.RENDER_DAILY_LIMIT ?? 100) },
-    designerLimits: { perMinute: Number(process.env.DESIGNER_PER_MINUTE ?? 3), perDay: Number(process.env.DESIGNER_DAILY_LIMIT ?? 200) },
-    dreamLimits: { perMinute: Number(process.env.DREAM_PER_MINUTE ?? 4), perDay: Number(process.env.DREAM_DAILY_LIMIT ?? 200) },
-    referencesLimits: { perMinute: Number(process.env.REFERENCES_PER_MINUTE ?? 4), perDay: Number(process.env.REFERENCES_DAILY_LIMIT ?? 200), uploadsPerDay: Number(process.env.REFERENCE_UPLOADS_DAILY_LIMIT ?? 300) },
-    logLevel: logLevelOf(process.env.LOG_LEVEL, deployed ? 'info' : 'warn'),
-    maintenance: { on: /^(on|true|1)$/i.test(process.env.MAINTENANCE_MODE ?? ''), message: (process.env.MAINTENANCE_MESSAGE || DEFAULT_MAINTENANCE_MESSAGE).slice(0, 300) },
-    degradedMessage: process.env.DEGRADED_MESSAGE ? process.env.DEGRADED_MESSAGE.slice(0, 300) : null,
-    alerts: { outboxMinutes: Number(process.env.OUTBOX_ALERT_MINUTES ?? 10), workerHours: Number(process.env.WORKER_ALERT_HOURS ?? 26) },
+    cronSecret: e.CRON_SECRET || null,
+    malwareScanner: scannerKind(e.MALWARE_SCANNER),
+    runWorkerInProcess: (e.RUN_WORKER_IN_PROCESS ?? 'true') === 'true',
+    dispatchAfterCommit: (e.DISPATCH_AFTER_COMMIT ?? 'true') === 'true',
+    catchUpSeconds: optionalNum('CATCH_UP_SECONDS'),
+    otpLimitPerHour: optionalNum('OTP_LIMIT_PER_HOUR'),
+    minResponseMinutes: optionalNum('MIN_RESPONSE_MINUTES'),
+    assistantPerMinute: num('ASSISTANT_PER_MINUTE', 30),
+    assistantDailyLimit: num('ASSISTANT_DAILY_LIMIT', 1000),
+    architectLimits: aiLimits('ARCHITECT', 3, 300),
+    builderLimits: aiLimits('BUILDER_AI', 8, 2000),
+    renderLimits: aiLimits('RENDER', 2, 100),
+    designerLimits: aiLimits('DESIGNER', 3, 200),
+    dreamLimits: aiLimits('DREAM', 4, 200),
+    referencesLimits: { ...aiLimits('REFERENCES', 4, 200), uploadsPerDay: num('REFERENCE_UPLOADS_DAILY_LIMIT', 300) },
+    logLevel: logLevelOf(e.LOG_LEVEL, deployed ? 'info' : 'warn'),
+    maintenance: { on: /^(on|true|1)$/i.test(e.MAINTENANCE_MODE ?? ''), message: (e.MAINTENANCE_MESSAGE || DEFAULT_MAINTENANCE_MESSAGE).slice(0, 300) },
+    degradedMessage: e.DEGRADED_MESSAGE ? e.DEGRADED_MESSAGE.slice(0, 300) : null,
+    alerts: { outboxMinutes: num('OUTBOX_ALERT_MINUTES', 10), workerHours: num('WORKER_ALERT_HOURS', 26) },
     backups: {
-      on: (process.env.BACKUPS ?? (deployed ? 'on' : 'off')) === 'on',
+      on: (e.BACKUPS ?? (deployed ? 'on' : 'off')) === 'on',
       // No setup needed: without BACKUP_KEY the key comes from AUTH_SECRET (derived separately, see backups.ts).
-      secret: process.env.BACKUP_KEY || (deployed ? process.env.AUTH_SECRET || null : 'dev-only-backup-key'),
-      keySource: process.env.BACKUP_KEY ? 'BACKUP_KEY' : deployed ? 'AUTH_SECRET' : 'development',
-      keepDays: Math.max(1, Number(process.env.BACKUP_KEEP_DAYS ?? 14)),
-      alertHours: Number(process.env.BACKUP_ALERT_HOURS ?? 26),
+      secret: e.BACKUP_KEY || (deployed ? e.AUTH_SECRET || null : 'dev-only-backup-key'),
+      keySource: e.BACKUP_KEY ? 'BACKUP_KEY' : deployed ? 'AUTH_SECRET' : 'development',
+      keepDays: Math.max(1, num('BACKUP_KEEP_DAYS', 14)),
+      alertHours: num('BACKUP_ALERT_HOURS', 26),
     },
-    errorTracking: process.env.SENTRY_DSN
-      ? { kind: 'sentry', dsn: process.env.SENTRY_DSN, environment: process.env.SENTRY_ENVIRONMENT || env, release: process.env.SENTRY_RELEASE || process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || undefined, sampleRate: Math.min(1, Math.max(0, Number(process.env.SENTRY_SAMPLE_RATE ?? 1))) }
+    errorTracking: e.SENTRY_DSN
+      ? { kind: 'sentry', dsn: e.SENTRY_DSN, environment: e.SENTRY_ENVIRONMENT || env, release: e.SENTRY_RELEASE || e.VERCEL_GIT_COMMIT_SHA || e.VERCEL_DEPLOYMENT_ID || undefined, sampleRate: Math.min(1, Math.max(0, num('SENTRY_SAMPLE_RATE', 1))) }
       : { kind: 'none' },
-    rateLimitStore: (process.env.RATE_LIMIT_STORE as Config['rateLimitStore']) ?? (deployed ? 'postgres' : 'memory'),
+    rateLimitStore: (e.RATE_LIMIT_STORE as Config['rateLimitStore']) ?? (deployed ? 'postgres' : 'memory'),
     // Tests never forward to the Sheet: a test that wants it passes the URL (and a fake fetch) itself.
-    waitlistSheetUrl: env === 'test' ? null : process.env.WAITLIST_SHEET_URL?.trim() || null,
-    eventsPerMinute: Number(process.env.EVENTS_PER_MINUTE ?? 60),
+    waitlistSheetUrl: env === 'test' ? null : e.WAITLIST_SHEET_URL?.trim() || null,
+    eventsPerMinute: num('EVENTS_PER_MINUTE', 60),
     launchCosts: {
-      aiUnitCostsUsd: parseUnitCosts(process.env.AI_UNIT_COSTS_USD),
-      hostingMonthlyUsd: process.env.HOSTING_MONTHLY_USD && Number.isFinite(Number(process.env.HOSTING_MONTHLY_USD)) ? Number(process.env.HOSTING_MONTHLY_USD) : null,
+      aiUnitCostsUsd: parseUnitCosts(e.AI_UNIT_COSTS_USD),
+      hostingMonthlyUsd: e.HOSTING_MONTHLY_USD && Number.isFinite(Number(e.HOSTING_MONTHLY_USD)) ? Number(e.HOSTING_MONTHLY_USD) : null,
     },
     providers,
     ...overrides,
@@ -377,3 +377,8 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   }
   return cfg;
 }
+
+/** The configured database: Postgres at DATABASE_URL, else the embedded one. */
+export const openDatabase = (c: Config) => (c.databaseUrl ? createPgDatabase(c.databaseUrl) : createPgliteDatabase(c.pgliteDir));
+/** The configured file storage: Vercel Blob, else a local folder. */
+export const openStorage = async (c: Config) => (c.storage === 'blob' ? createBlobStorage() : createLocalStorage(c.storageDir));

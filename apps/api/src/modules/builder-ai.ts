@@ -5,8 +5,7 @@ import { BUILDER_PROMPT_VERSION, BUILDER_SYSTEM_PROMPT } from '../ai/builder-pro
 import { type Services } from '../http/route.js';
 import type { BuilderTool } from '../platform/providers.js';
 import { getBrain, sessionOf } from './assistant.js';
-import { recordAiOutcome } from './ops.js';
-import { aiBody, aiClient, overCeiling } from './ai-route.js';
+import { aiBody, aiClient, askModel, overLimits, plotField } from './ai-route.js';
 
 /**
  * The Builder AI conversation (POST /v1/build/chat). Every message goes to the connected model with the master
@@ -18,7 +17,6 @@ import { aiBody, aiClient, overCeiling } from './ai-route.js';
  * Registered without route(): the model can take a while, and that must not hold a database transaction open.
  */
 
-const plotSchema = z.object({ widthM: z.number(), depthM: z.number() });
 const side = z.enum(['front', 'rear', 'left', 'right']);
 const editSchema: z.ZodType<DesignEdit> = z.union([
   z.object({ op: z.literal('move'), room: z.string().max(20), side, by: z.number().min(-50).max(50) }),
@@ -33,7 +31,7 @@ const chatBody = z.object({
   message: z.string().trim().min(1).max(2000),
   history: z.array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().max(4000) })).max(12).default([]),
   step: z.string().max(20).optional(),
-  plot: plotSchema.nullable().optional(),
+  plot: plotField.nullable().optional(),
   brief: z.record(z.string(), z.unknown()).optional(),
   designId: z.string().max(80).nullable().optional(),
   edits: z.array(editSchema).max(200).optional(),
@@ -184,11 +182,15 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
     /** Up to three distinct checked concepts for a plot and brief, as numbers the model (or a template) can explain. */
     const options = (p: Plot, b: DesignBrief) => {
       const set = conceptSet(p, b, prefs, { cfg: s.pack.design });
-      return compact({ note: set.note, considered: set.considered, options: set.options.map((o) => ({
-        name: o.title, layout: o.design.name, reasonToChoose: `${o.tag}: ${o.reason}`, tradeOff: o.tradeoff, points: o.points,
-        metrics: { floorAreaM2: o.metrics.grossFloorM2, footprintM2: o.metrics.footprintM2, plotOpenPct: o.metrics.openPct, gardenM2: o.metrics.gardenM2, coveredOutdoorM2: o.metrics.outdoorRoomM2, hallAndStairPct: o.metrics.circulationPct, livingAndDiningM2: o.metrics.livingM2, bedroomsAwayFromStreet: `${o.metrics.bedsAway} of ${o.metrics.beds}`, roomsThatWorkTogether: o.metrics.relations.works, clashes: o.metrics.relations.conflicts },
-        rooms: designDigest(o.design).rooms.map((r) => `${r.name} (${r.floor}) ${r.size}`), checksToNote: designDigest(o.design).checksToNote,
-      })) });
+      return compact({ note: set.note, considered: set.considered, options: set.options.map(({ title, design, tag, reason, tradeoff, points, metrics: m }) => {
+        const digest = designDigest(design);
+        return {
+          name: title, layout: design.name, reasonToChoose: `${tag}: ${reason}`, tradeOff: tradeoff, points,
+          metrics: { floorAreaM2: m.grossFloorM2, footprintM2: m.footprintM2, plotOpenPct: m.openPct, gardenM2: m.gardenM2, coveredOutdoorM2: m.outdoorRoomM2,
+            hallAndStairPct: m.circulationPct, livingAndDiningM2: m.livingM2, bedroomsAwayFromStreet: `${m.bedsAway} of ${m.beds}`, roomsThatWorkTogether: m.relations.works, clashes: m.relations.conflicts },
+          rooms: digest.rooms.map((r) => `${r.name} (${r.floor}) ${r.size}`), checksToNote: digest.checksToNote,
+        };
+      }) });
     };
     /** The revision planner: smaller plot, house or budget, keeping what is protected. A fit becomes a proposal. */
     const revise = (rev: BriefRevision, toPlot: Plot | null, budgetMajor: number | null): RevisedBrief | { error: string } => {
@@ -238,8 +240,7 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
     };
     const fallback = (reason: string) => { const reply = localReply(); return { source: 'local' as const, reason, messageId, intent: local.intent, route: local.route, reply, promptVersion: BUILDER_PROMPT_VERSION, ...(proposal ? { proposal } : {}) }; };
     if (!s.builder.live) return fallback('not_connected');
-    if (await s.limiter.hit(`builder:${client.ip}`, s.config.builderLimits.perMinute)) return fallback('busy');
-    if (await overCeiling(s, 'builder', s.config.builderLimits.perDay)) return fallback('busy');
+    if (await overLimits(s, `builder:${client.ip}`, 'builder', s.config.builderLimits)) return fallback('busy');
 
     const runTool = async (name: string, input: unknown) => {
       const args = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
@@ -280,7 +281,8 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
       }
       if (name === 'review_design') {
         if (!ctx.design) return { error: 'No design yet.' };
-        return compact({ ...architectReading(ctx.design), notes: ctx.design.review, walkThrough: { findings: walkThrough(ctx.design).findings, did: walkThrough(ctx.design).did }, coordination: engineeringFor(s, ctx)?.coordination ?? [] });
+        const { findings, did } = walkThrough(ctx.design);
+        return compact({ ...architectReading(ctx.design), notes: ctx.design.review, walkThrough: { findings, did }, coordination: engineeringFor(s, ctx)?.coordination ?? [] });
       }
       return { error: `Unknown tool ${name}` };
     };
@@ -290,20 +292,14 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
     const known = (brain.expert?.find(b.message, 4) ?? []).filter((h) => h.prob >= 0.1).map((h) => ({ question: h.doc.question, answer: h.doc.answer, sure: Math.round(h.prob * 100) / 100 }));
     const method = (brain.expert?.methods?.(b.message, 1) ?? []).find((m) => m.prob >= 0.15) ?? null;
     const hint = { intent: local.intent, plot: local.plot, brief: local.brief, preferences: local.preferences, revision: local.revision, suggestedTool: local.route };
-    let out = null;
-    try {
-      out = await s.builder.chat({
-        system: BUILDER_SYSTEM_PROMPT,
-        history: b.history.map((h) => ({ role: h.role, text: redact(h.text) })),
-        message: `<project_context>\n${JSON.stringify(compact(context))}\n</project_context>\n${known.length ? `<knowledge>\n${JSON.stringify(known)}\n</knowledge>\n` : ''}${method ? `<method title="${method.title}">\n${method.text}\n</method>\n` : ''}<local_reading>${JSON.stringify(hint)}</local_reading>\n\n${message}`,
-        tools: TOOLS,
-        runTool,
-        maxSteps: 8,
-      });
-    } catch (err) {
-      req.log.warn({ err: String(err) }, 'Builder AI failed; using the local assistant');
-    }
-    await recordAiOutcome(s, 'builder', !!out, out ? undefined : 'no answer');
+    const out = await askModel(s, req.log, 'builder', 'Builder AI failed; using the local assistant', () => s.builder.chat({
+      system: BUILDER_SYSTEM_PROMPT,
+      history: b.history.map((h) => ({ role: h.role, text: redact(h.text) })),
+      message: `<project_context>\n${JSON.stringify(compact(context))}\n</project_context>\n${known.length ? `<knowledge>\n${JSON.stringify(known)}\n</knowledge>\n` : ''}${method ? `<method title="${method.title}">\n${method.text}\n</method>\n` : ''}<local_reading>${JSON.stringify(hint)}</local_reading>\n\n${message}`,
+      tools: TOOLS,
+      runTool,
+      maxSteps: 8,
+    }));
     if (!out) return fallback('unavailable');
     // Questions only: the chat never changes the plot, brief or project; the person uses the app's controls.
     return { source: 'ai' as const, messageId, model: out.model, promptVersion: BUILDER_PROMPT_VERSION, intent: local.intent, route: local.route, reply: out.text, ...(proposal ? { proposal } : {}) };

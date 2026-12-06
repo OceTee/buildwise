@@ -2,10 +2,9 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { redact } from '@bw/domain';
 import { type Services } from '../http/route.js';
-import { badRequest } from '../platform/platform.js';
 import { isPng } from '../platform/render.js';
 import { recordAiOutcome } from './ops.js';
-import { aiBody, aiClient, overCeiling } from './ai-route.js';
+import { PNG_DATA_URL, aiBody, aiClient, noModel, overLimits, pngFrom } from './ai-route.js';
 
 /**
  * Photoreal render (POST /v1/build/render). The browser sends a PNG snapshot of its 3D model; an image model
@@ -15,14 +14,12 @@ import { aiBody, aiClient, overCeiling } from './ai-route.js';
  * Registered without route(): the model takes up to a minute, and that must not hold a database transaction open.
  */
 
-const DATA_URL_PREFIX = 'data:image/png;base64,';
 /** The data URL as sent (~3 MiB of PNG); keeps the request under the 4.5 MB serverless body limit. */
 export const MAX_RENDER_DATA_URL = 4 * 1024 * 1024;
-const MAX_PNG_BYTES = Math.floor((MAX_RENDER_DATA_URL - DATA_URL_PREFIX.length) * 3 / 4);
 
 const label = z.string().trim().max(40).regex(/^[\p{L}\p{N} ,.'&()/-]*$/u, 'Use letters, numbers and simple punctuation.');
 const renderBody = z.object({
-  image: z.string().max(MAX_RENDER_DATA_URL).startsWith(DATA_URL_PREFIX, 'Send a PNG data URL.'),
+  image: z.string().max(MAX_RENDER_DATA_URL).startsWith(PNG_DATA_URL, 'Send a PNG data URL.'),
   type: label.optional(),
   style: label.optional(),
   storeys: z.number().int().min(1).max(10).optional(),
@@ -52,23 +49,15 @@ export function registerRender(app: FastifyInstance, s: Services) {
   app.post('/v1/build/render', { bodyLimit: MAX_RENDER_DATA_URL + 64 * 1024 }, async (req, reply) => {
     const client = await aiClient(req, reply, s);
     const b = aiBody(req, renderBody, 'Check the snapshot.');
-    const png = Buffer.from(b.image.slice(DATA_URL_PREFIX.length), 'base64');
-    if (png.length > MAX_PNG_BYTES || !isPng(png)) throw badRequest('NOT_PNG', 'The snapshot must be a PNG image under 3 MB.');
+    const png = pngFrom(b.image, MAX_RENDER_DATA_URL, 'The snapshot must be a PNG image under 3 MB.');
     reply.header('cache-control', 'private, no-store');
 
-    const none = (reason: 'not_connected' | 'busy' | 'unavailable') => ({ source: 'none' as const, reason });
-    if (s.render.kind === 'none') return none('not_connected');
-    if (await s.limiter.hit(`render:${client.ip}`, s.config.renderLimits.perMinute)) return none('busy');
-    if (await overCeiling(s, 'render', s.config.renderLimits.perDay)) return none('busy');
-
-    let out: { png: Buffer } | null = null;
-    try {
-      out = await s.render.render({ png, prompt: renderPrompt(b) });
-    } catch (err) {
-      req.log.warn({ err: (err as Error)?.name ?? 'error' }, 'Photoreal render failed');
-    }
+    if (s.render.kind === 'none') return noModel('not_connected');
+    if (await overLimits(s, `render:${client.ip}`, 'render', s.config.renderLimits)) return noModel('busy');
+    const out = await s.render.render({ png, prompt: renderPrompt(b) })
+      .catch((err) => { req.log.warn({ err: (err as Error)?.name ?? 'error' }, 'Photoreal render failed'); return null; });
     await recordAiOutcome(s, 'render', !!out, out ? undefined : 'no answer');
-    if (!out || !isPng(out.png)) return none('unavailable');
-    return { source: 'render' as const, image: `${DATA_URL_PREFIX}${out.png.toString('base64')}` };
+    if (!out || !isPng(out.png)) return noModel('unavailable');
+    return { source: 'render' as const, image: `${PNG_DATA_URL}${out.png.toString('base64')}` };
   });
 }

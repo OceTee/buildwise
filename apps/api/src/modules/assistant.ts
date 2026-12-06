@@ -44,6 +44,11 @@ const ASKS = new Map(EXPERT_KNOWLEDGE.map((d) => [d.id, d]));
 let cache: { brain: Brain; modelId: number; model: IntentModel; at: number; lexicon: LexiconEntry[] } | null = null;
 const CACHE_MS = 5 * 60_000;
 
+/** Runs `fn` in the caller's transaction when there is one (a second transaction could wait on it), else a new one. */
+const within = <T>(s: Services, sql: Sql | undefined, fn: (sql: Sql) => Promise<T>) => (sql ? fn(sql) : s.db.tx({ kind: 'system' }, fn));
+/** A jsonb value, as the driver gives it. */
+const json = (v: unknown) => (typeof v === 'string' ? JSON.parse(v) : v);
+
 export function sessionOf(s: Services, client: { ip: string; deviceId: string | null }): string {
   return createHash('sha256').update(`${s.config.authSecret}|assistant|${client.deviceId ?? client.ip}`).digest('hex').slice(0, 32);
 }
@@ -70,17 +75,15 @@ async function ensureSeeded(sql: Sql) {
 /** Pass the request's system-context transaction when there is one (a second transaction could wait on it). */
 export async function getBrain(s: Services, sqlIn?: Sql, force = false): Promise<Brain> {
   if (cache && !force && Date.now() - cache.at < CACHE_MS) return cache.brain;
-  const run = <T>(fn: (sql: Sql) => Promise<T>) => (sqlIn ? fn(sqlIn) : s.db.tx({ kind: 'system' }, fn));
-  return run(async (sql) => {
+  return within(s, sqlIn, async (sql) => {
     await ensureSeeded(sql);
     const row = (await one<{ id: string; model: IntentModel; lexicon: LexiconEntry[]; domain_words: string[] }>(sql,
       `select id, model, lexicon, domain_words from assistant_models where promoted order by id desc limit 1`))!;
     const docs = await many<{ id: string; question: string; answer: string; tags: string[]; source: KnowledgeDoc['source'] }>(sql,
       `select id, question, answer, tags, source from assistant_knowledge where active`);
-    const model = typeof row.model === 'string' ? JSON.parse(row.model) : row.model;
-    const lexicon = typeof row.lexicon === 'string' ? JSON.parse(row.lexicon) : row.lexicon;
-    const domain = typeof row.domain_words === 'string' ? JSON.parse(row.domain_words) : row.domain_words;
-    const brain = buildBrain(model, lexicon, docs, domain);
+    const model = json(row.model);
+    const lexicon = json(row.lexicon);
+    const brain = buildBrain(model, lexicon, docs, json(row.domain_words));
     const expert = expertModel();
     const ix = expertIndex(docs.map((d): SearchDoc => { const e = ASKS.get(d.id); return e && d.source === 'seed' ? { ...d, asks: e.asks, discipline: e.discipline } : d; }), expert.net);
     const mx = expertIndex(EXPERT_METHODS.map(methodDoc), expert.net); const byId = new Map(EXPERT_METHODS.map((m) => [m.id, m]));
@@ -146,8 +149,7 @@ async function platformKnowledge(sql: Sql, s: Services): Promise<KnowledgeDoc[]>
 export interface TrainingReport { promoted: boolean; accuracy: number; previousAccuracy: number | null; examples: number; learnedExamples: number; phrases: number; platformFacts: number; pruned: number; note: string; baseline: { blind: number; conversations: number }; evaluation: { blind: number; conversations: number } }
 
 export async function trainAssistant(s: Services, opts: { force?: boolean; sql?: Sql } = {}): Promise<TrainingReport | null> {
-  const run = <T>(fn: (sql: Sql) => Promise<T>) => (opts.sql ? fn(opts.sql) : s.db.tx({ kind: 'system' }, fn));
-  const report = await run(async (sql) => {
+  const report = await within(s, opts.sql, async (sql) => {
     await ensureSeeded(sql);
     const last = await one<{ trained_at: string; model: IntentModel; lexicon: LexiconEntry[]; domain_words: string[] }>(sql, `select trained_at, model, lexicon, domain_words from assistant_models where promoted order by id desc limit 1`);
     if (!opts.force && last && Date.now() - new Date(String(last.trained_at)).getTime() < LEARNING.retrainEveryHours * 3_600_000) return null;
@@ -185,7 +187,7 @@ export async function trainAssistant(s: Services, opts: { force?: boolean; sql?:
     const corrections = await many<{ session: string; text: string; changes: Record<string, unknown> }>(sql,
       `select session, text, coalesce(changes, teacher_changes) as changes from assistant_messages
         where (changes is not null or teacher_changes is not null) and created_at > now() - make_interval(days => $1)`, [LEARNING.exampleWindowDays]);
-    const lexicon = learnLexicon(corrections.map((c) => ({ session: c.session, text: c.text, changes: (typeof c.changes === 'string' ? JSON.parse(c.changes) : c.changes) as Partial<Record<BriefField, unknown>> })));
+    const lexicon = learnLexicon(corrections.map((c) => ({ session: c.session, text: c.text, changes: json(c.changes) as Partial<Record<BriefField, unknown>> })));
     const titles = await many<{ title: string }>(sql, `select title from listings where status = 'live' order by published_at desc limit 2000`);
     const counts = new Map<string, number>();
     for (const t of titles) for (const w of new Set(words(t.title))) if (w.length > 2 && w !== '<num>') counts.set(w, (counts.get(w) ?? 0) + 1);
@@ -214,9 +216,12 @@ export async function trainAssistant(s: Services, opts: { force?: boolean; sql?:
 
 // ---------------------------------------------------------------- staff curation
 
+/** Staff curation runs in system context, for the assistant's staff area. */
+const STAFF = { auth: 'staff', staffRoles: STAFF_ACCESS.assistant, systemContext: true } as const;
+
 export function registerAssistantAdmin(app: FastifyInstance, s: Services) {
   route(app, s, {
-    method: 'GET', url: '/v1/admin/assistant', auth: 'staff', staffRoles: STAFF_ACCESS.assistant, systemContext: true,
+    method: 'GET', url: '/v1/admin/assistant', ...STAFF,
     handler: async ({ sql }) => {
       await getBrain(s, sql);
       const stats = await one<Record<string, number>>(sql,
@@ -238,7 +243,7 @@ export function registerAssistantAdmin(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/admin/assistant/knowledge', auth: 'staff', staffRoles: STAFF_ACCESS.assistant, systemContext: true,
+    method: 'POST', url: '/v1/admin/assistant/knowledge', ...STAFF,
     body: z.object({ id: z.string().regex(/^[a-z0-9-]{3,60}$/).optional(), question: z.string().trim().min(5).max(300), answer: z.string().trim().min(10).max(1500), tags: z.array(z.string().trim().min(2).max(40)).max(12).default([]), answersMessageId: z.uuid().optional() }),
     handler: async ({ sql, body, user }) => {
       const id = body.id ?? `staff-${createHash('sha1').update(body.question.toLowerCase()).digest('hex').slice(0, 10)}`;
@@ -255,7 +260,7 @@ export function registerAssistantAdmin(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/admin/assistant/knowledge/:id/archive', auth: 'staff', staffRoles: STAFF_ACCESS.assistant, systemContext: true, successStatus: 200,
+    method: 'POST', url: '/v1/admin/assistant/knowledge/:id/archive', ...STAFF, successStatus: 200,
     params: z.object({ id: z.string().max(80) }),
     handler: async ({ sql, params, user }) => {
       const r = await sql.query(`update assistant_knowledge set active = false, updated_by = $2, updated_at = now() where id = $1 and source <> 'platform' returning id`, [params.id, user.id]);
@@ -267,7 +272,7 @@ export function registerAssistantAdmin(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/admin/assistant/messages/:id/label', auth: 'staff', staffRoles: STAFF_ACCESS.assistant, systemContext: true, successStatus: 200,
+    method: 'POST', url: '/v1/admin/assistant/messages/:id/label', ...STAFF, successStatus: 200,
     params: z.object({ id: z.uuid() }),
     body: z.object({ intent: z.enum(ASSISTANT_INTENTS as [AssistantIntent, ...AssistantIntent[]]), dismiss: z.boolean().optional() }),
     handler: async ({ sql, params, body, user }) => {
@@ -279,7 +284,7 @@ export function registerAssistantAdmin(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/admin/assistant/train', auth: 'staff', staffRoles: STAFF_ACCESS.assistant, systemContext: true, successStatus: 200,
+    method: 'POST', url: '/v1/admin/assistant/train', ...STAFF, successStatus: 200,
     handler: async ({ sql, user }) => {
       const report = await trainAssistant(s, { force: true, sql });
       await audit(sql, { actorUserId: user.id, action: 'assistant.retrained', targetType: 'AssistantModel', targetId: 'latest', metadata: { promoted: report?.promoted ?? false } });
