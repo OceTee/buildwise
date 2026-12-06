@@ -1,12 +1,12 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { calibrate, can, formatDec, measure, TakeoffError, uuidv7, type Calibration } from '@bw/domain';
+import { calibrate, can, formatDec, measure, TakeoffError, uuidv7, type Calibration, type ProjectAction } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { clientOf, route, type Actor, type Services } from '../http/route.js';
 import { ApiError, audit, badRequest, conflict, forbidden, loadSharp, notFound, notify, publish, sha256, signFileToken, sniffType, unprocessable, verifyFileToken } from '../platform/platform.js';
 import { projectAccess, type ProjectAccess } from './projects.js';
 import { day, json, type Row } from './rows.js';
-import { insert, nextNumber, rowOr404 } from './shared.js';
+import { idParams, insert, invalid, nextNumber, rowOr404 } from './shared.js';
 import { inBackground } from '../platform/background.js';
 // Background work lives in platform/background.ts; re-exported for existing callers.
 export { drainBackground } from '../platform/background.js';
@@ -54,6 +54,29 @@ async function limitFiles(s: Services, req: FastifyRequest, reply: FastifyReply)
 /** Restricted documents are visible to owners and managers only (DocumentAccessPolicy, §7.2). */
 function checkRestricted(role: string, restricted: boolean) {
   if (restricted && !['owner', 'manager'].includes(role)) throw notFound('Document');
+}
+
+/** A revision and the caller's access to its project for `action`; restricted documents need an owner or manager. */
+async function revisionFor(sql: Sql, user: Actor, id: string, action: ProjectAction, restricted = true) {
+  const r = await docForRevision(sql, id);
+  const a = await projectAccess(sql, user, r.project_id, action);
+  if (restricted) checkRestricted(a.role, r.restricted);
+  return { r, a };
+}
+
+/** A short-lived signed link to a revision's shared copy (§7.5); images are served as their JPEG copy. */
+export function downloadLink(s: Services, revisionId: string, type: string | null, name?: string) {
+  const mime = type?.startsWith('image/') ? 'image/jpeg' : type ?? 'application/octet-stream';
+  const token = signFileToken(s.config.authSecret, { op: 'download', key: `active/${revisionId}`, mime, name }, DOWNLOAD_TTL);
+  return { url: `/v1/files/${token}`, expiresInSeconds: DOWNLOAD_TTL };
+}
+
+/** The uploaded bytes waiting in quarantine, within the size limit. */
+export async function quarantined(s: Services, revisionId: string) {
+  const data = await s.storage.read(`quarantine/${revisionId}`);
+  if (!data) throw conflict('UPLOAD_MISSING', 'The file has not arrived yet. Upload it again.');
+  if (data.length > s.pack.projects.maxUploadBytes) throw unprocessable('FILE_TOO_LARGE', 'The file is too large.');
+  return data;
 }
 
 /** Takeoff: client estimators and reviewers measure; staff on an access session only look. */
@@ -176,8 +199,7 @@ const newRevisionFields = z.object({
 export function registerDocuments(app: FastifyInstance, s: Services) {
   // ---------------------------------------------------------------- register
   route(app, s, {
-    method: 'GET', url: '/v1/projects/:id/documents', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/projects/:id/documents', auth: 'user', params: idParams,
     handler: async ({ sql, params, user }) => {
       const a = await projectAccess(sql, user, params.id, 'documents.read');
       const rows = await many<Row>(sql,
@@ -199,8 +221,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/projects/:id/documents', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/projects/:id/documents', auth: 'user', params: idParams,
     body: newRevisionFields.extend({
       title: z.string().trim().min(2).max(200), number: z.string().trim().max(40).optional(),
       docType: z.string().max(30), discipline: z.string().max(30), restricted: z.boolean().default(false),
@@ -208,8 +229,8 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     handler: async ({ sql, params, body, user }) => {
       const a = await projectAccess(sql, user, params.id, 'documents.upload');
       const cfg = s.pack.projects;
-      if (!cfg.documentTypes.some((t) => t.code === body.docType)) throw badRequest('VALIDATION_FAILED', 'Check the form.', [{ path: 'docType', message: 'Choose a document type.' }]);
-      if (!cfg.disciplines.some((t) => t.code === body.discipline)) throw badRequest('VALIDATION_FAILED', 'Check the form.', [{ path: 'discipline', message: 'Choose a discipline.' }]);
+      if (!cfg.documentTypes.some((t) => t.code === body.docType)) throw invalid('Check the form.', 'docType', 'Choose a document type.');
+      if (!cfg.disciplines.some((t) => t.code === body.discipline)) throw invalid('Check the form.', 'discipline', 'Choose a discipline.');
       if (body.bytes > cfg.maxUploadBytes) throw unprocessable('FILE_TOO_LARGE', `Files can be up to ${Math.round(cfg.maxUploadBytes / 1024 / 1024)} MB.`);
       if (body.restricted && !['owner', 'manager'].includes(a.role)) throw forbidden('Only owners and managers can restrict a document.');
       if (body.number) {
@@ -279,11 +300,9 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/revisions/:id/upload-target', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/revisions/:id/upload-target', auth: 'user', params: idParams,
     handler: async ({ sql, params, user }) => {
-      const r = await docForRevision(sql, params.id);
-      await projectAccess(sql, user, r.project_id, 'documents.upload');
+      const { r } = await revisionFor(sql, user, params.id, 'documents.upload', false);
       if (r.state !== 'awaiting_upload') throw conflict('ALREADY_UPLOADED', 'This file has already been uploaded.');
       return await uploadTarget(s, r.id);
     },
@@ -292,26 +311,18 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
   // Called by the browser after uploading. After a direct upload to storage it records the file and queues
   // processing; after an upload through the API it simply reports the state.
   route(app, s, {
-    method: 'POST', url: '/v1/revisions/:id/complete', auth: 'user', successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/revisions/:id/complete', auth: 'user', successStatus: 200, params: idParams,
     handler: async ({ sql, params, user }) => {
-      const r = await docForRevision(sql, params.id);
-      await projectAccess(sql, user, r.project_id, 'documents.upload');
+      const { r } = await revisionFor(sql, user, params.id, 'documents.upload', false);
       if (r.state !== 'awaiting_upload') return { state: r.state, duplicateOf: null };
-      const data = await s.storage.read(`quarantine/${r.id}`);
-      if (!data) throw conflict('UPLOAD_MISSING', 'The file has not arrived yet. Upload it again.');
-      if (data.length > s.pack.projects.maxUploadBytes) throw unprocessable('FILE_TOO_LARGE', 'The file is too large.');
-      const duplicateOf = await markUploaded(s, sql, r, data);
-      return { state: 'quarantined', duplicateOf };
+      return { state: 'quarantined', duplicateOf: await markUploaded(s, sql, r, await quarantined(s, r.id)) };
     },
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/revisions/:id/retry', auth: 'user', successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/revisions/:id/retry', auth: 'user', successStatus: 200, params: idParams,
     handler: async ({ sql, params, user }) => {
-      const r = await docForRevision(sql, params.id);
-      await projectAccess(sql, user, r.project_id, 'documents.upload');
+      const { r } = await revisionFor(sql, user, params.id, 'documents.upload', false);
       if (r.state !== 'failed') throw conflict('NOT_RETRYABLE', 'Only failed processing can be retried.');
       inBackground(() => processRevision(s, r.id));
       return { state: 'queued' };
@@ -320,18 +331,14 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
 
   // Downloads: policy check first, then a short-lived signed link (§7.5).
   route(app, s, {
-    method: 'POST', url: '/v1/revisions/:id/file-link', auth: 'user', successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/revisions/:id/file-link', auth: 'user', successStatus: 200, params: idParams,
     body: z.object({ disposition: z.enum(['inline', 'attachment']).default('inline') }),
     handler: async ({ sql, params, body, user }) => {
-      const r = await docForRevision(sql, params.id);
-      const a = await projectAccess(sql, user, r.project_id, 'documents.read');
-      checkRestricted(a.role, r.restricted);
+      const { r, a } = await revisionFor(sql, user, params.id, 'documents.read');
       if (r.state !== 'available') throw conflict('NOT_AVAILABLE', 'This file is not available yet.');
-      const mime = r.detected_type?.startsWith('image/') ? 'image/jpeg' : r.detected_type ?? 'application/octet-stream';
-      const token = signFileToken(s.config.authSecret, { op: 'download', key: `active/${r.id}`, mime, name: body.disposition === 'attachment' ? r.original_name : undefined }, DOWNLOAD_TTL);
+      const link = downloadLink(s, r.id, r.detected_type, body.disposition === 'attachment' ? r.original_name : undefined);
       if (a.viaStaffSession) await audit(sql, { actorUserId: user.id, action: 'staff.document_viewed', targetType: 'DocumentRevision', targetId: r.id });
-      return { url: `/v1/files/${token}`, expiresInSeconds: DOWNLOAD_TTL };
+      return link;
     },
   });
 
@@ -348,13 +355,10 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
 
   // Status labels are attributed to whoever set them, with their basis (§10.2 step 3).
   route(app, s, {
-    method: 'POST', url: '/v1/revisions/:id/status', auth: 'user', successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/revisions/:id/status', auth: 'user', successStatus: 200, params: idParams,
     body: z.object({ status: z.string().max(30), basis: z.string().trim().min(3).max(500) }),
     handler: async ({ sql, params, body, user }) => {
-      const r = await docForRevision(sql, params.id);
-      const a = await projectAccess(sql, user, r.project_id, 'documents.set_status');
-      checkRestricted(a.role, r.restricted);
+      const { r } = await revisionFor(sql, user, params.id, 'documents.set_status');
       if (!s.pack.projects.documentStatuses.some((x) => x.code === body.status)) throw badRequest('VALIDATION_FAILED', 'Choose a status.');
       await sql.query(`update document_revisions set status_label = $2, status_set_by = $3, status_basis = $4 where id = $1`, [r.id, body.status, user.id, body.basis]);
       await audit(sql, { actorUserId: user.id, action: 'document.status_set', targetType: 'DocumentRevision', targetId: r.id, reason: body.basis, metadata: { status: body.status } });
@@ -364,12 +368,9 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
 
   // ---------------------------------------------------------------- takeoff (§11.2)
   route(app, s, {
-    method: 'GET', url: '/v1/revisions/:id/takeoff', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/revisions/:id/takeoff', auth: 'user', params: idParams,
     handler: async ({ sql, params, user }) => {
-      const r = await docForRevision(sql, params.id);
-      const a = await projectAccess(sql, user, r.project_id, 'documents.read');
-      checkRestricted(a.role, r.restricted);
+      const { r, a } = await revisionFor(sql, user, params.id, 'documents.read');
       const cals = await many<Row>(sql, `select * from calibrations where revision_id = $1 and current`, [r.id]);
       const ms = await many<Row>(sql, `select m.*, u.display_name from measurements m join users u on u.id = m.author where m.revision_id = $1 and m.deleted_at is null order by m.created_at`, [r.id]);
       return {
@@ -383,8 +384,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
 
   const pt = z.object({ x: z.number().finite(), y: z.number().finite() });
   route(app, s, {
-    method: 'POST', url: '/v1/revisions/:id/calibrations', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/revisions/:id/calibrations', auth: 'user', params: idParams,
     body: z.object({ page: z.number().int().min(1), a: pt, b: pt, knownLength: z.string().max(20), knownUnit: z.enum(['m', 'mm']), check: z.object({ a: pt, b: pt, knownLength: z.string().max(20), knownUnit: z.enum(['m', 'mm']) }).nullable().optional() }),
     handler: async ({ sql, params, body, user }) => {
       const r = await measurable(sql, user, params.id);
@@ -401,8 +401,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/revisions/:id/measurements', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/revisions/:id/measurements', auth: 'user', params: idParams,
     body: z.object({
       page: z.number().int().min(1), kind: z.enum(['count', 'linear', 'perimeter', 'area', 'volume', 'manual']), label: z.string().trim().min(1).max(120),
       layer: z.string().max(30).default('architectural'), points: z.array(pt).max(2000).default([]), count: z.number().int().min(1).max(100000).optional(),
@@ -426,8 +425,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'DELETE', url: '/v1/measurements/:id', auth: 'user', successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    method: 'DELETE', url: '/v1/measurements/:id', auth: 'user', successStatus: 200, params: idParams,
     handler: async ({ sql, params, user }) => {
       const m = await one<Row>(sql, `select * from measurements where id = $1 and deleted_at is null`, [params.id]);
       if (!m) throw notFound('Measurement');
@@ -440,8 +438,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/measurements/:id/confirm', auth: 'user', successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/measurements/:id/confirm', auth: 'user', successStatus: 200, params: idParams,
     handler: async ({ sql, params, user }) => {
       const m = await one<Row>(sql, `select * from measurements where id = $1 and deleted_at is null`, [params.id]);
       if (!m) throw notFound('Measurement');
@@ -454,8 +451,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
 
   // ---------------------------------------------------------------- RFIs (§10.2 step 5)
   route(app, s, {
-    method: 'GET', url: '/v1/projects/:id/rfis', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/projects/:id/rfis', auth: 'user', params: idParams,
     handler: async ({ sql, params, user }) => {
       await projectAccess(sql, user, params.id, 'rfi.read');
       const rows = await many<Row>(sql,
@@ -469,8 +465,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/projects/:id/rfis', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/projects/:id/rfis', auth: 'user', params: idParams,
     body: z.object({
       subject: z.string().trim().min(3).max(200), question: z.string().trim().min(5).max(4000),
       revisionId: z.uuid().optional(), page: z.number().int().min(1).optional(), measurementId: z.uuid().optional(), estimateLineId: z.uuid().optional(),
@@ -496,8 +491,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'GET', url: '/v1/rfis/:id', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/rfis/:id', auth: 'user', params: idParams,
     handler: async ({ sql, params, user }) => {
       const r = await one<Row>(sql,
         `select r.*, u.display_name as author_name, a.display_name as assignee_name, d.title as doc_title, d.id as doc_id, rv.revision_label
@@ -511,8 +505,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/rfis/:id/entries', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/rfis/:id/entries', auth: 'user', params: idParams,
     body: z.object({ kind: z.enum(['response', 'decision', 'note', 'question']), body: z.string().trim().min(2).max(4000), close: z.boolean().default(false) }),
     handler: async ({ sql, params, body, user }) => {
       const r = await rowOr404(sql, 'rfis', params.id, 'RFI');
