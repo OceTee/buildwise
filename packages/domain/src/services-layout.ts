@@ -11,6 +11,7 @@ import type { EngineeringSet } from './engineering';
 import type { Landscape } from './landscape';
 import { roofForm } from './roof-form';
 import { risingStairs } from './stairs';
+import { boundsOf, houseBlocks } from './geom';
 
 export const SERVICE_SYSTEMS = ['cooling', 'air', 'cold', 'hot', 'waste', 'rain', 'power', 'light', 'fire'] as const;
 export type ServiceSystem = (typeof SERVICE_SYSTEMS)[number];
@@ -37,7 +38,7 @@ export function servicesLayout(d: Design, e: EngineeringSet, extras: ServiceExtr
   const floorZ = (s: number) => s * H + (s === 0 ? d.slabM : 0);
   /** Just under a ceiling, in the zone a false ceiling or a boxed-in corner would hide. */
   const ceilZ = (s: number, drop = 0.14) => (s + 1) * H - (s + 1 < d.storeys ? d.slabM : 0) - drop;
-  const house = d.blocks.filter((b) => b.kind === 'house'); const core = house.length ? house : d.blocks;
+  const house = houseBlocks(d); const core = house.length ? house : d.blocks;
   const inBlock = (x: number, y: number, s: number) => d.blocks.some((b) => s < b.storeys && x > b.x + 0.01 && x < b.x + b.w - 0.01 && y > b.y + 0.01 && y < b.y + b.d - 0.01);
   const roomAt = (x: number, y: number, s: number) => d.rooms.find((r) => r.storey === s && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.d);
   const furn = Array.from({ length: d.storeys }, (_, s) => furnishFloor(d, s));
@@ -73,7 +74,7 @@ export function servicesLayout(d: Design, e: EngineeringSet, extras: ServiceExtr
     if (best) taken.push({ x: best.x - w / 2 - 0.2, y: best.y - dd / 2 - 0.2, w: w + 0.4, d: dd + 0.4 });
     return best;
   };
-  const hx0 = Math.min(...core.map((b) => b.x)), hx1 = Math.max(...core.map((b) => b.x + b.w)), hy0 = Math.min(...core.map((b) => b.y)), hy1 = Math.max(...core.map((b) => b.y + b.d));
+  const { x0: hx0, x1: hx1, y0: hy0, y1: hy1 } = boundsOf(core);
   const top = Math.max(...core.map((b) => b.storeys));
   const voidZ = (x: number, y: number) => { const b = d.blocks.find((k) => x >= k.x - 0.1 && x <= k.x + k.w + 0.1 && y >= k.y - 0.1 && y <= k.y + k.d + 0.1); return (b?.storeys ?? top) * H + 0.14; };
 

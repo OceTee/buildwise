@@ -22,16 +22,18 @@ export function bedroomLine(d: Pick<Design, 'rooms' | 'openings' | 'blocks'>): s
   const bq = d.blocks.some((b) => b.id === 'bq') ? ' + BQ' : '';
   return `${beds.length} bedroom${beds.length === 1 ? '' : 's'}${bq}, ${own >= beds.length ? (beds.length === 1 ? 'with its own bathroom' : 'all with their own bathroom') : `${own} with their own bathroom`}`;
 }
+/** A door (or opening) on a floor standing in a shared wall `e`, at least 0.35 m of it within the shared stretch. */
+const doorOn = (o: Opening, storey: number, e: NonNullable<ReturnType<typeof sharedEdge>>) =>
+  o.kind === 'door' && o.storey === storey && o.dir === e.dir && Math.abs(o.at - e.at) < 0.02 && Math.min(o.to, e.to) - Math.max(o.from, e.from) > 0.35;
 /** Whether a door (or opening) stands in the wall two rooms share. */
 export function doorBetween(openings: Opening[], a: Room, b: Room): boolean {
   const e = sharedEdge(a, b);
-  return !!e && openings.some((o) => o.kind === 'door' && o.storey === a.storey && o.dir === e.dir && Math.abs(o.at - e.at) < 0.02 && Math.min(o.to, e.to) - Math.max(o.from, e.from) > 0.35);
+  return !!e && openings.some((o) => doorOn(o, a.storey, e));
 }
 /** How two rooms connect directly, or null when a wall stands between them. */
 export function linkBetween(d: Pick<Design, 'openings' | 'walls'>, a: Room, b: Room): LinkKind | null {
   const e = sharedEdge(a, b); if (!e) return null;
-  const on = (o: Opening) => o.kind === 'door' && o.storey === a.storey && o.dir === e.dir && Math.abs(o.at - e.at) < 0.02 && Math.min(o.to, e.to) - Math.max(o.from, e.from) > 0.35;
-  const doors = d.openings.filter(on); if (doors.length) return doors.some((o) => o.passage === 'arch') ? 'arch' : doors.some((o) => o.passage === 'open') ? 'opening' : 'door';
+  const doors = d.openings.filter((o) => doorOn(o, a.storey, e)); if (doors.length) return doors.some((o) => o.passage === 'arch') ? 'arch' : doors.some((o) => o.passage === 'open') ? 'opening' : 'door';
   const wall = d.walls.filter((w) => w.storey === a.storey && w.dir === e.dir && Math.abs(w.at - e.at) < 0.02).reduce((s, w) => s + lap(w.from, w.to, e.from, e.to), 0);
   return e.to - e.from - wall >= 0.75 ? 'open' : null;
 }
