@@ -1,8 +1,8 @@
 import Fastify, { LogController, type FastifyInstance } from 'fastify';
 import { getMarket } from '@bw/domain';
-import { loadConfig, paidAiJobs, type Config } from './config.js';
-import { createPgDatabase, createPgliteDatabase, many, migrate, type Database } from './db/database.js';
-import { errorEnvelope, newCorrelationId, platformIp, secretEquals, type Services } from './http/route.js';
+import { loadConfig, openDatabase, openStorage, type Config } from './config.js';
+import { many, migrate, type Database } from './db/database.js';
+import { errorEnvelope, newCorrelationId, secretEquals, type Services } from './http/route.js';
 import { redactUrl } from './platform/log-redact.js';
 import { registerBuild } from './modules/build.js';
 import { registerContact } from './modules/contact.js';
@@ -34,7 +34,7 @@ import { registerModeration } from './modules/moderation.js';
 import { registerPromotions } from './modules/promotions.js';
 import { registerMonetisation } from './modules/monetisation.js';
 import { registerStudio } from './modules/studio.js';
-import { ApiError, MAX_PHOTO_BYTES, createBlobStorage, createFileChannel, createLocalStorage, createLogChannel } from './platform/platform.js';
+import { ApiError, MAX_PHOTO_BYTES, createFileChannel, createLogChannel } from './platform/platform.js';
 import { createClaudeArchitect, createClaudeBuilder, createDevPayments, createScanner, noBuilder, createMemoryLimiter, noArchitect, createPaystack, createPostgresLimiter, createResendEmail, createTermiiSms, createTwilioSms } from './platform/providers.js';
 import { createOpenAiRender, noRender } from './platform/render.js';
 import { registerRender } from './modules/render.js';
@@ -78,11 +78,11 @@ function smsChannel(config: Config) {
 export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: FastifyInstance; services: Services }> {
   const config = loadConfig(overrides);
   const errors: ErrorTracker = config.errorTracking.kind === 'sentry' ? await createSentryTracker(config.errorTracking) : noTracker;
-  const db = config.databaseUrl ? await createPgDatabase(config.databaseUrl) : await createPgliteDatabase(config.pgliteDir);
+  const db = await openDatabase(config);
   await migrate(db);
   const services: Services = {
     config, db, errors, pack: getMarket(config.marketId),
-    storage: config.storage === 'blob' ? await createBlobStorage() : createLocalStorage(config.storageDir),
+    storage: await openStorage(config),
     sms: smsChannel(config),
     email: config.providers.email.kind === 'resend' ? createResendEmail(config.providers.email)
       : config.messages === 'log' ? createLogChannel('email') : createFileChannel(config.outboxDir, 'email'),
@@ -187,56 +187,19 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: 
 
   app.setNotFoundHandler((req, reply) => reply.code(404).send(errorEnvelope(new ApiError(404, 'NOT_FOUND', 'Not found.'), req.id)));
 
-  // Liveness for anyone (rate-limited); the provider configuration only with the cron secret (or locally, when none is set).
-  app.get('/health', async (req, reply) => {
-    const wait = await services.limiter.hit(`health:${platformIp(req)}`, config.rateLimit.healthPerMinute);
-    if (wait) return reply.code(429).header('retry-after', String(wait)).send(errorEnvelope(new ApiError(429, 'RATE_LIMITED', 'Too many requests. Try again shortly.'), req.id));
-    const detailed = config.cronSecret ? secretEquals(req.headers.authorization, `Bearer ${config.cronSecret}`) : config.env === 'development' || config.env === 'test';
-    if (!detailed) return { ok: true };
-    return { ok: true, market: services.pack.id, db: db.driver, env: config.env, storage: config.storage, malwareScanner: config.malwareScanner,
-      providers: { sms: config.providers.sms.kind, email: config.providers.email.kind, payments: config.providers.payments.kind, architect: config.providers.architect.kind, builder: config.providers.builder.kind, brain: config.providers.brain?.kind ?? 'none', render: config.providers.render.kind, designer: config.providers.designer.kind === 'chain' ? config.providers.designer.list.map((d) => d.kind).join(',') : config.providers.designer.kind, critique: config.providers.critique?.kind ?? 'designer', dream: config.providers.dream?.kind ?? 'none', checker: services.checker.live ? 'anthropic' : 'none' }, paidAi: paidAiJobs(config.providers), rateLimit: config.rateLimitStore };
-  });
-
   // Scheduled background work on serverless hosts (Vercel Cron sends `Authorization: Bearer $CRON_SECRET`).
   app.get('/v1/internal/cron', async (req, reply) => {
     if (!config.cronSecret || !secretEquals(req.headers.authorization, `Bearer ${config.cronSecret}`)) return reply.code(401).send({ error: { code: 'UNAUTHENTICATED', message: 'Not allowed.' } });
     return runWorkerCycle(services, req.log);
   });
 
-  registerOps(app, services);
-  registerIdentity(app, services);
-  registerPrivacy(app, services);
-  registerStaff(app, services);
-  registerListings(app, services);
-  registerContact(app, services);
-  registerNotifications(app, services);
-  registerModeration(app, services);
-  registerPromotions(app, services);
-  registerMonetisation(app, services);
-  registerStudio(app, services);
-  registerProjects(app, services);
-  registerDocuments(app, services);
-  registerEstimates(app, services);
-  registerProcurement(app, services);
-  registerFulfilment(app, services);
-  registerCases(app, services);
-  registerTenders(app, services);
-  registerContracts(app, services);
-  registerSupplierLists(app, services);
-  registerOrderFiles(app, services);
-  registerTransactionReviews(app, services);
-  registerLiquidity(app, services);
-  registerFeedback(app, services);
-  registerLaunch(app, services);
-  registerEngineJobs(app, services);
-  registerPolicies(app, services);
-  registerBuild(app, services);
-  registerRender(app, services);
-  registerExplain(app, services);
-  registerDream(app, services);
-  registerAiDesign(app, services);
-  registerCritique(app, services);
-  registerReferences(app, services);
+  for (const register of [
+    registerOps, registerIdentity, registerPrivacy, registerStaff, registerListings, registerContact, registerNotifications, registerModeration,
+    registerPromotions, registerMonetisation, registerStudio, registerProjects, registerDocuments, registerEstimates, registerProcurement,
+    registerFulfilment, registerCases, registerTenders, registerContracts, registerSupplierLists, registerOrderFiles, registerTransactionReviews,
+    registerLiquidity, registerFeedback, registerLaunch, registerEngineJobs, registerPolicies, registerBuild, registerRender, registerExplain,
+    registerDream, registerAiDesign, registerCritique, registerReferences,
+  ]) register(app, services);
 
   app.addHook('onClose', async () => { await drainBackground(); await db.close(); });
   return { app, services };

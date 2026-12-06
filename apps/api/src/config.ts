@@ -1,6 +1,8 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { PAID_PRODUCT_CODES, getMarket, isPaidProductCode, parseUnitCosts } from '@bw/domain';
+import { createPgDatabase, createPgliteDatabase } from './db/database.js';
+import { createBlobStorage, createLocalStorage } from './platform/platform.js';
 
 /** A comma-separated variable as a list (blank entries dropped). */
 const list = (v: string | undefined) => (v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -371,3 +373,8 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   }
   return cfg;
 }
+
+/** The configured database: Postgres at DATABASE_URL, else the embedded one. */
+export const openDatabase = (c: Config) => (c.databaseUrl ? createPgDatabase(c.databaseUrl) : createPgliteDatabase(c.pgliteDir));
+/** The configured file storage: Vercel Blob, else a local folder. */
+export const openStorage = async (c: Config) => (c.storage === 'blob' ? createBlobStorage() : createLocalStorage(c.storageDir));

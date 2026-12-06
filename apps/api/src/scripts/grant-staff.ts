@@ -11,8 +11,8 @@
  */
 import { parseArgs } from 'node:util';
 import { GRANTABLE_STAFF_ROLES, getMarket, maskPhone, normalizePhone, uuidv7, type GrantableStaffRole } from '@bw/domain';
-import { loadConfig } from '../config.js';
-import { createPgDatabase, createPgliteDatabase, one, type Database } from '../db/database.js';
+import { loadConfig, openDatabase } from '../config.js';
+import { one, type Database } from '../db/database.js';
 import { applyRoleChange } from '../modules/staff.js';
 
 const BOOTSTRAP_OPS_ADMINS = 2;
@@ -51,7 +51,7 @@ async function main() {
     process.exit(2);
   }
   const config = loadConfig();
-  const db = config.databaseUrl ? await createPgDatabase(config.databaseUrl) : await createPgliteDatabase(config.pgliteDir);
+  const db = await openDatabase(config);
   console.log(`Database: ${config.databaseUrl ? 'Postgres (DATABASE_URL)' : 'local development database'}`);
   try {
     const r = await grantStaff(db, config.marketId, { phone: values.phone, role: values.role as GrantableStaffRole, reason: values.reason, dryRun: values['dry-run'] });
