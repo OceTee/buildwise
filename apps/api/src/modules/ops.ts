@@ -157,7 +157,8 @@ export function registerOps(app: FastifyInstance, s: Services) {
       const [lastBackup] = await many<{ at: unknown }>(sql, `select finished_at as at from backups where ok order by started_at desc limit 1`);
       const ai = await aiState(s, sql);
       const architectToday = await many<{ n: number }>(sql, `select count(*)::int as n from architect_reviews where created_at > now() - interval '1 day'`);
-      return { pending: pending!, errors, worker: beat('worker_cycle'), catchUp: beat('timed_work'), backup: beat('backup'), lastBackupAt: lastBackup?.at ?? null, ai, architectToday: architectToday[0]?.n ?? 0 };
+      return { pending: pending!, errors, worker: beat('worker_cycle'), catchUp: beat('timed_work'), backup: beat('backup'),
+        lastBackupAt: lastBackup?.at ?? null, ai, architectToday: architectToday[0]?.n ?? 0 };
     }).catch(() => null);
     if (!body) return reply.code(503).send({ ok: false, ready });
     const oldestAge = ageSeconds(body.pending.oldest);

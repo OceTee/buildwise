@@ -186,8 +186,8 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
         const digest = designDigest(design);
         return {
           name: title, layout: design.name, reasonToChoose: `${tag}: ${reason}`, tradeOff: tradeoff, points,
-          metrics: { floorAreaM2: m.grossFloorM2, footprintM2: m.footprintM2, plotOpenPct: m.openPct, gardenM2: m.gardenM2, coveredOutdoorM2: m.outdoorRoomM2, hallAndStairPct: m.circulationPct,
-            livingAndDiningM2: m.livingM2, bedroomsAwayFromStreet: `${m.bedsAway} of ${m.beds}`, roomsThatWorkTogether: m.relations.works, clashes: m.relations.conflicts },
+          metrics: { floorAreaM2: m.grossFloorM2, footprintM2: m.footprintM2, plotOpenPct: m.openPct, gardenM2: m.gardenM2, coveredOutdoorM2: m.outdoorRoomM2,
+            hallAndStairPct: m.circulationPct, livingAndDiningM2: m.livingM2, bedroomsAwayFromStreet: `${m.bedsAway} of ${m.beds}`, roomsThatWorkTogether: m.relations.works, clashes: m.relations.conflicts },
           rooms: digest.rooms.map((r) => `${r.name} (${r.floor}) ${r.size}`), checksToNote: digest.checksToNote,
         };
       }) });

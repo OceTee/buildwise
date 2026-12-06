@@ -80,7 +80,8 @@ async function business(phone: string, displayName: string, details: Json) {
   const owner = await signIn(phone, displayName);
   await system(`update users set created_at = now() - interval '400 days' where id = $1`, [owner.userId]);
   const biz = await call(owner.token, 'POST', '/v1/businesses', details);
-  await call(moderator.token, 'POST', `/v1/moderation/sellers/${biz.id}/checks`, { checkType: 'business_registration', state: 'passed', source: 'Demo registry lookup', reserveName: true });
+  const check = { checkType: 'business_registration', state: 'passed', source: 'Demo registry lookup', reserveName: true };
+  await call(moderator.token, 'POST', `/v1/moderation/sellers/${biz.id}/checks`, check);
   return { owner, biz };
 }
 
@@ -92,15 +93,18 @@ await s.db.tx({ kind: 'system' }, async (sql) => {
   await sql.query(`update users set is_staff = true, staff_role = 'ops_admin' where id = $1`, [opsAdmin.userId]);
 });
 
-const { owner: supplier, biz } = await business('+2348011111111', 'Grace Okafor', { name: 'Hilltop Building Supplies', email: 'sales@hilltop.example', areaCode: 'hilltop' });
+const { owner: supplier, biz } = await business('+2348011111111', 'Grace Okafor',
+  { name: 'Hilltop Building Supplies', email: 'sales@hilltop.example', areaCode: 'hilltop' });
 // A second established cement supplier, so a request for quotes in Hilltop has two eligible providers (Release 3).
-const { owner: supplier2, biz: biz2 } = await business('+2348077777777', 'Kemi Bello', { name: 'Old Town Cement Depot', email: 'orders@oldtowncement.example', areaCode: 'old-town' });
+const { owner: supplier2, biz: biz2 } = await business('+2348077777777', 'Kemi Bello',
+  { name: 'Old Town Cement Depot', email: 'orders@oldtowncement.example', areaCode: 'old-town' });
 const individual = await signIn('+2348022222222', 'Musa Ibrahim');
 const mason = await signIn('+2348033333333', 'Tunde Adeyemi');
 const plant = await signIn('+2348044444444', 'Riverside Plant Hire');
 const buyer = await signIn('+2348055555555', 'Ngozi Eze');
 // A design studio selling ready-made house plans (shown in the build flow when a plan fits the plot).
-const { owner: architect, biz: studio } = await business('+2348066666666', 'Amaka Obi (architect)', { name: 'Demo Design Studio', email: 'plans@studio.example', areaCode: 'old-town' });
+const { owner: architect, biz: studio } = await business('+2348066666666', 'Amaka Obi (architect)',
+  { name: 'Demo Design Studio', email: 'plans@studio.example', areaCode: 'old-town' });
 // A passed professional credential makes the studio a certified architect: it can publish designs from the Design Studio.
 await call(moderator.token, 'POST', `/v1/moderation/sellers/${studio.id}/checks`, { checkType: 'professional_credential', state: 'passed', source: 'Demo architects register lookup (DEMO-ARC-0001)' });
 const plan = (title: string, description: string, bedrooms: number, storeys: '1' | '2', area: number, w: number, d: number, price: string) => ({

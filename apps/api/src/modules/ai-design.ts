@@ -63,7 +63,8 @@ function promptFor(s: Services, plot: { widthM: number; depthM: number }, brief:
 /** The options in a model's answer (none when it is not the expected shape). */
 const optionsOf = (answer: unknown): unknown[] => (Array.isArray((answer as { options?: unknown })?.options) ? (answer as { options: unknown[] }).options : []);
 /** The failing attempt with the fewest problems. */
-const closest = <T extends { problems: string[] }>(tried: T[]) => tried.filter((t) => t.problems.length).sort((a, b) => a.problems.length - b.problems.length)[0] ?? null;
+const closest = <T extends { problems: string[] }>(tried: T[]) =>
+  tried.filter((t) => t.problems.length).sort((a, b) => a.problems.length - b.problems.length)[0] ?? null;
 
 /** Problems first, as a short numbered list the model can act on. */
 const problemList = (ps: string[]) => ps.slice(0, 14).map((p, i) => `${i + 1}. ${p}`).join('\n');
@@ -147,7 +148,11 @@ export function registerAiDesign(app: FastifyInstance, s: Services) {
       () => s.designer.compose({ system: DESIGNER_SYSTEM_PROMPT, prompt, schema: aiLayoutSchema(2), quick: explore }), (a) => a != null);
     let options = check(answer);
     if (!options.length && !explore) return engine('unavailable');
-    const good: typeof options = []; const keep = () => { for (const o of options) if (o.design && !o.problems.length && !drawn.some((d) => !distinctDesigns(d, o.design!)) && !good.some((g) => !distinctDesigns(g.design!, o.design!))) good.push(o); };
+    const good: typeof options = [];
+    // A passing option is kept when it differs from the engine's example and from every option kept before it.
+    const keep = () => {
+      for (const o of options) if (o.design && !o.problems.length && [...drawn, ...good.map((g) => g.design!)].every((d) => distinctDesigns(d, o.design!))) good.push(o);
+    };
     keep();
     // Rounds of corrections: the model gets its best attempt back with the engine's list of problems. Exploring goes on
     // until there are enough designs, the rounds run out or the time does; an attempt that stops improving starts again.

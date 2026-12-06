@@ -70,7 +70,8 @@ const updateBody = z.object({
 
 /** Whether the organisation `org` (an SQL expression) has a passed, unexpired check (of `type`, when given). */
 const passedCheck = (org: string, type?: string) =>
-  `exists (select 1 from verification_checks v where v.org_id = ${org}${type ? ` and v.check_type = '${type}'` : ''} and v.state = 'passed' and (v.expires_at is null or v.expires_at > now()))`;
+  `exists (select 1 from verification_checks v where v.org_id = ${org}${type ? ` and v.check_type = '${type}'` : ''}`
+  + ` and v.state = 'passed' and (v.expires_at is null or v.expires_at > now()))`;
 
 export async function isCertified(sql: Sql, orgId: string) {
   return !!(await one<{ ok: boolean }>(sql, `select ${passedCheck('$1', 'professional_credential')} as ok`, [orgId]))?.ok;

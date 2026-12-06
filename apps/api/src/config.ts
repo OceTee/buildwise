@@ -263,7 +263,8 @@ const num = (name: string, fallback: number) => Number(process.env[name] ?? fall
 /** A number variable, or undefined when unset or empty. */
 const optionalNum = (name: string) => (process.env[name] ? Number(process.env[name]) : undefined);
 /** Per-IP and daily AI limits from `<PREFIX>_PER_MINUTE` and `<PREFIX>_DAILY_LIMIT`. */
-const aiLimits = (prefix: string, perMinute: number, perDay: number) => ({ perMinute: num(`${prefix}_PER_MINUTE`, perMinute), perDay: num(`${prefix}_DAILY_LIMIT`, perDay) });
+const aiLimits = (prefix: string, perMinute: number, perDay: number) =>
+  ({ perMinute: num(`${prefix}_PER_MINUTE`, perMinute), perDay: num(`${prefix}_DAILY_LIMIT`, perDay) });
 /** A directory variable, relative to the repository root, else a folder of the local data directory. */
 const dir = (name: string, sub: string) => (process.env[name] ? resolve(ROOT, process.env[name]) : join(DATA_DIR, sub));
 
@@ -297,7 +298,10 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     outboxDir: dir('OUTBOX_DIR', 'outbox'),
     marketId: e.MARKET_PACK ?? 'demo-2026.1',
     checkoutWebhookSecret: e.CHECKOUT_WEBHOOK_SECRET ?? 'dev-only-checkout-webhook-secret',
-    rateLimit: { perMinute: num('RATE_LIMIT_PER_MINUTE', 600), browsePerMinute: num('BROWSE_PER_MINUTE', 120), filesPerMinute: num('FILES_PER_MINUTE', 120), healthPerMinute: num('HEALTH_PER_MINUTE', 60) },
+    rateLimit: {
+      perMinute: num('RATE_LIMIT_PER_MINUTE', 600), browsePerMinute: num('BROWSE_PER_MINUTE', 120),
+      filesPerMinute: num('FILES_PER_MINUTE', 120), healthPerMinute: num('HEALTH_PER_MINUTE', 60),
+    },
     cronSecret: e.CRON_SECRET || null,
     malwareScanner: scannerKind(e.MALWARE_SCANNER),
     runWorkerInProcess: (e.RUN_WORKER_IN_PROCESS ?? 'true') === 'true',

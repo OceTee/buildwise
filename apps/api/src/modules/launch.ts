@@ -178,7 +178,9 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
       const deviceHash = client.deviceId ? hashOf(s, 'device', client.deviceId) : null;
       const lastHour = async (column: 'ip_hash' | 'device_hash', hash: string) =>
         (await one<{ n: number }>(sql, `select count(*)::int as n from waitlist where ${column} = $1 and created_at > now() - interval '1 hour'`, [hash]))?.n ?? 0;
-      if (await lastHour('ip_hash', ipHash) >= lim.waitlistPerIpPerHour) throw tooMany('Thank you. We have had a lot of sign-ups from this connection; try again in an hour.', 3600);
+      if (await lastHour('ip_hash', ipHash) >= lim.waitlistPerIpPerHour) {
+        throw tooMany('Thank you. We have had a lot of sign-ups from this connection; try again in an hour.', 3600);
+      }
       if (deviceHash && await lastHour('device_hash', deviceHash) >= lim.waitlistPerDevicePerHour) {
         throw tooMany('Thank you. We have had a lot of sign-ups from this device; try again in an hour.', 3600);
       }

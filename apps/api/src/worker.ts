@@ -301,7 +301,8 @@ export async function runWorkerCycle(s: Services, log: WorkerLog = silent) {
     return { cycleId, expiries, retention, alerts, dispatched, assistant, library, backup, engineJobs };
   }, (r, durationMs) => {
     // An idle cycle (every 15–30 s on a long-running worker) stays out of the logs.
-    if (r.dispatched || r.alerts || durationMs > 5_000) log.info({ correlationId: r.cycleId, durationMs, dispatched: r.dispatched, alerts: r.alerts, expiries: r.expiries, retention: r.retention }, 'worker cycle');
+    if (!r.dispatched && !r.alerts && durationMs <= 5_000) return;
+    log.info({ correlationId: r.cycleId, durationMs, dispatched: r.dispatched, alerts: r.alerts, expiries: r.expiries, retention: r.retention }, 'worker cycle');
   });
 }
 
