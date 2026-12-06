@@ -182,11 +182,15 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
     /** Up to three distinct checked concepts for a plot and brief, as numbers the model (or a template) can explain. */
     const options = (p: Plot, b: DesignBrief) => {
       const set = conceptSet(p, b, prefs, { cfg: s.pack.design });
-      return compact({ note: set.note, considered: set.considered, options: set.options.map((o) => ({
-        name: o.title, layout: o.design.name, reasonToChoose: `${o.tag}: ${o.reason}`, tradeOff: o.tradeoff, points: o.points,
-        metrics: { floorAreaM2: o.metrics.grossFloorM2, footprintM2: o.metrics.footprintM2, plotOpenPct: o.metrics.openPct, gardenM2: o.metrics.gardenM2, coveredOutdoorM2: o.metrics.outdoorRoomM2, hallAndStairPct: o.metrics.circulationPct, livingAndDiningM2: o.metrics.livingM2, bedroomsAwayFromStreet: `${o.metrics.bedsAway} of ${o.metrics.beds}`, roomsThatWorkTogether: o.metrics.relations.works, clashes: o.metrics.relations.conflicts },
-        rooms: designDigest(o.design).rooms.map((r) => `${r.name} (${r.floor}) ${r.size}`), checksToNote: designDigest(o.design).checksToNote,
-      })) });
+      return compact({ note: set.note, considered: set.considered, options: set.options.map(({ title, design, tag, reason, tradeoff, points, metrics: m }) => {
+        const digest = designDigest(design);
+        return {
+          name: title, layout: design.name, reasonToChoose: `${tag}: ${reason}`, tradeOff: tradeoff, points,
+          metrics: { floorAreaM2: m.grossFloorM2, footprintM2: m.footprintM2, plotOpenPct: m.openPct, gardenM2: m.gardenM2, coveredOutdoorM2: m.outdoorRoomM2, hallAndStairPct: m.circulationPct,
+            livingAndDiningM2: m.livingM2, bedroomsAwayFromStreet: `${m.bedsAway} of ${m.beds}`, roomsThatWorkTogether: m.relations.works, clashes: m.relations.conflicts },
+          rooms: digest.rooms.map((r) => `${r.name} (${r.floor}) ${r.size}`), checksToNote: digest.checksToNote,
+        };
+      }) });
     };
     /** The revision planner: smaller plot, house or budget, keeping what is protected. A fit becomes a proposal. */
     const revise = (rev: BriefRevision, toPlot: Plot | null, budgetMajor: number | null): RevisedBrief | { error: string } => {
@@ -277,7 +281,8 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
       }
       if (name === 'review_design') {
         if (!ctx.design) return { error: 'No design yet.' };
-        return compact({ ...architectReading(ctx.design), notes: ctx.design.review, walkThrough: { findings: walkThrough(ctx.design).findings, did: walkThrough(ctx.design).did }, coordination: engineeringFor(s, ctx)?.coordination ?? [] });
+        const { findings, did } = walkThrough(ctx.design);
+        return compact({ ...architectReading(ctx.design), notes: ctx.design.review, walkThrough: { findings, did }, coordination: engineeringFor(s, ctx)?.coordination ?? [] });
       }
       return { error: `Unknown tool ${name}` };
     };

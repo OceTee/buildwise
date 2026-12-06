@@ -45,6 +45,8 @@ export const sourcingBody = z.object({
 type Item = z.infer<typeof sourcingItem>;
 
 const money = (minor: number | bigint, currency: string) => ({ amountMinor: String(typeof minor === 'bigint' ? minor : Math.round(minor)), currency });
+const range = (r: { medianMinor: number; lowMinor: number; highMinor: number }, currency: string) =>
+  ({ median: money(r.medianMinor, currency), low: money(r.lowMinor, currency), high: money(r.highMinor, currency) });
 
 export async function sourcing(sql: Sql, s: Services, body: z.infer<typeof sourcingBody>, user: Actor | null) {
   const now = new Date();
@@ -190,7 +192,7 @@ export async function sourcing(sql: Sql, s: Services, body: z.infer<typeof sourc
     lines, pricedLines,
     // The cheapest offers in the buyer's area (kept for older pages), and the typical estimate with its range.
     total: money(totalMinor, cur),
-    estimate: { median: money(est.medianMinor, cur), low: money(est.lowMinor, cur), high: money(est.highMinor, cur), lines: est.lines, staleLines: est.staleLines },
+    estimate: { ...range(est, cur), lines: est.lines, staleLines: est.staleLines },
     materialsList: {
       state: listState, entitled, locked: lines.filter((l) => l.locked).length, previewLines: s.pack.monetisation.previewLines,
       // No number until the owner approves the price.
@@ -200,13 +202,11 @@ export async function sourcing(sql: Sql, s: Services, body: z.infer<typeof sourc
 }
 
 function estimateView(book: PriceBookEntry, quantity: number, placeLabel: string | null, s: Services) {
-  const cur = s.pack.currency;
-  const total = lineEstimate(book, quantity);
   return {
     scope: book.scope, sampleSize: book.sampleSize, listings: book.listings, checks: book.checks, oldest: book.oldest, newest: book.newest,
     staleCount: book.staleCount, stale: book.stale, enough: book.enough,
-    perUnit: { median: money(book.medianMinor, cur), low: money(book.lowMinor, cur), high: money(book.highMinor, cur) },
-    line: { median: money(total.medianMinor, cur), low: money(total.lowMinor, cur), high: money(total.highMinor, cur) },
+    perUnit: range(book, s.pack.currency),
+    line: range(lineEstimate(book, quantity), s.pack.currency),
     basis: priceBasis(book, placeLabel, s.pack.priceBook),
   };
 }
