@@ -5,8 +5,7 @@ import { BUILDER_PROMPT_VERSION, BUILDER_SYSTEM_PROMPT } from '../ai/builder-pro
 import { type Services } from '../http/route.js';
 import type { BuilderTool } from '../platform/providers.js';
 import { getBrain, sessionOf } from './assistant.js';
-import { recordAiOutcome } from './ops.js';
-import { aiBody, aiClient, overCeiling } from './ai-route.js';
+import { aiBody, aiClient, askModel, overLimits } from './ai-route.js';
 
 /**
  * The Builder AI conversation (POST /v1/build/chat). Every message goes to the connected model with the master
@@ -238,8 +237,7 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
     };
     const fallback = (reason: string) => { const reply = localReply(); return { source: 'local' as const, reason, messageId, intent: local.intent, route: local.route, reply, promptVersion: BUILDER_PROMPT_VERSION, ...(proposal ? { proposal } : {}) }; };
     if (!s.builder.live) return fallback('not_connected');
-    if (await s.limiter.hit(`builder:${client.ip}`, s.config.builderLimits.perMinute)) return fallback('busy');
-    if (await overCeiling(s, 'builder', s.config.builderLimits.perDay)) return fallback('busy');
+    if (await overLimits(s, `builder:${client.ip}`, 'builder', s.config.builderLimits)) return fallback('busy');
 
     const runTool = async (name: string, input: unknown) => {
       const args = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
@@ -290,20 +288,14 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
     const known = (brain.expert?.find(b.message, 4) ?? []).filter((h) => h.prob >= 0.1).map((h) => ({ question: h.doc.question, answer: h.doc.answer, sure: Math.round(h.prob * 100) / 100 }));
     const method = (brain.expert?.methods?.(b.message, 1) ?? []).find((m) => m.prob >= 0.15) ?? null;
     const hint = { intent: local.intent, plot: local.plot, brief: local.brief, preferences: local.preferences, revision: local.revision, suggestedTool: local.route };
-    let out = null;
-    try {
-      out = await s.builder.chat({
-        system: BUILDER_SYSTEM_PROMPT,
-        history: b.history.map((h) => ({ role: h.role, text: redact(h.text) })),
-        message: `<project_context>\n${JSON.stringify(compact(context))}\n</project_context>\n${known.length ? `<knowledge>\n${JSON.stringify(known)}\n</knowledge>\n` : ''}${method ? `<method title="${method.title}">\n${method.text}\n</method>\n` : ''}<local_reading>${JSON.stringify(hint)}</local_reading>\n\n${message}`,
-        tools: TOOLS,
-        runTool,
-        maxSteps: 8,
-      });
-    } catch (err) {
-      req.log.warn({ err: String(err) }, 'Builder AI failed; using the local assistant');
-    }
-    await recordAiOutcome(s, 'builder', !!out, out ? undefined : 'no answer');
+    const out = await askModel(s, req.log, 'builder', 'Builder AI failed; using the local assistant', () => s.builder.chat({
+      system: BUILDER_SYSTEM_PROMPT,
+      history: b.history.map((h) => ({ role: h.role, text: redact(h.text) })),
+      message: `<project_context>\n${JSON.stringify(compact(context))}\n</project_context>\n${known.length ? `<knowledge>\n${JSON.stringify(known)}\n</knowledge>\n` : ''}${method ? `<method title="${method.title}">\n${method.text}\n</method>\n` : ''}<local_reading>${JSON.stringify(hint)}</local_reading>\n\n${message}`,
+      tools: TOOLS,
+      runTool,
+      maxSteps: 8,
+    }));
     if (!out) return fallback('unavailable');
     // Questions only: the chat never changes the plot, brief or project; the person uses the app's controls.
     return { source: 'ai' as const, messageId, model: out.model, promptVersion: BUILDER_PROMPT_VERSION, intent: local.intent, route: local.route, reply: out.text, ...(proposal ? { proposal } : {}) };

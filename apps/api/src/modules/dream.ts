@@ -6,7 +6,7 @@ import { badRequest } from '../platform/platform.js';
 import type { CheckResult, DreamFacts, DreamImage } from '../platform/dream.js';
 import { isPng } from '../platform/render.js';
 import { recordAiOutcome } from './ops.js';
-import { aiBody, aiClient, overCeiling } from './ai-route.js';
+import { aiBody, aiClient, noModel, overLimits } from './ai-route.js';
 
 /**
  * Dream renders (POST /v1/build/dream): an image model paints a photoreal impression of the design from one of four
@@ -103,32 +103,18 @@ export function registerDream(app: FastifyInstance, s: Services) {
     }
     reply.header('cache-control', 'private, no-store');
 
-    const none = (reason: 'not_connected' | 'busy' | 'unavailable') => ({ source: 'none' as const, reason });
-    if (s.dream.kind === 'none') return none('not_connected');
-    if (await s.limiter.hit(`dream:${client.ip}`, s.config.dreamLimits.perMinute)) return none('busy');
-    if (await overCeiling(s, 'dream', s.config.dreamLimits.perDay)) return none('busy');
+    if (s.dream.kind === 'none') return noModel('not_connected');
+    if (await overLimits(s, `dream:${client.ip}`, 'dream', s.config.dreamLimits)) return noModel('busy');
 
-    const paint = async (fix?: string) => {
-      try {
-        return await s.dream.dream({ prompt: dreamPrompt(b, !!snapshot, fix), image: snapshot });
-      } catch (err) {
-        req.log.warn({ err: (err as Error)?.name ?? 'error' }, 'Dream render failed');
-        return null;
-      }
-    };
+    // A failed painting or check answers null; only the error's name is logged.
+    const quietly = <T>(p: Promise<T>, what: string) => p.catch((err) => { req.log.warn({ err: (err as Error)?.name ?? 'error' }, what); return null; });
+    const paint = (fix?: string) => quietly(s.dream.dream({ prompt: dreamPrompt(b, !!snapshot, fix), image: snapshot }), 'Dream render failed');
     const facts: DreamFacts = { type: b.facts.type, style: b.facts.style, storeys: b.facts.storeys, roof: b.facts.roof, blocks: b.facts.blocks, ...(b.facts.summary ? { summary: prose(b.facts.summary, 300) } : {}) };
-    const check = async (generated: DreamImage): Promise<CheckResult | null> => {
-      try {
-        return await s.checker.check({ generated, snapshot: snapshot!, facts, view: b.view });
-      } catch (err) {
-        req.log.warn({ err: (err as Error)?.name ?? 'error' }, 'Dream check failed');
-        return null;
-      }
-    };
+    const check = (generated: DreamImage) => quietly(s.checker.check({ generated, snapshot: snapshot!, facts, view: b.view }), 'Dream check failed');
 
     let image = await paint();
     await recordAiOutcome(s, 'dream', !!image, image ? undefined : 'no answer');
-    if (!image) return none('unavailable');
+    if (!image) return noModel('unavailable');
     // An interior cannot be compared with the exterior massing model, so only exterior views are checked.
     let verdict: CheckResult | null = null;
     if (s.checker.live && snapshot && b.view !== 'interior') {

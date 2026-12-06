@@ -41,9 +41,10 @@ export function registerExplain(app: FastifyInstance, s: Services) {
   app.post('/v1/build/explain', async (req, reply) => {
     await aiClient(req, reply, s);
     const body = aiBody(req, ExplainBody);
+    const engine = (reason: string) => ({ source: 'engine', reason });
     const p = s.config.providers.brain;
-    if (!p || p.kind !== 'gemini') return { source: 'engine', reason: 'not_connected' };
-    if (await overCeiling(s, 'explain', s.config.assistantDailyLimit)) return { source: 'engine', reason: 'busy' };
+    if (!p || p.kind !== 'gemini') return engine('not_connected');
+    if (await overCeiling(s, 'explain', s.config.assistantDailyLimit)) return engine('busy');
     // Names are a nicety: one model, a short wait, else the engine's own words.
     const res = await interact({ apiKey: p.apiKey, model: p.model.split(',')[0]!.trim(), timeoutMs: 20_000, ...(fetchOverride ? { fetch: fetchOverride } : {}) }, 'explain', {
       system_instruction: `${PERSONA}\n\n${EXPLAIN_SYSTEM}`,
@@ -52,14 +53,13 @@ export function registerExplain(app: FastifyInstance, s: Services) {
       response_format: { type: 'text', mime_type: 'application/json', schema: geminiSchema(z.toJSONSchema(ExplainOutput)) },
     }).catch(() => null);
     const parsed = ExplainOutput.safeParse(jsonOf(res ? interactionText(res.body) : null));
-    if (!parsed.success) return { source: 'engine', reason: 'unavailable' };
+    if (!parsed.success) return engine('unavailable');
     const byId = new Map(body.options.map((o) => [o.id, o]));
     const options = parsed.data.options.flatMap((x) => {
-      const o = byId.get(x.id); if (!o) return [];
+      const o = byId.get(x.id);
       const title = plain(x.title, 40); const line = plain(x.line, 160);
-      if (title.split(' ').length > 5 || !line || !honest(line, o.facts) || !honest(title, o.facts)) return [];
-      return [{ id: x.id, title, line }];
+      return o && title.split(' ').length <= 5 && line && honest(line, o.facts) && honest(title, o.facts) ? [{ id: x.id, title, line }] : [];
     });
-    return options.length ? { source: 'ai', model: res?.model ?? p.model, options } : { source: 'engine', reason: 'unavailable' };
+    return options.length ? { source: 'ai', model: res?.model ?? p.model, options } : engine('unavailable');
   });
 }

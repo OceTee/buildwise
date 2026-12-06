@@ -1,5 +1,5 @@
 import Exa from 'exa-js';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { PATTERN_TAGS, normalisePattern, type PlanPattern, ARRANGEMENTS } from '@bw/domain';
 import { PERSONA } from '../ai/persona.js';
@@ -9,7 +9,7 @@ import { interactionText } from '../platform/designer.js';
 import { interact, type GeminiSettings, jsonOf } from '../platform/gemini.js';
 import { badRequest, loadSharp, sha256 } from '../platform/platform.js';
 import { recordAiOutcome } from './ops.js';
-import { aiBody, aiClient, overCeiling } from './ai-route.js';
+import { aiBody, aiClient, noModel, overLimits } from './ai-route.js';
 
 /**
  * Plan references (POST /v1/build/references and /v1/build/references/upload). Real plans are read into plan
@@ -300,8 +300,7 @@ export async function learnReferences(s: Services, b: ReferenceBrief): Promise<{
     return { reason: status === 429 ? 'busy' : 'unavailable' };
   }
   if (!refs.length) return { reason: 'unavailable' };
-  const seen = { busy: false };
-  const cfg = { ...deps.gemini, warn: (m: string) => { if (/HTTP (429|503)\b/.test(m)) seen.busy = true; deps.gemini?.warn?.(m); } };
+  const { cfg, seen } = watched(deps.gemini);
   const res = await interact(cfg, 'references', {
     system_instruction: `${PERSONA}\n\n${REFERENCES_SYSTEM}`,
     input: referencesPrompt(b, refs),
@@ -329,10 +328,10 @@ export async function learnReferences(s: Services, b: ReferenceBrief): Promise<{
 
 type Reason = 'not_connected' | 'busy' | 'unavailable' | 'not_stored';
 
-/** Gemini settings whose warnings go to the request log and note whether a model said it was busy or over quota. */
-function watched(req: FastifyRequest, g: GeminiSettings) {
+/** Gemini settings that note whether a model said it was busy or over quota; warnings go on to `g.warn`, else `log`. */
+function watched(g: GeminiSettings, log?: (m: string) => void) {
   const seen = { busy: false };
-  const warn = (m: string) => { if (/HTTP (429|503)\b/.test(m)) seen.busy = true; (g.warn ?? ((x: string) => req.log.warn(x)))(m); };
+  const warn = (m: string) => { if (/HTTP (429|503)\b/.test(m)) seen.busy = true; (g.warn ?? log)?.(m); };
   return { cfg: { ...g, warn }, seen };
 }
 
@@ -346,7 +345,6 @@ export function registerReferences(app: FastifyInstance, s: Services) {
     return patterns.length ? { source: 'cache' as const, patterns } : { source: 'none' as const, reason: 'not_stored' as const, patterns: [] as PlanPattern[] };
   });
 
-
   app.post('/v1/build/references/upload', { bodyLimit: MAX_DATA_URL + 64 * 1024 }, async (req, reply) => {
     const client = await aiClient(req, reply, s);
     const input = aiBody(req, uploadBody, 'Send a JPEG, PNG or WebP picture under 4 MB.');
@@ -359,13 +357,12 @@ export function registerReferences(app: FastifyInstance, s: Services) {
     try { jpeg = await reencode(bytes); } catch { throw badRequest('NOT_IMAGE', 'That picture could not be read.'); }
     reply.header('cache-control', 'private, no-store');
 
-    const none = (reason: Reason | 'not_a_plan' | 'unreadable') => ({ source: 'none' as const, reason });
     const deps = depsOf(s);
-    if (!deps.gemini) return none('not_connected');
-    if (await s.limiter.hit(`reference-upload:${client.ip}`, s.config.referencesLimits.perMinute)) return none('busy');
-    if (await overCeiling(s, 'reference_upload', s.config.referencesLimits.uploadsPerDay)) return none('busy');
+    if (!deps.gemini) return noModel('not_connected');
+    const limits = { perMinute: s.config.referencesLimits.perMinute, perDay: s.config.referencesLimits.uploadsPerDay };
+    if (await overLimits(s, `reference-upload:${client.ip}`, 'reference_upload', limits)) return noModel('busy');
 
-    const { cfg, seen } = watched(req, deps.gemini);
+    const { cfg, seen } = watched(deps.gemini, (x) => req.log.warn(x));
     const res = await interact(cfg, 'reference upload', {
       system_instruction: `${PERSONA}\n\n${UPLOAD_SYSTEM}`,
       input: [
@@ -377,10 +374,8 @@ export function registerReferences(app: FastifyInstance, s: Services) {
     }).catch(() => null);
     const answer = res ? jsonOf(interactionText(res.body)) : null;
     await recordAiOutcome(s, 'reference_upload', !!answer, answer ? undefined : seen.busy ? 'busy' : 'no answer');
-    if (!answer) return none(seen.busy ? 'busy' : 'unavailable');
+    if (!answer) return noModel(seen.busy ? 'busy' : 'unavailable');
     const read = patternFromUpload(answer);
-    if ('reason' in read) return none(read.reason);
-    return { source: 'ai' as const, pattern: read.pattern };
+    return 'reason' in read ? noModel(read.reason) : { source: 'ai' as const, pattern: read.pattern };
   });
 }
-

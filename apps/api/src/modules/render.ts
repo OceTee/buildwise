@@ -5,7 +5,7 @@ import { type Services } from '../http/route.js';
 import { badRequest } from '../platform/platform.js';
 import { isPng } from '../platform/render.js';
 import { recordAiOutcome } from './ops.js';
-import { aiBody, aiClient, overCeiling } from './ai-route.js';
+import { aiBody, aiClient, noModel, overLimits } from './ai-route.js';
 
 /**
  * Photoreal render (POST /v1/build/render). The browser sends a PNG snapshot of its 3D model; an image model
@@ -56,19 +56,12 @@ export function registerRender(app: FastifyInstance, s: Services) {
     if (png.length > MAX_PNG_BYTES || !isPng(png)) throw badRequest('NOT_PNG', 'The snapshot must be a PNG image under 3 MB.');
     reply.header('cache-control', 'private, no-store');
 
-    const none = (reason: 'not_connected' | 'busy' | 'unavailable') => ({ source: 'none' as const, reason });
-    if (s.render.kind === 'none') return none('not_connected');
-    if (await s.limiter.hit(`render:${client.ip}`, s.config.renderLimits.perMinute)) return none('busy');
-    if (await overCeiling(s, 'render', s.config.renderLimits.perDay)) return none('busy');
-
-    let out: { png: Buffer } | null = null;
-    try {
-      out = await s.render.render({ png, prompt: renderPrompt(b) });
-    } catch (err) {
-      req.log.warn({ err: (err as Error)?.name ?? 'error' }, 'Photoreal render failed');
-    }
+    if (s.render.kind === 'none') return noModel('not_connected');
+    if (await overLimits(s, `render:${client.ip}`, 'render', s.config.renderLimits)) return noModel('busy');
+    const out = await s.render.render({ png, prompt: renderPrompt(b) })
+      .catch((err) => { req.log.warn({ err: (err as Error)?.name ?? 'error' }, 'Photoreal render failed'); return null; });
     await recordAiOutcome(s, 'render', !!out, out ? undefined : 'no answer');
-    if (!out || !isPng(out.png)) return none('unavailable');
+    if (!out || !isPng(out.png)) return noModel('unavailable');
     return { source: 'render' as const, image: `${DATA_URL_PREFIX}${out.png.toString('base64')}` };
   });
 }

@@ -10,8 +10,7 @@ import { registerBuildSources } from './build-sources.js';
 import { registerPlanLibrary } from './plan-library.js';
 import { registerPriceBook } from './price-book.js';
 import { cardsFor } from './listings.js';
-import { recordAiOutcome } from './ops.js';
-import { aiBody, aiClient, overCeiling } from './ai-route.js';
+import { aiBody, aiClient, askModel, overCeiling } from './ai-route.js';
 
 /**
  * The AI-first build flow's server side (the design engine is pure and runs in the browser):
@@ -80,21 +79,15 @@ export function registerBuild(app: FastifyInstance, s: Services) {
       return local;
     });
     const local = { messageId: id, source: 'local' as const, intent: r.intent, confidence: r.confidence, plot: r.plot, brief: r.brief, reply: r.reply, knowledgeId: r.knowledgeId, preferences: r.preferences, revision: r.revision, route: r.route };
-    if (!s.brain.live) return local;
-    if (await overCeiling(s, 'brain', s.config.assistantDailyLimit)) return local;
-    let read = null;
-    try {
-      read = await s.brain.read({ message, state, local: { intent: r.intent, plot: r.plot, brief: r.brief, preferences: r.preferences, revision: r.revision, route: r.route } });
-    } catch (err) {
-      req.log.warn({ err: String(err) }, 'The live brain failed; the local assistant answers');
-    }
-    await recordAiOutcome(s, 'brain', !!read, read ? undefined : 'no answer');
+    if (!s.brain.live || await overCeiling(s, 'brain', s.config.assistantDailyLimit)) return local;
+    const read = await askModel(s, req.log, 'brain', 'The live brain failed; the local assistant answers',
+      () => s.brain.read({ message, state, local: { intent: r.intent, plot: r.plot, brief: r.brief, preferences: r.preferences, revision: r.revision, route: r.route } }));
     if (!read) return local;
     // The teacher label: the brain's intent, and the brief fields it read differently from the local rules.
     const changes = Object.fromEntries(Object.entries(read.brief).filter(([k, v]) => JSON.stringify((r.brief as Record<string, unknown>)[k]) !== JSON.stringify(v)));
     await s.db.tx({ kind: 'system' }, (sql) => sql.query(
       `update assistant_messages set teacher_intent = $2, teacher_changes = $3::jsonb, teacher_model = $4 where id = $1`,
-      [id, read!.intent, Object.keys(changes).length ? JSON.stringify(changes) : null, read!.model]));
+      [id, read.intent, Object.keys(changes).length ? JSON.stringify(changes) : null, read.model]));
     const home = read.intent === 'build_home';
     // A curated answer (the knowledge base, or live marketplace prices) stays when both readings agree on it.
     const curated = r.knowledgeId && r.intent === read.intent;
@@ -236,13 +229,8 @@ function registerArchitect(app: FastifyInstance, s: Services) {
     const today = await s.db.tx({ kind: 'system' }, (sql) => one<{ n: number }>(sql, `select count(*)::int as n from architect_reviews where created_at > now() - interval '1 day'`));
     if ((today?.n ?? 0) >= s.config.architectLimits.perDay) return engine('busy');
 
-    let ai: AiArchitectReview | null = null;
-    try {
-      ai = await s.architect.review({ market: s.pack.name, climate: s.pack.design.climate, plot, brief: { ...brief }, designs: result.designs.map(designDigest), location });
-    } catch (err) {
-      req.log.warn({ err: String(err) }, 'AI architect failed; using the engine review');
-    }
-    await recordAiOutcome(s, 'architect', !!ai, ai ? undefined : 'no answer');
+    const ai = await askModel(s, req.log, 'architect', 'AI architect failed; using the engine review',
+      () => s.architect.review({ market: s.pack.name, climate: s.pack.design.climate, plot, brief: { ...brief }, designs: result.designs.map(designDigest), location }));
     if (!ai) return engine('unavailable');
     // Keep only what refers to designs we generated.
     const known = new Set(ids);
