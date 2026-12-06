@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { one } from '../db/database.js';
 import { clientOf, type Services } from '../http/route.js';
 import { ApiError, badRequest } from '../platform/platform.js';
+import { isPng } from '../platform/render.js';
 import { recordAiOutcome } from './ops.js';
 
 /** Routes that call a model are registered with `app.post`, so no database transaction waits on it. What they share: */
@@ -14,6 +15,14 @@ export const PURPOSE_KEYS = ['family', 'tenants', 'both', 'own', 'community', 'e
 export const plotField = z.object({ widthM: z.number(), depthM: z.number() });
 /** Town or state (letters only; no other personal details). */
 export const placeField = z.string().trim().max(80).regex(/^[\p{L}\p{M} ,.'-]*$/u);
+
+export const PNG_DATA_URL = 'data:image/png;base64,';
+/** The PNG inside a data URL of at most `maxDataUrl` characters; anything else is refused with `message`. */
+export function pngFrom(dataUrl: string, maxDataUrl: number, message: string) {
+  const png = Buffer.from(dataUrl.slice(PNG_DATA_URL.length), 'base64');
+  if (png.length > Math.floor((maxDataUrl - PNG_DATA_URL.length) * 3 / 4) || !isPng(png)) throw badRequest('NOT_PNG', message);
+  return png;
+}
 
 /** The caller, within the ordinary request limit. */
 export async function aiClient(req: FastifyRequest, reply: FastifyReply, s: Services) {
