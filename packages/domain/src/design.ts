@@ -20,6 +20,7 @@ import { buildabilityChecks } from './buildability-check';
 import { BUILDING_TYPES, FEATURES, isHouse, needsLift, needsTwoStairs, type BuildingType, type FeatureKey } from './building';
 import { courtsOf, courtsOfDesign } from './courts';
 import { normaliseBrief, parsePlotSize, typeOf, validPlot } from './design/brief';
+import { PROBE, bbox, clearance, cmInside, edges, flipIn, key, onRect, outsidePieces, rectInPolygon, roundRect, shared, touches, within, type Edge, type Side } from './design/geometry';
 import { DEFAULT_DESIGN_CONFIG, HABITABLE, MATERIALS, ROOF_COLOURS, ROOF_FINISHES, ROOF_OPTIONS, STYLE_COLOUR, WET, roofHex, type ArchElement, type ArchitectReview, type Block, type BlockFinish, type Design, type DesignBrief, type DesignCheck, type DesignCheckStatus, type DesignConfig, type DesignResult, type ElementKind, type Glazing, type MaterialKey, type Opening, type PassageStyle, type Placed, type Plot, type Rect, type Roof, type Room, type RoomKind, type RuledKind, type Wall } from './design/types';
 import { cladAreas } from './finishes';
 import { flatFrontM } from './flats';
@@ -35,6 +36,7 @@ import { courtPlan } from './wings';
 export { HABITABLE, WET, DEFAULT_DESIGN_CONFIG, DEFAULT_BRIEF, STARTING_BRIEF, ROOF_OPTIONS, ROOF_FINISHES, ROOF_COLOURS, roofHex, MATERIALS } from './design/types';
 export type { RoomKind, RuledKind, RoomRule, DesignConfig, MaterialFactors, Plot, DesignBrief, RoofKind, RoofFinish, RoofColour, Rect, Room, Glazing, ElementKind, MaterialKey, ArchElement, BlockFinish, Block, ArchitectReview, Wall, PassageStyle, Opening, Roof, DesignCheckStatus, DesignCheck, DesignPlanning, Design, DesignResult } from './design/types';
 export { FT, parsePlotSize, validPlot, suggestedBathrooms, normaliseBrief, typeOf } from './design/brief';
+export { pointInPolygon, rectInPolygon } from './design/geometry';
 
 interface Item {
   kind: RoomKind; name: string; target: number; min: number; minDim: number; fixedW?: number; withEnsuite?: boolean;
@@ -697,30 +699,6 @@ function balance(f: { front: Item[]; rear: Item[] }, Df: number, Dr: number) {
     from.splice(k, 1); to.push(it);
   }
   return { front, rear };
-}
-
-/** The buildable area inside the setbacks, and where the house can start once the parking in front is kept clear. */
-/** A rectangle shrunk to whole centimetres on every side, so plans drawn in it survive the Design Studio's 1 cm snap. */
-function cmInside(r: Rect): Rect {
-  const x = Math.ceil(r.x * 100 - 1e-6) / 100; const y = Math.ceil(r.y * 100 - 1e-6) / 100;
-  return { x, y, w: round(Math.floor((r.x + r.w) * 100 + 1e-6) / 100 - x, 2), d: round(Math.floor((r.y + r.d) * 100 + 1e-6) / 100 - y, 2) };
-}
-
-/** Point in polygon (even-odd), plan metres. */
-export function pointInPolygon(x: number, y: number, poly: [number, number][]): boolean {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i]!, [xj, yj] = poly[j]!;
-    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
-/** A rectangle wholly inside a polygon: its corners inside (with a little tolerance), and no polygon corner poking into it. */
-export function rectInPolygon(r: Rect, poly: [number, number][]): boolean {
-  const e = 0.03;
-  const corners: [number, number][] = [[r.x + e, r.y + e], [r.x + r.w - e, r.y + e], [r.x + r.w - e, r.y + r.d - e], [r.x + e, r.y + r.d - e]];
-  if (!corners.every(([x, y]) => pointInPolygon(x, y, poly))) return false;
-  return !poly.some(([x, y]) => x > r.x + e && x < r.x + r.w - e && y > r.y + e && y < r.y + r.d - e);
 }
 
 /** The land that may be built on, inside the setbacks. */
@@ -1395,9 +1373,6 @@ function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: HubVarian
   return finish(plot, brief, cfg, site, { key: v.key, name: v.name, blurb: v.blurb, typology: 'hub' }, blocks, placed);
 }
 
-/** Turned round across the ground it may stand on. */
-const flipIn = (e: Rect) => <T extends Rect>(r: T): T => ({ ...r, x: round(e.x + e.w - (r.x - e.x) - r.w, 3) });
-
 /**
  * Narrow houses (two or three storeys on plots too narrow for a hub plan): the house is planned front to back in three
  * zones across its width, with the circulation down one side, the classic narrow-plot plan. Ground: living room
@@ -1597,13 +1572,6 @@ function nameStudies<T extends { kind: RoomKind; name: string }>(rooms: T[], bri
     if (n > 0) { n--; k++; return { ...r, name: k > 1 ? `Study ${k}` : 'Study' }; }
     spare++; return { ...r, name: spare > 1 ? `Spare room ${spare}` : 'Spare room' };
   });
-}
-
-/** Clear distance between two rectangles (0 when they touch or overlap). */
-function clearance(a: Rect, b: Rect): number {
-  const dx = Math.max(0, b.x - (a.x + a.w), a.x - (b.x + b.w));
-  const dy = Math.max(0, b.y - (a.y + a.d), a.y - (b.y + b.d));
-  return Math.hypot(dx, dy);
 }
 
 /** Everything after the rooms are placed: outbuilding, parking, walls, openings, metrics, checks and the review. */
@@ -1996,20 +1964,6 @@ export function rebuildDesign(d: Design, blocks: Block[], rooms: Room[], edits: 
   return assemble(d.plot, d.brief, cfg, d.envelope, fixed, rooms.map((r) => ({ ...r, ...roundRect(r) })), { id: d.id, name: d.name, blurb: d.blurb, typology: d.typology, edits, ...(grown > 1 ? { grown } : {}), ...(shape ?? d.shape ? { shape: shape ?? d.shape } : {}), ...keep });
 }
 
-function bbox(rs: Rect[]): Rect {
-  const x = Math.min(...rs.map((r) => r.x)); const y = Math.min(...rs.map((r) => r.y));
-  return roundRect({ x, y, w: Math.max(...rs.map((r) => r.x + r.w)) - x, d: Math.max(...rs.map((r) => r.y + r.d)) - y });
-}
-
-function roundRect(r: Rect): Rect { return { x: round(r.x, 3), y: round(r.y, 3), w: round(r.w, 3), d: round(r.d, 3) }; }
-
-const key = (n: number) => Math.round(n * 1000);
-
-/** Strictly inside a rectangle (points on its edge are not). */
-const within = (r: Rect, x: number, y: number) => x > r.x + 1e-4 && x < r.x + r.w - 1e-4 && y > r.y + 1e-4 && y < r.y + r.d - 1e-4;
-/** A probe this far either side of a plan line tells which side has a room. */
-const PROBE = 0.05;
-
 /** Halls run into each other without a wall; in a building that is not a home, a lobby opens wide onto its corridor. */
 const openHalls = (a: Room, b: Room, brief: DesignBrief) => (a.kind === 'corridor' && (b.kind === 'corridor' || (b.kind === 'lobby' && !isHouse(brief.type)))) || (a.kind === 'lobby' && b.kind === 'corridor' && !isHouse(brief.type));
 
@@ -2086,61 +2040,6 @@ function wallsFor(rooms: Room[], storeys: number, cfg: DesignConfig, brief: Desi
     }
   }
   return walls;
-}
-
-type Side = 'front' | 'rear' | 'left' | 'right';
-type Edge = { side: Side; dir: 'h' | 'v'; at: number; from: number; to: number };
-
-function edges(r: Rect): Edge[] {
-  return [
-    { side: 'front', dir: 'h', at: r.y, from: r.x, to: r.x + r.w },
-    { side: 'rear', dir: 'h', at: r.y + r.d, from: r.x, to: r.x + r.w },
-    { side: 'left', dir: 'v', at: r.x, from: r.y, to: r.y + r.d },
-    { side: 'right', dir: 'v', at: r.x + r.w, from: r.y, to: r.y + r.d },
-  ];
-}
-
-const OUTWARD: Record<Side, [number, number]> = { front: [0, -1], rear: [0, 1], left: [-1, 0], right: [1, 0] };
-
-/** The parts of a room's edges with open air beyond them: where outside doors and windows can go. */
-function outsidePieces(r: Room, rooms: Room[]): Edge[] {
-  const others = rooms.filter((o) => o.storey === r.storey && o.id !== r.id);
-  const out: Edge[] = [];
-  for (const e of edges(r)) {
-    const cuts = new Set([key(e.from), key(e.to)]);
-    for (const o of others) for (const v of e.dir === 'h' ? [o.x, o.x + o.w] : [o.y, o.y + o.d]) if (v > e.from && v < e.to) cuts.add(key(v));
-    const ks = [...cuts].sort((p, q) => p - q).map((k) => k / 1000);
-    const [nx, ny] = OUTWARD[e.side];
-    // Every probe of this edge stands on one line just outside it, within the edge's span: only rooms across that
-    // line and near that span can hold one (a looser form of `within`, which still decides each probe).
-    const line = e.dir === 'h' ? e.at + ny * PROBE : e.at + nx * PROBE;
-    const across = others.filter((o) => (e.dir === 'h'
-      ? line > o.y + 1e-4 && line < o.y + o.d - 1e-4 && o.x + o.w > e.from - 0.01 && o.x < e.to + 0.01
-      : line > o.x + 1e-4 && line < o.x + o.w - 1e-4 && o.y + o.d > e.from - 0.01 && o.y < e.to + 0.01));
-    for (let i = 0; i + 1 < ks.length; i++) {
-      const a = ks[i]!; const b = ks[i + 1]!; const mid = (a + b) / 2;
-      const [px, py] = e.dir === 'h' ? [mid, line] : [line, mid];
-      if (across.some((o) => within(o, px, py))) continue;
-      const last = out[out.length - 1];
-      if (last && last.side === e.side && Math.abs(last.to - a) < 1e-6) last.to = b;
-      else out.push({ ...e, from: a, to: b });
-    }
-  }
-  return out;
-}
-
-/** The stretch of wall two rectangles share, if any. */
-function shared(r: Rect, o: Rect): Edge | null {
-  // Rectangles clearly apart share nothing (a looser test than the one below, so it never turns away a real match).
-  if (r.x > o.x + o.w + 1e-3 || o.x > r.x + r.w + 1e-3 || r.y > o.y + o.d + 1e-3 || o.y > r.y + r.d + 1e-3) return null;
-  for (const e of edges(r)) {
-    for (const f of edges(o)) {
-      if (e.dir !== f.dir || Math.abs(e.at - f.at) > 1e-6) continue;
-      const from = Math.max(e.from, f.from); const to = Math.min(e.to, f.to);
-      if (to - from > 0.3) return { ...e, from, to };
-    }
-  }
-  return null;
 }
 
 /** Rooms other rooms may open off when no hallway reaches them, best first. */
@@ -2929,13 +2828,6 @@ export function applyAiReview(designs: Design[], ai: AiArchitectReview): Design[
   return [...withConcept].sort((p, q) => (rank.get(p.id) ?? 1e9) - (rank.get(q.id) ?? 1e9));
 }
 
-/** True when a wall lies along one of the room's edges. */
-function touches(r: Rect, w: Wall): boolean {
-  return w.dir === 'h'
-    ? (Math.abs(w.at - r.y) < 1e-6 || Math.abs(w.at - (r.y + r.d)) < 1e-6) && Math.min(w.to, r.x + r.w) - Math.max(w.from, r.x) > 0.05
-    : (Math.abs(w.at - r.x) < 1e-6 || Math.abs(w.at - (r.x + r.w)) < 1e-6) && Math.min(w.to, r.y + r.d) - Math.max(w.from, r.y) > 0.05;
-}
-
 /** A box in plan coordinates: x along the frontage, y into the plot, z up. Centre plus size, in metres. */
 export interface Solid { kind: 'wall' | 'lintel' | 'sill' | 'slab' | 'parapet'; storey: number; external: boolean; cx: number; cy: number; cz: number; sx: number; sy: number; sz: number }
 
@@ -3037,14 +2929,6 @@ export function solidsFor(d: Design): Solid[] {
     }
   }
   return out;
-}
-
-/** True when a wall lies on the boundary of a block. */
-function onRect(b: Rect, w: Wall): boolean {
-  const mid = (w.from + w.to) / 2;
-  return w.dir === 'h'
-    ? (Math.abs(w.at - b.y) < 1e-6 || Math.abs(w.at - (b.y + b.d)) < 1e-6) && mid >= b.x - 1e-6 && mid <= b.x + b.w + 1e-6
-    : (Math.abs(w.at - b.x) < 1e-6 || Math.abs(w.at - (b.x + b.w)) < 1e-6) && mid >= b.y - 1e-6 && mid <= b.y + b.d + 1e-6;
 }
 
 type Ends = { x0: boolean; x1: boolean; y0: boolean; y1: boolean };
