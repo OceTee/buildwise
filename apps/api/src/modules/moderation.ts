@@ -2,18 +2,18 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { PRIORITY_REPORTS, REASON_CODES, REPORT_REASONS, RESTRICTION_KINDS, REVIEW_REMOVAL_KEYS, REVIEW_REMOVAL_REASONS, listingMachine, listingPath, uuidv7, type CategoryDef, type ReasonCode, type ReportReason, type ReviewRemovalReason, STAFF_ACCESS } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
-import { route, type Services } from '../http/route.js';
+import { idParams, route, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, forbidden, notFound, notify, publish, unprocessable } from '../platform/platform.js';
-import { applyListingStatus } from './effects.js';
+import { applyListingStatus, orgMembers } from './effects.js';
+import { memberRole } from './identity.js';
 import { photoUrls, sellerCard } from './listings.js';
 import { decideTransactionReview } from './transaction-reviews.js';
+import { json } from './rows.js';
 
 /** Moderation, reports, restrictions, appeals and verification (spec §3.8–3.9, §3.11, §13.2). */
 const reasonCode = z.enum(Object.keys(REASON_CODES) as [ReasonCode, ...ReasonCode[]]);
-
-async function orgMembers(sql: Sql, orgId: string) {
-  return (await many<{ user_id: string }>(sql, `select user_id from org_members where org_id = $1`, [orgId])).map((m) => m.user_id);
-}
+const MOD = { auth: 'staff', staffRoles: STAFF_ACCESS.moderation } as const;
+const ADMIN = { auth: 'staff', staffRoles: STAFF_ACCESS.admin } as const;
 
 async function hasPassedCheck(sql: Sql, orgId: string, type?: string) {
   return !!(await one(sql, `select 1 from verification_checks where org_id = $1 and state = 'passed' and ($2::text is null or check_type = $2) and (expires_at is null or expires_at > now())`, [orgId, type ?? null]));
@@ -22,7 +22,7 @@ async function hasPassedCheck(sql: Sql, orgId: string, type?: string) {
 export function registerModeration(app: FastifyInstance, s: Services) {
   // ---------------------------------------------------------------- queue
   route(app, s, {
-    method: 'GET', url: '/v1/moderation/queue', auth: 'staff', staffRoles: STAFF_ACCESS.moderation,
+    method: 'GET', url: '/v1/moderation/queue', ...MOD,
     handler: async ({ sql }) => {
       const rows = await many<Record<string, any>>(sql,
         `select l.*, o.name as seller_name, o.kind as seller_kind, o.handle,
@@ -32,7 +32,7 @@ export function registerModeration(app: FastifyInstance, s: Services) {
            from listings l join organizations o on o.id = l.seller_org_id
           where l.status = 'in_review' order by l.risk_score desc, l.updated_at asc limit 100`);
       // Photos and photo-reuse matches for the whole queue in two statements, not two per listing.
-      const signalsOf = new Map(rows.map((l) => [l.id as string, (typeof l.signals === 'string' ? JSON.parse(l.signals) : l.signals) as { code: string; detail: string; weight: number }[]]));
+      const signalsOf = new Map(rows.map((l) => [l.id as string, json<{ code: string; detail: string; weight: number }[]>(l.signals)]));
       const matchIdsOf = new Map([...signalsOf].map(([id, sig]) => [id, sig.find((x) => x.code === 'reused_photos_match')?.detail.split(',').filter(Boolean) ?? []]));
       const allMatchIds = [...new Set([...matchIdsOf.values()].flat())];
       const matchRows = allMatchIds.length ? await many<Record<string, any>>(sql, `select l.id, l.title, o.name from listings l join organizations o on o.id = l.seller_org_id where l.id = any($1::uuid[])`, [allMatchIds]) : [];
@@ -60,8 +60,8 @@ export function registerModeration(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/moderation/listings/:id/decide', auth: 'staff', staffRoles: STAFF_ACCESS.moderation, successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/moderation/listings/:id/decide', ...MOD, successStatus: 200,
+    params: idParams,
     body: z.object({ decision: z.enum(['approve', 'reject', 'block']), reasonCode: reasonCode.optional(), note: z.string().trim().max(1000).optional(), expectedVersion: z.number().int().positive() }),
     handler: async ({ sql, params, body, user }) => {
       const l = await one<Record<string, any>>(sql, `select * from listings where id = $1 for update`, [params.id]);
@@ -77,7 +77,7 @@ export function registerModeration(app: FastifyInstance, s: Services) {
         [decisionId, l.id, l.version, body.decision, body.reasonCode ?? null, body.note ?? null, user.id, qa]);
       if (to === 'live') {
         const cat = await one<{ definition: CategoryDef }>(sql, `select definition from category_versions where slug = $1 and version = $2`, [l.category_slug, l.category_version]);
-        const def = typeof cat!.definition === 'string' ? JSON.parse(cat!.definition) : cat!.definition;
+        const def = json<CategoryDef>(cat!.definition);
         await sql.query(`update listings set published_at = coalesce(published_at, now()), expires_at = coalesce(case when expires_at > now() then expires_at end, now() + make_interval(days => $2)) where id = $1`, [l.id, def.listingPeriodDays]);
       } else {
         await sql.query(`update listings set rejection_code = $2, rejection_note = $3 where id = $1`, [l.id, body.reasonCode, body.note ?? null]);
@@ -116,7 +116,7 @@ export function registerModeration(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'GET', url: '/v1/moderation/reports', auth: 'staff', staffRoles: STAFF_ACCESS.moderation,
+    method: 'GET', url: '/v1/moderation/reports', ...MOD,
     handler: async ({ sql }) => {
       const rows = await many<Record<string, any>>(sql, `select r.*, u.display_name as reporter from reports r join users u on u.id = r.reporter_user_id where r.status = 'open' order by r.priority desc, r.created_at asc limit 200`);
       return { items: await Promise.all(rows.map(async (r) => ({ id: r.id, targetType: r.target_type, targetId: r.target_id, reason: r.reason, reasonLabel: REPORT_REASONS[r.reason as ReportReason], details: r.details, priority: r.priority, reporter: r.reporter, createdAt: iso(r.created_at), target: await reportTarget(sql, r.target_type, r.target_id) }))),
@@ -125,8 +125,8 @@ export function registerModeration(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/moderation/reports/:id/decide', auth: 'staff', staffRoles: STAFF_ACCESS.moderation, successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/moderation/reports/:id/decide', ...MOD, successStatus: 200,
+    params: idParams,
     body: z.object({
       outcome: z.enum(['dismissed', 'actioned']), note: z.string().trim().min(3).max(1000), removeReview: z.boolean().optional(), releaseMessage: z.boolean().optional(),
       reviewRemovalReason: z.enum(REVIEW_REMOVAL_KEYS as [ReviewRemovalReason, ...ReviewRemovalReason[]]).optional(),
@@ -149,7 +149,7 @@ export function registerModeration(app: FastifyInstance, s: Services) {
 
   // ---------------------------------------------------------------- restrictions (two-person for verified businesses / impersonation)
   route(app, s, {
-    method: 'POST', url: '/v1/moderation/restrictions', auth: 'staff', staffRoles: STAFF_ACCESS.moderation,
+    method: 'POST', url: '/v1/moderation/restrictions', ...MOD,
     body: z.object({ orgId: z.uuid(), kind: z.enum(RESTRICTION_KINDS), reason: z.string().trim().min(5).max(500), days: z.number().int().min(1).max(3650).nullable().optional(), impersonation: z.boolean().default(false) }),
     handler: async ({ sql, body, user }) => {
       if (!(await one(sql, `select 1 from organizations where id = $1`, [body.orgId]))) throw notFound('Seller');
@@ -164,8 +164,8 @@ export function registerModeration(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/moderation/restrictions/:id/approve', auth: 'staff', staffRoles: STAFF_ACCESS.moderation, successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/moderation/restrictions/:id/approve', ...MOD, successStatus: 200,
+    params: idParams,
     handler: async ({ sql, params, user }) => {
       const r = await one<Record<string, any>>(sql, `select * from seller_restrictions where id = $1`, [params.id]);
       if (!r || r.status !== 'pending_second_approval') throw notFound('Pending restriction');
@@ -178,8 +178,8 @@ export function registerModeration(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/moderation/restrictions/:id/lift', auth: 'staff', staffRoles: STAFF_ACCESS.moderation, successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/moderation/restrictions/:id/lift', ...MOD, successStatus: 200,
+    params: idParams,
     body: z.object({ note: z.string().trim().min(3).max(500) }),
     handler: async ({ sql, params, body, user }) => {
       const r = await one<Record<string, any>>(sql, `select * from seller_restrictions where id = $1`, [params.id]);
@@ -192,7 +192,7 @@ export function registerModeration(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'GET', url: '/v1/moderation/sellers/:orgId', auth: 'staff', staffRoles: STAFF_ACCESS.moderation,
+    method: 'GET', url: '/v1/moderation/sellers/:orgId', ...MOD,
     params: z.object({ orgId: z.uuid() }),
     handler: async ({ sql, params }) => {
       const card = await sellerCard(sql, s, params.orgId);
@@ -227,8 +227,7 @@ export function registerModeration(app: FastifyInstance, s: Services) {
         : await one<{ org_id: string; decider: string; decision: string }>(sql, `select org_id, coalesce(approved_by, created_by) as decider, 'restrict' as decision from seller_restrictions where id = $1 and status = 'active'`, [body.targetId]);
       if (!t) throw notFound('Decision');
       if (body.targetType === 'moderation_decision' && !['reject', 'block'].includes(t.decision)) throw unprocessable('NOT_APPEALABLE', 'Only rejections and blocks can be appealed.');
-      const m = await one<{ role: string }>(sql, `select role from org_members where org_id = $1 and user_id = $2`, [t.org_id, user.id]);
-      if (!m || !['owner', 'admin'].includes(m.role)) throw notFound('Decision');
+      if (!['owner', 'admin'].includes((await memberRole(sql, t.org_id, user.id)) ?? '')) throw notFound('Decision');
       if (await one(sql, `select 1 from appeals where target_id = $1`, [body.targetId])) throw conflict('ALREADY_APPEALED', 'Each decision can be appealed once.');
       const id = uuidv7();
       await sql.query(`insert into appeals (id, target_type, target_id, seller_org_id, submitted_by, statement, original_decider) values ($1, $2, $3, $4, $5, $6, $7)`,
@@ -239,7 +238,7 @@ export function registerModeration(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'GET', url: '/v1/moderation/appeals', auth: 'staff', staffRoles: STAFF_ACCESS.moderation,
+    method: 'GET', url: '/v1/moderation/appeals', ...MOD,
     handler: async ({ sql, user }) => {
       const rows = await many<Record<string, any>>(sql, `select a.*, o.name as seller from appeals a join organizations o on o.id = a.seller_org_id where a.status = 'open' order by a.created_at`);
       return {
@@ -255,8 +254,8 @@ export function registerModeration(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/moderation/appeals/:id/decide', auth: 'staff', staffRoles: STAFF_ACCESS.moderation, successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/moderation/appeals/:id/decide', ...MOD, successStatus: 200,
+    params: idParams,
     body: z.object({ outcome: z.enum(['upheld', 'overturned']), note: z.string().trim().min(5).max(1000) }),
     handler: async ({ sql, params, body, user }) => {
       const a = await one<Record<string, any>>(sql, `select * from appeals where id = $1`, [params.id]);
@@ -285,7 +284,7 @@ export function registerModeration(app: FastifyInstance, s: Services) {
 
   // ---------------------------------------------------------------- held messages and pending reviews
   route(app, s, {
-    method: 'GET', url: '/v1/moderation/held', auth: 'staff', staffRoles: STAFF_ACCESS.moderation,
+    method: 'GET', url: '/v1/moderation/held', ...MOD,
     handler: async ({ sql }) => {
       const messages = await many<Record<string, any>>(sql, `select m.id, m.body, m.created_at, u.display_name from messages m join users u on u.id = m.sender_user_id where m.held order by m.created_at limit 100`);
       const reviews = await many<Record<string, any>>(sql, `select r.id, r.body, r.rating, r.created_at, o.name as seller from reviews r join organizations o on o.id = r.seller_org_id where r.status = 'pending' order by r.created_at limit 100`);
@@ -297,8 +296,8 @@ export function registerModeration(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/moderation/messages/:id/release', auth: 'staff', staffRoles: STAFF_ACCESS.moderation, successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/moderation/messages/:id/release', ...MOD, successStatus: 200,
+    params: idParams,
     body: z.object({ release: z.boolean(), note: z.string().trim().min(3).max(500) }),
     handler: async ({ sql, params, body, user }) => {
       if (body.release) await sql.query(`update messages set held = false where id = $1`, [params.id]);
@@ -308,8 +307,8 @@ export function registerModeration(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/moderation/reviews/:id/decide', auth: 'staff', staffRoles: STAFF_ACCESS.moderation, successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/moderation/reviews/:id/decide', ...MOD, successStatus: 200,
+    params: idParams,
     body: z.object({ publish: z.boolean(), note: z.string().trim().min(3).max(500) }),
     handler: async ({ sql, params, body, user }) => {
       const r = await one<{ seller_org_id: string }>(sql, `select seller_org_id from reviews where id = $1`, [params.id]);
@@ -323,7 +322,7 @@ export function registerModeration(app: FastifyInstance, s: Services) {
 
   // ---------------------------------------------------------------- verification checks and reserved names (§13.2, §3.11)
   route(app, s, {
-    method: 'POST', url: '/v1/moderation/sellers/:orgId/checks', auth: 'staff', staffRoles: STAFF_ACCESS.moderation,
+    method: 'POST', url: '/v1/moderation/sellers/:orgId/checks', ...MOD,
     params: z.object({ orgId: z.uuid() }),
     body: z.object({ checkType: z.enum(['identity_contact', 'business_registration', 'professional_credential', 'trade_reference', 'stock_evidence']), state: z.enum(['passed', 'failed', 'revoked']), source: z.string().trim().min(3).max(200), expiresAt: z.iso.date().optional(), note: z.string().max(500).optional(), reserveName: z.boolean().default(false) }),
     handler: async ({ sql, params, body, user }) => {
@@ -338,15 +337,15 @@ export function registerModeration(app: FastifyInstance, s: Services) {
 
   // ---------------------------------------------------------------- category configuration (versioned, change never rewrites live listings, §3.3)
   route(app, s, {
-    method: 'GET', url: '/v1/admin/categories', auth: 'staff', staffRoles: STAFF_ACCESS.admin,
+    method: 'GET', url: '/v1/admin/categories', ...ADMIN,
     handler: async ({ sql }) => ({
       items: (await many<Record<string, any>>(sql, `select c.slug, c.name, c.parent_slug, c.current_version, c.status, v.definition, v.created_at from categories c join category_versions v on v.slug = c.slug and v.version = c.current_version order by c.sort, c.name`))
-        .map((c) => ({ slug: c.slug, name: c.name, parent: c.parent_slug, version: c.current_version, status: c.status, definition: typeof c.definition === 'string' ? JSON.parse(c.definition) : c.definition, publishedAt: iso(c.created_at) })),
+        .map((c) => ({ slug: c.slug, name: c.name, parent: c.parent_slug, version: c.current_version, status: c.status, definition: json(c.definition), publishedAt: iso(c.created_at) })),
     }),
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/admin/categories/:slug/versions', auth: 'staff', staffRoles: STAFF_ACCESS.admin,
+    method: 'POST', url: '/v1/admin/categories/:slug/versions', ...ADMIN,
     params: z.object({ slug: z.string().max(60) }),
     body: z.object({ definition: z.record(z.string(), z.unknown()), note: z.string().trim().min(3).max(500) }),
     handler: async ({ sql, params, body, user }) => {

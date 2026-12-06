@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { FEEDBACK_CATEGORIES, FEEDBACK_CATEGORY_LABELS, STAFF_ACCESS, FEEDBACK_MAX_CHARS, FEEDBACK_MIN_CHARS, FEEDBACK_STATES, feedbackContact, feedbackMachine, feedbackPagePath, screenFeedback, uuidv7, type FeedbackCommand, type FeedbackState } from '@bw/domain';
-import { iso, many, one } from '../db/database.js';
+import { count, iso, many, one } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, notFound, sha256, tooMany } from '../platform/platform.js';
 import { type Row } from './rows.js';
@@ -13,6 +13,9 @@ import { type Row } from './rows.js';
  * the triage columns. Status changes go into the audit log.
  */
 
+/** Feedback rows with the sender's and the last staff editor's names. */
+const WITH_NAMES = `select f.*, u.display_name, u.phone_e164, ub.display_name as updated_by_name from feedback f
+          left join users u on u.id = f.user_id left join users ub on ub.id = f.updated_by`;
 
 const hashOf = (s: Services, kind: string, value: string) => sha256(`${s.config.authSecret}:feedback:${kind}:${value}`);
 
@@ -40,22 +43,24 @@ export function registerFeedback(app: FastifyInstance, s: Services) {
       const lim = s.pack.limits;
       const ipHash = hashOf(s, 'ip', client.ip);
       const deviceHash = client.deviceId ? hashOf(s, 'device', client.deviceId) : null;
-      const perIp = await one<{ n: number }>(sql, `select count(*)::int as n from feedback where ip_hash = $1 and created_at > now() - interval '1 hour'`, [ipHash]);
-      if ((perIp?.n ?? 0) >= lim.feedbackPerIpPerHour) throw tooMany('Thanks, we have had a lot of feedback from this connection. Try again in an hour.', 3600);
-      if (deviceHash) {
-        const perDevice = await one<{ n: number }>(sql, `select count(*)::int as n from feedback where device_hash = $1 and created_at > now() - interval '1 hour'`, [deviceHash]);
-        if ((perDevice?.n ?? 0) >= lim.feedbackPerDevicePerHour) throw tooMany('Thanks, we have had a lot of feedback from this device. Try again in an hour.', 3600);
+      const lastHour = async (column: 'ip_hash' | 'device_hash' | 'user_id', value: string) =>
+        count(sql, `select count(*)::int as n from feedback where ${column} = $1 and created_at > now() - interval '1 hour'`, [value]);
+      if ((await lastHour('ip_hash', ipHash)) >= lim.feedbackPerIpPerHour) {
+        throw tooMany('Thanks, we have had a lot of feedback from this connection. Try again in an hour.', 3600);
       }
-      if (user) {
-        const perUser = await one<{ n: number }>(sql, `select count(*)::int as n from feedback where user_id = $1 and created_at > now() - interval '1 hour'`, [user.id]);
-        if ((perUser?.n ?? 0) >= lim.feedbackPerDevicePerHour) throw tooMany('Thanks, we have had a lot of feedback from you this hour. Try again later.', 3600);
+      if (deviceHash && (await lastHour('device_hash', deviceHash)) >= lim.feedbackPerDevicePerHour) {
+        throw tooMany('Thanks, we have had a lot of feedback from this device. Try again in an hour.', 3600);
       }
+      if (user && (await lastHour('user_id', user.id)) >= lim.feedbackPerDevicePerHour) {
+        throw tooMany('Thanks, we have had a lot of feedback from you this hour. Try again later.', 3600);
+      }
+      const fieldError = (path: string, message: string) => badRequest('VALIDATION_FAILED', 'Check the form.', [{ path, message }]);
       const contact = feedbackContact(body.contact);
-      if (contact === 'invalid') throw badRequest('VALIDATION_FAILED', 'Check the form.', [{ path: 'contact', message: 'Enter an email address or a phone number, or leave it empty.' }]);
-      if (contact && !body.contactOk) throw badRequest('VALIDATION_FAILED', 'Check the form.', [{ path: 'contactOk', message: 'Tick "you may contact me" if you want a reply at this address.' }]);
+      if (contact === 'invalid') throw fieldError('contact', 'Enter an email address or a phone number, or leave it empty.');
+      if (contact && !body.contactOk) throw fieldError('contactOk', 'Tick "you may contact me" if you want a reply at this address.');
       const screened = screenFeedback(body.message, s.pack);
       if (screened.message.replace(/\[(email|number)\]/g, '').trim().length < FEEDBACK_MIN_CHARS) {
-        throw badRequest('VALIDATION_FAILED', 'Check the form.', [{ path: 'message', message: 'Describe what happened in words. Put contact details in the contact box instead.' }]);
+        throw fieldError('message', 'Describe what happened in words. Put contact details in the contact box instead.');
       }
       const id = uuidv7();
       await sql.query(
@@ -70,8 +75,7 @@ export function registerFeedback(app: FastifyInstance, s: Services) {
     method: 'GET', url: '/v1/moderation/feedback', auth: 'staff', staffRoles: STAFF_ACCESS.feedback,
     query: z.object({ status: z.enum(FEEDBACK_STATES).optional(), category: z.enum(FEEDBACK_CATEGORIES).optional() }),
     handler: async ({ sql, query }) => {
-      const rows = await many<Row>(sql, `select f.*, u.display_name, u.phone_e164, ub.display_name as updated_by_name from feedback f
-          left join users u on u.id = f.user_id left join users ub on ub.id = f.updated_by
+      const rows = await many<Row>(sql, `${WITH_NAMES}
           where ($1::text is null or f.status = $1) and ($2::text is null or f.category = $2)
           order by case f.status when 'open' then 0 when 'triaged' then 1 else 2 end, f.created_at desc limit 200`,
         [query.status ?? null, query.category ?? null]);
@@ -97,8 +101,7 @@ export function registerFeedback(app: FastifyInstance, s: Services) {
       const note = body.note || null;
       await sql.query(`update feedback set status = $2, staff_note = coalesce($3, staff_note), updated_by = $4, updated_at = now() where id = $1`, [f.id, next, note, user.id]);
       await audit(sql, { actorUserId: user.id, action: `feedback.${command}`, targetType: 'feedback', targetId: f.id, reason: note, metadata: { from: f.status, to: next, category: f.category } });
-      const r = await one<Row>(sql, `select f.*, u.display_name, u.phone_e164, ub.display_name as updated_by_name from feedback f
-          left join users u on u.id = f.user_id left join users ub on ub.id = f.updated_by where f.id = $1`, [f.id]);
+      const r = await one<Row>(sql, `${WITH_NAMES} where f.id = $1`, [f.id]);
       return view(r!);
     },
   });

@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DELETION_EFFECTS, maskPhone, normalizePhone, RETAINED_AFTER_DELETION, slugify, uuidv7 } from '@bw/domain';
-import { iso, many, one, type Sql } from '../db/database.js';
-import { issueSession, PUBLIC_PACK_CACHE, route, staffSessionVerified, type Client, type Services } from '../http/route.js';
+import { count, iso, many, one, type Sql } from '../db/database.js';
+import { issueSession, PUBLIC_PACK_CACHE, route, staffSessionVerified, type Actor, type Client, type Services } from '../http/route.js';
 import { ApiError, audit, badRequest, conflict, forbidden, newOtp, notFound, publish, sha256, tooMany, unauthorized, unprocessable } from '../platform/platform.js';
 import { inBackground } from '../platform/background.js';
 import { recordRefusal, reserveSms, sendSms } from '../platform/sms.js';
@@ -13,6 +13,22 @@ const OTP_TTL_MIN = 10;
 const OTP_MAX_ATTEMPTS = 5;
 
 const codeHash = (s: Services, phone: string, code: string) => sha256(`${s.config.authSecret}:${phone}:${code}`);
+
+/** The number in this market's form, or a 400; `hint` names the market's calling code (forms that ask for a new number). */
+function phoneOrThrow(s: Services, raw: string, hint = false) {
+  const phone = normalizePhone(raw, s.pack);
+  if (phone) return phone;
+  throw badRequest('INVALID_PHONE', hint ? `Enter a mobile number for this market (${s.pack.phone.defaultCallingCode}).` : 'Enter a valid mobile number.');
+}
+
+const knownArea = (s: Services, code: string) => s.pack.regions.some((r) => r.areas.some((a) => a.code === code));
+
+/** Verified businesses reserve their trading name; close matches are refused (§3.11, impersonation control). */
+async function refuseReservedName(sql: Sql, name: string, exceptOrgId: string | null = null) {
+  const reserved = await one<{ name: string }>(sql, `select name from organizations
+    where reserved_name and ($2::uuid is null or id <> $2) and similarity(lower(name), lower($1)) > 0.6 limit 1`, [name, exceptOrgId]);
+  if (reserved) throw conflict('NAME_RESERVED', `“${reserved.name}” is a verified business name. Choose a name that clearly identifies your own business.`);
+}
 
 export async function uniqueHandle(sql: Sql, name: string): Promise<string> {
   const base = slugify(name, 40) || 'seller';
@@ -70,13 +86,16 @@ async function issueOtp(sql: Sql, s: Services, phone: string, client: Client, pu
   for (const k of [`otp:phone:${phone}`, `otp:ip:${client.ip}`, ...(client.deviceId ? [`otp:device:${client.deviceId}`] : [])]) {
     await sql.query(`select pg_advisory_xact_lock(hashtextextended($1, 0))`, [k]);
   }
-  const perNumber = await one<{ n: number }>(sql, `select count(*)::int as n from otp_codes where phone_e164 = $1 and created_at > now() - interval '1 hour'`, [phone]);
-  const perIp = await one<{ n: number }>(sql, `select count(*)::int as n from otp_codes where ip = $1 and created_at > now() - interval '1 hour'`, [client.ip]);
+  const lastHour = async (column: 'phone_e164' | 'ip' | 'device_id', value: string) =>
+    count(sql, `select count(*)::int as n from otp_codes where ${column} = $1 and created_at > now() - interval '1 hour'`, [value]);
+  const perNumber = await lastHour('phone_e164', phone);
+  const perIp = await lastHour('ip', client.ip);
   // SMS-pumping and enumeration protection (§3.14): limits per number, IP and device.
-  if ((perNumber?.n ?? 0) >= (s.config.otpLimitPerHour ?? lim.otpPerNumberPerHour) || (perIp?.n ?? 0) >= (s.config.otpLimitPerHour ?? lim.otpPerIpPerHour)) throw tooMany('Too many codes requested. Wait a while before trying again.', 3600);
-  if (client.deviceId) {
-    const perDevice = await one<{ n: number }>(sql, `select count(*)::int as n from otp_codes where device_id = $1 and created_at > now() - interval '1 hour'`, [client.deviceId]);
-    if ((perDevice?.n ?? 0) >= lim.otpPerIpPerHour) throw tooMany('Too many codes requested from this device.', 3600);
+  if (perNumber >= (s.config.otpLimitPerHour ?? lim.otpPerNumberPerHour) || perIp >= (s.config.otpLimitPerHour ?? lim.otpPerIpPerHour)) {
+    throw tooMany('Too many codes requested. Wait a while before trying again.', 3600);
+  }
+  if (client.deviceId && (await lastHour('device_id', client.deviceId)) >= lim.otpPerIpPerHour) {
+    throw tooMany('Too many codes requested from this device.', 3600);
   }
   // The daily SMS caps (market pack `messaging`): past one, codes by SMS pause and ops are told.
   const reserved = await reserveSms(sql, s.pack, phone);
@@ -110,6 +129,12 @@ async function checkOtp(sql: Sql, s: Services, phone: string, code: string, purp
   return otp.id;
 }
 
+/** The person's role in an organization, or null when they are not a member. */
+export async function memberRole(sql: Sql, orgId: string, userId: string): Promise<string | null> {
+  return (await one<{ role: string }>(sql, `select role from org_members where org_id = $1 and user_id = $2`, [orgId, userId]))?.role ?? null;
+}
+export const isMember = async (sql: Sql, orgId: string, userId: string) => (await memberRole(sql, orgId, userId)) !== null;
+
 /** Which org a seller acts for: the requested one if they are a member with a posting role, else their personal org. */
 export async function actingOrg(sql: Sql, userId: string, orgId?: string | null): Promise<{ id: string; kind: string; role: string; name: string }> {
   const rows = await many<{ id: string; kind: string; role: string; name: string; closed_at: unknown }>(sql,
@@ -140,12 +165,8 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
     // System context: a browser that is still signed in may ask for a code for another number (sign-in is not their data).
     systemContext: true,
     body: z.object({ phone: z.string().min(6).max(24) }),
-    handler: async ({ sql, body, client }) => {
-      const phone = normalizePhone(body.phone, s.pack);
-      if (!phone) throw badRequest('INVALID_PHONE', `Enter a mobile number for this market (${s.pack.phone.defaultCallingCode}).`);
-      // Same response whether or not an account exists.
-      return issueOtp(sql, s, phone, client, 'sign_in', null);
-    },
+    // Same response whether or not an account exists.
+    handler: async ({ sql, body, client }) => issueOtp(sql, s, phoneOrThrow(s, body.phone, true), client, 'sign_in', null),
   });
 
   route(app, s, {
@@ -160,8 +181,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
       deviceLabel: z.string().trim().max(80).optional(),
     }),
     handler: async ({ sql, body, client }) => {
-      const phone = normalizePhone(body.phone, s.pack);
-      if (!phone) throw badRequest('INVALID_PHONE', 'Enter a valid mobile number.');
+      const phone = phoneOrThrow(s, body.phone);
       const otpId = await checkOtp(sql, s, phone, body.code, 'sign_in', null, false);
       let user = await one<{ id: string; status: string; display_name: string; last_seen_at: unknown }>(sql, `select id, status, display_name, last_seen_at from users where phone_e164 = $1`, [phone]);
       // Recycled numbers (§3.11): a dormant account, reached from a device it has never used, asks first.
@@ -201,7 +221,9 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, { method: 'GET', url: '/v1/me', auth: 'user', handler: async ({ sql, user }) => meView(sql, user.id, { s, sessionId: user.sessionId }) });
+  /** The signed-in person's account as this session sees it. */
+  const me = (sql: Sql, user: Actor) => meView(sql, user.id, { s, sessionId: user.sessionId });
+  route(app, s, { method: 'GET', url: '/v1/me', auth: 'user', handler: async ({ sql, user }) => me(sql, user) });
 
   // Correction (§20.2): name, email and, below, the phone number.
   route(app, s, {
@@ -213,7 +235,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
       // The personal seller account carries the person's name on their listings and chats.
       if (body.displayName) await sql.query(`update organizations set name = $2 where kind = 'personal' and id in (select org_id from org_members where user_id = $1 and role = 'owner')`, [user.id, body.displayName]);
       await audit(sql, { actorUserId: user.id, action: 'account.updated', targetType: 'User', targetId: user.id, metadata: { fields: Object.keys(body) } });
-      return meView(sql, user.id, { s, sessionId: user.sessionId });
+      return me(sql, user);
     },
   });
 
@@ -225,10 +247,9 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
     body: z.object({ phone: z.string().min(6).max(24) }),
     handler: async ({ sql, body, user, client }) => {
       if (!user) throw unauthorized();
-      const phone = normalizePhone(body.phone, s.pack);
-      if (!phone) throw badRequest('INVALID_PHONE', `Enter a mobile number for this market (${s.pack.phone.defaultCallingCode}).`);
-      const me = await one<{ phone_e164: string | null }>(sql, `select phone_e164 from users where id = $1`, [user.id]);
-      if (me?.phone_e164 === phone) throw unprocessable('SAME_PHONE', 'That is already your number.');
+      const phone = phoneOrThrow(s, body.phone, true);
+      const current = await one<{ phone_e164: string | null }>(sql, `select phone_e164 from users where id = $1`, [user.id]);
+      if (current?.phone_e164 === phone) throw unprocessable('SAME_PHONE', 'That is already your number.');
       if (await one(sql, `select 1 from users where phone_e164 = $1`, [phone])) throw conflict('PHONE_IN_USE', 'Another account uses that number. Sign in with it, or delete that account first.');
       return issueOtp(sql, s, phone, client, 'phone_change', user.id);
     },
@@ -239,8 +260,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
     body: z.object({ phone: z.string().min(6).max(24), code: z.string().regex(/^\d{6}$/) }),
     handler: async ({ sql, body, user }) => {
       if (!user) throw unauthorized();
-      const phone = normalizePhone(body.phone, s.pack);
-      if (!phone) throw badRequest('INVALID_PHONE', 'Enter a valid mobile number.');
+      const phone = phoneOrThrow(s, body.phone);
       await checkOtp(sql, s, phone, body.code, 'phone_change', user.id, true);
       if (await one(sql, `select 1 from users where phone_e164 = $1 and id <> $2`, [phone, user.id])) throw conflict('PHONE_IN_USE', 'Another account uses that number.');
       const old = await one<{ phone_e164: string | null }>(sql, `select phone_e164 from users where id = $1`, [user.id]);
@@ -248,7 +268,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
       await audit(sql, { actorUserId: user.id, action: 'account.phone_changed', targetType: 'User', targetId: user.id, metadata: { from: old?.phone_e164 ? maskPhone(old.phone_e164) : null, to: maskPhone(phone) } });
       // Tell the old number, so a takeover does not go unnoticed.
       if (old?.phone_e164) await sendSms(sql, s.pack, s.sms, old.phone_e164, `The phone number on your KoleNest account was changed to ${maskPhone(phone)}. If this was not you, contact support now.`, 'notification');
-      return meView(sql, user.id, { s, sessionId: user.sessionId });
+      return me(sql, user);
     },
   });
 
@@ -293,16 +313,14 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
     method: 'POST', url: '/v1/businesses', auth: 'user',
     body: z.object({ name: z.string().trim().min(2).max(80), email: z.email(), areaCode: z.string().max(40) }),
     handler: async ({ sql, body, user }) => {
-      if (!s.pack.regions.some((r) => r.areas.some((a) => a.code === body.areaCode))) throw badRequest('INVALID_AREA', 'Choose an area in this market.');
-      // Verified businesses can reserve their trading name; close matches are refused (§3.11, impersonation control).
-      const reserved = await one<{ name: string }>(sql, `select name from organizations where reserved_name and similarity(lower(name), lower($1)) > 0.6 limit 1`, [body.name]);
-      if (reserved) throw conflict('NAME_RESERVED', `“${reserved.name}” is a verified business name. Choose a name that clearly identifies your own business.`);
+      if (!knownArea(s, body.areaCode)) throw badRequest('INVALID_AREA', 'Choose an area in this market.');
+      await refuseReservedName(sql, body.name);
       const id = uuidv7();
       await sql.query(`insert into organizations (id, kind, name, handle, business_email, area_code, created_by) values ($1, 'business', $2, $3, $4, $5, $6)`,
         [id, body.name, await uniqueHandle(sql, body.name), body.email, body.areaCode, user.id]);
       await sql.query(`insert into org_members (org_id, user_id, role) values ($1, $2, 'owner')`, [id, user.id]);
       await audit(sql, { actorUserId: user.id, action: 'business.created', targetType: 'Organization', targetId: id, metadata: { name: body.name } });
-      return { id, me: await meView(sql, user.id, { s, sessionId: user.sessionId }) };
+      return { id, me: await me(sql, user) };
     },
   });
 
@@ -319,13 +337,12 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
         `select m.role, o.kind, o.reserved_name, o.closed_at, o.name from org_members m join organizations o on o.id = m.org_id where m.org_id = $1 and m.user_id = $2`, [params.orgId, user.id]);
       if (!m || !['owner', 'admin'].includes(m.role)) throw forbidden('Only owners and admins can change seller settings.');
       if (m.closed_at) throw forbidden('This business has closed on Kọ́léNest.');
-      if (body.areaCode && !s.pack.regions.some((r) => r.areas.some((a) => a.code === body.areaCode))) throw badRequest('INVALID_AREA', 'Choose an area in this market.');
+      if (body.areaCode && !knownArea(s, body.areaCode)) throw badRequest('INVALID_AREA', 'Choose an area in this market.');
       if ((body.name || body.businessEmail) && m.kind !== 'business') throw badRequest('NOT_A_BUSINESS', 'Change your own name in your profile.');
       if (body.name && body.name !== m.name) {
         // A verified trading name is reserved; changing it goes through verification again (§3.11).
         if (m.reserved_name) throw conflict('NAME_VERIFIED', 'This business name is verified. Contact support to change it.');
-        const reserved = await one<{ name: string }>(sql, `select name from organizations where reserved_name and id <> $2 and similarity(lower(name), lower($1)) > 0.6 limit 1`, [body.name, params.orgId]);
-        if (reserved) throw conflict('NAME_RESERVED', `“${reserved.name}” is a verified business name. Choose a name that clearly identifies your own business.`);
+        await refuseReservedName(sql, body.name, params.orgId);
         await sql.query(`update organizations set name = $2 where id = $1`, [params.orgId, body.name]);
       }
       if (body.businessEmail) await sql.query(`update organizations set business_email = $2 where id = $1`, [params.orgId, body.businessEmail]);
@@ -334,7 +351,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
            area_code = coalesce($5, area_code), business_address = case when $6::boolean then $7 else business_address end, publish_address = coalesce($8, publish_address) where id = $1`,
         [params.orgId, body.chatOnly ?? null, body.businessHours !== undefined, body.businessHours ?? null, body.areaCode ?? null, body.businessAddress !== undefined, body.businessAddress ?? null, body.publishAddress ?? null]);
       await audit(sql, { actorUserId: user.id, action: 'seller.settings_changed', targetType: 'Organization', targetId: params.orgId, metadata: { fields: Object.keys(body) } });
-      return meView(sql, user.id, { s, sessionId: user.sessionId });
+      return me(sql, user);
     },
   });
 

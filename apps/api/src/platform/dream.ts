@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { RENDER_SIZE, createOpenAiRender, isPng } from './render.js';
-import { askModel } from './ask.js';
-import { clip, type Fetch } from './providers.js';
+import { RENDER_SIZE, b64Image, createOpenAiRender, isPng } from './render.js';
+import { apiOf, askModel, firstAnswer, GEMINI_BASE, geminiHeaders, modelChain, OPENAI_BASE, type ModelSettings, type OpenAiSettings } from './ask.js';
+import { anthropicClient, clip, SERVER_FALLBACK } from './providers.js';
 
 /**
  * "Dream renders": AI-painted photoreal impressions of a design, and Claude as the art director who checks each
@@ -48,14 +48,6 @@ export const DEFAULT_GEMINI_DREAM_MODELS = 'gemini-nano-banana-2.1,gemini-3.1-fl
 /** Landscape, the shape of an architectural view. */
 export const DREAM_ASPECT = '16:9';
 
-export interface GeminiDreamSettings {
-  apiKey: string;
-  model: string;
-  fetch?: Fetch;
-  baseUrl?: string;
-  timeoutMs?: number;
-  warn?: (m: string) => void;
-}
 
 /**
  * The last image in the interaction's `model_output` steps (thought steps may hold draft images and are skipped),
@@ -76,51 +68,37 @@ export function interactionImage(body: unknown): DreamImage | null {
   return mimeType ? { data: buf, mimeType } : null;
 }
 
-export function createGeminiDream(cfg: GeminiDreamSettings): DreamProvider {
-  const fetchImpl = cfg.fetch ?? globalThis.fetch;
-  const base = (cfg.baseUrl ?? 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '');
-  const warn = cfg.warn ?? ((m: string) => console.warn(m));
-  const models = (cfg.model || DEFAULT_GEMINI_DREAM_MODELS).split(',').map((m) => m.trim()).filter(Boolean);
+export function createGeminiDream(cfg: ModelSettings): DreamProvider {
+  const api = apiOf(cfg, GEMINI_BASE);
+  const models = modelChain(cfg.model || DEFAULT_GEMINI_DREAM_MODELS);
   const once = async (model: string, { prompt, image }: DreamInput): Promise<DreamImage | 'next' | null> => {
     const input = [
       ...(image ? [{ type: 'image', mime_type: image.mimeType, data: image.data.toString('base64') }] : []),
       { type: 'text', text: prompt },
     ];
-    const { body, retry } = await askModel({ name: `gemini dream: ${model}`, url: `${base}/interactions`, headers: { 'x-goog-api-key': cfg.apiKey, 'content-type': 'application/json' }, body: JSON.stringify({ model, input, response_format: { type: 'image', mime_type: 'image/jpeg', aspect_ratio: DREAM_ASPECT } }), timeoutMs: cfg.timeoutMs ?? 150_000, fetch: fetchImpl, warn });
+    const { body, retry } = await askModel({
+      ...api, name: `gemini dream: ${model}`, url: `${api.base}/interactions`, headers: geminiHeaders(cfg.apiKey), timeoutMs: cfg.timeoutMs ?? 150_000,
+      body: JSON.stringify({ model, input, response_format: { type: 'image', mime_type: 'image/jpeg', aspect_ratio: DREAM_ASPECT } }),
+    });
     if (!body) return retry ? 'next' : null;
-    if (body?.status && body.status !== 'completed') { warn(`gemini dream: ${model} status ${String(body.status).slice(0, 30)}`); return 'next'; }
+    if (body?.status && body.status !== 'completed') { api.warn(`gemini dream: ${model} status ${String(body.status).slice(0, 30)}`); return 'next'; }
     const out = interactionImage(body);
-    if (!out) { warn(`gemini dream: ${model} gave no PNG or JPEG image`); return 'next'; }
-    return out;
+    if (!out) api.warn(`gemini dream: ${model} gave no PNG or JPEG image`);
+    return out ?? 'next';
   };
-  return {
-    kind: 'gemini',
-    model: models.join(','),
-    async dream(input) {
-      for (const m of models) {
-        const r = await once(m, input);
-        if (r === null) return null;
-        if (r !== 'next') return r;
-      }
-      return null;
-    },
-  };
+  return { kind: 'gemini', model: models.join(','), dream: (input) => firstAnswer(models, (m) => once(m, input)) };
 }
 
 // ---------------------------------------------------------------- OpenAI (Images API)
-
-export interface OpenAiDreamSettings { apiKey: string; model?: string; fetch?: Fetch; baseUrl?: string; timeoutMs?: number; warn?: (m: string) => void }
 
 /**
  * OpenAI images: with a snapshot, the existing photoreal render path (POST /v1/images/edits); without one,
  * POST /v1/images/generations (JSON; GPT image models answer with base64 in `data[0].b64_json`).
  */
-export function createOpenAiDream(cfg: OpenAiDreamSettings): DreamProvider {
+export function createOpenAiDream(cfg: OpenAiSettings): DreamProvider {
   const model = cfg.model || 'gpt-image-1.5';
-  const fetchImpl = cfg.fetch ?? globalThis.fetch;
-  const base = (cfg.baseUrl ?? 'https://api.openai.com/v1').replace(/\/$/, '');
-  const warn = cfg.warn ?? ((m: string) => console.warn(m));
-  const edits = createOpenAiRender({ ...cfg, model, warn: (m) => warn(m.replace('openai render', 'openai dream')) });
+  const api = apiOf(cfg, OPENAI_BASE);
+  const edits = createOpenAiRender({ ...cfg, model, warn: (m) => api.warn(m.replace('openai render', 'openai dream')) });
   return {
     kind: 'openai',
     model,
@@ -130,14 +108,14 @@ export function createOpenAiDream(cfg: OpenAiDreamSettings): DreamProvider {
         const out = await edits.render({ png: image.data, prompt });
         return out ? { data: out.png, mimeType: 'image/png' } : null;
       }
-      const { body } = await askModel({ name: 'openai dream:', url: `${base}/images/generations`, headers: { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json' }, body: JSON.stringify({ model, prompt, n: 1, size: RENDER_SIZE, quality: 'medium', output_format: 'png' }), timeoutMs: cfg.timeoutMs ?? 150_000, fetch: fetchImpl, warn });
-      if (!body) return null;
-      const b64 = body?.data?.[0]?.b64_json;
-      if (typeof b64 !== 'string' || !b64) { warn('openai dream: no image in the response'); return null; }
-      const data = Buffer.from(b64, 'base64');
-      const mimeType = imageMime(data);
-      if (!mimeType) { warn('openai dream: the response is not a PNG or JPEG'); return null; }
-      return { data, mimeType };
+      const { body } = await askModel({
+        ...api, name: 'openai dream:', url: `${api.base}/images/generations`, headers: { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ model, prompt, n: 1, size: RENDER_SIZE, quality: 'medium', output_format: 'png' }), timeoutMs: cfg.timeoutMs ?? 150_000,
+      });
+      const data = b64Image(body, api.warn, 'openai dream');
+      const mimeType = data && imageMime(data);
+      if (data && !mimeType) api.warn('openai dream: the response is not a PNG or JPEG');
+      return data && mimeType ? { data, mimeType } : null;
     },
   };
 }
@@ -168,9 +146,8 @@ Be strict about storeys, roof form and wings; be lenient about everything else. 
 
 /** Anthropic's Claude comparing the painting with the 3D model. Structured output: a valid verdict or nothing. */
 export async function createClaudeChecker(cfg: { apiKey: string; model: string }): Promise<CheckerProvider> {
-  const { default: Anthropic } = await import('@anthropic-ai/sdk');
   const { betaZodOutputFormat } = await import('@anthropic-ai/sdk/helpers/beta/zod');
-  const client = new Anthropic({ apiKey: cfg.apiKey, timeout: 90_000, maxRetries: 1 });
+  const client = await anthropicClient(cfg.apiKey, 90_000);
   return {
     live: true,
     model: cfg.model,
@@ -179,9 +156,7 @@ export async function createClaudeChecker(cfg: { apiKey: string; model: string }
       const res = await client.beta.messages.parse({
         model: cfg.model,
         max_tokens: 4000,
-        // On a policy decline the API retries on a fallback model in the same call.
-        betas: ['server-side-fallback-2026-07-01'],
-        fallbacks: 'default',
+        ...SERVER_FALLBACK,
         output_config: { effort: 'low', format: betaZodOutputFormat(CheckOutput) },
         system: CHECKER_SYSTEM,
         messages: [{
