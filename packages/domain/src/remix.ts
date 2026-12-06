@@ -10,7 +10,7 @@
  * Buildings other than one- and two-storey houses keep the engine's own designs.
  */
 import { conceptMetrics, conceptTitle, distinctDesigns, massingDistance, planDistance, type ConceptMetrics } from './concepts';
-import { DEFAULT_DESIGN_CONFIG, buildingLines, candidateDesigns, generateDesigns, normaliseBrief, type Design, type DesignBrief, type DesignConfig, type Plot, type Rect } from './design';
+import { DEFAULT_DESIGN_CONFIG, candidateDesigns, generateDesigns, normaliseBrief, type Design, type DesignBrief, type DesignConfig, type Plot } from './design';
 import { BUILDING_TYPES, isHouse } from './building';
 import { HOME_ROOMS, askFor, askedRooms, gardenRooms, outdoorSteps, type HomeRoomKey } from './home-rooms';
 import { LIBRARY_PATTERNS, SPECIAL_ARRANGEMENTS, allRecipeKeys, recipeFromKey, recipeKey, remixRecipes, type PatternPrefs, type PatternSourceKind, type PlanPattern } from './patterns';
@@ -19,7 +19,6 @@ import { bedroomLine } from './links';
 import { ENGINE_CHOICE, leanWeight, type Leaning } from './choices';
 import { ideaOf } from './ideas';
 import { layoutGuide, readPolicy } from './layout-policy';
-import { r2 } from './num';
 import { VARIANT_KNOBS, engineVariant, variantOf } from './variants';
 import { DNA_WORDS, dnaDifferent, genuinelyDifferent, layoutDna, sharedTraits, type LayoutDna } from './dna';
 import { attemptSeed, findDesign, freeDesign, freeDesigns, seededRandom, wellPlanned } from './solver';
@@ -589,22 +588,4 @@ export function fitAdvice(plot: Plot, briefIn: DesignBrief, cfg: DesignConfig = 
   const out: FitAdvice[] = [];
   for (const t of tries) { if (out.length === 3) break; if (fits(t.patch)) out.push(t); }
   return out;
-}
-
-// ---------------------------------------------------------------- where it stands
-
-/** One of the middling ones: ground for the smallest would leave little to choose from. */
-const middling = (ds: Design[]): Design | undefined => [...ds].sort((a, b) => a.footprint.w * a.footprint.d - b.footprint.w * b.footprint.d)[Math.floor(ds.length * 0.6)];
-
-/** A first suggestion for where the building stands and how big: what the brief would take, set back behind the parking. */
-export function suggestedSite(plot: Plot, briefIn: Partial<DesignBrief>, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): Rect {
-  const { site: _, ...rest } = normaliseBrief(briefIn); const lines = buildingLines(plot, cfg); const home = isHouse(rest.type) && rest.storeys <= 2;
-  // A gym never shares a wall with a bedroom, so it usually stands in the garden: the house is sized without it.
-  const steps = outdoorSteps(rest), garden = steps.length ? { ...rest, garden: steps[steps.length - 1]! } : null;
-  const free = (b: DesignBrief | null) => (b ? middling(freeDesigns(plot, b, { seed: 1, tries: 160, count: 10, cfg })) : undefined);
-  const d = home ? (rest.features.includes('gym') ? free(garden) ?? free(rest) : free(rest) ?? free(garden)) ?? generateDesigns(plot, rest, cfg).designs.find((x) => x.storeys === rest.storeys)
-    : generateDesigns(plot, rest, cfg).designs[0];
-  const w = Math.min(lines.w, Math.max(6, Math.ceil(((d?.footprint.w ?? lines.w * 0.8) + (home ? 1 : 0.4)) * 2) / 2)), dd = Math.min(lines.d, Math.max(6, Math.ceil(((d?.footprint.d ?? lines.d * 0.5) + (home ? 1.5 : 0.4)) * 2) / 2));
-  const x = d ? Math.min(lines.x + lines.w - w, Math.max(lines.x, d.footprint.x - 0.2)) : lines.x + (lines.w - w) / 2; const y = Math.min(lines.y + lines.d - dd, Math.max(lines.y, d?.footprint.y ?? lines.y));
-  return { x: r2(x), y: r2(y), w: r2(w), d: r2(dd) };
 }

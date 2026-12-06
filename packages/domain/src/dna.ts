@@ -200,12 +200,6 @@ export function sharedTraits(a: LayoutDna, b: LayoutDna): (keyof LayoutDna)[] {
   return DNA_TRAITS.filter((t) => a[t] === b[t] && !(t === 'stairs' && a.stairs === 'none') && !(t === 'private' && a.private === 'none'));
 }
 export const dnaDifferent = (a: LayoutDna, b: LayoutDna) => sharedTraits(a, b).length <= DNA_MAX_SHARED;
-export const dnaKey = (x: LayoutDna) => DNA_TRAITS.map((t) => x[t]).join('|');
-
-/** In a few words, how `a` differs from `b` (for "why it differs" lines). */
-export function dnaDifference(a: LayoutDna, b: LayoutDna): string[] {
-  return DNA_TRAITS.filter((t) => a[t] !== b[t]).map((t) => (DNA_WORDS[t] as Record<string, string>)[a[t]]!);
-}
 
 /**
  * Genuinely different, as the page and the scores use it. Houses: the brief's DNA rule (at most two of the six traits

@@ -37,8 +37,3 @@ export function engineVariant(d: Design, knobs: string, cfg: DesignConfig = DEFA
   if (knobs.includes('s') && !out.openings.some((o) => o.storey === 0 && o.external && o.dir === 'v' && /front door|main entrance/i.test(o.label))) return null;
   return out;
 }
-
-/** The base design and its passing variants. */
-export function withVariants(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): Design[] {
-  return [d, ...VARIANT_KNOBS.map((k) => engineVariant(d, k, cfg)).filter((x): x is Design => !!x)];
-}
