@@ -68,7 +68,8 @@ export function normaliseLayout(layout: AiLayout, briefIn: Partial<DesignBrief>)
     .filter((r) => r.w > 0.2 && r.d > 0.2);
   // Tall buildings: the AI draws the ground floor and one typical upper floor; the rest repeat it.
   const top = Math.max(0, ...rooms.map((r) => r.storey));
-  if (brief.storeys >= 4 && top >= 1 && top < brief.storeys - 1) {
+  const repeats = brief.storeys >= 4 && top >= 1 && top < brief.storeys - 1;
+  if (repeats) {
     const typical = rooms.filter((r) => r.storey === 1);
     for (let s = top + 1; s < brief.storeys; s++) rooms = [...rooms, ...typical.map((r) => ({ ...r, storey: s, name: r.name.replace(/\b1(\d{2})\b/, `${s}$1`).replace(/(Flat|Ward|Shop|Classroom|Office suite) 1/, `$1 ${s}`) }))];
     for (const b of blocks) if (typical.some((r) => r.block === b.id)) b.storeys = brief.storeys;
@@ -83,7 +84,7 @@ export function normaliseLayout(layout: AiLayout, briefIn: Partial<DesignBrief>)
     }))
     .slice(0, 120);
   // Balconies on a repeated typical floor repeat with it.
-  if (brief.storeys >= 4 && top >= 1 && top < brief.storeys - 1) {
+  if (repeats) {
     const typical = elements.filter((e) => e.storey === 1 && e.kind === 'balcony');
     for (let s = top + 1; s < brief.storeys; s++) elements = [...elements, ...typical.map((e) => ({ ...e, storey: s }))];
   }
