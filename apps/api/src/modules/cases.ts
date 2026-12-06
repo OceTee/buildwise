@@ -4,8 +4,9 @@ import { appealProblems, CASE_ACTOR, CASE_OUTCOME_KEYS, CASE_OUTCOMES, CASE_STAT
 import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Actor, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, forbidden, notFound, notify, publish, unprocessable } from '../platform/platform.js';
-import { orderSide, orgUsers, type OrderSide } from './parties.js';
+import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { type Row } from './rows.js';
+import { insert, fresh, ref, required, rowOr404 } from './shared.js';
 
 /**
  * Trust and safety cases, R3 third slice (spec §9.10, §13.3). A contested discrepancy or a disputed order becomes a
@@ -16,8 +17,7 @@ import { type Row } from './rows.js';
  * system context.
  */
 
-const ref = (n: number) => `CASE-${String(n).padStart(3, '0')}`;
-const poRef = (n: number) => `PO-${String(n).padStart(3, '0')}`;
+const caseRef = (n: number) => ref('CASE', n);
 const caseType = z.enum(CASE_TYPE_KEYS as [CaseType, ...CaseType[]]);
 const caseOutcome = z.enum(CASE_OUTCOME_KEYS as [CaseOutcome, ...CaseOutcome[]]);
 const OPEN = OPEN_CASE_STATES as readonly string[];
@@ -38,12 +38,11 @@ async function staffUsers(sql: Sql, roles: string[]) {
 const partyLink = (c: Row, side: CaseSide) => (side === 'client' ? `/projects/${c.project_id}/orders/${c.order_id}#cases` : `/provider/orders/${c.order_id}#cases`);
 async function tellSide(sql: Sql, c: Row, side: 'client' | 'provider' | 'both', title: string, body: string) {
   if (side !== 'provider') await notify(sql, await clientUsers(sql, c.order_id), { kind: 'case', title, body, link: partyLink(c, 'client') });
-  if (side !== 'client') await notify(sql, await orgUsers(sql, c.provider_org_id), { kind: 'case', title, body, link: partyLink(c, 'provider') });
+  if (side !== 'client') await notifyOrg(sql, c.provider_org_id, { kind: 'case', title, body, link: partyLink(c, 'provider') });
 }
 
 async function logMessage(sql: Sql, c: Row, m: { author: string | null; role: 'client' | 'provider' | 'staff' | 'system'; body: string; internal?: boolean }) {
-  await sql.query(`insert into case_messages (id, case_id, project_id, provider_org_id, author_user_id, author_role, body, internal) values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-    [uuidv7(), c.id, c.project_id, c.provider_org_id, m.author, m.role, m.body, !!m.internal]);
+  await insert(sql, 'case_messages', { id: uuidv7(), case_id: c.id, project_id: c.project_id, provider_org_id: c.provider_org_id, author_user_id: m.author, author_role: m.role, body: m.body, internal: !!m.internal });
 }
 
 // ---------------------------------------------------------------- opening a case
@@ -66,7 +65,7 @@ export async function openCase(sql: Sql, s: Services, i: OpenCaseInput): Promise
   const existing = i.discrepancyId
     ? await one<Row>(sql, `select * from cases where discrepancy_id = $1`, [i.discrepancyId])
     : await one<Row>(sql, `select * from cases where order_id = $1 and source = 'order' and state = any($2::text[])`, [i.order.id, OPEN]);
-  if (existing) return { id: existing.id, number: existing.number, reference: ref(existing.number), created: false, safety: existing.safety, emergencyMessage: existing.safety ? cfg.emergencyMessage : null };
+  if (existing) return { id: existing.id, number: existing.number, reference: caseRef(existing.number), created: false, safety: existing.safety, emergencyMessage: existing.safety ? cfg.emergencyMessage : null };
   const severity = defaultSeverity(i.type);
   const safety = isSafetyCase(i.type, severity);
   const now = new Date();
@@ -75,17 +74,17 @@ export async function openCase(sql: Sql, s: Services, i: OpenCaseInput): Promise
       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $17) returning *`,
     [id, i.type, severity, safety ? 'triaged' : 'open', i.source, i.order.id, i.discrepancyId ?? null, i.order.project_id, i.order.provider_org_id, i.raisedBy, i.raisedSide, i.summary,
       safety, safety ? now.toISOString() : null, responseDueAt(now, severity, cfg).toISOString(), safety ? now.toISOString() : null, now.toISOString()]))!;
-  await logMessage(sql, row, { author: null, role: 'system', body: `${ref(row.number)} opened by the ${i.raisedSide === 'client' ? 'client' : 'supplier'}: ${caseTypeLabel(i.type)}. ${i.summary}` });
+  await logMessage(sql, row, { author: null, role: 'system', body: `${caseRef(row.number)} opened by the ${i.raisedSide === 'client' ? 'client' : 'supplier'}: ${caseTypeLabel(i.type)}. ${i.summary}` });
   if (safety) {
     await logMessage(sql, row, { author: null, role: 'system', body: `Safety case: routed straight to the on-call safety owner. ${cfg.emergencyMessage}` });
-    await notify(sql, await staffUsers(sql, [cfg.safetyOwnerRole]), { kind: 'case', title: `Safety case ${ref(row.number)}: respond within the hour`, body: `${caseTypeLabel(i.type)} on ${poRef(i.order.number)}: ${i.summary}`, link: `/moderation/cases/${id}` });
+    await notify(sql, await staffUsers(sql, [cfg.safetyOwnerRole]), { kind: 'case', title: `Safety case ${caseRef(row.number)}: respond within the hour`, body: `${caseTypeLabel(i.type)} on ${ref('PO', i.order.number)}: ${i.summary}`, link: `/moderation/cases/${id}` });
     await publish(sql, 'CaseSafetyPaged', { caseId: id, orderId: i.order.id });
   }
   const other: CaseSide = i.raisedSide === 'client' ? 'provider' : 'client';
-  await tellSide(sql, row, other, `A case was opened on ${poRef(i.order.number)}`, `${ref(row.number)}: ${caseTypeLabel(i.type)}. Kọ́léNest staff will review it; you can add your side on the order page.`);
+  await tellSide(sql, row, other, `A case was opened on ${ref('PO', i.order.number)}`, `${caseRef(row.number)}: ${caseTypeLabel(i.type)}. Kọ́léNest staff will review it; you can add your side on the order page.`);
   await publish(sql, 'CaseOpened', { caseId: id, orderId: i.order.id, orgId: i.order.provider_org_id, severity, type: i.type, source: i.source });
   await audit(sql, { actorUserId: i.raisedBy, action: 'case.opened', targetType: 'Case', targetId: id, reason: i.summary, metadata: { orderId: i.order.id, discrepancyId: i.discrepancyId ?? null, type: i.type, severity, safety, source: i.source } });
-  return { id, number: row.number, reference: ref(row.number), created: true, safety, emergencyMessage: safety ? cfg.emergencyMessage : null };
+  return { id, number: row.number, reference: caseRef(row.number), created: true, safety, emergencyMessage: safety ? cfg.emergencyMessage : null };
 }
 
 // ---------------------------------------------------------------- views
@@ -95,7 +94,7 @@ async function discrepancyOf(sql: Sql, c: Row) {
   if (!x) return null;
   const line = await one<Row>(sql, `select description, unit from delivery_lines where delivery_id = $1 and line_key = $2`, [x.delivery_id, x.line_key]);
   return {
-    id: x.id, delivery: `DEL-${String(x.delivery_number).padStart(3, '0')}`, kind: x.kind, kindLabel: DISCREPANCY_LABEL[x.kind as DiscrepancyKind], quantity: String(x.quantity).replace(/\.?0+$/, ''),
+    id: x.id, delivery: ref('DEL', x.delivery_number), kind: x.kind, kindLabel: DISCREPANCY_LABEL[x.kind as DiscrepancyKind], quantity: String(x.quantity).replace(/\.?0+$/, ''),
     description: line?.description ?? '', unit: line?.unit ?? '', note: x.note, supplierResponse: x.supplier_response, state: x.state,
   };
 }
@@ -104,10 +103,10 @@ function base(s: Services, c: Row, o: Row) {
   const clock = caseClock(times(c), new Date(), s.pack.cases);
   const standing = standingOutcome({ outcome: c.outcome, appealOutcome: c.appeal_outcome, appealNewOutcome: c.appeal_new_outcome });
   return {
-    id: c.id, number: c.number, reference: ref(c.number), type: c.type, typeLabel: caseTypeLabel(c.type), severity: c.severity, severityLabel: SEVERITY_LABEL[c.severity as Severity],
+    id: c.id, number: c.number, reference: caseRef(c.number), type: c.type, typeLabel: caseTypeLabel(c.type), severity: c.severity, severityLabel: SEVERITY_LABEL[c.severity as Severity],
     state: c.state, stateLabel: CASE_STATE_LABEL[c.state as CaseState], source: c.source, summary: c.summary, raisedSide: c.raised_side, safety: c.safety,
     emergencyMessage: c.safety ? s.pack.cases.emergencyMessage : null, version: c.version,
-    order: { id: o.id, reference: poRef(o.number), state: o.state },
+    order: { id: o.id, reference: ref('PO', o.number), state: o.state },
     openedAt: iso(c.created_at), responseDueAt: iso(c.response_due_at), firstResponseAt: iso(c.first_response_at), responseOverdue: clock.responseOverdue,
     awaitingSide: c.state === 'awaiting_party' ? c.awaiting_side : null,
     proposal: c.proposed_resolution ? { text: c.proposed_resolution, at: iso(c.proposed_at) } : null,
@@ -132,12 +131,12 @@ async function messagesOf(sql: Sql, caseId: string, withInternal: boolean) {
 }
 
 async function partyCase(sql: Sql, user: Actor, id: string): Promise<{ c: Row; side: OrderSide }> {
-  const c = await one<Row>(sql, `select * from cases where id = $1`, [id]);
-  if (!c) throw notFound('Case');
-  const side = await orderSide(sql, user, c.order_id).catch(() => { throw notFound('Case'); });
-  return { c, side };
+  const c = await rowOr404(sql, 'cases', id, 'Case');
+  return { c, side: await sideFor(sql, user, c.order_id, 'Case') };
 }
 const canAct = (side: OrderSide) => side.side === 'provider' || side.canManage;
+/** An order the supplier never confirmed has no transaction to raise a case about. */
+const unconfirmed = (o: Row) => o.state === 'placed' || (o.state === 'cancelled' && !o.confirmed_at);
 
 async function partyView(sql: Sql, s: Services, c: Row, side: OrderSide, user: Actor) {
   const problems = appealProblems({ ...times(c), appealedBy: c.appealed_by }, canAct(side), new Date(), s.pack.cases);
@@ -171,9 +170,9 @@ export function registerCases(app: FastifyInstance, s: Services) {
       return {
         items, side: side.side,
         // Any confirmed order can take a case, closed ones included (a defect can show after closing).
-        canRaise: canAct(side) && side.o.state !== 'placed' && !(side.o.state === 'cancelled' && !side.o.confirmed_at),
+        canRaise: canAct(side) && !unconfirmed(side.o),
         types: CASE_TYPE_KEYS.map((t) => ({ value: t, label: caseTypeLabel(t), safety: isSafetyCase(t) })),
-        openDiscrepancies: discrepancies.map((x) => ({ id: x.id, label: `DEL-${String(x.number).padStart(3, '0')}: ${DISCREPANCY_LABEL[x.kind as DiscrepancyKind]}` })),
+        openDiscrepancies: discrepancies.map((x) => ({ id: x.id, label: `${ref('DEL', x.number)}: ${DISCREPANCY_LABEL[x.kind as DiscrepancyKind]}` })),
         emergencyMessage: cfg.emergencyMessage,
       };
     },
@@ -185,7 +184,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
     handler: async ({ sql, params, body, user }) => {
       const side = await orderSide(sql, user, params.id);
       if (!canAct(side)) throw forbidden('Only the project owner or a manager can raise a case for the client.');
-      if (side.o.state === 'placed' || (side.o.state === 'cancelled' && !side.o.confirmed_at)) throw conflict('NO_TRANSACTION', 'The supplier has not confirmed this order. Cancel it instead.');
+      if (unconfirmed(side.o)) throw conflict('NO_TRANSACTION', 'The supplier has not confirmed this order. Cancel it instead.');
       if (body.discrepancyId && !(await one(sql, `select 1 from delivery_discrepancies where id = $1 and order_id = $2`, [body.discrepancyId, side.o.id]))) throw notFound('Discrepancy');
       const out = await openCase(sql, s, { order: side.o, source: body.discrepancyId ? 'discrepancy' : 'order', discrepancyId: body.discrepancyId ?? null, type: body.type, summary: body.summary, raisedBy: user.id, raisedSide: side.side });
       if (!out.created) throw conflict('CASE_EXISTS', `${out.reference} is already open for this. Add to it instead.`, { caseId: out.id });
@@ -219,7 +218,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
         await sql.query(`update cases set updated_at = now() where id = $1`, [c.id]);
       }
       const assignee = c.assigned_to ?? c.triaged_by;
-      if (assignee) await notify(sql, [assignee], { kind: 'case', title: `New message on ${ref(c.number)}`, body: body.body.slice(0, 200), link: `/moderation/cases/${c.id}` });
+      if (assignee) await notify(sql, [assignee], { kind: 'case', title: `New message on ${caseRef(c.number)}`, body: body.body.slice(0, 200), link: `/moderation/cases/${c.id}` });
       await publish(sql, 'CaseUpdated', { caseId: c.id, by: side.side, kind: 'message' });
       await audit(sql, { actorUserId: user.id, action: 'case.message', targetType: 'Case', targetId: c.id, metadata: { side: side.side, stateFrom: c.state, stateTo: state } });
       return { state };
@@ -238,9 +237,10 @@ export function registerCases(app: FastifyInstance, s: Services) {
       if (r.state !== 'available') throw unprocessable('NOT_AVAILABLE', 'Only documents that passed the upload checks can be evidence.');
       if (await one(sql, `select 1 from case_evidence where case_id = $1 and document_revision_id = $2`, [c.id, r.id])) throw conflict('ALREADY_ATTACHED', 'That document is already attached.');
       const id = uuidv7();
-      await sql.query(`insert into case_evidence (id, case_id, project_id, provider_org_id, document_revision_id, document_title, revision_label, file_name, sha256, added_by, added_side, note)
-          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'client', $11)`,
-        [id, c.id, c.project_id, c.provider_org_id, r.id, r.title, r.revision_label, r.original_name, r.sha256, user.id, body.note ?? null]);
+      await insert(sql, 'case_evidence', {
+        id, case_id: c.id, project_id: c.project_id, provider_org_id: c.provider_org_id, document_revision_id: r.id, document_title: r.title, revision_label: r.revision_label,
+        file_name: r.original_name, sha256: r.sha256, added_by: user.id, added_side: 'client', note: body.note ?? null,
+      });
       await logMessage(sql, c, { author: null, role: 'system', body: `The client attached evidence: ${r.original_name}.` });
       await sql.query(`update cases set updated_at = now() where id = $1`, [c.id]);
       await audit(sql, { actorUserId: user.id, action: 'case.evidence_added', targetType: 'Case', targetId: c.id, metadata: { revisionId: r.id, sha256: r.sha256 } });
@@ -253,7 +253,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
     body: z.object({ statement: z.string().trim().min(10).max(2000), expectedVersion: z.number().int() }),
     handler: async ({ sql, params, body, user }) => {
       const { c, side } = await partyCase(sql, user, params.id);
-      if (c.version !== body.expectedVersion) throw conflict('STALE', 'This case changed. Reload and try again.');
+      fresh(c, body.expectedVersion, 'This case changed. Reload and try again.');
       const problems = appealProblems({ ...times(c), appealedBy: c.appealed_by }, canAct(side), new Date(), cfg);
       if (problems.length) throw conflict('NOT_APPEALABLE', problems[0]!);
       const to = caseMachine.next(c.state, 'appeal');
@@ -261,9 +261,9 @@ export function registerCases(app: FastifyInstance, s: Services) {
         [c.id, to, body.statement, user.id, side.side]);
       await logMessage(sql, c, { author: user.id, role: side.side, body: `Appeal: ${body.statement}` });
       await logMessage(sql, c, { author: null, role: 'system', body: 'Appeal received. A staff member who did not make the decision will review it.' });
-      await tellSide(sql, c, side.side === 'client' ? 'provider' : 'client', `${ref(c.number)} was appealed`, `The ${side.side === 'client' ? 'client' : 'supplier'} appealed the decision. A different staff member will review it.`);
+      await tellSide(sql, c, side.side === 'client' ? 'provider' : 'client', `${caseRef(c.number)} was appealed`, `The ${side.side === 'client' ? 'client' : 'supplier'} appealed the decision. A different staff member will review it.`);
       const reviewers = (await staffUsers(sql, ['moderator', 'ops_admin'])).filter((u) => u !== c.decided_by);
-      await notify(sql, reviewers, { kind: 'case', title: `Appeal on ${ref(c.number)}`, body: body.statement.slice(0, 200), link: `/moderation/cases/${c.id}` });
+      await notify(sql, reviewers, { kind: 'case', title: `Appeal on ${caseRef(c.number)}`, body: body.statement.slice(0, 200), link: `/moderation/cases/${c.id}` });
       await publish(sql, 'CaseAppealed', { caseId: c.id, by: side.side });
       await audit(sql, { actorUserId: user.id, action: 'case.appealed', targetType: 'Case', targetId: c.id, reason: body.statement, metadata: { side: side.side } });
       return { state: to };
@@ -297,8 +297,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'GET', url: '/v1/moderation/cases/:id', auth: 'staff', staffRoles: STAFF_ACCESS.cases, systemContext: true, params: z.object({ id: z.uuid() }),
     handler: async ({ sql, params, user }) => {
-      const c = await one<Row>(sql, `select * from cases where id = $1`, [params.id]);
-      if (!c) throw notFound('Case');
+      const c = await rowOr404(sql, 'cases', params.id, 'Case');
       const o = (await one<Row>(sql, `select o.*, r.title as rfq_title, r.area_code from orders o join rfqs r on r.id = o.rfq_id where o.id = $1`, [c.order_id]))!;
       const org = await one<Row>(sql, `select name, handle from organizations where id = $1`, [c.provider_org_id]);
       const project = await one<Row>(sql, `select name from projects where id = $1`, [c.project_id]);
@@ -325,12 +324,11 @@ export function registerCases(app: FastifyInstance, s: Services) {
     method: 'POST', url: '/v1/moderation/cases/:id/messages', auth: 'staff', staffRoles: STAFF_ACCESS.cases, systemContext: true, params: z.object({ id: z.uuid() }),
     body: z.object({ body: z.string().trim().min(2).max(4000), internal: z.boolean().default(false) }),
     handler: async ({ sql, params, body, user }) => {
-      const c = await one<Row>(sql, `select * from cases where id = $1`, [params.id]);
-      if (!c) throw notFound('Case');
+      const c = await rowOr404(sql, 'cases', params.id, 'Case');
       await logMessage(sql, c, { author: user.id, role: 'staff', body: body.body, internal: body.internal });
       if (!body.internal) {
         await sql.query(`update cases set first_response_at = coalesce(first_response_at, now()), updated_at = now() where id = $1`, [c.id]);
-        await tellSide(sql, c, 'both', `Kọ́léNest replied on ${ref(c.number)}`, body.body.slice(0, 200));
+        await tellSide(sql, c, 'both', `Kọ́léNest replied on ${caseRef(c.number)}`, body.body.slice(0, 200));
       }
       await audit(sql, { actorUserId: user.id, action: body.internal ? 'case.note' : 'case.staff_message', targetType: 'Case', targetId: c.id });
       return { ok: true };
@@ -356,11 +354,11 @@ export function registerCases(app: FastifyInstance, s: Services) {
       const c = await one<Row>(sql, `select * from cases where id = $1 for update`, [params.id]);
       if (!c) throw notFound('Case');
       const cmd = params.command;
-      if (c.version !== body.expectedVersion) throw conflict('STALE', 'Someone else changed this case. Reload and try again.');
+      fresh(c, body.expectedVersion, 'Someone else changed this case. Reload and try again.');
       if (!caseMachine.can(c.state, cmd)) throw conflict('INVALID_TRANSITION', `A case that is ${CASE_STATE_LABEL[c.state as CaseState].toLowerCase()} can't take "${cmd.replace(/_/g, ' ')}".`);
       const clash = staffConflict(cmd, user.id, { decidedBy: c.decided_by, appealReviewer: c.appeal_reviewer });
       if (clash) throw forbidden(clash);
-      const need = (v: unknown, field: string, message: string) => { if (v == null || v === '') throw badRequest('VALIDATION_FAILED', message, [{ path: field, message: 'Required.' }]); };
+      const need = (v: unknown, field: string, message: string) => { if (v == null || v === '') throw required(field, message); };
       const to = caseMachine.next(c.state, cmd);
       const set: string[] = ['state = $2', 'version = version + 1', 'updated_at = now()'];
       const args: unknown[] = [c.id, to];
@@ -375,7 +373,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
           set.push(`severity = ${p(severity)}`, `type = ${p(type)}`, `triaged_by = ${p(user.id)}`, 'triaged_at = now()', `assigned_to = ${p(user.id)}`,
             `response_due_at = ${p(responseDueAt(new Date(String(c.created_at)), severity, cfg).toISOString())}`, 'first_response_at = coalesce(first_response_at, now())');
           if (isSafetyCase(type, severity) && !c.safety) set.push('safety = true', 'paged_at = now()');
-          partyText = `A case officer has picked up ${ref(c.number)} (${SEVERITY_LABEL[severity]}, ${caseTypeLabel(type)}).${body.note ? ` ${body.note}` : ''}`;
+          partyText = `A case officer has picked up ${caseRef(c.number)} (${SEVERITY_LABEL[severity]}, ${caseTypeLabel(type)}).${body.note ? ` ${body.note}` : ''}`;
           break;
         }
         case 'request_info': {
@@ -422,7 +420,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
       }
       await sql.query(`update cases set ${set.join(', ')} where id = $1`, args);
       if (partyText) await logMessage(sql, c, { author: user.id, role: 'staff', body: partyText });
-      if (partyText && tell) await tellSide(sql, c, tell, `${ref(c.number)}: ${CASE_STATE_LABEL[to]}`, partyText.slice(0, 240));
+      if (partyText && tell) await tellSide(sql, c, tell, `${caseRef(c.number)}: ${CASE_STATE_LABEL[to]}`, partyText.slice(0, 240));
       await publish(sql, event, { caseId: c.id, orderId: c.order_id, orgId: c.provider_org_id, command: cmd, state: to });
       await audit(sql, {
         actorUserId: user.id, action: `case.${cmd}`, targetType: 'Case', targetId: c.id, reason: body.note ?? body.resolution ?? null,
@@ -452,14 +450,14 @@ export async function runCaseTimers(sql: Sql, s: Services): Promise<{ finalized:
       and state = any($1::text[]) returning *`, [OPEN]);
   if (late.length) {
     const staff = await staffUsers(sql, ['moderator', 'ops_admin']);
-    for (const c of late) await notify(sql, c.assigned_to ? [c.assigned_to] : staff, { kind: 'case', title: `${ref(c.number)} is past its response target`, body: `${SEVERITY_LABEL[c.severity as Severity]}: ${caseTypeLabel(c.type)}. ${c.summary.slice(0, 160)}`, link: `/moderation/cases/${c.id}` });
+    for (const c of late) await notify(sql, c.assigned_to ? [c.assigned_to] : staff, { kind: 'case', title: `${caseRef(c.number)} is past its response target`, body: `${SEVERITY_LABEL[c.severity as Severity]}: ${caseTypeLabel(c.type)}. ${c.summary.slice(0, 160)}`, link: `/moderation/cases/${c.id}` });
   }
   const silent = await many<Row>(sql, `update cases set party_reminded_at = now() where state = 'awaiting_party' and party_reminded_at is null and awaiting_since < now() - make_interval(hours => $1) returning *`, [cfg.partyReminderHours]);
-  for (const c of silent) await tellSide(sql, c, c.awaiting_side, `Reminder: ${ref(c.number)} is waiting for your reply`, 'Kọ́léNest staff asked for information on this case. Reply on the order page so it can be decided.');
+  for (const c of silent) await tellSide(sql, c, c.awaiting_side, `Reminder: ${caseRef(c.number)} is waiting for your reply`, 'Kọ́léNest staff asked for information on this case. Reply on the order page so it can be decided.');
   const uninspected = await many<Row>(sql, `update deliveries set inspection_reminded_at = now() where state = 'received' and inspection_reminded_at is null
       and received_at < now() - make_interval(hours => $1) returning id, order_id, project_id, number`, [s.pack.fulfilment.inspectionWindowHours]);
   for (const d of uninspected) {
-    await notify(sql, await clientUsers(sql, d.order_id), { kind: 'order', title: 'A delivery is waiting for inspection', body: `DEL-${String(d.number).padStart(3, '0')} was received over ${s.pack.fulfilment.inspectionWindowHours} hours ago. Receipt is not acceptance: inspect it to accept the goods or raise a discrepancy.`, link: `/projects/${d.project_id}/orders/${d.order_id}` });
+    await notify(sql, await clientUsers(sql, d.order_id), { kind: 'order', title: 'A delivery is waiting for inspection', body: `${ref('DEL', d.number)} was received over ${s.pack.fulfilment.inspectionWindowHours} hours ago. Receipt is not acceptance: inspect it to accept the goods or raise a discrepancy.`, link: `/projects/${d.project_id}/orders/${d.order_id}` });
   }
   return { finalized: finals.length, staffReminders: late.length, partyReminders: silent.length, inspectionReminders: uninspected.length };
 }
