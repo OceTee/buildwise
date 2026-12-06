@@ -131,15 +131,12 @@ export function productState(code: PaidProductCode, cfg: MonetisationConfig, swi
 
 /** What a price shows: the number only once approved, otherwise "Price published before launch". */
 export function priceLabel(def: PaidProductDef, price: ProductPrice, minor: number, format: (minor: number) => string): string {
-  if (!def.approved) return PRICE_PENDING_LABEL;
-  return `${price.from ? 'From ' : ''}${format(minor)}`;
+  return def.approved ? `${price.from ? 'From ' : ''}${format(minor)}` : PRICE_PENDING_LABEL;
 }
 
 /** The materials-list price for a building type: bungalows, duplexes and terraces, then everything else. */
 export function materialsTier(type: string | undefined): 'bungalow' | 'duplex' | 'commercial' {
-  if (!type || type === 'bungalow') return 'bungalow';
-  if (type === 'duplex' || type === 'terrace') return 'duplex';
-  return 'commercial';
+  return !type || type === 'bungalow' ? 'bungalow' : type === 'duplex' || type === 'terrace' ? 'duplex' : 'commercial';
 }
 
 export interface EntitlementRow { product: PaidProductCode; subject: string; startsAt: string; endsAt: string | null }
