@@ -34,6 +34,15 @@ async function requirePhoneVerified(sql: Sql, user: Actor) {
   if (!u?.phone_verified_at) throw forbidden('Verify your phone number first.');
 }
 
+/** A live listing someone else sells, for a verified buyer whose account may contact sellers (`refusal` says what it may not do). */
+async function contactable(sql: Sql, user: Actor, listingId: string, refusal: string) {
+  await requirePhoneVerified(sql, user);
+  if (await chatRestricted(sql, user.id)) throw forbidden(refusal);
+  const l = await liveListing(sql, listingId);
+  if (await isMember(sql, l.seller_org_id, user.id)) throw badRequest('OWN_LISTING', 'This is your own listing.');
+  return l;
+}
+
 async function chatRestricted(sql: Sql, userId: string) {
   return one(sql, `select 1 from seller_restrictions r join org_members m on m.org_id = r.org_id where m.user_id = $1 and r.status = 'active' and r.kind in ('chat_limit', 'account_suspension') and (r.ends_at is null or r.ends_at > now())`, [userId]);
 }
@@ -129,10 +138,7 @@ export interface QuoteRequestInput { quantity: string; unit: string; deliveryAre
 
 /** A quote request to one live listing (§3.10). The buyer's phone number is shared only with `sharePhone`. */
 export async function createQuoteRequest(sql: Sql, s: Services, user: Actor, listingId: string, body: QuoteRequestInput) {
-  await requirePhoneVerified(sql, user);
-  if (await chatRestricted(sql, user.id)) throw forbidden('Your account cannot send quote requests right now.');
-  const l = await liveListing(sql, listingId);
-  if (await isMember(sql, l.seller_org_id, user.id)) throw badRequest('OWN_LISTING', 'This is your own listing.');
+  const l = await contactable(sql, user, listingId, 'Your account cannot send quote requests right now.');
   if (!isKnownUnit(body.unit)) throw badRequest('VALIDATION_FAILED', 'Choose a unit.');
   const area = findArea(s.pack, body.deliveryArea);
   if (!area) throw badRequest('INVALID_AREA', 'Choose a delivery area.');
@@ -158,10 +164,7 @@ export function registerContact(app: FastifyInstance, s: Services) {
     params: idParams,
     body: messageBody,
     handler: async ({ sql, params, body, user }) => {
-      await requirePhoneVerified(sql, user);
-      if (await chatRestricted(sql, user.id)) throw forbidden('Your account cannot start conversations right now.');
-      const l = await liveListing(sql, params.id);
-      if (await isMember(sql, l.seller_org_id, user.id)) throw badRequest('OWN_LISTING', 'This is your own listing.');
+      const l = await contactable(sql, user, params.id, 'Your account cannot start conversations right now.');
       const fresh = !(await one(sql, `select 1 from threads where listing_id = $1 and buyer_user_id = $2`, [l.id, user.id]));
       if (fresh) {
         const u = await one<{ created_at: unknown }>(sql, `select created_at from users where id = $1`, [user.id]);
