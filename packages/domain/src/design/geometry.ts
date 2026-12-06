@@ -1,9 +1,8 @@
 /** Plan geometry shared by the engine: rectangles, their edges, the walls they share and the open air beyond them. */
 
 import { round } from '../num';
-import type { Rect, Room, Wall } from './types';
+import type { Opening, Rect, Room, Wall } from './types';
 
-/** The buildable area inside the setbacks, and where the house can start once the parking in front is kept clear. */
 /** A rectangle shrunk to whole centimetres on every side, so plans drawn in it survive the Design Studio's 1 cm snap. */
 export function cmInside(r: Rect): Rect {
   const x = Math.ceil(r.x * 100 - 1e-6) / 100; const y = Math.ceil(r.y * 100 - 1e-6) / 100;
@@ -22,7 +21,9 @@ export function pointInPolygon(x: number, y: number, poly: [number, number][]): 
 /** A rectangle wholly inside a polygon: its corners inside (with a little tolerance), and no polygon corner poking into it. */
 export function rectInPolygon(r: Rect, poly: [number, number][]): boolean {
   const e = 0.03;
-  const corners: [number, number][] = [[r.x + e, r.y + e], [r.x + r.w - e, r.y + e], [r.x + r.w - e, r.y + r.d - e], [r.x + e, r.y + r.d - e]];
+  const corners: [number, number][] = [
+    [r.x + e, r.y + e], [r.x + r.w - e, r.y + e], [r.x + r.w - e, r.y + r.d - e], [r.x + e, r.y + r.d - e],
+  ];
   if (!corners.every(([x, y]) => pointInPolygon(x, y, poly))) return false;
   return !poly.some(([x, y]) => x > r.x + e && x < r.x + r.w - e && y > r.y + e && y < r.y + r.d - e);
 }
@@ -37,6 +38,7 @@ export function clearance(a: Rect, b: Rect): number {
   return Math.hypot(dx, dy);
 }
 
+/** The rectangle round them all. */
 export function bbox(rs: Rect[]): Rect {
   const x = Math.min(...rs.map((r) => r.x)); const y = Math.min(...rs.map((r) => r.y));
   return roundRect({ x, y, w: Math.max(...rs.map((r) => r.x + r.w)) - x, d: Math.max(...rs.map((r) => r.y + r.d)) - y });
@@ -44,10 +46,12 @@ export function bbox(rs: Rect[]): Rect {
 
 export function roundRect(r: Rect): Rect { return { x: round(r.x, 3), y: round(r.y, 3), w: round(r.w, 3), d: round(r.d, 3) }; }
 
+/** A plan position as whole millimetres, for comparing and keying lines. */
 export const key = (n: number) => Math.round(n * 1000);
 
 /** Strictly inside a rectangle (points on its edge are not). */
-export const within = (r: Rect, x: number, y: number) => x > r.x + 1e-4 && x < r.x + r.w - 1e-4 && y > r.y + 1e-4 && y < r.y + r.d - 1e-4;
+export const within = (r: Rect, x: number, y: number) =>
+  x > r.x + 1e-4 && x < r.x + r.w - 1e-4 && y > r.y + 1e-4 && y < r.y + r.d - 1e-4;
 /** A probe this far either side of a plan line tells which side has a room. */
 export const PROBE = 0.05;
 
@@ -71,7 +75,9 @@ export function outsidePieces(r: Room, rooms: Room[]): Edge[] {
   const out: Edge[] = [];
   for (const e of edges(r)) {
     const cuts = new Set([key(e.from), key(e.to)]);
-    for (const o of others) for (const v of e.dir === 'h' ? [o.x, o.x + o.w] : [o.y, o.y + o.d]) if (v > e.from && v < e.to) cuts.add(key(v));
+    for (const o of others) {
+      for (const v of e.dir === 'h' ? [o.x, o.x + o.w] : [o.y, o.y + o.d]) if (v > e.from && v < e.to) cuts.add(key(v));
+    }
     const ks = [...cuts].sort((p, q) => p - q).map((k) => k / 1000);
     const [nx, ny] = OUTWARD[e.side];
     // Every probe of this edge stands on one line just outside it, within the edge's span: only rooms across that
@@ -105,6 +111,19 @@ export function shared(r: Rect, o: Rect): Edge | null {
   }
   return null;
 }
+
+/** How much wall two rectangles share (0 when none). */
+export function sharedLength(r: Rect, o: Rect): number {
+  const e = shared(r, o);
+  return e ? e.to - e.from : 0;
+}
+
+/** Longest first, for sorting edges and spans. */
+export const longestFirst = (p: { from: number; to: number }, q: { from: number; to: number }) => (q.to - q.from) - (p.to - p.from);
+
+/** On how many different walls a room has windows. */
+export const windowWalls = (openings: Opening[], roomId: string) =>
+  new Set(openings.filter((o) => o.roomId === roomId && o.kind === 'window').map((o) => `${o.dir}:${key(o.at)}`)).size;
 
 /** True when a wall lies along one of the room's edges. */
 export function touches(r: Rect, w: Wall): boolean {
