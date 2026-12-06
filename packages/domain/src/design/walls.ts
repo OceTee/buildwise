@@ -2,18 +2,21 @@
 
 import { isHouse } from '../building';
 import { round } from '../num';
-import { PROBE, key, shared, within } from './geometry';
+import { PROBE, key, shared, sharedLength, within } from './geometry';
 import type { DesignBrief, DesignConfig, Room, Wall } from './types';
 
 /** Halls run into each other without a wall; in a building that is not a home, a lobby opens wide onto its corridor. */
-export const openHalls = (a: Room, b: Room, brief: DesignBrief) => (a.kind === 'corridor' && (b.kind === 'corridor' || (b.kind === 'lobby' && !isHouse(brief.type)))) || (a.kind === 'lobby' && b.kind === 'corridor' && !isHouse(brief.type));
+export const openHalls = (a: Room, b: Room, brief: DesignBrief) =>
+  (a.kind === 'corridor' && (b.kind === 'corridor' || (b.kind === 'lobby' && !isHouse(brief.type))))
+  || (a.kind === 'lobby' && b.kind === 'corridor' && !isHouse(brief.type));
 
 /** A store that serves the kitchen it stands beside (not a wardrobe or a linen store). */
 const kitchenStore = (r: Room) => r.kind === 'store' && /^(pantry|store|kitchen store)\b/i.test(r.name);
 
 /** Adjacent rooms remain named zones, with a continuous floor between the public spaces of the house. */
 export function openLivingBoundary(a: Room, b: Room, brief: DesignBrief, cfg: DesignConfig): boolean {
-  if (!isHouse(brief.type) || a.storey !== b.storey || a.block === 'bq' || b.block === 'bq' || a.block === 'garden' || b.block === 'garden') return false;
+  const outbuilding = (r: Room) => r.block === 'bq' || r.block === 'garden';
+  if (!isHouse(brief.type) || a.storey !== b.storey || outbuilding(a) || outbuilding(b)) return false;
   const publicRoom = (r: Room) => r.kind === 'living' || r.kind === 'dining' || r.kind === 'living-kitchen';
   const entry = (r: Room) => r.kind === 'corridor' && (r.name === 'Entrance hall' || r.name === 'Garden hall');
   const kitchen = (r: Room) => brief.kitchen === 'open' && !brief.kitchenWalls && r.kind === 'kitchen';
@@ -27,7 +30,7 @@ export function openLivingBoundary(a: Room, b: Room, brief: DesignBrief, cfg: De
   // between them, unless they asked for a kitchen behind its own walls.
   const food = a.kind === 'kitchen' ? [a, b] as const : b.kind === 'kitchen' ? [b, a] as const : null;
   if (food && !brief.kitchenWalls) {
-    const e = shared(a, b); const len = e ? e.to - e.from : 0;
+    const len = sharedLength(a, b);
     if (publicRoom(food[1]) || (food[1].kind === 'lounge' && food[1].storey === 0)) return len >= 1.2;
     if (kitchenStore(food[1])) return len >= 0.9;
   }
@@ -76,7 +79,10 @@ export function wallsFor(rooms: Room[], storeys: number, cfg: DesignConfig, brie
       }
       for (const p of pieces) {
         if (p.b - p.a < 0.05) continue;
-        walls.push({ id: `w${++n}`, storey: s, dir: l.dir, at: round(l.at, 3), from: round(p.a, 3), to: round(p.b, 3), thickness: p.external ? cfg.wallM.external : cfg.wallM.internal, external: p.external });
+        walls.push({
+          id: `w${++n}`, storey: s, dir: l.dir, at: round(l.at, 3), from: round(p.a, 3), to: round(p.b, 3),
+          thickness: p.external ? cfg.wallM.external : cfg.wallM.internal, external: p.external,
+        });
       }
     }
   }
