@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { findArea, formatMoney, listingPath, listingStatusAt, messageNotificationTitle, maskPhone, parseMajor, quoteRequestMachine, reviewEligibility, scanText, unitLabel, uuidv7, isKnownUnit } from '@bw/domain';
-import { iso, many, one, str, type Sql } from '../db/database.js';
+import { count, iso, many, one, str, type Sql } from '../db/database.js';
 import { idParams, route, type Actor, type Client, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, forbidden, notFound, notifyCoalesced, publish, readGroup, sha256, tooMany, unprocessable } from '../platform/platform.js';
 import { isMember, memberRole } from './identity.js';
@@ -166,8 +166,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
       if (fresh) {
         const u = await one<{ created_at: unknown }>(sql, `select created_at from users where id = $1`, [user.id]);
         const young = Date.now() - new Date(String(u!.created_at)).getTime() < 7 * 86_400_000;
-        const today = await one<{ n: number }>(sql, `select count(*)::int as n from threads where buyer_user_id = $1 and created_at > now() - interval '1 day'`, [user.id]);
-        if (young && (today?.n ?? 0) >= s.pack.limits.chatsPerNewAccountPerDay) throw tooMany('New accounts can start a limited number of conversations a day.', 86_400);
+        const today = await count(sql, `select count(*)::int as n from threads where buyer_user_id = $1 and created_at > now() - interval '1 day'`, [user.id]);
+        if (young && today >= s.pack.limits.chatsPerNewAccountPerDay) throw tooMany('New accounts can start a limited number of conversations a day.', 86_400);
       }
       const threadId = await ensureThread(sql, l, user.id);
       return { threadId, message: await postMessage(sql, s, threadId, user.id, body.body) };
@@ -242,13 +242,13 @@ export function registerContact(app: FastifyInstance, s: Services) {
       const l = await liveListing(sql, params.id);
       if (l.chat_only) throw forbidden('This seller prefers chat. Send them a message instead.');
       const lim = s.pack.limits;
-      const day = await one<{ n: number }>(sql, `select count(*)::int as n from contact_reveals where viewer_user_id = $1 and created_at > now() - interval '1 day'`, [user.id]);
-      if ((day?.n ?? 0) >= lim.revealsPerUserPerDay) throw tooMany('You have revealed the maximum number of phone numbers for today. Use chat instead.', 86_400);
+      const day = await count(sql, `select count(*)::int as n from contact_reveals where viewer_user_id = $1 and created_at > now() - interval '1 day'`, [user.id]);
+      if (day >= lim.revealsPerUserPerDay) throw tooMany('You have revealed the maximum number of phone numbers for today. Use chat instead.', 86_400);
       // Device limits count across accounts. A request without a device id (no cookie, or not from the website)
       // shares one strict bucket with every other such request from its IP, so dropping the cookie never helps.
       const device = revealDevice(client);
-      const hour = await one<{ n: number }>(sql, `select reveals_from_device($1, now() - interval '1 hour') as n`, [device]);
-      if ((hour?.n ?? 0) >= lim.revealsPerDevicePerHour) throw tooMany('Too many phone numbers revealed from this device. Try again later.', 3600);
+      const hour = await count(sql, `select reveals_from_device($1, now() - interval '1 hour') as n`, [device]);
+      if (hour >= lim.revealsPerDevicePerHour) throw tooMany('Too many phone numbers revealed from this device. Try again later.', 3600);
       const owner = await one<{ phone_e164: string | null }>(sql, `select u.phone_e164 from users u where u.id = $1`, [l.created_by]);
       if (!owner?.phone_e164) throw unprocessable('NO_PHONE', 'This seller has no phone number available. Use chat.');
       const already = await one(sql, `select 1 from contact_reveals where viewer_user_id = $1 and listing_id = $2`, [user.id, l.id]);
@@ -385,8 +385,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
       query: z.object({ q: z.string().max(100).optional(), category: z.string().max(60).optional(), area: z.string().max(40).optional(), min: z.string().max(20).optional(), max: z.string().max(20).optional(), unit: z.string().max(20).optional() }),
     }),
     handler: async ({ sql, body, user }) => {
-      const n = await one<{ n: number }>(sql, `select count(*)::int as n from saved_searches where user_id = $1`, [user.id]);
-      if ((n?.n ?? 0) >= 25) throw unprocessable('LIMIT', 'You can keep up to 25 saved searches.');
+      const n = await count(sql, `select count(*)::int as n from saved_searches where user_id = $1`, [user.id]);
+      if (n >= 25) throw unprocessable('LIMIT', 'You can keep up to 25 saved searches.');
       const id = uuidv7();
       await sql.query(`insert into saved_searches (id, user_id, label, query, frequency) values ($1, $2, $3, $4::jsonb, $5)`, [id, user.id, body.label, JSON.stringify(body.query), body.frequency]);
       return { id };

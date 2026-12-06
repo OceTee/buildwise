@@ -29,6 +29,11 @@ export async function many<R = Record<string, any>>(sql: Sql, text: string, para
   return (await sql.query<R>(text, params)).rows;
 }
 
+/** The `n` a counting query selects (0 when it returns no row). */
+export async function count(sql: Sql, text: string, params: unknown[] = []): Promise<number> {
+  return (await one<{ n: number }>(sql, text, params))?.n ?? 0;
+}
+
 export const iso = (v: unknown): string | null => (v == null ? null : v instanceof Date ? v.toISOString() : new Date(String(v)).toISOString());
 export const str = (v: unknown): string | null => (v == null ? null : String(v));
 

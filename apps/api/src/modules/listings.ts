@@ -5,7 +5,7 @@ import {
   listingPath, listingStatusAt, packSizeOf, parseMajor, placeSlots, priceOutlier, replyMetrics, runChecks, scanText, unitLabel, uuidv7, validateAttributes, validatePriceUnit,
   type CategoryDef, type ListingCommand, type ReasonCode,
 } from '@bw/domain';
-import { iso, many, one, str, type Sql } from '../db/database.js';
+import { count, iso, many, one, str, type Sql } from '../db/database.js';
 import { idParams, route, type Actor, type Services } from '../http/route.js';
 import {
   ApiError, PHOTO_SIZES, PhotoError, audit, badRequest, conflict, forbidden, notFound, processPhoto, publish, tooMany, unprocessable, type PhotoSize,
@@ -197,14 +197,14 @@ async function evaluate(sql: Sql, s: Services, l: Record<string, any>, user: Act
   const pkgExtra = pkgCodes.reduce((n, x) => n + (s.pack.promotionProducts.find((p) => p.code === x.product_code)?.extraAllowance ?? 0), 0);
   const orgKind = (await one<{ kind: string }>(sql, `select kind from organizations where id = $1`, [l.seller_org_id]))!.kind;
   const allowance = (orgKind === 'business' ? cat.freeAllowance.business : cat.freeAllowance.individual) + pkgExtra;
-  const used = await one<{ n: number }>(sql, `select count(*)::int as n from listings where seller_org_id = $1 and category_slug = $2 and (status = 'in_review' or (status = 'live' and expires_at > now())) and id <> $3`, [l.seller_org_id, l.category_slug, l.id]);
-  if ((used?.n ?? 0) >= allowance) throw unprocessable('ALLOWANCE_REACHED', s.config.paymentsOn ? `You have ${allowance} live listing(s) in ${cat.name}, the free allowance. Close one, or buy a visibility package to list more.` : `You have ${allowance} live listing(s) in ${cat.name}, the most one seller can list in it. Close one to list another.`, { allowance });
+  const used = await count(sql, `select count(*)::int as n from listings where seller_org_id = $1 and category_slug = $2 and (status = 'in_review' or (status = 'live' and expires_at > now())) and id <> $3`, [l.seller_org_id, l.category_slug, l.id]);
+  if (used >= allowance) throw unprocessable('ALLOWANCE_REACHED', s.config.paymentsOn ? `You have ${allowance} live listing(s) in ${cat.name}, the free allowance. Close one, or buy a visibility package to list more.` : `You have ${allowance} live listing(s) in ${cat.name}, the most one seller can list in it. Close one to list another.`, { allowance });
 
   const u = await one<{ created_at: unknown }>(sql, `select created_at from users where id = $1`, [user.id]);
   const ageDays = Math.floor((Date.now() - new Date(String(u!.created_at)).getTime()) / 86_400_000);
   if (ageDays < 7) {
-    const today = await one<{ n: number }>(sql, `select count(*)::int as n from listing_status_events where actor_user_id = $1 and command in ('submit', 'resubmit') and created_at > now() - interval '1 day'`, [user.id]);
-    if ((today?.n ?? 0) >= s.pack.limits.listingsPerNewAccountPerDay) throw tooMany('New accounts can submit a few listings a day. Try again tomorrow.', 86_400);
+    const today = await count(sql, `select count(*)::int as n from listing_status_events where actor_user_id = $1 and command in ('submit', 'resubmit') and created_at > now() - interval '1 day'`, [user.id]);
+    if (today >= s.pack.limits.listingsPerNewAccountPerDay) throw tooMany('New accounts can submit a few listings a day. Try again tomorrow.', 86_400);
   }
 
   const photos = await many<{ dhash: string }>(sql, `select dhash from listing_photos where listing_id = $1 and status = 'ready'`, [l.id]);
@@ -223,14 +223,14 @@ async function evaluate(sql: Sql, s: Services, l: Record<string, any>, user: Act
   const outlier = l.price_minor == null ? { checked: true, outlier: false } :
     priceOutlier({ priceMinor: BigInt(l.price_minor), unit: l.unit, pack: l.pack_value ? { value: Number(l.pack_value), unit: l.pack_unit } : null }, observed, s.pack.moderation.outlierMinObservations, s.pack.moderation.outlierFactor);
 
-  const rejections = await one<{ n: number }>(sql, `select count(*)::int as n from moderation_decisions d join listings x on x.id = d.listing_id where x.seller_org_id = $1 and d.decision in ('reject', 'block') and d.created_at > now() - interval '90 days'`, [l.seller_org_id]);
-  const reports = await one<{ n: number }>(sql, `select org_open_report_count($1) as n`, [l.seller_org_id]);
+  const rejections = await count(sql, `select count(*)::int as n from moderation_decisions d join listings x on x.id = d.listing_id where x.seller_org_id = $1 and d.decision in ('reject', 'block') and d.created_at > now() - interval '90 days'`, [l.seller_org_id]);
+  const reports = await count(sql, `select org_open_report_count($1) as n`, [l.seller_org_id]);
   // Established = the seller has had listings live for the configured number of days, with no recent rejections.
   const firstLive = await one<{ days: number | null }>(sql, `select floor(extract(epoch from now() - min(published_at)) / 86400)::int as days from listings where seller_org_id = $1 and published_at is not null`, [l.seller_org_id]);
-  const established = (firstLive?.days ?? 0) >= s.pack.moderation.establishedSellerMinLiveDays && (rejections?.n ?? 0) === 0 && (reports?.n ?? 0) === 0;
+  const established = (firstLive?.days ?? 0) >= s.pack.moderation.establishedSellerMinLiveDays && rejections === 0 && reports === 0;
   const result = runChecks({
     category: cat, title: l.title, description: l.description, attributes: l.attributes ?? {}, photoCount: photos.length, textFindings: findings,
-    reusedPhotoMatches: matches.size, outlier, account: { ageDays, priorRejections: rejections?.n ?? 0, openReports: reports?.n ?? 0, restricted: false, established },
+    reusedPhotoMatches: matches.size, outlier, account: { ageDays, priorRejections: rejections, openReports: reports, restricted: false, established },
   });
   return { cat, result, matchedListingIds: [...matches] };
 }

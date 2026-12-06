@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { PRICE_PENDING_LABEL, experimentArm, formatMoney, listingPath, taxOn, uuidv7, type PromotionProductDef } from '@bw/domain';
-import { iso, many, one, type Sql } from '../db/database.js';
+import { count, iso, many, one, type Sql } from '../db/database.js';
 import { idParams, route, type Services } from '../http/route.js';
 import { InvalidSignature, type CheckoutEvent } from '../platform/providers.js';
 import { ApiError, audit, conflict, forbidden, notFound, notify, publish, signWebhook, unprocessable, verifyWebhook } from '../platform/platform.js';
@@ -58,8 +58,8 @@ async function activateIfLive(sql: Sql, purchaseId: string) {
 
 export async function nextInvoiceNumber(sql: Sql) {
   const year = new Date().getUTCFullYear();
-  const r = await one<{ n: number }>(sql, `select count(*)::int as n from platform_fees where invoice_number like $1`, [`INV-${year}-%`]);
-  return `INV-${year}-${String((r?.n ?? 0) + 1).padStart(6, '0')}`;
+  const n = await count(sql, `select count(*)::int as n from platform_fees where invoice_number like $1`, [`INV-${year}-%`]);
+  return `INV-${year}-${String(n + 1).padStart(6, '0')}`;
 }
 
 export type { CheckoutEvent };

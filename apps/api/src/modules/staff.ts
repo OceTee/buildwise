@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { GRANTABLE_STAFF_ROLES, maskPhone, needsSecondApprover, normalizePhone, STAFF_ACCESS, STAFF_ROLE_LABELS, STAFF_ROLES, uuidv7, type StaffRole } from '@bw/domain';
-import { iso, many, one, type Sql } from '../db/database.js';
+import { count, iso, many, one, type Sql } from '../db/database.js';
 import { errorEnvelope, idParams, route, type Actor, type Services } from '../http/route.js';
 import { ApiError, audit, conflict, forbidden, notFound, notify, unprocessable } from '../platform/platform.js';
 import { newRecoveryCodes, newTotpSecret, openSecret, otpauthUrl, recoveryCodeHash, sealSecret, totp, verifyTotp } from '../platform/totp.js';
@@ -33,7 +33,7 @@ function requireStepUp(s: Services, user: Actor) {
 }
 
 async function activeOpsAdmins(sql: Sql, except?: string) {
-  return (await one<{ n: number }>(sql, `select count(*)::int as n from users where is_staff and staff_role = 'ops_admin' and status = 'active' and ($1::uuid is null or id <> $1)`, [except ?? null]))?.n ?? 0;
+  return count(sql, `select count(*)::int as n from users where is_staff and staff_role = 'ops_admin' and status = 'active' and ($1::uuid is null or id <> $1)`, [except ?? null]);
 }
 
 /**
@@ -80,7 +80,7 @@ export function registerStaff(app: FastifyInstance, s: Services) {
       return {
         required: s.config.staffMfa === 'required', enrolled: !!m?.confirmed_at, verified, sessionHours: cfg().mfaSessionHours, stepUpMinutes: cfg().stepUpMinutes,
         lockedUntil: m?.locked_until && new Date(String(m.locked_until)) > new Date() ? iso(m.locked_until) : null,
-        recoveryCodesLeft: m?.confirmed_at ? (await one<{ n: number }>(sql, `select count(*)::int as n from staff_recovery_codes where user_id = $1 and used_at is null`, [user.id]))!.n : 0,
+        recoveryCodesLeft: m?.confirmed_at ? await count(sql, `select count(*)::int as n from staff_recovery_codes where user_id = $1 and used_at is null`, [user.id]) : 0,
         // Development and tests only, like sign-in codes: the current code, so the flow can be used without an app.
         ...(s.config.exposeStaffCode && m ? { devCode: totp(openSecret(s.config.authSecret, m.secret_enc)) } : {}),
       };

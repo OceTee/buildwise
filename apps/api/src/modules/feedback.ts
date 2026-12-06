@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { FEEDBACK_CATEGORIES, FEEDBACK_CATEGORY_LABELS, STAFF_ACCESS, FEEDBACK_MAX_CHARS, FEEDBACK_MIN_CHARS, FEEDBACK_STATES, feedbackContact, feedbackMachine, feedbackPagePath, screenFeedback, uuidv7, type FeedbackCommand, type FeedbackState } from '@bw/domain';
-import { iso, many, one } from '../db/database.js';
+import { count, iso, many, one } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, notFound, sha256, tooMany } from '../platform/platform.js';
 import { type Row } from './rows.js';
@@ -44,7 +44,7 @@ export function registerFeedback(app: FastifyInstance, s: Services) {
       const ipHash = hashOf(s, 'ip', client.ip);
       const deviceHash = client.deviceId ? hashOf(s, 'device', client.deviceId) : null;
       const lastHour = async (column: 'ip_hash' | 'device_hash' | 'user_id', value: string) =>
-        (await one<{ n: number }>(sql, `select count(*)::int as n from feedback where ${column} = $1 and created_at > now() - interval '1 hour'`, [value]))?.n ?? 0;
+        count(sql, `select count(*)::int as n from feedback where ${column} = $1 and created_at > now() - interval '1 hour'`, [value]);
       if ((await lastHour('ip_hash', ipHash)) >= lim.feedbackPerIpPerHour) throw tooMany('Thanks, we have had a lot of feedback from this connection. Try again in an hour.', 3600);
       if (deviceHash && (await lastHour('device_hash', deviceHash)) >= lim.feedbackPerDevicePerHour) {
         throw tooMany('Thanks, we have had a lot of feedback from this device. Try again in an hour.', 3600);

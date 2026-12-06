@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DELETION_EFFECTS, maskPhone, normalizePhone, RETAINED_AFTER_DELETION, slugify, uuidv7 } from '@bw/domain';
-import { iso, many, one, type Sql } from '../db/database.js';
+import { count, iso, many, one, type Sql } from '../db/database.js';
 import { issueSession, PUBLIC_PACK_CACHE, route, staffSessionVerified, type Actor, type Client, type Services } from '../http/route.js';
 import { ApiError, audit, badRequest, conflict, forbidden, newOtp, notFound, publish, sha256, tooMany, unauthorized, unprocessable } from '../platform/platform.js';
 import { inBackground } from '../platform/background.js';
@@ -87,7 +87,7 @@ async function issueOtp(sql: Sql, s: Services, phone: string, client: Client, pu
     await sql.query(`select pg_advisory_xact_lock(hashtextextended($1, 0))`, [k]);
   }
   const lastHour = async (column: 'phone_e164' | 'ip' | 'device_id', value: string) =>
-    (await one<{ n: number }>(sql, `select count(*)::int as n from otp_codes where ${column} = $1 and created_at > now() - interval '1 hour'`, [value]))?.n ?? 0;
+    count(sql, `select count(*)::int as n from otp_codes where ${column} = $1 and created_at > now() - interval '1 hour'`, [value]);
   const perNumber = await lastHour('phone_e164', phone);
   const perIp = await lastHour('ip', client.ip);
   // SMS-pumping and enumeration protection (§3.14): limits per number, IP and device.

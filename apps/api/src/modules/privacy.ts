@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { RETAINED_AFTER_DELETION, uuidv7 } from '@bw/domain';
-import { iso, many, one, str, type Sql } from '../db/database.js';
+import { count, iso, many, one, str, type Sql } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
 import { audit, conflict, sha256, signFileToken, tooMany } from '../platform/platform.js';
 import { applyListingStatus } from './effects.js';
@@ -109,8 +109,8 @@ export function registerPrivacy(app: FastifyInstance, s: Services) {
     method: 'POST', url: '/v1/me/export', auth: 'user',
     handler: async ({ sql, user }) => {
       const cfg = s.pack.privacy.export;
-      const recent = await one<{ n: number }>(sql, `select count(*)::int as n from data_exports where user_id = $1 and created_at > now() - interval '1 day'`, [user.id]);
-      if ((recent?.n ?? 0) >= cfg.perDay) throw tooMany(`You can download your data ${cfg.perDay} times a day. Try again tomorrow.`, 86_400);
+      const recent = await count(sql, `select count(*)::int as n from data_exports where user_id = $1 and created_at > now() - interval '1 day'`, [user.id]);
+      if (recent >= cfg.perDay) throw tooMany(`You can download your data ${cfg.perDay} times a day. Try again tomorrow.`, 86_400);
       const archive = await buildExport(sql, s, user.id);
       const body = Buffer.from(JSON.stringify(archive, null, 2));
       const id = uuidv7();
@@ -146,8 +146,8 @@ export async function deleteAccount(sql: Sql, s: Services, userId: string) {
   const u = await one<Row>(sql, `select * from users where id = $1 for update`, [userId]);
   if (!u || u.status === 'deleted') return { deleted: true, retained: RETAINED_AFTER_DELETION };
   if (u.is_staff && u.staff_role === 'ops_admin') {
-    const others = await one<{ n: number }>(sql, `select count(*)::int as n from users where is_staff and staff_role = 'ops_admin' and status = 'active' and id <> $1`, [userId]);
-    if ((others?.n ?? 0) === 0) throw conflict('LAST_OPS_ADMIN', 'You are the only operations admin. Grant the role to someone else before deleting your account.');
+    const others = await count(sql, `select count(*)::int as n from users where is_staff and staff_role = 'ops_admin' and status = 'active' and id <> $1`, [userId]);
+    if (others === 0) throw conflict('LAST_OPS_ADMIN', 'You are the only operations admin. Grant the role to someone else before deleting your account.');
   }
   const plan = await deletionPlan(sql, userId);
 
