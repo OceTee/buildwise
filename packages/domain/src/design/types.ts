@@ -4,10 +4,10 @@
  */
 
 import type { BuildingType, FeatureKey } from '../building';
-import type { DesignConcept } from '../design';
 import type { RoomCounts } from '../home-rooms';
 import type { ParkingPosition } from '../parking';
 import type { Shape } from '../shape';
+import type { DesignConcept } from './concept';
 
 export type RoomKind =
   | 'living' | 'dining' | 'kitchen' | 'living-kitchen' | 'lounge'
