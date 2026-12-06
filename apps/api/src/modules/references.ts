@@ -1,4 +1,3 @@
-import Exa from 'exa-js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { PATTERN_TAGS, normalisePattern, type PlanPattern, ARRANGEMENTS } from '@bw/domain';
@@ -8,6 +7,7 @@ import { type Services } from '../http/route.js';
 import { interactionText } from '../platform/designer.js';
 import { interact, type GeminiSettings, jsonOf } from '../platform/gemini.js';
 import { badRequest, loadSharp, sha256 } from '../platform/platform.js';
+import { exaClient, httpsLink } from './build-sources.js';
 import { recordAiOutcome } from './ops.js';
 import { PRIORITY_KEYS, TASTE_KEYS, aiBody, aiClient, noModel, overLimits, placeField } from './ai-route.js';
 
@@ -83,11 +83,7 @@ const exaResponse = z.object({
 
 /** Published plans for the brief from Exa: https links only, each with a short excerpt of its text. */
 export async function findReferences(b: ReferenceBrief, token: string, fetchSource: typeof fetch = fetch): Promise<Reference[]> {
-  const exa = new Exa(token, {
-    timeout: 12_000,
-    fetch: (input, init) => fetchSource(input, { ...init, redirect: 'error' }),
-  });
-  const result = await exa.search(referenceQuery(b), {
+  const result = await (await exaClient(token, fetchSource)).search(referenceQuery(b), {
     numResults: 10,
     contents: { highlights: true },
     objective: 'Find published house floor plans and architects’ project pages that describe how the house is laid out: the living and sleeping zones, the kitchen, how the bedrooms are reached and what the upper floor does. Exclude image-only galleries and generic advice.',
@@ -95,10 +91,8 @@ export async function findReferences(b: ReferenceBrief, token: string, fetchSour
   const data = exaResponse.parse(result);
   const out = new Map<string, Reference>();
   for (const r of data.results) {
-    let link: URL;
-    try { link = new URL(r.url); } catch { continue; }
-    if (link.protocol !== 'https:' || link.username || link.password) continue;
-    link.hash = '';
+    const link = httpsLink(r.url);
+    if (!link) continue;
     const excerpt = (r.highlights ?? (r.text ? [r.text] : [])).map((h) => h.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 3).join(' … ').slice(0, 900);
     if (!excerpt || out.has(link.href)) continue;
     out.set(link.href, { index: out.size, url: link.href, title: (r.title?.trim() || link.hostname).slice(0, 180), host: link.hostname, excerpt });
