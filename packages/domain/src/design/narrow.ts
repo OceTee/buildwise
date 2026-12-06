@@ -43,7 +43,9 @@ function clearOfStair(items: Item[], ground: boolean): Item[] {
   const wide = items.map((i) => i.kind).findLastIndex((k) => k === 'bedroom' || k === 'master' || k === 'study' || k === 'lounge');
   return wide < 0 ? items : [...items.slice(0, wide), ...items.slice(wide + 1), items[wide]!];
 }
-function narrowPlanAt(plot: Plot, brief: DesignBrief, cfg: DesignConfig, mirror: boolean, width: number, runM = cfg.stair.minRunM): Design | null {
+function narrowPlanAt(
+  plot: Plot, brief: DesignBrief, cfg: DesignConfig, mirror: boolean, width: number, runM = cfg.stair.minRunM,
+): Design | null {
   if (!isHouse(brief.type) || brief.storeys < 2) return null;
   const { envelope: site, fy0 } = siteFrame(plot, brief, cfg);
   const envelope = cmInside(site);
@@ -91,7 +93,12 @@ function narrowPlanAt(plot: Plot, brief: DesignBrief, cfg: DesignConfig, mirror:
   // the whole plan was thrown away (no design at all for a 3- or 5-bedroom house on a 12 m plot).
   const Z1 = Math.ceil(Math.max(3.6, need(z1g, wMain), ...uppers.map((u) => need(u.z1, wMain)), wc.length ? 1.8 + 1.2 : 0) * 100 - 1e-6) / 100;
   let Z3 = 3.0;
-  for (const xs of [z3g, ...uppers.map((u) => u.z3)]) for (let d = 3.0; d <= 8.01; d += 0.3) { if (across(xs, d) <= W + 1e-6) { Z3 = Math.max(Z3, d); break; } if (d > 7.9) return null; }
+  for (const xs of [z3g, ...uppers.map((u) => u.z3)]) {
+    for (let d = 3.0; d <= 8.01; d += 0.3) {
+      if (across(xs, d) <= W + 1e-6) { Z3 = Math.max(Z3, d); break; }
+      if (d > 7.9) return null;
+    }
+  }
   Z3 = round(Z3, 2);
   if (fy0 + Z1 + Z2 + Z3 > envelope.y + envelope.d + 1e-6) return null;
   // Every front and middle band must fit its width.
@@ -122,7 +129,8 @@ function narrowPlanAt(plot: Plot, brief: DesignBrief, cfg: DesignConfig, mirror:
       put('corridor', 'Entrance hall', 0, { x: xs, y: y1, w: side, d: Z1 });
     } else if (u.z1side.length) {
       // Down the side column, front to back: the bathroom at the street wall (its window), a linen store behind.
-      for (const p of layBand(u.z1side, { a: y1, b: xs, la: Z1, lb: side }, 'start', cfg, { big: null, small: { kind: 'store', name: 'Walk-in wardrobe' } })) {
+      const wardrobe: Filler = { big: null, small: { kind: 'store', name: 'Walk-in wardrobe' } };
+      for (const p of layBand(u.z1side, { a: y1, b: xs, la: Z1, lb: side }, 'start', cfg, wardrobe)) {
         put(p.item.kind, p.item.name, st, { x: p.r.b, y: p.r.a, w: p.r.lb, d: p.r.la });
       }
     } else {
@@ -137,7 +145,8 @@ function narrowPlanAt(plot: Plot, brief: DesignBrief, cfg: DesignConfig, mirror:
     // Back: kitchen and stores below, bedrooms above, across the width.
     const back = u ? u.z3 : z3g;
     // Spare length at the back becomes a study: each floor already has its living room or family lounge in front.
-    lay(back.length ? clearOfStair(arrange(back, u ? 'lounge' : z2g[0]!.kind), !u && wc.length > 0) : [item(cfg, 'study', 'Study')], x0, W, y3, Z3, 'start', st, { big: { kind: 'study', name: 'Study' }, small: { kind: 'store', name: 'Linen store' } });
+    const backRow = back.length ? clearOfStair(arrange(back, u ? 'lounge' : z2g[0]!.kind), !u && wc.length > 0) : [item(cfg, 'study', 'Study')];
+    lay(backRow, x0, W, y3, Z3, 'start', st, { big: { kind: 'study', name: 'Study' }, small: { kind: 'store', name: 'Linen store' } });
   }
   let blocks = [block]; let placed = rooms;
   if (mirror) {
@@ -145,12 +154,14 @@ function narrowPlanAt(plot: Plot, brief: DesignBrief, cfg: DesignConfig, mirror:
   }
   const d = finish(plot, brief, cfg, site, {
     key: mirror ? 'narrow-house-r' : 'narrow-house', name: 'Narrow house', typology: 'hub',
-    blurb: 'For a narrow plot: the living room at the front beside the entrance hall, the dining room beside the stair, the kitchen across the back; upstairs the master suite faces the street and the bedrooms open off the family lounge.',
+    blurb: 'For a narrow plot: the living room at the front beside the entrance hall, the dining room beside the stair, the kitchen across '
+      + 'the back; upstairs the master suite faces the street and the bedrooms open off the family lounge.',
   }, blocks, placed);
   // On a plot wide enough for the other house plans this is the side-garden alternative, not the first choice: its
   // master bedroom faces the street, where the others put it at the quiet back.
   if (envelope.w - W >= 3) {
-    d.review = { ...d.review, score: d.review.score - 6, considerations: [...d.review.considerations, 'The master bedroom faces the street; on a plot this wide the other layouts keep it at the quiet back.'] };
+    const note = 'The master bedroom faces the street; on a plot this wide the other layouts keep it at the quiet back.';
+    d.review = { ...d.review, score: d.review.score - 6, considerations: [...d.review.considerations, note] };
   }
   return d;
 }
