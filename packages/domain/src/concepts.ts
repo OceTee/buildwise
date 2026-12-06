@@ -23,6 +23,7 @@ import { PRIORITIES, TASTES, type BriefRevision, type Preferences, type Priority
 import { findDesign, freeDesigns } from './solver';
 import { bends, blockArea, groundRects, roomArea, trueArea } from './shape';
 import { areaOf, r1 } from './num';
+import { boundsOf, frontDoor, houseBlocks } from './geom';
 
 // ---------------------------------------------------------------- measuring a design
 
@@ -56,7 +57,7 @@ const PUBLIC: ReadonlySet<RoomKind> = new Set(['living', 'living-kitchen', 'dini
 const CIRC: ReadonlySet<RoomKind> = new Set(['corridor', 'stair', 'lift']);
 
 export function massingForm(d: Design): MassingForm {
-  const house = d.blocks.filter((b) => b.kind === 'house');
+  const house = houseBlocks(d);
   if (!isHouse(d.brief.type)) return 'block';
   if (house.length <= 1) {
     // One block along one boundary with the rest of the width left open is a side-garden house.
@@ -69,7 +70,7 @@ export function massingForm(d: Design): MassingForm {
   const back = house.find((b) => house.every((o) => o === b || o.y + o.d <= b.y + 1e-3));
   if (back) {
     const front = house.filter((b) => b !== back);
-    const x0 = Math.min(...front.map((b) => b.x)); const x1 = Math.max(...front.map((b) => b.x + b.w));
+    const { x0, x1 } = boundsOf(front);
     const left = x0 - back.x >= 0.6; const right = back.x + back.w - x1 >= 0.6;
     if (left && right) return 'T';
     if (left || right) return 'L';
@@ -81,9 +82,8 @@ export function massingForm(d: Design): MassingForm {
 export function conceptMetrics(d: Design): ConceptMetrics {
   const plotM2 = d.plot.widthM * d.plot.depthM;
   const built = d.blocks.reduce((s, b) => s + blockArea(d, b), 0);
-  const house = d.blocks.filter((b) => b.kind === 'house');
-  const rear = Math.max(...house.map((b) => b.y + b.d));
-  const frontY = Math.min(...house.map((b) => b.y));
+  const house = houseBlocks(d);
+  const { y0: frontY, y1: rear } = boundsOf(house);
   const depth = Math.max(1, rear - frontY);
   const out = d.blocks.filter((b) => b.kind === 'outbuilding').reduce((s, b) => s + areaOf(b), 0);
   const floor = d.rooms.reduce((s, r) => s + roomArea(d, r), 0);
@@ -98,7 +98,7 @@ export function conceptMetrics(d: Design): ConceptMetrics {
   const wing = house.some((b) => /bedroom wing/i.test(b.name)) ? 1 : 0;
   const privacy = Math.round(100 * Math.min(1, 0.45 * away + 0.3 * deep + 0.15 * wing + 0.1 * (outdoorRear.length ? 1 : 0)));
   // Arrival: where the front door sits against the building's front, and what frames it.
-  const door = d.openings.find((o) => o.storey === 0 && o.kind === 'door' && o.external && /front door|main entrance/i.test(o.label));
+  const door = frontDoor(d);
   const recess = door && door.dir === 'h' ? door.at - frontY : 0;
   const hall = door ? d.rooms.find((r) => r.id === door.roomId) : undefined;
   const forward = house.length > 1 && house.some((b) => Math.abs(b.y - frontY) < 1e-6) && house.some((b) => b.y - frontY >= 1);
@@ -146,7 +146,7 @@ function differ(a: Grid, b: Grid): number {
   for (let k = 0; k < a.v.length; k++) { if (a.v[k] || b.v[k]) { either++; if (a.v[k] !== b.v[k]) diff++; } }
   return either ? diff / either : 0;
 }
-const massRects = (d: Design) => d.blocks.filter((b) => b.kind === 'house').map((b) => ({ ...b, value: b.storeys }));
+const massRects = (d: Design) => houseBlocks(d).map((b) => ({ ...b, value: b.storeys }));
 const planRects = (d: Design) => d.rooms.filter((r) => r.storey === 0).map((r: Room) => ({ ...r, value: zoneOf(r.kind) }));
 
 /** 0–1: how different two designs' volumes are on the plot (storeys per cell); a mirror image scores 0. */
@@ -256,6 +256,14 @@ export function preferenceFit(m: ConceptMetrics, all: ConceptMetrics[], prefs: P
   return s;
 }
 
+/** What each engine form says about itself on a concept card. */
+const FORM_POINT: Partial<Record<MassingForm, string>> = {
+  side: 'One deep block along one boundary: the whole other side of the plot is garden, and every room looks onto it.',
+  forward: 'The living room steps forward as its own wing, and you arrive in the recess beside it.',
+  L: 'A bedroom wing runs out into the garden, making an L round a side terrace.',
+  T: 'The living room steps forward and the back wing runs past both sides: three volumes, not one box.',
+  pavilion: 'The living room is its own single-storey pavilion in front of the taller house.',
+};
 function pointsOf(d: Design, m: ConceptMetrics): string[] {
   const out: string[] = [];
   const house = isHouse(d.brief.type);
@@ -263,11 +271,7 @@ function pointsOf(d: Design, m: ConceptMetrics): string[] {
   const free = d.id.startsWith('free-');
   if (d.id.startsWith('hub-entry-court-') || free) out.push(d.blurb);
   else if (m.form === 'compact') out.push('One compact block: the simplest to build and roof.');
-  if (!free && m.form === 'side') out.push('One deep block along one boundary: the whole other side of the plot is garden, and every room looks onto it.');
-  if (!free && m.form === 'forward') out.push('The living room steps forward as its own wing, and you arrive in the recess beside it.');
-  if (!free && m.form === 'L') out.push('A bedroom wing runs out into the garden, making an L round a side terrace.');
-  if (!free && m.form === 'T') out.push('The living room steps forward and the back wing runs past both sides: three volumes, not one box.');
-  if (!free && m.form === 'pavilion') out.push('The living room is its own single-storey pavilion in front of the taller house.');
+  if (!free && FORM_POINT[m.form]) out.push(FORM_POINT[m.form]!);
   if (!free && (m.form === 'block' || m.form === 'wings')) out.push(d.blurb.split('. ')[0]!.replace(/\.$/, '') + '.');
   const terrace = d.elements.find((e) => ['veranda', 'pergola'].includes(e.kind) && e.storey === 0);
   if (terrace) out.push(`${terrace.label ?? 'Garden terrace'}: ${r1(terrace.w)} × ${r1(terrace.d)} m of shaded outdoor room.`);
@@ -322,6 +326,7 @@ export function conceptSet(plot: Plot, briefIn: Partial<DesignBrief>, prefs: Pic
   const top = ranked.slice(0, 8);
   const dist = top.map((a) => top.map((b) => (a === b ? 1 : Math.max(massingDistance(a, b), planDistance(a, b) * (DISTINCT.massing / DISTINCT.plan)))));
   const ok = top.map((a, i) => top.map((b, j) => i === j || distinctDesigns(a, b)));
+  const titles = top.map((d) => titleOf(d, metrics.get(d.id)!.form));
   let best: { idx: number[]; score: number } = { idx: top.length ? [0] : [], score: -Infinity };
   const consider = (idx: number[]) => {
     let min = 1;
@@ -330,7 +335,7 @@ export function conceptSet(plot: Plot, briefIn: Partial<DesignBrief>, prefs: Pic
     const court = courtRequested && idx.some((k) => top[k]!.id.startsWith('hub-entry-court-')) ? 18 : 0;
     // Three ideas, not one idea three times: two concepts of the same composition cost the set.
     let same = 0;
-    for (let p = 0; p < idx.length; p++) for (let q = p + 1; q < idx.length; q++) if (titleOf(top[idx[p]!]!, metrics.get(top[idx[p]!]!.id)!.form) === titleOf(top[idx[q]!]!, metrics.get(top[idx[q]!]!.id)!.form)) same++;
+    for (let p = 0; p < idx.length; p++) for (let q = p + 1; q < idx.length; q++) if (titles[idx[p]!] === titles[idx[q]!]) same++;
     const score = idx.length * 1000 - same * 400 + idx.reduce((t, k) => t + fit(top[k]!), 0) / idx.length + bestMatch + court + (idx.length > 1 ? 60 * min : 0);
     if (score > best.score) best = { idx, score };
   };
@@ -422,7 +427,7 @@ export function shapedBy(d: Design, prefs: Preferences, m: ConceptMetrics = conc
     if (p === 'garden') out.push({ choice: `You asked for a ${PRIORITIES.garden.label.toLowerCase()}`, effect: `${m.openPct}% of your plot (${Math.round(m.openM2)} m²) stays open, ${Math.round(m.gardenM2)} m² of it behind the house.` });
     if (p === 'privacy') {
       const beds = mainBedrooms(d);
-      const front = Math.min(...d.blocks.filter((b) => b.kind === 'house').map((b) => b.y));
+      const front = boundsOf(houseBlocks(d)).y0;
       const away = beds.filter((r) => r.y >= front + 3).length;
       out.push({ choice: 'You asked for more privacy', effect: `${away} of ${beds.length} bedrooms sit behind the front rooms, away from the street${m.form === 'L' || m.form === 'T' ? ', in their own wing' : ''}.` });
     }
@@ -434,7 +439,7 @@ export function shapedBy(d: Design, prefs: Preferences, m: ConceptMetrics = conc
     if (prefs.purpose === 'tenants' || prefs.purpose === 'both') out.push({ choice: prefs.purpose === 'both' ? 'For your family and tenants' : 'A building for tenants', effect: `${Math.round(m.grossFloorM2)} m² of floor with ${m.circulationPct}% in halls and stairs, so most of what you build is lettable.` });
     if (prefs.purpose === 'own' || prefs.purpose === 'community') out.push({ choice: prefs.purpose === 'own' ? 'For your own use' : 'For a community', effect: `${BUILDING_TYPES[d.brief.type].label} on ${d.storeys} floor${d.storeys > 1 ? 's' : ''}, ${Math.round(m.grossFloorM2)} m², with ${m.openPct}% of the plot left open.` });
   }
-  if (out.length < 2) out.push({ choice: `Your ${r1(d.plot.widthM)} × ${r1(d.plot.depthM)} m plot`, effect: `The building covers ${m.coveragePct}% of it and sits ${r1(Math.min(...d.blocks.filter((b) => b.kind === 'house').map((b) => b.y)))} m back from the street${d.parking.length ? `, with parking for ${d.parking.length}` : ''}.` });
+  if (out.length < 2) out.push({ choice: `Your ${r1(d.plot.widthM)} × ${r1(d.plot.depthM)} m plot`, effect: `The building covers ${m.coveragePct}% of it and sits ${r1(boundsOf(houseBlocks(d)).y0)} m back from the street${d.parking.length ? `, with parking for ${d.parking.length}` : ''}.` });
   return out.slice(0, 3);
 }
 

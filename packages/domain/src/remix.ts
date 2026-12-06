@@ -20,7 +20,8 @@ import { ENGINE_CHOICE, leanWeight, type Leaning } from './choices';
 import { ideaOf } from './ideas';
 import { layoutGuide, readPolicy } from './layout-policy';
 import { VARIANT_KNOBS, engineVariant, variantOf } from './variants';
-import { DNA_WORDS, dnaDifferent, genuinelyDifferent, layoutDna, sharedTraits, type LayoutDna } from './dna';
+import { dnaDifferent, genuinelyDifferent, layoutDna, sharedTraits, traitApplies, traitWords, type LayoutDna } from './dna';
+import { boundsOf, houseBlocks } from './geom';
 import { attemptSeed, findDesign, freeDesign, freeDesigns, seededRandom, wellPlanned } from './solver';
 
 export interface RemixOption {
@@ -163,9 +164,11 @@ export function pickClique(n: number, max: number, ok: (i: number, j: number) =>
  * drops). The largest strip of land the house leaves open, front, back, left or right, against the side asked for.
  */
 export function gardenSide(d: Design): 'back' | 'front' | 'left' | 'right' {
-  const house = d.blocks.filter((b) => b.kind === 'house');
-  const x0 = Math.min(...house.map((b) => b.x)), x1 = Math.max(...house.map((b) => b.x + b.w)), y0 = Math.min(...house.map((b) => b.y)), y1 = Math.max(...house.map((b) => b.y + b.d));
-  const open = { front: (y0 - d.parking.reduce((m, p) => Math.max(m, p.y + p.d), 0)) * d.plot.widthM, back: (d.plot.depthM - y1) * d.plot.widthM, left: x0 * (y1 - y0), right: (d.plot.widthM - x1) * (y1 - y0) };
+  const { x0, x1, y0, y1 } = boundsOf(houseBlocks(d));
+  const open = {
+    front: (y0 - d.parking.reduce((m, p) => Math.max(m, p.y + p.d), 0)) * d.plot.widthM, back: (d.plot.depthM - y1) * d.plot.widthM,
+    left: x0 * (y1 - y0), right: (d.plot.widthM - x1) * (y1 - y0),
+  };
   return (Object.entries(open).sort((p, q) => q[1] - p[1])[0]![0]) as 'back' | 'front' | 'left' | 'right';
 }
 const gardenBonus = (d: Design, side?: string | null) => (side && gardenSide(d) === side ? 8 : 0);
@@ -173,10 +176,23 @@ const gardenBonus = (d: Design, side?: string | null) => (side && gardenSide(d) 
 /** What sets one option apart on the page: its traits no other option shares, the most visible first (brief 5.7). */
 export function differsLine(mine: LayoutDna, others: LayoutDna[]): string {
   const order: (keyof LayoutDna)[] = ['footprint', 'outdoor', 'entrance', 'private', 'stairs', 'circulation'];
-  const own = order.filter((t) => !(t === 'stairs' && mine.stairs === 'none') && !(t === 'private' && mine.private === 'none') && others.every((o) => o[t] !== mine[t])).map((t) => (DNA_WORDS[t] as Record<string, string>)[mine[t]]!);
-  const words = (own.length ? own : order.filter((t) => !(t === 'stairs' && mine.stairs === 'none') && !(t === 'private' && mine.private === 'none')).map((t) => (DNA_WORDS[t] as Record<string, string>)[mine[t]]!)).slice(0, 2);
-  const line = words.join(', ');
+  const applies = order.filter((t) => traitApplies(mine, t));
+  const own = applies.filter((t) => others.every((o) => o[t] !== mine[t]));
+  const line = (own.length ? own : applies).slice(0, 2).map((t) => traitWords(mine, t)).join(', ');
   return line.charAt(0).toUpperCase() + line.slice(1);
+}
+
+/** The measured part of each option on a page: its tag, points, metrics, DNA and what sets it apart from the rest. */
+function pageFacts(ds: Design[], dns: LayoutDna[]): Pick<RemixOption, 'tag' | 'points' | 'metrics' | 'dna' | 'differs'>[] {
+  const ms = ds.map((d) => conceptMetrics(d)); const tags = tagsFor(ms, ds);
+  return ds.map((d, i) => ({ tag: tags[i]!, points: pointsFor(d, ms[i]!), metrics: ms[i]!, dna: dns[i]!, differs: differsLine(dns[i]!, dns.filter((_, j) => j !== i)) }));
+}
+/** Attempts a recipe gets from the guide's pass rate: hard ones more than easy ones. */
+const guidedAttempts = (pass: number) => Math.round(Math.min(GUIDE.maxAttempts, Math.max(GUIDE.minAttempts, GUIDE.hits / pass)));
+/** A layout's DNA, worked out once per design. */
+function dnaMemo(): (d: Design) => LayoutDna {
+  const cache = new Map<Design, LayoutDna>();
+  return (d) => { let v = cache.get(d); if (!v) { v = layoutDna(d); cache.set(d, v); } return v; };
 }
 
 /** A page of up to `count` different checked houses remixed from patterns for this plot, brief and person. */
@@ -205,9 +221,9 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
       if (shown.includes(d) || shown.some((o) => !distinctDesigns(o, d) || sharedTraits(dnaOf.get(o)!, dnaOf.get(d)!).length > limit)) continue;
       shown.push(d);
     }
-    const ms = shown.map(conceptMetrics); const tags = tagsFor(ms, shown); const designs = pool;
-    const dn = shown.map((d) => dnaOf.get(d)!);
-    return { options: shown.map((d, i) => ({ design: d, title: conceptTitle(d), story: d.blurb, moves: [], inspiredBy: [], tag: tags[i]!, points: pointsFor(d, ms[i]!), metrics: ms[i]!, dna: dn[i]!, differs: differsLine(dn[i]!, dn.filter((_, j) => j !== i)) })), distinct: strictShown, more: false, considered: designs.length };
+    const facts = pageFacts(shown, shown.map((d) => dnaOf.get(d)!));
+    const options = shown.map((d, i) => ({ design: d, title: conceptTitle(d), story: d.blurb, moves: [], inspiredBy: [], ...facts[i]! }));
+    return { options, distinct: strictShown, more: false, considered: pool.length };
   }
   // Three-storey houses use the two-storey recipes; the solver stacks the family floor on top.
   const storeys = brief.storeys >= 2 ? 2 : 1;
@@ -239,7 +255,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
     const qs = read.map((p) => p.g?.quality ?? 0.85); const mid = qs.reduce((a, b) => a + b, 0) / Math.max(1, qs.length);
     const workable = read.filter((p) => !p.g || p.g.pass >= GUIDE.minPass);
     plans = (workable.length >= 4 ? workable : read)
-      .map((p) => (p.g ? { r: p.r, i: p.i, weight: p.weight * (1 + (likedRecipe ? 0 : GUIDE.qualityPull) * (p.g.quality - mid)), attempts: p.r.recipe.arrangement === likedRecipe?.arrangement ? GUIDE.maxAttempts : Math.round(Math.min(GUIDE.maxAttempts, Math.max(GUIDE.minAttempts, GUIDE.hits / Math.max(p.g.pass, 0.01)))) } : p))
+      .map((p) => (p.g ? { r: p.r, i: p.i, weight: p.weight * (1 + (likedRecipe ? 0 : GUIDE.qualityPull) * (p.g.quality - mid)), attempts: p.r.recipe.arrangement === likedRecipe?.arrangement ? GUIDE.maxAttempts : guidedAttempts(Math.max(p.g.pass, 0.01)) } : p))
       .sort((a, b) => b.weight - a.weight);
   }
   // Houses that are not a block with wings (courts, rings, rows of pavilions) are always among those drawn: the likeliest
@@ -291,7 +307,7 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
       .filter((x) => x.g.pass >= GUIDE.minPass).sort((a, b) => b.g.pass * b.g.quality - a.g.pass * a.g.quality).slice(0, 40);
     for (const [k, x] of more.entries()) {
       if (tries >= (outdoors0 ? budget * 0.6 : budget) || drawn.length >= count * 3) break;
-      drawRecipe({ r: { recipe: recipeFromKey(x.key)!, key: x.key, weight: 0.8, parents: [] }, i: 500 + k, weight: 0.8, attempts: Math.round(Math.min(GUIDE.maxAttempts, Math.max(GUIDE.minAttempts, GUIDE.hits / x.g.pass))) });
+      drawRecipe({ r: { recipe: recipeFromKey(x.key)!, key: x.key, weight: 0.8, parents: [] }, i: 500 + k, weight: 0.8, attempts: guidedAttempts(x.g.pass) });
     }
   }
   // Next to nothing: the guide may be wrong about a brief it has seen little of, so every arrangement is tried without it.
@@ -312,10 +328,13 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   // The engine's own well-planned houses can join, behind the remixes.
   for (const d of engine) if (d.checks.every((c) => c.status !== 'fail') && wellPlanned(d)) drawn.push({ d, weight: 0.5 * leanWeight(ENGINE_CHOICE, opts.lean), parents: [] });
 
+  const dna = dnaMemo();
   // Too few genuinely different houses drawn: a second, wider round, every arrangement with every knob, a few seeds each.
   if (!likedRecipe) {
-    const dnaQ = new Map<Design, LayoutDna>(); const q = (d: Design) => { let v = dnaQ.get(d); if (!v) { v = layoutDna(d); dnaQ.set(d, v); } return v; };
-    const enough = () => { const pool = drawn.slice(0, 80); return pickClique(pool.length, 3, (i, j) => layoutFamily(pool[i]!.d) !== layoutFamily(pool[j]!.d) && dnaDifferent(q(pool[i]!.d), q(pool[j]!.d)), () => 1).length >= 3; };
+    const enough = () => {
+      const pool = drawn.slice(0, 80);
+      return pickClique(pool.length, 3, (i, j) => layoutFamily(pool[i]!.d) !== layoutFamily(pool[j]!.d) && dnaDifferent(dna(pool[i]!.d), dna(pool[j]!.d)), () => 1).length >= 3;
+    };
     if (!enough()) {
       const end = tries + budget; cap = Math.max(cap, end);
       // Every arrangement gets its turn: first a recipe of it that draws a house here at all (its plainest that works),
@@ -344,7 +363,6 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   const score = (x: (typeof drawn)[number]) => x.weight * 20 + x.d.review.score * 0.2;
   const ranked = [...drawn].sort((a, b) => score(b) - score(a));
   const chosen: typeof drawn = [];
-  const dnaCache = new Map<Design, LayoutDna>(); const dna = (d: Design) => { let v = dnaCache.get(d); if (!v) { v = layoutDna(d); dnaCache.set(d, v); } return v; };
   // Never close to anything shown before; on the page, a fill-in may be a looser match than a first choice, never a twin.
   const near = (o: Design, d: Design, strict: boolean) => o.id === d.id || (strict ? !distinctDesigns(o, d) : massingDistance(o, d) < 0.06 && planDistance(o, d) < 0.2);
   const seenFamilies = new Set(avoid.map(layoutFamily));
@@ -380,16 +398,14 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
       note = `Only ${strict === 1 ? 'one layout' : `${strict} layouts`} here ${strict === 1 ? 'is' : 'are'} genuinely different for this plot and brief${chosen.length > strict ? '; the others are close relatives' : ''}.${more ? ' "More like this" shows variations of each.' : ''} A larger plot, another storey or fewer rooms would allow more.`;
     }
   }
-  const ms = chosen.map((x) => conceptMetrics(x.d));
-  const tags = tagsFor(ms, chosen.map((x) => x.d));
-  const dns = chosen.map((x) => dna(x.d));
+  const facts = pageFacts(chosen.map((x) => x.d), chosen.map((x) => dna(x.d)));
   const options = chosen.map((x, i): RemixOption => ({
     design: x.d,
     title: conceptTitle(x.d),
     story: x.d.concept?.story ?? x.d.blurb,
     moves: x.d.concept?.moves ?? [],
     inspiredBy: x.parents.slice(0, 3).map((p) => ({ name: p.name, kind: p.source.kind, ...(p.source.url ? { url: p.source.url } : {}), ...(p.source.title ? { title: p.source.title } : {}) })),
-    tag: tags[i]!, points: pointsFor(x.d, ms[i]!), metrics: ms[i]!, dna: dns[i]!, differs: differsLine(dns[i]!, dns.filter((_, j) => j !== i)),
+    ...facts[i]!,
   }));
   // Two options on a page never share a name: a repeat carries its floor area.
   options.forEach((o, i) => { if (options.findIndex((x) => x.title === o.title) < i) o.title = `${o.title}, ${r0(o.metrics.grossFloorM2)} m²`; });
@@ -429,6 +445,9 @@ export interface FittedPage extends RemixPage {
    */
   alternatives?: { steps: LadderStep[]; patch: Partial<DesignBrief>; line: string; distinct: number };
 }
+
+/** The largest of the optional rooms asked for: the first left for later. */
+const biggestAsked = (b: DesignBrief) => [...new Set(askedRooms(b).map((x) => x.key))].sort((p, q) => (HOME_ROOMS[q].targetM2 ?? 12) - (HOME_ROOMS[p].targetM2 ?? 12))[0];
 
 /**
  * The page the Build flow shows: the gallery for the brief as asked, its floor-area range turned into a room scale; if
@@ -510,14 +529,17 @@ export function designPage(plot: Plot, briefIn: Partial<DesignBrief>, prefs: Pat
     { step: { key: 'merge', label: 'with the extra rooms of a kind merged (one study, one lounge)' },
       apply: (b) => { if (!home) return null; const c = Object.fromEntries(Object.entries(b.counts ?? {}).map(([k, v]) => [k, Math.min(1, Number(v))])); return Object.entries(b.counts ?? {}).some(([, v]) => Number(v) > 1) ? { counts: c } : null; } },
     { step: { key: 'parking', label: 'with the cars parked outside the gate (no room for them on this plot)' }, apply: (b) => (b.parking ? { parking: 0 } : null) },
-    { step: { key: 'drop', label: '' }, apply: (b) => { if (!home) return null; const big = [...new Set(askedRooms(b).map((x) => x.key))].sort((p, q) => (HOME_ROOMS[q].targetM2 ?? 12) - (HOME_ROOMS[p].targetM2 ?? 12))[0]; return big ? askFor(b, big, 0) : b.bq ? { bq: false } : null; } },
+    { step: { key: 'drop', label: '' }, apply: (b) => { if (!home) return null; const big = biggestAsked(b); return big ? askFor(b, big, 0) : b.bq ? { bq: false } : null; } },
   ];
   // Last of all, and said plainly: bedrooms sharing bathrooms instead of each having its own.
   rungs.push({ step: { key: 'shared-bath', label: 'with the bedrooms sharing bathrooms instead of each having its own' }, apply: (b) => (home && b.allEnsuite && b.bedrooms > 1 ? { allEnsuite: false } : null) });
   for (const rung of rungs) {
-    const next = rung.apply(normaliseBrief({ ...brief, ...patch }));
+    const now = normaliseBrief({ ...brief, ...patch });
+    const next = rung.apply(now);
     if (!next) continue;
-    const step = rung.step.key === 'drop' ? { ...rung.step, label: (() => { const b2 = normaliseBrief({ ...brief, ...patch }); const big = [...new Set(askedRooms(b2).map((x) => x.key))].sort((p, q) => (HOME_ROOMS[q].targetM2 ?? 12) - (HOME_ROOMS[p].targetM2 ?? 12))[0]; return big ? `without the ${HOME_ROOMS[big].name.toLowerCase()} for now` : "without the boys' quarters for now"; })() } : rung.step;
+    const big = rung.step.key === 'drop' ? biggestAsked(now) : undefined;
+    const step = rung.step.key !== 'drop' ? rung.step
+      : { ...rung.step, label: big ? `without the ${HOME_ROOMS[big].name.toLowerCase()} for now` : "without the boys' quarters for now" };
     patch = { ...patch, ...next }; steps.push(step); parts.push(next);
     opts.onProgress?.({ drawn: best.page.options.length, of: opts.count ?? 6, stage: 'fitting' });
     const b = normaliseBrief({ ...brief, ...patch });
