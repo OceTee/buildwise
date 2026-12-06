@@ -11,7 +11,6 @@ import { json, type Row } from './rows.js';
  * an account closes, archives and leaves what it should while keeping what law and audit require.
  */
 
-
 // ---------------------------------------------------------------- export
 /**
  * The archive: the person's own records, and in shared records (chats, quote requests, reviews of their
@@ -138,14 +137,9 @@ export async function deletionPlan(sql: Sql, userId: string) {
     `select p.id, p.name, p.status, pm.role,
             (select count(*)::int from project_members x join users xu on xu.id = x.user_id where x.project_id = p.id and x.role = 'owner' and x.user_id <> $1 and xu.status = 'active') as other_owners
        from projects p join project_members pm on pm.project_id = p.id where pm.user_id = $1`, [userId]);
-  const soleOrg = (o: Row) => o.role === 'owner' && o.other_owners === 0;
-  const soleProject = (p: Row) => p.role === 'owner' && p.other_owners === 0;
-  return {
-    closesBusinesses: orgs.filter(soleOrg).map((o) => ({ id: o.id as string, name: o.name as string })),
-    leavesBusinesses: orgs.filter((o) => !soleOrg(o)).map((o) => ({ id: o.id as string, name: o.name as string })),
-    archivesProjects: projects.filter(soleProject).map((p) => ({ id: p.id as string, name: p.name as string })),
-    leavesProjects: projects.filter((p) => !soleProject(p)).map((p) => ({ id: p.id as string, name: p.name as string })),
-  };
+  // Owned alone: closed or archived. Shared: the person leaves.
+  const pick = (rows: Row[], sole: boolean) => rows.filter((r) => (r.role === 'owner' && r.other_owners === 0) === sole).map((r) => ({ id: r.id as string, name: r.name as string }));
+  return { closesBusinesses: pick(orgs, true), leavesBusinesses: pick(orgs, false), archivesProjects: pick(projects, true), leavesProjects: pick(projects, false) };
 }
 
 export async function deleteAccount(sql: Sql, s: Services, userId: string) {
@@ -184,25 +178,22 @@ export async function deleteAccount(sql: Sql, s: Services, userId: string) {
   await sql.query(`update data_exports set purged_at = now() where user_id = $1 and purged_at is null`, [userId]);
 
   // Staff roles end with the account.
-  if (u.is_staff) {
-    await audit(sql, { actorUserId: userId, action: 'staff.role_revoked', targetType: 'User', targetId: userId, reason: 'account deleted', metadata: { role: u.staff_role } });
-  }
+  if (u.is_staff) await audit(sql, { actorUserId: userId, action: 'staff.role_revoked', targetType: 'User', targetId: userId, reason: 'account deleted', metadata: { role: u.staff_role } });
   await sql.query(`update staff_role_changes set status = 'cancelled', decided_at = now(), decision_note = 'account deleted' where target_user_id = $1 and status = 'pending'`, [userId]);
   await sql.query(`delete from staff_recovery_codes where user_id = $1`, [userId]);
   await sql.query(`delete from staff_mfa where user_id = $1`, [userId]);
   await sql.query(`update sessions set revoked_at = now() where user_id = $1 and revoked_at is null`, [userId]);
 
   // The account shows as "Deleted user" at once; its details are held for the retention window, then erased by the worker.
-  for (const o of personal) {
-    await sql.query(`update organizations set name = 'Deleted user', handle = $2, business_email = null, business_address = null, business_hours = null where id = $1`, [o.id, `deleted-${o.id.slice(-12)}`]);
-  }
+  for (const o of personal) await sql.query(`update organizations set name = 'Deleted user', handle = $2, business_email = null, business_address = null, business_hours = null where id = $1`, [o.id, `deleted-${o.id.slice(-12)}`]);
   const snapshot = { displayName: u.display_name, phone: u.phone_e164, email: u.email, personalOrgs: personal.map((o) => ({ id: o.id, name: o.name, handle: o.handle })) };
   await sql.query(
     `update users set status = 'deleted', deleted_at = now(), erasure_snapshot = $2::jsonb, phone_e164 = null, email = null, display_name = 'Deleted user', is_staff = false, staff_role = null where id = $1`,
     [userId, JSON.stringify(snapshot)]);
-  await audit(sql, { actorUserId: userId, action: 'account.deleted', targetType: 'User', targetId: userId, metadata: { closedListings: open.length, closedBusinesses: plan.closesBusinesses.length, archivedProjects: plan.archivesProjects.length, leftBusinesses: plan.leavesBusinesses.length, leftProjects: plan.leavesProjects.length } });
-  return {
-    deleted: true, closedListings: open.length, closedBusinesses: plan.closesBusinesses.length, archivedProjects: plan.archivesProjects.length,
-    leftBusinesses: plan.leavesBusinesses.length, leftProjects: plan.leavesProjects.length, retained: RETAINED_AFTER_DELETION,
+  const counts = {
+    closedListings: open.length, closedBusinesses: plan.closesBusinesses.length, archivedProjects: plan.archivesProjects.length,
+    leftBusinesses: plan.leavesBusinesses.length, leftProjects: plan.leavesProjects.length,
   };
+  await audit(sql, { actorUserId: userId, action: 'account.deleted', targetType: 'User', targetId: userId, metadata: counts });
+  return { deleted: true, ...counts, retained: RETAINED_AFTER_DELETION };
 }

@@ -3,9 +3,10 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { PRICE_PENDING_LABEL, experimentArm, formatMoney, listingPath, taxOn, uuidv7, type PromotionProductDef } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
-import { route, type Services } from '../http/route.js';
+import { idParams, route, type Services } from '../http/route.js';
 import { InvalidSignature, type CheckoutEvent } from '../platform/providers.js';
 import { ApiError, audit, conflict, forbidden, notFound, notify, publish, signWebhook, unprocessable, verifyWebhook } from '../platform/platform.js';
+import { memberRole } from './identity.js';
 import { applyProductEvent, checkoutByRef, productStateOf, requireOpen } from './monetisation.js';
 
 /**
@@ -27,14 +28,18 @@ function priced(s: Services, p: PromotionProductDef) {
 }
 
 export async function canPay(sql: Sql, orgId: string, userId: string) {
-  const m = await one<{ role: string }>(sql, `select role from org_members where org_id = $1 and user_id = $2`, [orgId, userId]);
-  return !!m && ['owner', 'admin', 'billing'].includes(m.role);
+  return ['owner', 'admin', 'billing'].includes((await memberRole(sql, orgId, userId)) ?? '');
 }
+
+const productName = (s: Services, code: string) => s.pack.promotionProducts.find((x) => x.code === code)?.name ?? code;
+const notPromotable = () => unprocessable('LISTING_NOT_PROMOTABLE', 'Only live listings, or listings waiting for review, can be promoted.');
+const badSignature = () => new ApiError(401, 'INVALID_SIGNATURE', 'Signature check failed.');
+const refParams = z.object({ ref: z.string().regex(/^chk_[0-9a-f]{24}$/) });
 
 function purchaseView(p: Record<string, any>, s: Services) {
   return {
     id: p.id, listingId: p.listing_id, listingTitle: p.title ?? null, listingPath: p.title ? listingPath(p.title, p.listing_id) : null,
-    productCode: p.product_code, productName: s.pack.promotionProducts.find((x) => x.code === p.product_code)?.name ?? p.product_code,
+    productCode: p.product_code, productName: productName(s, p.product_code),
     kind: p.kind, status: p.status,
     gross: { amountMinor: String(p.gross_minor), currency: p.currency, display: fmt(p.gross_minor, p.currency, s.pack.locale) },
     remainingSeconds: p.remaining_seconds, endsAt: iso(p.ends_at), paidAt: iso(p.paid_at), createdAt: iso(p.created_at),
@@ -117,7 +122,7 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
       if (!product) throw notFound('Product');
       const l = await one<{ seller_org_id: string; status: string; title: string }>(sql, `select seller_org_id, status, title from listings where id = $1`, [body.listingId]);
       if (!l || !(await canPay(sql, l.seller_org_id, user.id))) throw notFound('Listing');
-      if (!['live', 'in_review'].includes(l.status)) throw unprocessable('LISTING_NOT_PROMOTABLE', 'Only live listings, or listings waiting for review, can be promoted.');
+      if (!['live', 'in_review'].includes(l.status)) throw notPromotable();
       const dup = await one(sql, `select 1 from promotion_purchases where listing_id = $1 and product_code = $2 and status in ('pending_payment', 'paid', 'active', 'paused')`, [body.listingId, product.code]);
       if (dup) throw conflict('ALREADY_PROMOTED', 'This listing already has this promotion pending or running.');
       const net = product.priceMinor;
@@ -142,7 +147,7 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
 
   route(app, s, {
     method: 'POST', url: '/v1/promotions/:id/cancel', auth: 'user', successStatus: 200,
-    params: z.object({ id: z.uuid() }),
+    params: idParams,
     handler: async ({ sql, params, user }) => {
       const p = await one<{ org_id: string; status: string }>(sql, `select org_id, status from promotion_purchases where id = $1`, [params.id]);
       if (!p || !(await canPay(sql, p.org_id, user.id))) throw notFound('Promotion');
@@ -177,7 +182,7 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
       const money = (v: unknown) => ({ amountMinor: String(v), display: fmt(String(v), f.currency, s.pack.locale) });
       return {
         number: f.invoice_number, issuedAt: iso(f.issued_at), billedTo: f.org_name, currency: f.currency,
-        line: { description: `${s.pack.promotionProducts.find((x) => x.code === f.product_code)?.name ?? f.product_code} — ${f.title}`, net: money(f.net_minor) },
+        line: { description: `${productName(s, f.product_code)} — ${f.title}`, net: money(f.net_minor) },
         tax: { code: f.tax_code, ratePercent: Number(f.tax_rate_percent), ...money(f.tax_minor) }, total: money(f.gross_minor),
         illustrative: s.pack.illustrative,
       };
@@ -187,14 +192,14 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
   // Credits come from promotions interrupted through no fault of the seller; they restart on another listing.
   route(app, s, {
     method: 'POST', url: '/v1/promotion-credits/:id/apply', auth: 'user',
-    params: z.object({ id: z.uuid() }),
+    params: idParams,
     body: z.object({ listingId: z.uuid() }),
     handler: async ({ sql, params, body, user }) => {
       const c = await one<Record<string, any>>(sql, `select c.*, p.product_code, p.slot_weight, p.currency from promotion_credits c join promotion_purchases p on p.id = c.source_purchase_id where c.id = $1 for update of c`, [params.id]);
       if (!c || c.used_by_purchase_id || !(await canPay(sql, c.org_id, user.id))) throw notFound('Credit');
       const l = await one<{ seller_org_id: string; status: string }>(sql, `select seller_org_id, status from listings where id = $1`, [body.listingId]);
       if (!l || l.seller_org_id !== c.org_id) throw forbidden('Credits can only be used on your own listings.');
-      if (!['live', 'in_review'].includes(l.status)) throw unprocessable('LISTING_NOT_PROMOTABLE', 'Only live listings, or listings waiting for review, can be promoted.');
+      if (!['live', 'in_review'].includes(l.status)) throw notPromotable();
       const id = uuidv7();
       await sql.query(`insert into promotion_purchases (id, org_id, listing_id, product_code, kind, net_minor, tax_minor, gross_minor, currency, status, remaining_seconds, slot_weight, created_by, paid_at)
                        values ($1, $2, $3, $4, $5, 0, 0, 0, $6, 'paid', $7, $8, $9, now())`, [id, c.org_id, body.listingId, c.product_code, c.kind, c.currency, c.seconds, c.slot_weight, user.id]);
@@ -210,25 +215,18 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
     method: 'GET', url: '/v1/checkout/:ref', auth: 'public',
     // The unguessable reference is the key: a signed-in visitor sees what an anonymous one does, not an RLS-filtered view.
     systemContext: true,
-    params: z.object({ ref: z.string().regex(/^chk_[0-9a-f]{24}$/) }),
+    params: refParams,
     handler: async ({ sql, params }) => {
       const p = await one<Record<string, any>>(sql, `select p.*, l.title from promotion_purchases p join listings l on l.id = p.listing_id where p.checkout_ref = $1`, [params.ref]);
-      if (!p) {
-        const o = await checkoutByRef(sql, s, params.ref);
-        if (!o) throw notFound('Checkout');
-        return {
-          ref: params.ref, status: o.status, productName: o.productName, listingTitle: o.title,
-          total: { amountMinor: o.gross_minor, currency: o.currency, display: fmt(o.gross_minor, o.currency, s.pack.locale) },
-          devProvider: devCheckout(s),
-          expiresAt: new Date(new Date(String(o.created_at)).getTime() + PENDING_TTL_HOURS * 3_600_000).toISOString(),
-        };
-      }
-      const product = s.pack.promotionProducts.find((x) => x.code === p.product_code);
+      // Not a promotion: one of the other products' checkouts.
+      const o = p ? { status: p.status as string, gross_minor: String(p.gross_minor), currency: p.currency as string, created_at: p.created_at, productName: productName(s, p.product_code), title: p.title as string }
+        : await checkoutByRef(sql, s, params.ref);
+      if (!o) throw notFound('Checkout');
       return {
-        ref: params.ref, status: p.status, productName: product?.name ?? p.product_code, listingTitle: p.title,
-        total: { amountMinor: String(p.gross_minor), currency: p.currency, display: fmt(p.gross_minor, p.currency, s.pack.locale) },
+        ref: params.ref, status: o.status, productName: o.productName, listingTitle: o.title,
+        total: { amountMinor: o.gross_minor, currency: o.currency, display: fmt(o.gross_minor, o.currency, s.pack.locale) },
         devProvider: devCheckout(s),
-        expiresAt: new Date(new Date(String(p.created_at)).getTime() + PENDING_TTL_HOURS * 3_600_000).toISOString(),
+        expiresAt: new Date(new Date(String(o.created_at)).getTime() + PENDING_TTL_HOURS * 3_600_000).toISOString(),
       };
     },
   });
@@ -240,7 +238,7 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
     // Applying a provider-confirmed payment is the webhook's work (payment events, invoices): it runs in system
     // context whether or not the returning browser is still signed in, exactly as the webhook does.
     systemContext: true,
-    params: z.object({ ref: z.string().regex(/^chk_[0-9a-f]{24}$/) }),
+    params: refParams,
     handler: async ({ sql, params }) => {
       const statusOf = async () => (await one<{ status: string }>(sql, `select status from promotion_purchases where checkout_ref = $1`, [params.ref])) ?? (await checkoutByRef(sql, s, params.ref));
       const p = await statusOf();
@@ -260,7 +258,7 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
       const raw = (req as unknown as { rawBody?: string }).rawBody ?? '';
       let evt: CheckoutEvent | null;
       try { evt = s.payments.parseWebhook(req.headers, raw); } catch (e) {
-        if (e instanceof InvalidSignature || e instanceof SyntaxError) throw new ApiError(401, 'INVALID_SIGNATURE', 'Signature check failed.');
+        if (e instanceof InvalidSignature || e instanceof SyntaxError) throw badSignature();
         throw e;
       }
       if (!evt) return reply.code(200).send({ received: true, outcome: 'ignored' });
@@ -275,7 +273,7 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
   app.post('/v1/webhooks/checkout', async (req, reply) => {
     const raw = (req as unknown as { rawBody?: string }).rawBody ?? '';
     const sig = req.headers['x-checkout-signature'];
-    if (!verifyWebhook(s.config.checkoutWebhookSecret, typeof sig === 'string' ? sig : undefined, raw)) throw new ApiError(401, 'INVALID_SIGNATURE', 'Signature check failed.');
+    if (!verifyWebhook(s.config.checkoutWebhookSecret, typeof sig === 'string' ? sig : undefined, raw)) throw badSignature();
     const parsed = z.object({ id: z.string().min(6).max(100), type: z.enum(['checkout.completed', 'checkout.failed']), data: z.object({ ref: z.string().max(100), amountMinor: z.string().regex(/^\d+$/), currency: z.string().length(3) }) }).safeParse(req.body);
     if (!parsed.success) throw new ApiError(400, 'VALIDATION_FAILED', 'Unrecognised event.');
     const outcome = await s.db.tx({ kind: 'system' }, (sql) => applyCheckoutEvent(sql, s, parsed.data));
