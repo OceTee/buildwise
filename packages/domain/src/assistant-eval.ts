@@ -9,6 +9,7 @@
  */
 import { respond, type AssistantIntent, type AssistantState, type Brain } from './assistant';
 import type { DesignBrief, Plot } from './design';
+import { r3 } from './num';
 
 export interface EvalExpect {
   intent?: AssistantIntent;
@@ -206,6 +207,8 @@ type Reply = ReturnType<typeof respond> & { preferences?: Record<string, unknown
 
 const near = (a: number, b: number) => Math.abs(a - b) <= 0.06;
 const sameSet = (a: unknown, b: string[]) => Array.isArray(a) && a.length === b.length && b.every((x) => a.includes(x));
+const hasAll = (got: unknown, want: string[]) => Array.isArray(got) && want.every((x) => got.includes(x));
+const plotIs = (want: [number, number] | null, got: Plot | null) => (want === null ? got === null : !!got && near(got.widthM, want[0]) && near(got.depthM, want[1]));
 
 /** Every expectation of one reply, as [field, want, got, passed]. */
 function check(r: Reply, e: EvalExpect): [string, unknown, unknown, boolean][] {
@@ -215,8 +218,8 @@ function check(r: Reply, e: EvalExpect): [string, unknown, unknown, boolean][] {
   const add = (field: string, want: unknown, got: unknown, ok: boolean) => out.push([field, want, got, ok]);
   if (e.intent !== undefined) add('intent', e.intent, r.intent, r.intent === e.intent);
   for (const k of ['type', 'storeys', 'bedrooms', 'study', 'bq'] as const) if (e[k] !== undefined) add(k, e[k], brief[k], brief[k] === e[k]);
-  if (e.features) add('features', e.features, brief.features, Array.isArray(brief.features) && e.features.every((f) => (brief.features as string[]).includes(f)));
-  if (e.plot !== undefined) add('plot', e.plot, r.plot, e.plot === null ? r.plot === null : !!r.plot && near(r.plot.widthM, e.plot[0]) && near(r.plot.depthM, e.plot[1]));
+  if (e.features) add('features', e.features, brief.features, hasAll(brief.features, e.features));
+  if (e.plot !== undefined) add('plot', e.plot, r.plot, plotIs(e.plot, r.plot));
   for (const k of ['purpose', 'taste', 'grandFocus', 'place', 'finish', 'budgetMinor'] as const) if (e[k] !== undefined) add(k, e[k], pref?.[k], pref?.[k] === e[k]);
   if (e.priorities) add('priorities', e.priorities, pref?.priorities, sameSet(pref?.priorities, e.priorities));
   for (const k of ['chooseForMe', 'plotUnknown', 'future'] as const) if (e[k] !== undefined) add(k, e[k], pref?.[k], pref?.[k] === e[k]);
@@ -241,7 +244,7 @@ function report(rows: { id: string; group: string; text: string; checks: [string
       if (!ok) failures.push({ id: row.id, text: row.text, field, want, got });
     }
   }
-  const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 1000 : 1);
+  const pct = (a: number, b: number) => (b ? r3(a / b) : 1);
   for (const m of [byGroup, byField]) for (const x of Object.values(m)) x.accuracy = pct(x.passed, x.checks);
   return { checks, passed, accuracy: pct(passed, checks), cases: rows.length, casesPassed, byGroup, byField, failures };
 }
@@ -274,9 +277,9 @@ export function evaluateConversations(brain: Brain, convs: EvalConversation[] = 
     const f = conv.final; const b = state.brief as Record<string, unknown>;
     const fin: [string, unknown, unknown, boolean][] = [];
     for (const k of ['type', 'bedrooms', 'study'] as const) if (f[k] !== undefined) fin.push([k, f[k], b[k], b[k] === f[k]]);
-    if (f.features) fin.push(['features', f.features, b.features, Array.isArray(b.features) && f.features.every((x) => (b.features as string[]).includes(x))]);
+    if (f.features) fin.push(['features', f.features, b.features, hasAll(b.features, f.features)]);
     for (const k of ['purpose', 'taste'] as const) if (f[k] !== undefined) fin.push([k, f[k], kept[k], kept[k] === f[k]]);
-    if (f.plot !== undefined) fin.push(['plot', f.plot, state.plot, f.plot === null ? state.plot === null : !!state.plot && near(state.plot.widthM, f.plot[0]) && near(state.plot.depthM, f.plot[1])]);
+    if (f.plot !== undefined) fin.push(['plot', f.plot, state.plot, plotIs(f.plot, state.plot)]);
     rows.push({ id: `${conv.id}#end`, group: 'retained', text: '(the brief at the end)', checks: fin });
   }
   return report(rows);
