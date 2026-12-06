@@ -24,10 +24,26 @@ interface HubVariant {
   entryCourt?: boolean;
 }
 export const HUB_VARIANTS: HubVariant[] = [
-  { key: 'hub', name: 'Central hall', livingW: 4.8, mirror: false, project: 1.8, wing: 2.4, wingBoth: true, blurb: 'The living room steps forward as its own wing and the entrance sits in the recess beside it; inside, the hall opens to the living and dining rooms, and behind it a small lobby leads to the bedrooms and the master suite at the quiet back. No corridors.' },
-  { key: 'hub-generous', name: 'Garden wing', livingW: 5.4, mirror: true, project: 1.2, wing: 3.0, blurb: 'A forward living-room wing and a recessed entrance at the front; across the back, a bedroom wing that runs out past the side of the house into the garden, making an L round a side terrace.' },
-  { key: 'hub-pavilion', name: 'Living pavilion', livingW: 5.4, mirror: true, project: 2.4, wing: 2.4, wingBoth: true, pavilion: true, blurb: 'The living room is a single-storey pavilion stepping well forward of the two-storey house, under its own lower roof, with tall glass to the garden side; you arrive beside it into the hall, and every bedroom is upstairs in the main house.' },
-  { key: 'hub-compact', name: 'Compact hall', livingW: 4.2, mirror: false, project: 0, wing: 0, blurb: 'The most economical form: one compact block, hall at the centre and rooms all round it in three rows, every bedroom a step from its lobby.' },
+  {
+    key: 'hub', name: 'Central hall', livingW: 4.8, mirror: false, project: 1.8, wing: 2.4, wingBoth: true,
+    blurb: 'The living room steps forward as its own wing and the entrance sits in the recess beside it; inside, the hall opens to the '
+      + 'living and dining rooms, and behind it a small lobby leads to the bedrooms and the master suite at the quiet back. No corridors.',
+  },
+  {
+    key: 'hub-generous', name: 'Garden wing', livingW: 5.4, mirror: true, project: 1.2, wing: 3.0,
+    blurb: 'A forward living-room wing and a recessed entrance at the front; across the back, a bedroom wing that runs out past the side '
+      + 'of the house into the garden, making an L round a side terrace.',
+  },
+  {
+    key: 'hub-pavilion', name: 'Living pavilion', livingW: 5.4, mirror: true, project: 2.4, wing: 2.4, wingBoth: true, pavilion: true,
+    blurb: 'The living room is a single-storey pavilion stepping well forward of the two-storey house, under its own lower roof, with tall '
+      + 'glass to the garden side; you arrive beside it into the hall, and every bedroom is upstairs in the main house.',
+  },
+  {
+    key: 'hub-compact', name: 'Compact hall', livingW: 4.2, mirror: false, project: 0, wing: 0,
+    blurb: 'The most economical form: one compact block, hall at the centre and rooms all round it in three rows, every bedroom a step '
+      + 'from its lobby.',
+  },
 ];
 export const HOSTING_VARIANT: HubVariant = {
   key: 'hub-hosting', name: 'Wide living and dining', livingW: 5.7, diningW: 3.75, frontDepthM: 5.4,
@@ -68,10 +84,21 @@ export function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Hu
   const split = round(L + c / 2, 2); // the back row divides under the middle of the centre column
 
   // ---- the programme, floor by floor, into cells
-  type Cells = { fl: Item[]; fr: Item[]; ml: Item[]; mr: Item[]; bl: Item[]; br: Item[]; hub: 'hall' | 'lounge' | 'none'; mlSuite?: boolean; /** The middle suite's room takes the outside wall (rooms stand in front of and behind it). */ mlOuter?: boolean };
+  type Cells = {
+    fl: Item[]; fr: Item[]; ml: Item[]; mr: Item[]; bl: Item[]; br: Item[]; hub: 'hall' | 'lounge' | 'none'; mlSuite?: boolean;
+    /** The middle suite's room takes the outside wall (rooms stand in front of and behind it). */
+    mlOuter?: boolean;
+    /** Upstairs: the lounge over the entrance hall, as the programme asked for it. */
+    loungeItem?: Item;
+  };
   const isMaster = (i: Item) => !!i.withEnsuite || i.kind === 'master';
   const ground = [...floors[0]!.front, ...floors[0]!.rear].filter((i) => i.kind !== 'stair' && i.kind !== 'lift');
-  const take = (xs: Item[], pred: (i: Item) => boolean, n = Infinity) => { const out: Item[] = []; for (const i of [...xs]) if (out.length < n && pred(i)) { out.push(i); xs.splice(xs.indexOf(i), 1); } return out; };
+  // Takes up to `n` of the items that match out of `xs`.
+  const take = (xs: Item[], pred: (i: Item) => boolean, n = Infinity) => {
+    const out: Item[] = [];
+    for (const i of [...xs]) if (out.length < n && pred(i)) { out.push(i); xs.splice(xs.indexOf(i), 1); }
+    return out;
+  };
   const g = [...ground];
   const living = take(g, (i) => i.kind === 'living' || i.kind === 'living-kitchen');
   if (!living.length) return null;
@@ -96,7 +123,7 @@ export function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Hu
     const frontBed = open && !dining.length && !lounges.length && beds.length ? [beds.shift()!] : [];
     cells.push({
       fl: living, fr: dining.length ? dining : lounges.length ? [lounges.shift()!] : frontBed.length ? frontBed : [item(cfg, 'study', 'Study')],
-      ml: frontBed.length ? arrange([...service, ...beds, ...lounges, ...g, ...loud], living[0]!.kind) : arrange([...beds, ...baths, ...lounges, ...g], living[0]!.kind),
+      ml: arrange(frontBed.length ? [...service, ...beds, ...lounges, ...g, ...loud] : [...beds, ...baths, ...lounges, ...g], living[0]!.kind),
       mr: frontBed.length ? [...baths] : [...kitchen, ...loud, ...service],
       bl: master, br: brEns ? [{ ...br[0]!, withEnsuite: true }] : br, hub: 'hall',
     });
@@ -107,7 +134,11 @@ export function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Hu
     take(g, (i) => i.kind === 'bathroom', 1); // its bathroom becomes the guest ensuite
     // Noisy rooms (cinema, gym, games) stay on the ground floor of a two-storey house, by the family room and away
     // from every bedroom; a third floor keeps its own.
-    if (S === 2) for (const f of floors.slice(1)) for (const band of [f.front, f.rear]) for (let i = band.length - 1; i >= 0; i--) if (['cinema', 'gym', 'gaming'].includes(band[i]!.kind)) loud.push(...band.splice(i, 1));
+    if (S === 2) {
+      for (const f of floors.slice(1)) for (const band of [f.front, f.rear]) {
+        for (let i = band.length - 1; i >= 0; i--) if (['cinema', 'gym', 'gaming'].includes(band[i]!.kind)) loud.push(...band.splice(i, 1));
+      }
+    }
     const social = [...lounges];
     const study = take(g, (i) => i.kind === 'study', 1);
     const upBeds = floors.slice(1).reduce((n, f) => Math.max(n, [...f.front, ...f.rear].filter((i) => i.kind === 'bedroom' || isMaster(i)).length), 0);
@@ -119,7 +150,11 @@ export function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Hu
       cells.push({
         fl: living, fr: dining.length ? dining : [social.length ? social.shift()! : item(cfg, 'lounge', 'Family lounge')],
         // Without a guest suite the middle-left cell holds a study (asked for or not) and the guest WC, not a big store.
-        ml: guestBed.length ? guestBed : (() => { const first = [...study, ...social, ...g].slice(0, 1); return (first.length ? first : [item(cfg, 'study', 'Study')]).concat(wc.splice(0)); })(), mlSuite: guestBed.length > 0,
+        ml: guestBed.length ? guestBed : (() => {
+          const first = [...study, ...social, ...g].slice(0, 1);
+          return (first.length ? first : [item(cfg, 'study', 'Study')]).concat(wc.splice(0));
+        })(),
+        mlSuite: guestBed.length > 0,
         mr: [...kitchen, ...service], bl: [], br: [], hub: 'hall',
       });
     } else if (loud.length) {
@@ -160,8 +195,10 @@ export function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Hu
         // The front-right bedroom is too narrow for an ensuite strip: its ensuite sits behind it, at the top of the
         // right-hand stack, with the shared bathroom after it.
         const frEns = fr2[0] && R - 1.8 < 3.0 ? [{ ...item(cfg, 'ensuite', `${fr2[0].name} ensuite`) }] : [];
-        cells.push({ fl: fl2.length ? fl2 : rest.splice(0, 1), fr: fr2.length ? fr2 : rest.splice(0, 1), ml: ms, mlSuite: true, mr: [...frEns, ...baths.splice(0, 1), ...beds, ...baths, ...rest], bl: [], br: [], hub: 'lounge' });
-        (cells[cells.length - 1] as Cells & { loungeItem?: Item }).loungeItem = lounge[0];
+        cells.push({
+          fl: fl2.length ? fl2 : rest.splice(0, 1), fr: fr2.length ? fr2 : rest.splice(0, 1), ml: ms, mlSuite: true,
+          mr: [...frEns, ...baths.splice(0, 1), ...beds, ...baths, ...rest], bl: [], br: [], hub: 'lounge', loungeItem: lounge[0],
+        });
         continue;
       }
       const bl = master.length ? master : ensuite(beds.splice(0, 1));
@@ -180,9 +217,8 @@ export function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Hu
         fl: v.pavilion ? [] : fl.length ? fl : extra.splice(0, 1), fr: fr.length ? fr : extra.splice(0, 1),
         ml: mlRoom,
         mr: [...frEns, ...shared, ...extra.splice(0)],
-        bl, br: br.length ? br : extra.splice(0, 1), hub: 'lounge',
+        bl, br: br.length ? br : extra.splice(0, 1), hub: 'lounge', loungeItem: lounge[0],
       });
-      (cells[cells.length - 1] as Cells & { loungeItem?: Item }).loungeItem = lounge[0];
     }
   }
   // Keep the middle row shallow: stores and the laundry move from the kitchen side to the other side while that helps.
@@ -212,7 +248,6 @@ export function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Hu
   const fill = (xs: Item[], name: string, kind: RuledKind = 'study') => (xs.length ? xs : [item(cfg, kind, name)]);
 
   // ---- depths: the front row from its rooms, the middle row from its stacks (and the stair), the back from the suites
-  const along = (xs: Item[], w: number) => bandLength(xs, w);
   const front = (xs: Item[], w: number) => Math.max(0, ...xs.map((i) => Math.max(i.minDim, i.target / w, i.min / w)));
   const f = round(Math.min(5.4, Math.max(v.frontDepthM ?? 3.6, ...cells.flatMap((k) => [front(k.fl, L), front(k.fr, R)]), wc.length ? 1.8 + 1.2 : 0)), 2);
   // A suite in the middle row: its room's target area across the column (less the ensuite strip), but never so deep that
@@ -222,7 +257,9 @@ export function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Hu
     const want = (isMaster(i) ? cfg.rooms.master.targetM2 : i.target) / inner;
     return Math.max(i.minDim, i.min / inner, Math.min(want, cfg.maxHousePassageM));
   }));
-  const rowDepth = () => round(Math.max(S > 1 ? run : 2.4, ...cells.flatMap((k) => [k.mlSuite ? suiteLen(k.ml, L) : along(fill(k.ml, 'Study'), L), along(fill(k.mr, 'Store', 'store'), R)])), 2);
+  const stacks = (k: Cells) => ({ ml: fill(k.ml, 'Study'), mr: fill(k.mr, 'Store', 'store') });
+  const rowDepth = () => round(Math.max(S > 1 ? run : 2.4,
+    ...cells.flatMap((k) => [k.mlSuite ? suiteLen(k.ml, L) : bandLength(stacks(k).ml, L), bandLength(stacks(k).mr, R)])), 2);
   let m = rowDepth();
   // A middle row past its limit (a bungalow's lobby running on, or beside the stair a landing needed behind it) first
   // lets its secondary rooms (stores, laundry, study, lounges, leisure) drop to their minimum size, and a bungalow then
@@ -278,9 +315,12 @@ export function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Hu
   // deepens to give it that; the band hands the extra to the bedroom first.
   const proportioned = (xs: Item[], w: number) => xs.map((i) => (!i.fixedW && !i.withEnsuite && (i.kind === 'bedroom' || i.kind === 'master')
     ? { ...i, target: Math.max(i.target, (w * w) / BEDROOM_RATIO) } : i));
-  const mPref = round(Math.max(m, ...cells.flatMap((k) => [k.mlSuite ? 0 : along(proportioned(fill(k.ml, 'Study'), L), L), along(proportioned(fill(k.mr, 'Store', 'store'), R), R)])), 2);
-  const coverUpper = (W + eL + e) * (p + f + mPref + b) + (brief.bq ? cfg.outbuilding.roomD * (cfg.outbuilding.roomW + cfg.outbuilding.showerW) : 0);
-  if (mPref > m + 1e-6 && mPref <= (S > 1 ? cfg.maxHousePassageM : cfg.maxHouseHallM) && m <= (S > 1 ? cfg.maxHousePassageM : cfg.maxHouseHallM)
+  const mPref = round(Math.max(m, ...cells.flatMap((k) => [
+    k.mlSuite ? 0 : bandLength(proportioned(stacks(k).ml, L), L), bandLength(proportioned(stacks(k).mr, R), R),
+  ])), 2);
+  const o = cfg.outbuilding;
+  const coverUpper = (W + eL + e) * (p + f + mPref + b) + (brief.bq ? o.roomD * (o.roomW + o.showerW) : 0);
+  if (mPref > m + 1e-6 && mPref <= limit && m <= limit
     && fy0 + p + f + mPref + b <= envelope.y + envelope.d + 1e-6
     && coverUpper <= (cfg.maxCoveragePct / 100) * plot.widthM * plot.depthM) m = mPref;
 
@@ -304,14 +344,18 @@ export function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Hu
     houseBlocks = [
       { ...bk('b1', 'Living pavilion', { x: x0, y: yF, w: L, d: p + f }), storeys: 1 },
       bk('b2', 'House', { x: xC0, y: yFC, w: W - L, d: f }),
-      ...(eL + e > 0 && b > 0 ? [bk('b3', 'Main house', { x: x0, y: yM, w: W, d: m }), wingBlock()] : [bk('b3', 'Main house', { x: x0, y: yM, w: W, d: m + b })]),
+      ...(eL + e > 0 && b > 0
+        ? [bk('b3', 'Main house', { x: x0, y: yM, w: W, d: m }), wingBlock()]
+        : [bk('b3', 'Main house', { x: x0, y: yM, w: W, d: m + b })]),
     ];
   } else if (b > 0) {
     if (p === 0 && e === 0) houseBlocks = [bk('b1', 'House', { x: x0, y: yF, w: W, d: f + m + b })];
     else houseBlocks.push(wingBlock());
   }
   const rooms: Placed[] = [];
-  const put = (kind: RoomKind, name: string, s: number, r: Rect) => { if (r.w > 0.05 && r.d > 0.05) rooms.push({ kind, name, storey: s, block: 'b1', ...roundRect(r) }); };
+  const put = (kind: RoomKind, name: string, s: number, r: Rect) => {
+    if (r.w > 0.05 && r.d > 0.05) rooms.push({ kind, name, storey: s, block: 'b1', ...roundRect(r) });
+  };
   const xL = x0; const xC = round(x0 + L, 3); const xR = round(xC + c, 3); const xS = round(x0 + split, 3);
   // A stack of rooms front to back in a column (the centre is on `side`).
   const stack = (items: Item[], x: number, w: number, s: number, side: 'start' | 'end') => {
@@ -364,7 +408,7 @@ export function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Hu
         put('corridor', 'Entrance hall', 0, { x: xC, y: yFC, w: c, d: f });
       }
     } else {
-      const li = (k as Cells & { loungeItem?: Item }).loungeItem;
+      const li = k.loungeItem;
       put('lounge', li && li.name !== 'Upstairs lounge' ? li.name : 'Family lounge', s, { x: xC, y: yFC, w: c, d: f });
     }
     // Middle row: the side stacks, and the lobby or the stair with a hall each side.
@@ -389,7 +433,8 @@ export function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Hu
         put('corridor', s === 0 ? 'Stair hall' : 'Landing', s, { x: sx + stairW, y: yM, w: 1.2, d: hallD });
       }
       const closet = twoRows && !hasLift;
-      if (deep) put(closet ? 'store' : 'corridor', closet ? (s === 0 ? 'Store' : 'Linen cupboard') : s === 0 ? 'Back hall' : 'Back landing', s, { x: xC, y: yM + run, w: c, d: m - run });
+      const behind = closet ? (s === 0 ? 'Store' : 'Linen cupboard') : s === 0 ? 'Back hall' : 'Back landing';
+      if (deep) put(closet ? 'store' : 'corridor', behind, s, { x: xC, y: yM + run, w: c, d: m - run });
     }
     // Back row: two suites opening off the end of the lobby.
     if (twoRows) return;
