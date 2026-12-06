@@ -195,16 +195,17 @@ export function readPreferences(text: string): PreferenceReading {
   const OWN = /(?:(?:my|our) (?:own )?(?:business|company|firm|practice|shop|store|brand|staff|team)|(?:run|operate|manage) (?:it )?(?:myself|ourselves)|owner[- ]occup|we will (?:run|use) it)/;
   const COMMUNITY = /(?:(?:our|the|my) (?:community|congregation|church members|parish|town|village|ngo|foundation|association|members)|for the community|non[- ]?profit|charity)/;
   const EXPLORE = /(?:not (?:sure|certain|decided)|unsure|still (?:exploring|thinking|deciding|looking|considering)|just (?:exploring|looking|curious|browsing|checking)|haven'?t decided|have not decided|don'?t know (?:yet|what)|undecided|exploring (?:ideas|options)|maybe .* or )/;
-  const fam = new RegExp(`\\b${FAMILY.source}\\b`).test(t) && !not(FAMILY);
-  const ten = new RegExp(`\\b${TENANTS.source}\\b`).test(t) && !not(TENANTS);
-  const own = new RegExp(`\\b${OWN.source}\\b`).test(t) && !not(OWN);
+  const says = (re: RegExp, end = '\\b') => new RegExp(`\\b${re.source}${end}`).test(t);
+  const fam = says(FAMILY) && !not(FAMILY);
+  const ten = says(TENANTS) && !not(TENANTS);
+  const own = says(OWN) && !not(OWN);
   const both = /\b(live (?:in )?(?:upstairs|downstairs|one|part|the top|the ground)[^.]*\b(?:rent|let)|rent[^.]*\band live\b|family and tenants|tenants and (?:my|our) family|part for (?:us|me)[^.]*part (?:for|to) (?:rent|tenants))/.test(t);
   if (both || (fam && ten) || (own && ten)) out.purpose = 'both';
   else if (ten) out.purpose = 'tenants';
   else if (fam) out.purpose = 'family';
-  else if (new RegExp(`\\b${COMMUNITY.source}\\b`).test(t)) out.purpose = 'community';
+  else if (says(COMMUNITY)) out.purpose = 'community';
   else if (own) out.purpose = 'own';
-  else if (new RegExp(`\\b${EXPLORE.source}`).test(t)) out.purpose = 'exploring';
+  else if (says(EXPLORE, '')) out.purpose = 'exploring';
 
   // Taste. The most specific wins: tropical over modern ("contemporary tropical"), grand over the rest.
   const GRAND = /\b(grand\w*|striking|impressive|imposing|stately|luxur(?:y|ious)|mansion|statement|majestic|prestig\w*|palatial|magnificent|wow factor|stand out|turn heads|double[- ]height|double volume)\b/;
@@ -271,7 +272,6 @@ export function readRevision(text: string): BriefRevision | null {
   if (new RegExp(`\\b${LESS}\\b[^.]{0,20}\\b(?:house|home|building|footprint|floor area)\\b|\\b(?:house|home|building|footprint)\\b[^.]{0,20}\\b${LESS}\\b`).test(t)) smaller.push('house');
   const keepClause = t.match(/\b(?:keep(?:ing)?|retain(?:ing)?|without (?:losing|removing|dropping)|don'?t (?:lose|remove|drop|touch)|do not (?:lose|remove|drop)|must (?:have|keep|stay)|still (?:have|want|need)|protect(?:ing)?|not (?:losing|removing))\b([^.;]{0,60})/g) ?? [];
   const keep = [...new Set(keepClause.flatMap((c) => KEEPABLE.filter(([, re]) => re.test(c)).map(([k]) => k)))];
-  if (!smaller.length && !keep.length) return null;
   if (!smaller.length) return null; // "keep the gym" alone is not a revision
   return { smaller, keep };
 }
@@ -300,8 +300,9 @@ export function routeFor(text: string, intent: string, revision: BriefRevision |
       if (/\b(columns?|beams?|slab|foundation|structure|structural|spans?|reinforcement)\b/.test(t)) return 'calculate:structure';
     }
     if (/\b(solar|inverter|batter(?:y|ies)|electric\w*|power|generator|kwh|nepa|light bill|energy)\b/.test(t) && /\b(how (?:much|many|big)|what size|size|need|use|cost|worth)\b/.test(t)) return 'calculate:energy';
-    if (/\b(water|borehole|tank|septic|soakaway|pump)\b/.test(t) && /\b(how (?:much|many|big)|what size|size|need)\b/.test(t)) return 'calculate:water';
-    if (/\b(air ?con\w*|\bacs?\b|cooling|air conditioners?)\b/.test(t) && /\b(how (?:much|many|big)|what size|size|need)\b/.test(t)) return 'calculate:cooling';
+    const sizing = /\b(how (?:much|many|big)|what size|size|need)\b/.test(t);
+    if (/\b(water|borehole|tank|septic|soakaway|pump)\b/.test(t) && sizing) return 'calculate:water';
+    if (/\b(air ?con\w*|\bacs?\b|cooling|air conditioners?)\b/.test(t) && sizing) return 'calculate:cooling';
     if (/\b(cost|budget|afford|price|spend|how much)\b/.test(t) && mine && /\b(build|house|home|design|building|it|this)\b/.test(t)) return 'calculate:budget';
   }
   if (/\b(designs?|options?|concepts?|layouts?|alternatives?|versions?)\b/.test(t) && /\b(show|give|three|two|3|2|different|other|another|more|compare|generate|make)\b/.test(t)) return 'design';
