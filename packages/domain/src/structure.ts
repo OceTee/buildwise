@@ -26,7 +26,8 @@ export interface StructureResult {
   roof: { kind: 'slab' | 'timber truss' | 'steel truss'; spanM: number; riseM: number; spacingM: number };
   transfers: { storey: number; lengthM: number; external: boolean; over: string }[];
   cantilevers: { what: string; qty: number; projectionM: number }[];
-  lateral: string; quantities: { concreteM3: number; slabM3: number; beamM3: number; columnM3: number; footingM3: number; steelKg: number; steelKgPerM3: number };
+  lateral: string;
+  quantities: { concreteM3: number; slabM3: number; beamM3: number; columnM3: number; footingM3: number; steelKg: number; steelKgPerM3: number };
 }
 export type StructurePlan = Calc<StructureResult>;
 

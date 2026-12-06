@@ -736,7 +736,8 @@ export function freeDesign(plot: Plot, briefIn: Partial<DesignBrief>, seed: numb
   // A marked region: the house keeps its own shape and moves within the region's bounds until it lies wholly inside it.
   let dxR = dx;
   if (brief.region && !brief.site) {
-    const poly = brief.region; const place = (ox: number, oy: number) => rects.every((q) => { const s = { x: q.x + ox, y: q.y + oy, w: q.w, d: q.d }; return rectInPolygon(mirror ? { ...s, x: env.x + env.w - (s.x - env.x) - s.w } : s, poly); });
+    const poly = brief.region;
+    const place = (ox: number, oy: number) => rects.every((q) => { const s = { x: q.x + ox, y: q.y + oy, w: q.w, d: q.d }; return rectInPolygon(mirror ? { ...s, x: env.x + env.w - (s.x - env.x) - s.w } : s, poly); });
     if (!place(dxR, dy)) {
       const xMax = Math.floor((env.x + env.w - x1) * 100 + 1e-6) / 100; const yMax = round(env.y + env.d - (fy0 + D) + fy0 - y0g, 2);
       let found = false;
@@ -846,7 +847,9 @@ function roundHouse(q: Shaped): Design | null {
 }
 function ringOf({ plot, brief, cfg, site, env, fy0, r, g, upper, seed, idea }: Shaped, tight: boolean): Design | null {
   const two = brief.storeys === 2; const G = 1.6; const Dr = two ? cfg.stair.minRunM : pick(r, [3.9, 4.2]); const D = round(Dr + G);
-  const wc = g.find((i) => i.kind === 'wc') ?? null; const pub = g.filter((i) => PUBLIC_KINDS.has(i.kind)); const rest = g.filter((i) => !pub.includes(i) && i !== wc);
+  const wc = g.find((i) => i.kind === 'wc') ?? null;
+  const pub = g.filter((i) => PUBLIC_KINDS.has(i.kind));
+  const rest = g.filter((i) => !pub.includes(i) && i !== wc);
   const order = (k: RoomKind) => ['store', 'laundry', 'cinema', 'gaming', 'lounge', 'kitchen', 'dining', 'living-kitchen', 'living'].indexOf(k);
   const wide = (xs: Item[]) => xs.map((i) => (i.kind === 'store' ? { ...i, minDim: Math.max(i.minDim, 1.3) } : i));
   const left = wide([...pub]).sort((a, b) => order(a.kind) - order(b.kind));
@@ -858,16 +861,23 @@ function ringOf({ plot, brief, cfg, site, env, fy0, r, g, upper, seed, idea }: S
   const right = [...(two ? [stair] : []), ...line(beds, wet, other, master)]; if (!two && !beds.length && !master.length) return null;
   if (two && right.length === 1) right.push(item(cfg, 'lounge', 'Family room'));
   const up = two ? [stair, ...line(upper.filter((i) => i.kind === 'bedroom'), upper.filter((i) => i.kind === 'bathroom'), upper.filter((i) => !['bedroom', 'bathroom', 'master'].includes(i.kind)).map((i) => (i.kind === 'lounge' && /lounge|family room/i.test(i.name) ? { ...i, name: 'Family lounge' } : i)), upper.filter((i) => i.kind === 'master'))] : [];
-  const hallW = tight ? 1.8 : pick(r, [2.0, 2.2]), wcW = wc ? (tight ? 1.3 : 1.5) : 0; const lenL = round(bandLength(proportioned(left, Dr), Dr), 2), lenR = round(Math.max(bandLength(proportioned(right, Dr), Dr), up.length ? bandLength(proportioned(up, Dr), Dr) : 0), 2);
+  const hallW = tight ? 1.8 : pick(r, [2.0, 2.2]), wcW = wc ? (tight ? 1.3 : 1.5) : 0;
+  const lenL = round(bandLength(proportioned(left, Dr), Dr), 2), lenR = round(Math.max(bandLength(proportioned(right, Dr), Dr), up.length ? bandLength(proportioned(up, Dr), Dr) : 0), 2);
   const L = round(lenL + hallW + wcW + lenR); const open = pick(r, tight ? [2.6, 3.0] : [3.2, 3.8, 4.4]);
   const rm = round(Math.max((L + open) / (2 * Math.PI), 1.8 + D / 2)); const ro = round(rm + D / 2); const ri = ro - D;
   if (2 * ro > env.w + 1e-6 || fy0 + 2 * ro > env.y + env.d + 1e-6 || ri < 1.7) return null;
-  const mirror = r() < 0.5; const slack = env.w - 2 * ro; const cx = round(env.x + ro + slack * pick(r, [0, 0.5, 0.5, 1]), 3); const cy = round(fy0 + ro, 3); const xm = cx;
+  const mirror = r() < 0.5;
+  const slack = env.w - 2 * ro;
+  const cx = round(env.x + ro + slack * pick(r, [0, 0.5, 0.5, 1]), 3);
+  const cy = round(fy0 + ro, 3);
+  const xm = cx;
   // The hall faces the street: its middle is where the ring meets the front.
   const x0 = round(xm - lenL - hallW / 2); const y0 = fy0;
-  const rooms: EnginePlaced[] = []; const put = (kind: RoomKind, name: string, storey: number, block: string, x: number, y: number, w: number, d: number, glass = false) => rooms.push({ kind, name, storey, block, x: round(x), y: round(y), w: round(w), d: round(d), ...(glass ? { glazing: 'full-height' as const } : {}) });
+  const rooms: EnginePlaced[] = [];
+  const put = (kind: RoomKind, name: string, storey: number, block: string, x: number, y: number, w: number, d: number, glass = false) => rooms.push({ kind, name, storey, block, x: round(x), y: round(y), w: round(w), d: round(d), ...(glass ? { glazing: 'full-height' as const } : {}) });
   const b1: Block = { id: 'b1', name: two ? 'Living wing' : 'House', kind: 'house', storeys: 1, x: x0, y: y0, w: round(two ? lenL + hallW + wcW : L), d: D, ridge: 'x' };
-  const blocks: Block[] = [b1]; if (two) blocks.push({ id: 'b2', name: 'House', kind: 'house', storeys: 2, x: round(x0 + lenL + hallW + wcW), y: y0, w: lenR, d: D, ridge: 'x' });
+  const blocks: Block[] = [b1];
+  if (two) blocks.push({ id: 'b2', name: 'House', kind: 'house', storeys: 2, x: round(x0 + lenL + hallW + wcW), y: y0, w: lenR, d: D, ridge: 'x' });
   const rb = two ? 'b2' : 'b1';
   const band = (items: Item[], a: number, la: number, storey: number, block: string) => { const out: ZRoom[] = []; lay(items, { a, b: 0, la, lb: Dr }, 'end', cfg, storey, STUDY_FILLER, out); for (const z of out) put(z.kind, z.name, storey, block, x0 + z.a, y0 + z.b, z.la, z.lb, z.kind === 'living' || z.kind === 'living-kitchen'); };
   band(left, 0, lenL, 0, 'b1');
@@ -889,21 +899,27 @@ function ringOf({ plot, brief, cfg, site, env, fy0, r, g, upper, seed, idea }: S
  */
 function triangleHouse({ plot, brief, cfg, site, env, fy0, r, g, upper, seed, idea }: Shaped): Design | null {
   const two = brief.storeys === 2; const wcItem = g.find((i) => i.kind === 'wc') ?? null;
-  const pub = g.filter((i) => PUBLIC_KINDS.has(i.kind) && i.kind !== 'lounge' && i.kind !== 'laundry'); const rest = g.filter((i) => !pub.includes(i) && i !== wcItem);
+  const pub = g.filter((i) => PUBLIC_KINDS.has(i.kind) && i.kind !== 'lounge' && i.kind !== 'laundry');
+  const rest = g.filter((i) => !pub.includes(i) && i !== wcItem);
   const dA = pick(r, [4.8, 5.1, 5.4]), dB = pick(r, two ? [3.3, 3.45] : [3.3, 3.5]), dC = two ? cfg.stair.minRunM : pick(r, [3.3, 3.5]), dM = pick(r, [3.3, 3.6]), dE = 1.9;
   const T = round(dA + dB + dC + dM + dE); if (fy0 + T > env.y + env.d + 1e-6) return null;
   const k1 = pick(r, env.w < 17 ? [0.36, 0.44, 0.5] : [0.28, 0.34, 0.42]); const k = (y: number) => 1 + (k1 - 1) * (y / T);
   const hallW = 2.2, wcW = wcItem ? 1.5 : 0;
   // Wide enough at the front for its rooms, at the true width half way down the row.
-  const lead = pub.filter((i) => i.kind === 'living' || i.kind === 'living-kitchen'), tail = arrange(pub.filter((i) => !lead.includes(i)), 'corridor'); const kA = k(dA / 2);
+  const lead = pub.filter((i) => i.kind === 'living' || i.kind === 'living-kitchen'), tail = arrange(pub.filter((i) => !lead.includes(i)), 'corridor');
+  const kA = k(dA / 2);
   const lenLead = bandLength(proportioned(lead, dA), dA) / kA, lenTail = tail.length ? bandLength(proportioned(tail, dA), dA) / kA : 0;
-  const W = round(Math.min(env.w, Math.max(lenLead + lenTail + hallW + wcW, 12.4) + pick(r, [0, 0.4, 0.8])), 2); if (lenLead + lenTail + hallW + wcW > W + 1e-6 || W < 11.4) return null;
+  const W = round(Math.min(env.w, Math.max(lenLead + lenTail + hallW + wcW, 12.4) + pick(r, [0, 0.4, 0.8])), 2);
+  if (lenLead + lenTail + hallW + wcW > W + 1e-6 || W < 11.4) return null;
   const yB = dA, yC = round(dA + dB), yM = round(dA + dB + dC), yE = round(yM + dM);
   // The spine keeps a walking width where the plan is narrowest along it.
-  const spine = round(Math.max(1.9, 1.25 / k(yM)), 2); const sx = round(lenLead + (W - lenLead - lenTail - hallW - wcW) / 2 + wcW + (hallW - spine) / 2, 2); const side = [sx, round(W - sx - spine, 2)];
+  const spine = round(Math.max(1.9, 1.25 / k(yM)), 2);
+  const sx = round(lenLead + (W - lenLead - lenTail - hallW - wcW) / 2 + wcW + (hallW - spine) / 2, 2);
+  const side = [sx, round(W - sx - spine, 2)];
   if (Math.min(...side) * k(yC) < 2.9) return null;
   const about = pick(r, [0, 0.5, 0.5, 1]); // a straight side left or right, or both sides slanting
-  const rooms: EnginePlaced[] = []; const put = (kind: RoomKind, name: string, storey: number, x: number, y: number, w: number, d: number) => rooms.push({ kind, name, storey, block: 'b1', x: round(x), y: round(y), w: round(w), d: round(d) });
+  const rooms: EnginePlaced[] = [];
+  const put = (kind: RoomKind, name: string, storey: number, x: number, y: number, w: number, d: number) => rooms.push({ kind, name, storey, block: 'b1', x: round(x), y: round(y), w: round(w), d: round(d) });
   /** A row of rooms across [x, x+w], sized by their true width at this depth. */
   const row = (items: Item[], st: number, x: number, w: number, y: number, d: number, sideOf: 'start' | 'end') => { const q = k(y + d / 2); const out: ZRoom[] = []; lay(items, { a: 0, b: 0, la: round(w * q, 4), lb: d }, sideOf, cfg, st, { big: null, small: null }, out); for (const z of out) put(z.kind, z.name, st, x + z.a / q, y + z.b, z.la / q, z.lb); };
   const lw = round(lenLead + (W - lenLead - lenTail - hallW - wcW) / 2, 2); // living side of the hall
@@ -918,7 +934,9 @@ function triangleHouse({ plot, brief, cfg, site, env, fy0, r, g, upper, seed, id
     } else {
       // Upstairs: two bedrooms in the front corners, the family lounge between them.
       const c = beds.splice(0, 2); if (c.length < 2) return null;
-      row([c[0]!], 1, 0, lw, 0, dA, 'end'); put('lounge', 'Family lounge', 1, lw, 0, round(hallW + wcW), dA); row([c[1]!], 1, round(lw + hallW + wcW), round(W - lw - hallW - wcW), 0, dA, 'start');
+      row([c[0]!], 1, 0, lw, 0, dA, 'end');
+      put('lounge', 'Family lounge', 1, lw, 0, round(hallW + wcW), dA);
+      row([c[1]!], 1, round(lw + hallW + wcW), round(W - lw - hallW - wcW), 0, dA, 'start');
     }
     // Behind: the spine with two rooms each side.
     put('corridor', st === 0 ? (two ? 'Stair hall' : 'Bedroom lobby') : 'Landing', st, sx, yB, spine, dB + dC);

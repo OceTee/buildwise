@@ -462,7 +462,8 @@ export function designPage(plot: Plot, briefIn: Partial<DesignBrief>, prefs: Pat
   if (brief.areaM2 && !brief.roomScale && isHouse(brief.type)) { const k = roomScaleFor(plot, brief, cfg); if (k) brief = normaliseBrief({ ...brief, roomScale: k }); }
   const inRange = (p: RemixPage, b: DesignBrief): RemixPage => {
     if (!b.areaM2) return p;
-    const [lo, hi] = b.areaM2; const within = (o: RemixOption, t: number) => o.design.metrics.grossFloorM2 >= lo * (1 - t) && o.design.metrics.grossFloorM2 <= hi * (1 + t);
+    const [lo, hi] = b.areaM2;
+    const within = (o: RemixOption, t: number) => o.design.metrics.grossFloorM2 >= lo * (1 - t) && o.design.metrics.grossFloorM2 <= hi * (1 + t);
     // The genuinely different options lead the page (the first `distinct`): they may sit a little further from the range
     // (20%) than the rest (10%), so the filter never quietly takes the page below three different layouts.
     const strict = p.distinct ?? 0;
@@ -592,7 +593,8 @@ export interface FitAdvice { label: string; patch: Partial<DesignBrief> }
 export function fitAdvice(plot: Plot, briefIn: DesignBrief, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): FitAdvice[] {
   const b = normaliseBrief(briefIn); if (!isHouse(b.type)) return [];
   const without = (keys: HomeRoomKey[]): Partial<DesignBrief> => keys.reduce<Partial<DesignBrief>>((p, k) => ({ ...p, ...askFor({ ...b, ...p }, k, 0) }), {});
-  const asked = [...new Set(askedRooms(b).map((x) => x.key))]; const big = (k: HomeRoomKey) => HOME_ROOMS[k].targetM2 ?? cfg.rooms[HOME_ROOMS[k].kind as 'study'].targetM2;
+  const asked = [...new Set(askedRooms(b).map((x) => x.key))];
+  const big = (k: HomeRoomKey) => HOME_ROOMS[k].targetM2 ?? cfg.rooms[HOME_ROOMS[k].kind as 'study'].targetM2;
   const family = asked.filter((k) => HOME_ROOMS[k].group === 'family'), work = asked.filter((k) => HOME_ROOMS[k].group === 'work');
   const one = [...asked].sort((p, q) => big(q) - big(p)).slice(0, 2);
   const tries: FitAdvice[] = [

@@ -33,7 +33,8 @@ export function doorBetween(openings: Opening[], a: Room, b: Room): boolean {
 /** How two rooms connect directly, or null when a wall stands between them. */
 export function linkBetween(d: Pick<Design, 'openings' | 'walls'>, a: Room, b: Room): LinkKind | null {
   const e = sharedEdge(a, b); if (!e) return null;
-  const doors = d.openings.filter((o) => doorOn(o, a.storey, e)); if (doors.length) return doors.some((o) => o.passage === 'arch') ? 'arch' : doors.some((o) => o.passage === 'open') ? 'opening' : 'door';
+  const doors = d.openings.filter((o) => doorOn(o, a.storey, e));
+  if (doors.length) return doors.some((o) => o.passage === 'arch') ? 'arch' : doors.some((o) => o.passage === 'open') ? 'opening' : 'door';
   const wall = d.walls.filter((w) => w.storey === a.storey && w.dir === e.dir && Math.abs(w.at - e.at) < 0.02).reduce((s, w) => s + lap(w.from, w.to, e.from, e.to), 0);
   return e.to - e.from - wall >= 0.75 ? 'open' : null;
 }
@@ -48,7 +49,9 @@ export function roomLinks(d: Design): RoomLink[] {
 const PUBLIC = new Set(['corridor', 'lobby', 'living', 'lounge', 'dining', 'living-kitchen', 'stair']);
 /** What is wrong with how a home's rooms connect, in plain words (empty when nothing is). */
 export function linkProblems(d: Design): string[] {
-  const links = roomLinks(d); const of = (r: Room) => links.filter((l) => l.a === r.id || l.b === r.id).map((l) => ({ room: d.rooms.find((x) => x.id === (l.a === r.id ? l.b : l.a))!, kind: l.kind })); const out: string[] = [];
+  const links = roomLinks(d);
+  const of = (r: Room) => links.filter((l) => l.a === r.id || l.b === r.id).map((l) => ({ room: d.rooms.find((x) => x.id === (l.a === r.id ? l.b : l.a))!, kind: l.kind }));
+  const out: string[] = [];
   const outside = (r: Room) => d.openings.some((o) => o.external && o.kind === 'door' && o.roomId === r.id);
   for (const r of d.rooms) {
     if (r.block === 'bq' || r.block === 'garden' || r.kind === 'lift') continue; const l = of(r);

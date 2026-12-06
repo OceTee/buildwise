@@ -170,7 +170,13 @@ export class World {
         for (const w of this.waters) {
           if (b.x < w.x0 || b.x > w.x1 || b.y < w.y0 || b.y > w.y1 || b.z - b.r > w.z1 || b.z + b.r < w.z0) continue;
           // Archimedes: it is pushed up by the weight of the water its sunken cap takes the place of, and slowed by it.
-          const d = clamp(w.z1 - (b.z - b.r), 0, 2 * b.r); const v = (Math.PI * d * d * (3 * b.r - d)) / 3; b.vz += ((998 * v * GRAVITY) / b.mass) * h; const slow = 1 / (1 + (v * 998 * 4 * h) / b.mass); b.vx *= slow; b.vy *= slow; b.vz *= slow;
+          const d = clamp(w.z1 - (b.z - b.r), 0, 2 * b.r);
+          const v = (Math.PI * d * d * (3 * b.r - d)) / 3;
+          b.vz += ((998 * v * GRAVITY) / b.mass) * h;
+          const slow = 1 / (1 + (v * 998 * 4 * h) / b.mass);
+          b.vx *= slow;
+          b.vy *= slow;
+          b.vz *= slow;
         }
         b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h;
         const inPool = this.waters.some((w) => b.x > w.x0 && b.x < w.x1 && b.y > w.y0 && b.y < w.y1);
@@ -193,13 +199,26 @@ export class World {
         if (sp < 0.03 && Math.abs(b.vz) < 0.05 && !person) { const g = this.floorAt(b.x, b.y, b.z + 0.02, 0); if (b.z - b.r - g < 0.01) b.resting = true; }
       }
       for (let i = 0; i < this.balls.length; i++) for (let j = i + 1; j < this.balls.length; j++) {
-        const a = this.balls[i]!, b = this.balls[j]!; const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z; const d = Math.hypot(dx, dy, dz); const r = a.r + b.r;
+        const a = this.balls[i]!, b = this.balls[j]!;
+        const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+        const d = Math.hypot(dx, dy, dz);
+        const r = a.r + b.r;
         if (d >= r || d < 1e-9) continue;
         const nx = dx / d, ny = dy / d, nz = dz / d; const m = a.mass + b.mass; const over = r - d;
-        a.x -= nx * over * (b.mass / m); a.y -= ny * over * (b.mass / m); a.z -= nz * over * (b.mass / m); b.x += nx * over * (a.mass / m); b.y += ny * over * (a.mass / m); b.z += nz * over * (a.mass / m);
+        a.x -= nx * over * (b.mass / m);
+        a.y -= ny * over * (b.mass / m);
+        a.z -= nz * over * (b.mass / m);
+        b.x += nx * over * (a.mass / m);
+        b.y += ny * over * (a.mass / m);
+        b.z += nz * over * (a.mass / m);
         const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny + (b.vz - a.vz) * nz; if (rel >= 0) continue;
         const imp = (-(1 + Math.min(a.bounce, b.bounce)) * rel) / (1 / a.mass + 1 / b.mass);
-        a.vx -= (imp / a.mass) * nx; a.vy -= (imp / a.mass) * ny; a.vz -= (imp / a.mass) * nz; b.vx += (imp / b.mass) * nx; b.vy += (imp / b.mass) * ny; b.vz += (imp / b.mass) * nz;
+        a.vx -= (imp / a.mass) * nx;
+        a.vy -= (imp / a.mass) * ny;
+        a.vz -= (imp / a.mass) * nz;
+        b.vx += (imp / b.mass) * nx;
+        b.vy += (imp / b.mass) * ny;
+        b.vz += (imp / b.mass) * nz;
         a.resting = false; b.resting = false;
       }
     }
@@ -257,9 +276,13 @@ export function worldFor(d: Design, land?: Landscape | null): World {
   }
   for (const s of gardenSteps(d)) w.add({ x0: s.x, x1: s.x + s.w, y0: s.y, y1: s.y + s.d, z0: 0, z1: s.top, tag: 'stair' });
   for (const r of wells) {
-    const run = stairRun(d.rooms, r, H); const l = up(r.x + r.w / 2, r.y + r.d / 2); const z0 = r.storey * H + (r.storey === 0 ? d.slabM : 0) + l; const rise = (r.storey + 1) * H + l - z0;
+    const run = stairRun(d.rooms, r, H);
+    const l = up(r.x + r.w / 2, r.y + r.d / 2);
+    const z0 = r.storey * H + (r.storey === 0 ? d.slabM : 0) + l;
+    const rise = (r.storey + 1) * H + l - z0;
     for (const s of [...run.steps, ...(run.landing ? [run.landing] : [])]) w.add({ x0: s.x, x1: s.x + s.w, y0: s.y, y1: s.y + s.d, z0: Math.max(z0, z0 + s.up * rise - 0.3), z1: z0 + s.up * rise, tag: 'stair' });
-    const rail = stairRail(d.rooms, r, H); if (rail) { const z = (r.storey + 1) * H + l; w.add({ x0: Math.min(rail.x0, rail.x1) - 0.03, x1: Math.max(rail.x0, rail.x1) + 0.03, y0: Math.min(rail.y0, rail.y1) - 0.03, y1: Math.max(rail.y0, rail.y1) + 0.03, z0: z, z1: z + 1, tag: 'rail' }); }
+    const rail = stairRail(d.rooms, r, H);
+    if (rail) { const z = (r.storey + 1) * H + l; w.add({ x0: Math.min(rail.x0, rail.x1) - 0.03, x1: Math.max(rail.x0, rail.x1) + 0.03, y0: Math.min(rail.y0, rail.y1) - 0.03, y1: Math.max(rail.y0, rail.y1) + 0.03, z0: z, z1: z + 1, tag: 'rail' }); }
   }
   for (const o of d.openings) {
     const [ox, oy] = o.dir === 'h' ? [(o.from + o.to) / 2, o.at] : [o.at, (o.from + o.to) / 2]; const z = o.storey * H + up(ox, oy);
@@ -283,7 +306,10 @@ export function worldFor(d: Design, land?: Landscape | null): World {
   }
   for (let s = 0; s < d.storeys; s++) for (const f of furnishFloor(d, s)) {
     if (f.kind === 'shower') continue;
-    const z = s * H + (s === 0 ? d.slabM : 0) + up(f.x + f.w / 2, f.y + f.d / 2); const q = stretchAt(d.shape, f.y + f.d / 2); const cx = f.x + f.w / 2, hw = f.w / 2 / q; const t = f.kind === 'wardrobe' || f.kind === 'fridge' ? 2 : f.kind === 'counter' || f.kind === 'basin' ? 0.9 : 0.7;
+    const z = s * H + (s === 0 ? d.slabM : 0) + up(f.x + f.w / 2, f.y + f.d / 2);
+    const q = stretchAt(d.shape, f.y + f.d / 2);
+    const cx = f.x + f.w / 2, hw = f.w / 2 / q;
+    const t = f.kind === 'wardrobe' || f.kind === 'fridge' ? 2 : f.kind === 'counter' || f.kind === 'basin' ? 0.9 : 0.7;
     const m = Math.min(0.06, f.w / 6, f.d / 6);
     w.add({ x0: cx - hw + m, x1: cx + hw - m, y0: f.y + m, y1: f.y + f.d - m, z0: z, z1: z + t, tag: f.kind });
   }
@@ -334,7 +360,9 @@ export class Navigator {
       for (let i = 0; i < g.length; i++) g[i] = inside[i]!;
       for (const b of w.solids) { const l = liftAt(d, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2); if (b.z1 > base + l + 0.3 && b.z0 < base + l + 1.6 && b.tag !== 'stair') this.fill(g, b.x0 - 0.21, b.x1 + 0.21, b.y0 - 0.21, b.y1 + 0.21, 0); }
       for (const r of d.rooms) if (r.kind === 'stair' && r.storey === s) {
-        const run = stairRun(d.rooms, r, H); const below = d.rooms.find((x) => x.kind === 'stair' && x.storey === s - 1 && Math.abs(x.x - r.x) < 0.3 && Math.abs(x.y - r.y) < 0.3); const up = d.rooms.some((x) => x.kind === 'stair' && x.storey === s + 1 && Math.abs(x.x - r.x) < 0.3 && Math.abs(x.y - r.y) < 0.3);
+        const run = stairRun(d.rooms, r, H);
+        const below = d.rooms.find((x) => x.kind === 'stair' && x.storey === s - 1 && Math.abs(x.x - r.x) < 0.3 && Math.abs(x.y - r.y) < 0.3);
+        const up = d.rooms.some((x) => x.kind === 'stair' && x.storey === s + 1 && Math.abs(x.x - r.x) < 0.3 && Math.abs(x.y - r.y) < 0.3);
         // On the stair itself people follow its line, not the grid: only the foot and the head are floor.
         const keep = new Uint8Array(g.length); if (up) this.fill(keep, run.foot.x, run.foot.x + run.foot.w, run.foot.y, run.foot.y + run.foot.d, 1);
         if (below) { const h = stairRun(d.rooms, below, H).head; this.fill(keep, h.x, h.x + h.w, h.y, h.y + h.d, 1); }
@@ -355,7 +383,10 @@ export class Navigator {
     return { x: this.ox + ((c % this.nx) + 0.5) * STEP, y: this.oy + (Math.floor(c / this.nx) + 0.5) * STEP, z, storey };
   }
   private stairPath(r: Design['rooms'][number]): Waypoint[] {
-    const run = stairRun(this.d.rooms, r, this.d.storeyHeightM); const H = this.d.storeyHeightM; const z0 = this.floorZ(r.storey); const rise = (r.storey + 1) * H - z0;
+    const run = stairRun(this.d.rooms, r, this.d.storeyHeightM);
+    const H = this.d.storeyHeightM;
+    const z0 = this.floorZ(r.storey);
+    const rise = (r.storey + 1) * H - z0;
     const mid = (s: { x: number; y: number; w: number; d: number }, up: number): Waypoint => ({ x: s.x + s.w / 2, y: s.y + s.d / 2, z: z0 + up * rise, storey: r.storey });
     const n = run.steps.length; const n1 = run.kind === 'folded' ? run.steps.findIndex((s, i) => i > 0 && run.landing && s.up > run.landing.up) : n;
     const first = run.steps.slice(0, n1), second = run.steps.slice(n1);
@@ -423,7 +454,8 @@ export class Navigator {
     }
     return cur;
   }
-  /** The place in a room nearest its middle (or, with `lookAt`, furthest from that point) that a person starting at `a` can get to; null when they cannot get in. */
+  /** The place in a room nearest its middle (or, with `lookAt`, furthest from that point) that a person starting at `a` can get to;
+  null when they cannot get in. */
   into(a: Waypoint, room: { x: number; y: number; w: number; d: number; storey: number }, lookAt?: { x: number; y: number }): Waypoint | null {
     const at = this.arrive(a, room.storey); const s = at && this.spot(at.x, at.y, room.storey); if (!s) return null;
     const f = this.flood(room.storey, this.cell(s)); let best = -1, bd = Infinity;
@@ -431,7 +463,8 @@ export class Navigator {
       if (!Number.isFinite(f.dist[i]!)) return;
       const x = this.ox + (i % this.nx + 0.5) * STEP, y = this.oy + (Math.floor(i / this.nx) + 0.5) * STEP;
       // To look round, stand well back from what is being looked at.
-      const d = lookAt ? -Math.hypot(x - lookAt.x, y - lookAt.y) : (x - room.x - room.w / 2) ** 2 + (y - room.y - room.d / 2) ** 2; if (d < bd) { bd = d; best = i; }
+      const d = lookAt ? -Math.hypot(x - lookAt.x, y - lookAt.y) : (x - room.x - room.w / 2) ** 2 + (y - room.y - room.d / 2) ** 2;
+      if (d < bd) { bd = d; best = i; }
     });
     return best < 0 ? null : this.point(best, room.storey);
   }

@@ -434,7 +434,8 @@ export function shapedBy(d: Design, prefs: Preferences, m: ConceptMetrics = conc
     if (p === 'host') out.push({ choice: 'You wanted room to host', effect: `Living and dining together are ${Math.round(m.livingM2)} m²${m.outdoorRoomM2 ? `, opening to ${m.outdoorRoomM2} m² of covered terrace` : ''}.` });
   }
   if (prefs.purpose && out.length < 3) {
-    const beds = mainBedrooms(d).length; const suites = mainBedrooms(d).filter((r) => d.rooms.some((e) => e.kind === 'ensuite' && doorBetween(d.openings, e, r))).length;
+    const beds = mainBedrooms(d).length;
+    const suites = mainBedrooms(d).filter((r) => d.rooms.some((e) => e.kind === 'ensuite' && doorBetween(d.openings, e, r))).length;
     if (prefs.purpose === 'family' && beds) out.push({ choice: 'A home for your family', effect: `${suites >= beds ? `Every one of the ${beds} bedrooms has its own bathroom` : `${beds} bedrooms, ${suites} ensuite`}${d.rooms.some((r) => r.kind === 'lounge' && r.storey > 0) ? ', with a family lounge upstairs' : ''}.` });
     if (prefs.purpose === 'tenants' || prefs.purpose === 'both') out.push({ choice: prefs.purpose === 'both' ? 'For your family and tenants' : 'A building for tenants', effect: `${Math.round(m.grossFloorM2)} m² of floor with ${m.circulationPct}% in halls and stairs, so most of what you build is lettable.` });
     if (prefs.purpose === 'own' || prefs.purpose === 'community') out.push({ choice: prefs.purpose === 'own' ? 'For your own use' : 'For a community', effect: `${BUILDING_TYPES[d.brief.type].label} on ${d.storeys} floor${d.storeys > 1 ? 's' : ''}, ${Math.round(m.grossFloorM2)} m², with ${m.openPct}% of the plot left open.` });
