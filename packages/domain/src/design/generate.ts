@@ -7,7 +7,7 @@ import { lPlan, layout, twinPlan, typeVariants } from './banded';
 import { normaliseBrief, typeOf, validPlot } from './brief';
 import { ENTRY_COURT_VARIANT, HOSTING_VARIANT, HUB_VARIANTS, hubPlan } from './hub';
 import { narrowPlan } from './narrow';
-import { homeItem, programme } from './programme';
+import { homeItem, programme, type Item } from './programme';
 import { sizedConfig } from './site';
 import { DEFAULT_DESIGN_CONFIG, type Design, type DesignBrief, type DesignConfig, type DesignResult, type Plot } from './types';
 
@@ -33,26 +33,33 @@ export function generateDesigns(plot: Plot, briefIn: Partial<DesignBrief>, cfg: 
   if (!designs.length && !isHouse(brief.type)) {
     const asked = brief;
     const unitSteps: number[] = [asked.units];
-    if (info.units) {
+    const U = info.units;
+    if (U) {
+      // Small counts drop one step at a time; large ones by about 15% a time.
       let u = asked.units;
-      while (u > info.units.min) {
-        u = Math.max(info.units.min, info.units.max <= 24 ? u - info.units.step : Math.min(u - info.units.step, Math.floor((u * 0.85) / info.units.step) * info.units.step));
+      while (u > U.min) {
+        u = Math.max(U.min, U.max <= 24 ? u - U.step : Math.min(u - U.step, Math.floor((u * 0.85) / U.step) * U.step));
         unitSteps.push(u);
       }
     }
     search: for (const parking of [...new Set([asked.parking, 0])]) {
       for (const features of asked.features.length ? [asked.features, []] : [asked.features]) {
-        // Flats (apartments, or flats over shops) may also come smaller, fewer bedrooms each, once fewer units are not enough.
-        const flatted = (asked.type === 'apartments' || (asked.type === 'mixed-use' && !asked.features.includes('upper-offices'))) && asked.bedrooms > 1;
+        // Flats (apartments, or flats over shops) may also come smaller, fewer bedrooms each, once fewer units are not
+        // enough.
+        const flatted = (asked.type === 'apartments' || (asked.type === 'mixed-use' && !asked.features.includes('upper-offices')))
+          && asked.bedrooms > 1;
         const bedSteps = flatted ? Array.from({ length: asked.bedrooms }, (_, i) => asked.bedrooms - i) : [asked.bedrooms];
         for (const bedrooms of bedSteps) for (const units of unitSteps) {
           if (units === asked.units && features === asked.features && parking === asked.parking && bedrooms === asked.bedrooms) continue;
           const tryBrief = normaliseBrief({ ...asked, units, features, parking, bedrooms });
           const found = tryAll(plot, tryBrief, cfg);
           if (!found.length) continue;
-          if (features !== asked.features) notes.push(`To fit this plot, these designs leave out: ${asked.features.map((f) => FEATURES[f].label.toLowerCase()).join(', ')}.`);
-          if (bedrooms !== asked.bedrooms) notes.push(`Flats of ${asked.bedrooms} bedrooms do not fit this plot within the setbacks and coverage limit, so these designs have ${bedrooms}-bedroom flats.`);
-          if (units !== asked.units && info.units) notes.push(`${asked.units} ${info.units.short} do not fit this plot within the setbacks and coverage limit, so these designs have ${units}.`);
+          const limits = 'do not fit this plot within the setbacks and coverage limit, so these designs have';
+          if (features !== asked.features) {
+            notes.push(`To fit this plot, these designs leave out: ${asked.features.map((f) => FEATURES[f].label.toLowerCase()).join(', ')}.`);
+          }
+          if (bedrooms !== asked.bedrooms) notes.push(`Flats of ${asked.bedrooms} bedrooms ${limits} ${bedrooms}-bedroom flats.`);
+          if (units !== asked.units && U) notes.push(`${asked.units} ${U.short} ${limits} ${units}.`);
           if (parking !== asked.parking) notes.push('To fit this plot, there is no parking in front of the building; plan for parking nearby.');
           brief = tryBrief; designs = found;
           break search;
@@ -79,7 +86,8 @@ export function candidateDesigns(plot: Plot, briefIn: Partial<DesignBrief>, cfg:
 /** True when the rooms at their very smallest already cover more of the land than may be covered: nothing need be tried. */
 export function tooMuch(plot: Plot, brief: DesignBrief, cfg: DesignConfig): boolean {
   if (!isHouse(brief.type)) return false;
-  const floor = Math.max(...programme(cfg, brief).map((f) => [...f.front, ...f.rear].reduce((s, i) => s + (i.fixedW ? 0 : i.min) + (i.withEnsuite ? cfg.rooms.ensuite.minM2 : 0), 0)));
+  const least = (i: Item) => (i.fixedW ? 0 : i.min) + (i.withEnsuite ? cfg.rooms.ensuite.minM2 : 0);
+  const floor = Math.max(...programme(cfg, brief).map((f) => [...f.front, ...f.rear].reduce((s, i) => s + least(i), 0)));
   const garden = gardenRooms(brief).slice(0, brief.garden ?? 0).reduce((s, x) => s + homeItem(cfg, x.key, x.name).min, 0);
   return ((floor * 1.18 + garden) / (plot.widthM * plot.depthM)) * 100 > cfg.maxCoveragePct;
 }
@@ -93,10 +101,15 @@ function tryAll(plot: Plot, brief: DesignBrief, base: DesignConfig, max = MAX_DE
       narrowPlan(plot, brief, cfg, false), narrowPlan(plot, brief, cfg, true),
       lPlan(plot, brief, cfg),
     ]
-    : [...typeVariants(brief.type).map((v) => layout(plot, brief, cfg, v)), ...(['l', 'u'] as const).flatMap((f) => [courtPlan(plot, brief, cfg, f)]), twinPlan(plot, brief, cfg, 'depth'), twinPlan(plot, brief, cfg, 'width')]);
+    : [
+      ...typeVariants(brief.type).map((v) => layout(plot, brief, cfg, v)), ...(['l', 'u'] as const).map((f) => courtPlan(plot, brief, cfg, f)),
+      twinPlan(plot, brief, cfg, 'depth'), twinPlan(plot, brief, cfg, 'width'),
+    ]);
   const full = tooMuch(plot, brief, base);
   // On chosen ground: rooms sized to fill it, then a little smaller while that does not fit.
-  const candidates = full ? [] : brief.site && isHouse(brief.type) ? [1, 0.85, 0.72, 0.6].flatMap((f) => at(sizedConfig(plot, brief, base, f))) : at(sizedConfig(plot, brief, base));
+  const candidates = full ? []
+    : brief.site && isHouse(brief.type) ? [1, 0.85, 0.72, 0.6].flatMap((f) => at(sizedConfig(plot, brief, base, f)))
+      : at(sizedConfig(plot, brief, base));
   const out: Design[] = [];
   const seen = new Set<string>();
   for (const d of candidates) {
@@ -107,9 +120,11 @@ function tryAll(plot: Plot, brief: DesignBrief, base: DesignConfig, max = MAX_DE
     out.push(d);
   }
   // A full house: the rooms that mind it least move to a garden building, as few as it takes.
-  if (!out.length && isHouse(brief.type) && !brief.garden && !brief.allEnsuite) for (const k of outdoorSteps(brief).filter((k, i, all) => i % 2 === 1 || k === all[all.length - 1])) {
-    const found = tryAll(plot, { ...brief, garden: k }, base, max, includeComparisonVariants);
-    if (found.length) return found;
+  if (!out.length && isHouse(brief.type) && !brief.garden && !brief.allEnsuite) {
+    for (const k of outdoorSteps(brief).filter((k, i, all) => i % 2 === 1 || k === all[all.length - 1])) {
+      const found = tryAll(plot, { ...brief, garden: k }, base, max, includeComparisonVariants);
+      if (found.length) return found;
+    }
   }
   // Best first, as an architect would rank them; ties go to the squarer (cheaper to build) house.
   const squareness = (d: Design) => Math.max(d.footprint.w, d.footprint.d) / Math.min(d.footprint.w, d.footprint.d);
