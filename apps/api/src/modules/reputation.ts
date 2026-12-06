@@ -1,7 +1,7 @@
 import { EMPTY_PERFORMANCE, overallRating, providerPerformance, reviewSummary, type PerformanceInputs, type ProviderPerformance, type ReviewSummary } from '@bw/domain';
 import { many, type Sql } from '../db/database.js';
 import type { Services } from '../http/route.js';
-import { type Row } from './rows.js';
+import { json, type Row } from './rows.js';
 
 /**
  * Provider reputation from completed transactions (R3 slice 3): delivery and quote performance through the narrow
@@ -36,7 +36,7 @@ export async function transactionReviewStats(sql: Sql, s: Services, orgIds: stri
   if (!orgIds.length) return out;
   const rows = await many<Row>(sql, `select provider_org_id, ratings from transaction_reviews where provider_org_id = any($1::uuid[]) and author_side = 'client' and status = 'published'`, [orgIds]);
   for (const id of orgIds) {
-    const mine = rows.filter((r) => r.provider_org_id === id).map((r) => ({ ratings: typeof r.ratings === 'string' ? JSON.parse(r.ratings) : r.ratings }));
+    const mine = rows.filter((r) => r.provider_org_id === id).map((r) => ({ ratings: json<Record<string, number>>(r.ratings) }));
     const summary = reviewSummary(mine, s.pack.performance.minSample);
     const all = mine.map((r) => overallRating(r.ratings));
     out.set(id, { summary, count: mine.length, average: all.length ? Math.round((all.reduce((a, b) => a + b, 0) / all.length) * 10) / 10 : null });

@@ -13,7 +13,6 @@ import { type Row } from './rows.js';
  * window, against the RFQ version it answered. Staff only, system context (it spans every project).
  */
 
-
 export async function liquidityInputs(sql: Sql, s: Services, since: Date): Promise<LiquidityRfq[]> {
   const cfg = s.pack.liquidity;
   const rfqs = await many<Row>(sql, `select r.id, r.category_slug, r.area_code, r.published_at, c.name as category_name from rfqs r join categories c on c.slug = r.category_slug

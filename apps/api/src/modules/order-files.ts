@@ -7,6 +7,7 @@ import { audit, conflict, forbidden, notFound, signFileToken, unprocessable } fr
 import { markUploaded, uploadTarget } from './documents.js';
 import { orderSide, type OrderSide } from './parties.js';
 import { type Row } from './rows.js';
+import { ref, rowOr404 } from './shared.js';
 
 /**
  * Supplier uploads (R3 last slice): a proof-of-delivery photo against a delivery and a PDF of an invoice it sent.
@@ -58,7 +59,7 @@ export function registerOrderFiles(app: FastifyInstance, s: Services) {
       const o = side.o;
       const fid = uuidv7(); const did = uuidv7(); const rid = uuidv7();
       const title = body.purpose === 'pod_photo'
-        ? `Delivery photo, DEL-${String((await one<{ number: number }>(sql, `select number from deliveries where id = $1 and order_id = $2`, [body.deliveryId, o.id]))?.number ?? 0).padStart(2, '0')}`
+        ? `Delivery photo, ${ref('DEL', (await one<{ number: number }>(sql, `select number from deliveries where id = $1 and order_id = $2`, [body.deliveryId, o.id]))?.number ?? 0, 2)}`
         : `Invoice ${(await one<{ invoice_number: string }>(sql, `select invoice_number from supplier_invoices where id = $1 and order_id = $2`, [body.invoiceId, o.id]))?.invoice_number ?? ''}`;
       const ok = (await one<{ ok: boolean }>(sql, `select supplier_file_create($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) as ok`,
         [fid, did, rid, o.id, body.purpose, body.deliveryId ?? null, body.invoiceId ?? null, body.fileName, body.bytes, title]))!.ok;
@@ -72,8 +73,7 @@ export function registerOrderFiles(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'POST', url: '/v1/order-files/:id/complete', auth: 'user', params: z.object({ id: z.uuid() }), successStatus: 200,
     handler: async ({ sql, params, user }) => {
-      const f = await one<Row>(sql, `select * from order_files where id = $1`, [params.id]);
-      if (!f) throw notFound('File');
+      const f = await rowOr404(sql, 'order_files', params.id, 'File');
       const side = await orderSide(sql, user, f.order_id);
       if (side.side !== 'provider') throw forbidden();
       const rev = (await one<Row>(sql, `select * from document_revisions where id = $1`, [f.revision_id]))!;
@@ -100,5 +100,4 @@ export function registerOrderFiles(app: FastifyInstance, s: Services) {
       return { url: `/v1/files/${token}`, expiresInSeconds: 300 };
     },
   });
-
 }
