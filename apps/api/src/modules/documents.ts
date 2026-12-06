@@ -1,11 +1,12 @@
-import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { calibrate, can, formatDec, measure, TakeoffError, uuidv7, type Calibration } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
-import { clientOf, route, type Services } from '../http/route.js';
-import { ApiError, audit, badRequest, conflict, forbidden, loadSharp, notFound, notify, publish, signFileToken, sniffType, unprocessable, verifyFileToken } from '../platform/platform.js';
-import { projectAccess } from './projects.js';
+import { clientOf, route, type Actor, type Services } from '../http/route.js';
+import { ApiError, audit, badRequest, conflict, forbidden, loadSharp, notFound, notify, publish, sha256, signFileToken, sniffType, unprocessable, verifyFileToken } from '../platform/platform.js';
+import { projectAccess, type ProjectAccess } from './projects.js';
+import { day, json, type Row } from './rows.js';
+import { insert, nextNumber, rowOr404 } from './shared.js';
 import { inBackground } from '../platform/background.js';
 // Background work lives in platform/background.ts; re-exported for existing callers.
 export { drainBackground } from '../platform/background.js';
@@ -24,12 +25,11 @@ const ALLOWED_TYPES: Record<string, { label: string; preview: 'pdf' | 'image' | 
   'application/x-step': { label: 'IFC model', preview: 'none' },
 };
 const UPLOAD_TTL = 30 * 60;
-
 const DOWNLOAD_TTL = 5 * 60;
 
-function revisionView(r: Record<string, any>) {
+function revisionView(r: Row) {
   return {
-    id: r.id, documentId: r.document_id, revision: r.revision_label, issuedDate: r.issued_date ? iso(r.issued_date)!.slice(0, 10) : null,
+    id: r.id, documentId: r.document_id, revision: r.revision_label, issuedDate: day(r.issued_date),
     status: r.status_label ? { code: r.status_label, setBy: r.status_by_name ?? null, basis: r.status_basis } : null,
     fileName: r.original_name, type: r.detected_type, typeLabel: r.detected_type ? ALLOWED_TYPES[r.detected_type]?.label ?? r.detected_type : null,
     preview: r.detected_type ? ALLOWED_TYPES[r.detected_type]?.preview ?? 'none' : 'none',
@@ -40,7 +40,7 @@ function revisionView(r: Record<string, any>) {
 }
 
 async function docForRevision(sql: Sql, revisionId: string) {
-  const r = await one<Record<string, any>>(sql, `select r.*, d.restricted, d.title, d.project_id as doc_project from document_revisions r join documents d on d.id = r.document_id where r.id = $1`, [revisionId]);
+  const r = await one<Row>(sql, `select r.*, d.restricted, d.title, d.project_id as doc_project from document_revisions r join documents d on d.id = r.document_id where r.id = $1`, [revisionId]);
   if (!r) throw notFound('Document');
   return r;
 }
@@ -56,6 +56,9 @@ function checkRestricted(role: string, restricted: boolean) {
   if (restricted && !['owner', 'manager'].includes(role)) throw notFound('Document');
 }
 
+/** Takeoff: client estimators and reviewers measure; staff on an access session only look. */
+const canMeasure = (a: ProjectAccess) => (can(a.role, 'estimate.edit_client') || can(a.role, 'estimate.review')) && !a.viaStaffSession;
+
 /**
  * Where the browser sends the file: a presigned storage URL when the store supports it (the file never passes
  * through a function), otherwise the API's own signed upload endpoint. Either way the client then calls `complete`.
@@ -69,8 +72,8 @@ export async function uploadTarget(s: Services, revisionId: string) {
 }
 
 /** Records that the bytes arrived (hash, size, duplicate check) and queues processing. Safe to call twice. */
-export async function markUploaded(s: Services, sql: Sql, rev: Record<string, any>, data: Buffer) {
-  const sha = createHash('sha256').update(data).digest('hex');
+export async function markUploaded(s: Services, sql: Sql, rev: Row, data: Buffer) {
+  const sha = sha256(data);
   await sql.query(`update document_revisions set state = 'quarantined', bytes = $2, sha256 = $3 where id = $1 and state = 'awaiting_upload'`, [rev.id, data.length, sha]);
   const dup = await one<{ title: string; revision_label: string }>(sql, `select d.title, r.revision_label from document_revisions r join documents d on d.id = r.document_id where r.project_id = $1 and r.sha256 = $2 and r.id <> $3 limit 1`, [rev.project_id, sha, rev.id]);
   inBackground(() => processRevision(s, rev.id));
@@ -144,7 +147,7 @@ export async function processRevision(s: Services, revisionId: string): Promise<
 
 /** Makes a newly available revision current and flags measurements on the revision it supersedes (§10.2 step 4). */
 async function finishRevision(sql: Sql, revisionId: string) {
-  const r = (await one<Record<string, any>>(sql, `select * from document_revisions where id = $1`, [revisionId]))!;
+  const r = (await one<Row>(sql, `select * from document_revisions where id = $1`, [revisionId]))!;
   await sql.query(`update documents set current_revision_id = $2 where id = $1`, [r.document_id, revisionId]);
   if (r.supersedes_revision_id) {
     await sql.query(`update document_revisions set superseded_by_revision_id = $2 where id = $1`, [r.supersedes_revision_id, revisionId]);
@@ -157,6 +160,11 @@ async function finishRevision(sql: Sql, revisionId: string) {
   }
   await publish(sql, 'DocumentRevisionIssued', { projectId: r.project_id, documentId: r.document_id, revisionId });
 }
+
+/** The columns of a new revision awaiting its upload. */
+const newRevision = (id: string, documentId: string, projectId: string, b: { revisionLabel: string; issuedDate?: string; fileName: string; bytes: number }, userId: string) => ({
+  id, document_id: documentId, project_id: projectId, revision_label: b.revisionLabel, issued_date: b.issuedDate ?? null, storage_key: `active/${id}`, original_name: b.fileName, bytes: b.bytes, uploaded_by: userId,
+});
 
 const newRevisionFields = z.object({
   revisionLabel: z.string().trim().min(1).max(20),
@@ -172,7 +180,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     params: z.object({ id: z.uuid() }),
     handler: async ({ sql, params, user }) => {
       const a = await projectAccess(sql, user, params.id, 'documents.read');
-      const rows = await many<Record<string, any>>(sql,
+      const rows = await many<Row>(sql,
         `select d.*, r.id as rev_id, r.revision_label, r.state, r.state_detail, r.status_label, r.pages, r.detected_type, r.created_at as rev_at,
                 (select count(*)::int from document_revisions x where x.document_id = d.id) as revision_count,
                 (select x.id from document_revisions x where x.document_id = d.id and x.state <> 'available' and x.created_at > coalesce(r.created_at, 'epoch') order by x.created_at desc limit 1) as pending_revision_id
@@ -209,10 +217,8 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
         if (dup) throw conflict('DOCUMENT_EXISTS', `Document ${body.number} already exists (“${dup.title}”). Upload this file as a new revision of it instead.`, { documentId: dup.id });
       }
       const docId = uuidv7(); const revId = uuidv7();
-      await sql.query(`insert into documents (id, project_id, doc_type, discipline, number, title, restricted, created_by) values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [docId, params.id, body.docType, body.discipline, body.number ?? null, body.title, body.restricted, user.id]);
-      await sql.query(`insert into document_revisions (id, document_id, project_id, revision_label, issued_date, storage_key, original_name, bytes, uploaded_by) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [revId, docId, params.id, body.revisionLabel, body.issuedDate ?? null, `active/${revId}`, body.fileName, body.bytes, user.id]);
+      await insert(sql, 'documents', { id: docId, project_id: params.id, doc_type: body.docType, discipline: body.discipline, number: body.number ?? null, title: body.title, restricted: body.restricted, created_by: user.id });
+      await insert(sql, 'document_revisions', newRevision(revId, docId, params.id, body, user.id));
       await audit(sql, { actorUserId: user.id, action: 'document.created', targetType: 'Document', targetId: docId, metadata: { projectId: params.id } });
       return { documentId: docId, revisionId: revId, upload: await uploadTarget(s, revId) };
     },
@@ -224,16 +230,14 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     params: z.object({ docId: z.uuid() }),
     body: newRevisionFields.extend({ supersedesRevisionId: z.uuid() }),
     handler: async ({ sql, params, body, user }) => {
-      const d = await one<Record<string, any>>(sql, `select * from documents where id = $1`, [params.docId]);
-      if (!d) throw notFound('Document');
+      const d = await rowOr404(sql, 'documents', params.docId, 'Document');
       const a = await projectAccess(sql, user, d.project_id, 'documents.upload');
       checkRestricted(a.role, d.restricted);
       if (d.current_revision_id !== body.supersedesRevisionId) throw conflict('NOT_CURRENT_REVISION', 'Another revision was added since you opened this document. Reload and confirm which revision this replaces.');
       const dupLabel = await one(sql, `select 1 from document_revisions where document_id = $1 and lower(revision_label) = lower($2)`, [d.id, body.revisionLabel]);
       if (dupLabel) throw conflict('REVISION_EXISTS', `Revision ${body.revisionLabel} already exists. Use the next revision label.`);
       const revId = uuidv7();
-      await sql.query(`insert into document_revisions (id, document_id, project_id, revision_label, issued_date, storage_key, original_name, bytes, uploaded_by, supersedes_revision_id) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [revId, d.id, d.project_id, body.revisionLabel, body.issuedDate ?? null, `active/${revId}`, body.fileName, body.bytes, user.id, body.supersedesRevisionId]);
+      await insert(sql, 'document_revisions', { ...newRevision(revId, d.id, d.project_id, body, user.id), supersedes_revision_id: body.supersedesRevisionId });
       return { documentId: d.id, revisionId: revId, upload: await uploadTarget(s, revId) };
     },
   });
@@ -246,7 +250,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     const body = req.body;
     if (!Buffer.isBuffer(body) || body.length === 0) throw badRequest('EMPTY_UPLOAD', 'The file is empty.');
     if (t.maxBytes && body.length > t.maxBytes) throw unprocessable('FILE_TOO_LARGE', 'The file is too large.');
-    const rev = await s.db.tx({ kind: 'system' }, (sql) => one<Record<string, any>>(sql, `select * from document_revisions where id = $1`, [t.ref]));
+    const rev = await s.db.tx({ kind: 'system' }, (sql) => one<Row>(sql, `select * from document_revisions where id = $1`, [t.ref]));
     if (!rev || rev.state !== 'awaiting_upload') throw conflict('ALREADY_UPLOADED', 'This file has already been uploaded.');
     await s.storage.put(t.key, body, 'application/octet-stream');
     const dup = await s.db.tx({ kind: 'system' }, (sql) => markUploaded(s, sql, rev, body));
@@ -257,17 +261,16 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     method: 'GET', url: '/v1/documents/:docId', auth: 'user',
     params: z.object({ docId: z.uuid() }),
     handler: async ({ sql, params, user }) => {
-      const d = await one<Record<string, any>>(sql, `select * from documents where id = $1`, [params.docId]);
-      if (!d) throw notFound('Document');
+      const d = await rowOr404(sql, 'documents', params.docId, 'Document');
       const a = await projectAccess(sql, user, d.project_id, 'documents.read');
       checkRestricted(a.role, d.restricted);
-      const revs = await many<Record<string, any>>(sql,
+      const revs = await many<Row>(sql,
         `select r.*, u.display_name as uploader_name, sb.display_name as status_by_name from document_revisions r join users u on u.id = r.uploaded_by left join users sb on sb.id = r.status_set_by where r.document_id = $1 order by r.created_at desc`, [d.id]);
       const affected = await one<{ n: number }>(sql, `select count(*)::int as n from measurements m join document_revisions r on r.id = m.revision_id where r.document_id = $1 and m.potentially_affected and m.deleted_at is null`, [d.id]);
       return {
         id: d.id, projectId: d.project_id, title: d.title, number: d.number, type: d.doc_type, discipline: d.discipline, restricted: d.restricted, currentRevisionId: d.current_revision_id,
         revisions: revs.map(revisionView), affectedMeasurements: affected?.n ?? 0,
-        can: { upload: can(a.role, 'documents.upload') && !a.viaStaffSession, setStatus: can(a.role, 'documents.set_status') && !a.viaStaffSession, measure: (can(a.role, 'estimate.edit_client') || can(a.role, 'estimate.review')) && !a.viaStaffSession },
+        can: { upload: can(a.role, 'documents.upload') && !a.viaStaffSession, setStatus: can(a.role, 'documents.set_status') && !a.viaStaffSession, measure: canMeasure(a) },
       };
     },
   });
@@ -364,13 +367,13 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
       const r = await docForRevision(sql, params.id);
       const a = await projectAccess(sql, user, r.project_id, 'documents.read');
       checkRestricted(a.role, r.restricted);
-      const cals = await many<Record<string, any>>(sql, `select * from calibrations where revision_id = $1 and current`, [r.id]);
-      const ms = await many<Record<string, any>>(sql, `select m.*, u.display_name from measurements m join users u on u.id = m.author where m.revision_id = $1 and m.deleted_at is null order by m.created_at`, [r.id]);
+      const cals = await many<Row>(sql, `select * from calibrations where revision_id = $1 and current`, [r.id]);
+      const ms = await many<Row>(sql, `select m.*, u.display_name from measurements m join users u on u.id = m.author where m.revision_id = $1 and m.deleted_at is null order by m.created_at`, [r.id]);
       return {
         revision: revisionView(r), superseded: !!r.superseded_by_revision_id,
-        calibrations: cals.map((c) => ({ id: c.id, page: c.page, ...(typeof c.data === 'string' ? JSON.parse(c.data) : c.data), at: iso(c.created_at) })),
+        calibrations: cals.map((c) => ({ id: c.id, page: c.page, ...json<Row>(c.data), at: iso(c.created_at) })),
         measurements: ms.map(measurementView),
-        canMeasure: (can(a.role, 'estimate.edit_client') || can(a.role, 'estimate.review')) && !a.viaStaffSession && !r.superseded_by_revision_id,
+        canMeasure: canMeasure(a) && !r.superseded_by_revision_id,
       };
     },
   });
@@ -387,7 +390,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
       try { cal = calibrate(body, s.pack.projects.calibrationTolerancePct); } catch (e) { if (e instanceof TakeoffError) throw unprocessable(e.code, e.message); throw e; }
       await sql.query(`update calibrations set current = false where revision_id = $1 and page = $2`, [r.id, body.page]);
       const id = uuidv7();
-      await sql.query(`insert into calibrations (id, revision_id, project_id, page, data, created_by) values ($1, $2, $3, $4, $5::jsonb, $6)`, [id, r.id, r.project_id, body.page, JSON.stringify(cal), user.id]);
+      await insert(sql, 'calibrations', { id, revision_id: r.id, project_id: r.project_id, page: body.page, 'data::jsonb': JSON.stringify(cal), created_by: user.id });
       return { id, page: body.page, ...cal };
     },
   });
@@ -405,11 +408,14 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
       if (body.page > (r.pages ?? 1)) throw badRequest('INVALID_PAGE', 'Choose a page of this document.');
       const c = await one<{ id: string; data: any }>(sql, `select id, data from calibrations where revision_id = $1 and page = $2 and current`, [r.id, body.page]);
       let res;
-      try { res = measure(body, c ? (typeof c.data === 'string' ? JSON.parse(c.data) : c.data) : null); } catch (e) { if (e instanceof TakeoffError) throw unprocessable(e.code, e.message); throw e; }
+      try { res = measure(body, c ? json(c.data) : null); } catch (e) { if (e instanceof TakeoffError) throw unprocessable(e.code, e.message); throw e; }
       const id = uuidv7();
-      await sql.query(`insert into measurements (id, project_id, revision_id, page, kind, label, layer, geometry, value, unit, derivation, calibration_id, author) values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13)`,
-        [id, r.project_id, r.id, body.page, body.kind, body.label, body.layer, JSON.stringify({ points: body.points, count: body.count ?? null, depth: body.depth ?? null }), formatDec(res.value), res.unit, res.derivation, c?.id ?? null, user.id]);
-      const m = (await one<Record<string, any>>(sql, `select m.*, u.display_name from measurements m join users u on u.id = m.author where m.id = $1`, [id]))!;
+      await insert(sql, 'measurements', {
+        id, project_id: r.project_id, revision_id: r.id, page: body.page, kind: body.kind, label: body.label, layer: body.layer,
+        'geometry::jsonb': JSON.stringify({ points: body.points, count: body.count ?? null, depth: body.depth ?? null }), value: formatDec(res.value), unit: res.unit, derivation: res.derivation,
+        calibration_id: c?.id ?? null, author: user.id,
+      });
+      const m = (await one<Row>(sql, `select m.*, u.display_name from measurements m join users u on u.id = m.author where m.id = $1`, [id]))!;
       return measurementView(m);
     },
   });
@@ -418,7 +424,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     method: 'DELETE', url: '/v1/measurements/:id', auth: 'user', successStatus: 200,
     params: z.object({ id: z.uuid() }),
     handler: async ({ sql, params, user }) => {
-      const m = await one<Record<string, any>>(sql, `select * from measurements where id = $1 and deleted_at is null`, [params.id]);
+      const m = await one<Row>(sql, `select * from measurements where id = $1 and deleted_at is null`, [params.id]);
       if (!m) throw notFound('Measurement');
       await measurable(sql, user, m.revision_id);
       const used = await one(sql, `select 1 from estimate_lines l join estimate_versions v on v.id = l.version_id where $1 = any(l.measurement_ids) and v.state not in ('draft', 'under_review', 'information_required', 'changes_requested')`, [m.id]);
@@ -432,10 +438,9 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     method: 'POST', url: '/v1/measurements/:id/confirm', auth: 'user', successStatus: 200,
     params: z.object({ id: z.uuid() }),
     handler: async ({ sql, params, user }) => {
-      const m = await one<Record<string, any>>(sql, `select * from measurements where id = $1 and deleted_at is null`, [params.id]);
+      const m = await one<Row>(sql, `select * from measurements where id = $1 and deleted_at is null`, [params.id]);
       if (!m) throw notFound('Measurement');
-      const a = await projectAccess(sql, user, m.project_id, 'estimate.review');
-      void a;
+      await projectAccess(sql, user, m.project_id, 'estimate.review');
       await sql.query(`update measurements set confirmed = true, potentially_affected = false where id = $1`, [m.id]);
       await audit(sql, { actorUserId: user.id, action: 'measurement.confirmed', targetType: 'Measurement', targetId: m.id });
       return { confirmed: true };
@@ -448,7 +453,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     params: z.object({ id: z.uuid() }),
     handler: async ({ sql, params, user }) => {
       await projectAccess(sql, user, params.id, 'rfi.read');
-      const rows = await many<Record<string, any>>(sql,
+      const rows = await many<Row>(sql,
         `select r.*, u.display_name as author_name, a.display_name as assignee_name, d.title as doc_title, rv.revision_label,
                 (select count(*)::int from rfi_entries e where e.rfi_id = r.id) as entries
            from rfis r join users u on u.id = r.created_by left join users a on a.id = r.assignee_user_id
@@ -470,11 +475,13 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
       await projectAccess(sql, user, params.id, 'rfi.create');
       if (body.revisionId && !(await one(sql, `select 1 from document_revisions where id = $1 and project_id = $2`, [body.revisionId, params.id]))) throw badRequest('INVALID_REFERENCE', 'That document is not in this project.');
       if (body.assigneeUserId && !(await one(sql, `select 1 from project_members where project_id = $1 and user_id = $2`, [params.id, body.assigneeUserId]))) throw badRequest('INVALID_ASSIGNEE', 'Assign the RFI to a project member.');
-      const n = (await one<{ n: number }>(sql, `select coalesce(max(number), 0)::int + 1 as n from rfis where project_id = $1`, [params.id]))!.n;
+      const n = await nextNumber(sql, 'rfis', 'project_id', params.id);
       const id = uuidv7();
-      await sql.query(`insert into rfis (id, project_id, number, subject, revision_id, page, measurement_id, estimate_line_id, assignee_user_id, due_date, created_by) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-        [id, params.id, n, body.subject, body.revisionId ?? null, body.page ?? null, body.measurementId ?? null, body.estimateLineId ?? null, body.assigneeUserId ?? null, body.dueDate ?? null, user.id]);
-      await sql.query(`insert into rfi_entries (id, rfi_id, project_id, kind, body, author) values ($1, $2, $3, 'question', $4, $5)`, [uuidv7(), id, params.id, body.question, user.id]);
+      await insert(sql, 'rfis', {
+        id, project_id: params.id, number: n, subject: body.subject, revision_id: body.revisionId ?? null, page: body.page ?? null, measurement_id: body.measurementId ?? null,
+        estimate_line_id: body.estimateLineId ?? null, assignee_user_id: body.assigneeUserId ?? null, due_date: body.dueDate ?? null, created_by: user.id,
+      });
+      await insert(sql, 'rfi_entries', { id: uuidv7(), rfi_id: id, project_id: params.id, kind: 'question', body: body.question, author: user.id });
       const notifyIds = body.assigneeUserId ? [body.assigneeUserId] : (await many<{ user_id: string }>(sql, `select user_id from project_members where project_id = $1 and role in ('owner', 'manager') and user_id <> $2`, [params.id, user.id])).map((x) => x.user_id);
       await notify(sql, notifyIds, { kind: 'rfi', title: `RFI ${n}: ${body.subject}`, body: body.question.slice(0, 160), link: `/projects/${params.id}/rfis/${id}` });
       await publish(sql, 'RfiRaised', { projectId: params.id, rfiId: id });
@@ -486,13 +493,13 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     method: 'GET', url: '/v1/rfis/:id', auth: 'user',
     params: z.object({ id: z.uuid() }),
     handler: async ({ sql, params, user }) => {
-      const r = await one<Record<string, any>>(sql,
+      const r = await one<Row>(sql,
         `select r.*, u.display_name as author_name, a.display_name as assignee_name, d.title as doc_title, d.id as doc_id, rv.revision_label
            from rfis r join users u on u.id = r.created_by left join users a on a.id = r.assignee_user_id
            left join document_revisions rv on rv.id = r.revision_id left join documents d on d.id = rv.document_id where r.id = $1`, [params.id]);
       if (!r) throw notFound('RFI');
       const a = await projectAccess(sql, user, r.project_id, 'rfi.read');
-      const entries = await many<Record<string, any>>(sql, `select e.*, u.display_name from rfi_entries e join users u on u.id = e.author where e.rfi_id = $1 order by e.created_at`, [r.id]);
+      const entries = await many<Row>(sql, `select e.*, u.display_name from rfi_entries e join users u on u.id = e.author where e.rfi_id = $1 order by e.created_at`, [r.id]);
       return { ...rfiView(r), documentId: r.doc_id, entries: entries.map((e) => ({ id: e.id, kind: e.kind, body: e.body, author: e.display_name, at: iso(e.created_at) })), canRespond: can(a.role, 'rfi.respond') && !a.viaStaffSession };
     },
   });
@@ -502,11 +509,10 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     params: z.object({ id: z.uuid() }),
     body: z.object({ kind: z.enum(['response', 'decision', 'note', 'question']), body: z.string().trim().min(2).max(4000), close: z.boolean().default(false) }),
     handler: async ({ sql, params, body, user }) => {
-      const r = await one<Record<string, any>>(sql, `select * from rfis where id = $1`, [params.id]);
-      if (!r) throw notFound('RFI');
+      const r = await rowOr404(sql, 'rfis', params.id, 'RFI');
       await projectAccess(sql, user, r.project_id, 'rfi.respond');
       if (r.status === 'closed') throw conflict('RFI_CLOSED', 'This RFI is closed.');
-      await sql.query(`insert into rfi_entries (id, rfi_id, project_id, kind, body, author) values ($1, $2, $3, $4, $5, $6)`, [uuidv7(), r.id, r.project_id, body.kind, body.body, user.id]);
+      await insert(sql, 'rfi_entries', { id: uuidv7(), rfi_id: r.id, project_id: r.project_id, kind: body.kind, body: body.body, author: user.id });
       const status = body.close ? 'closed' : body.kind === 'response' || body.kind === 'decision' ? 'answered' : body.kind === 'question' ? 'open' : r.status;
       await sql.query(`update rfis set status = $2 where id = $1`, [r.id, status]);
       if (body.kind === 'response' || body.kind === 'decision') {
@@ -518,7 +524,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
   });
 }
 
-async function measurable(sql: Sql, user: { id: string; isStaff: boolean; sessionId: string; staffRole: string | null }, revisionId: string) {
+async function measurable(sql: Sql, user: Actor, revisionId: string) {
   const r = await docForRevision(sql, revisionId);
   let a;
   try { a = await projectAccess(sql, user, r.project_id, 'estimate.review'); } catch { a = await projectAccess(sql, user, r.project_id, 'estimate.edit_client'); }
@@ -529,8 +535,8 @@ async function measurable(sql: Sql, user: { id: string; isStaff: boolean; sessio
   return r;
 }
 
-function measurementView(m: Record<string, any>) {
-  const g = typeof m.geometry === 'string' ? JSON.parse(m.geometry) : m.geometry;
+function measurementView(m: Row) {
+  const g = json<Row>(m.geometry);
   return {
     id: m.id, revisionId: m.revision_id, page: m.page, kind: m.kind, label: m.label, layer: m.layer, points: g.points ?? [], count: g.count, depth: g.depth,
     value: formatDecString(m.value), unit: m.unit, derivation: m.derivation, potentiallyAffected: m.potentially_affected, confirmed: m.confirmed,
@@ -539,10 +545,10 @@ function measurementView(m: Record<string, any>) {
 }
 const formatDecString = (v: unknown) => { const s = String(v); return s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s; };
 
-function rfiView(r: Record<string, any>) {
+function rfiView(r: Row) {
   return {
     id: r.id, number: r.number, subject: r.subject, status: r.status, author: r.author_name, assignee: r.assignee_name ?? null,
-    dueDate: r.due_date ? iso(r.due_date)!.slice(0, 10) : null, overdue: !!r.due_date && r.status === 'open' && new Date(r.due_date) < new Date(),
+    dueDate: day(r.due_date), overdue: !!r.due_date && r.status === 'open' && new Date(r.due_date) < new Date(),
     reference: r.revision_id ? { revisionId: r.revision_id, document: r.doc_title, revision: r.revision_label, page: r.page } : null,
     measurementId: r.measurement_id, estimateLineId: r.estimate_line_id, entries: r.entries, createdAt: iso(r.created_at),
   };
