@@ -240,7 +240,8 @@ export interface DesignBrief {
 }
 
 export const DEFAULT_BRIEF: DesignBrief = {
-  type: 'bungalow', storeys: 1, units: 0, features: [], bedrooms: 3, bathrooms: 1, ensuite: true, allEnsuite: false, kitchen: 'closed', study: false, guestWc: true, store: true,
+  type: 'bungalow', storeys: 1, units: 0, features: [], bedrooms: 3, bathrooms: 1, ensuite: true, allEnsuite: false, kitchen: 'closed',
+  study: false, guestWc: true, store: true,
   parking: 1, style: 'modern', roof: 'hip', roofFinish: 'aluminium', roofColour: 'auto', roofPitch: 25, bq: false,
 };
 
@@ -262,11 +263,25 @@ export const ROOF_OPTIONS: Record<RoofKind, { label: string; blurb: string }> = 
   flat: { label: 'Flat with parapet', blurb: 'A concrete roof slab with parapets. Usable as a roof terrace, but needs good waterproofing.' },
 };
 
-export const ROOF_FINISHES: Record<RoofFinish, { label: string; name: string; unit: 'm²' | 'piece'; m2PerPiece?: number; battenM: number; shop: { category?: string; q: string } }> = {
-  aluminium: { label: 'Long-span aluminium', name: 'Long-span aluminium roofing sheets (0.55 mm)', unit: 'm²', battenM: 0.9, shop: { category: 'roofing', q: 'long span aluminium' } },
-  'stone-coated': { label: 'Stone-coated steel tiles', name: 'Stone-coated steel roof tiles', unit: 'piece', m2PerPiece: 0.46, battenM: 0.37, shop: { category: 'roofing', q: 'stone coated' } },
-  'concrete-tile': { label: 'Concrete tiles', name: 'Concrete roof tiles', unit: 'piece', m2PerPiece: 0.095, battenM: 0.34, shop: { category: 'roofing', q: 'roof tiles' } },
-  'standing-seam': { label: 'Standing-seam metal', name: 'Standing-seam metal roofing', unit: 'm²', battenM: 0.9, shop: { category: 'roofing', q: 'standing seam' } },
+export interface RoofFinishInfo {
+  label: string; name: string; unit: 'm²' | 'piece'; m2PerPiece?: number; battenM: number; shop: { category?: string; q: string };
+}
+export const ROOF_FINISHES: Record<RoofFinish, RoofFinishInfo> = {
+  aluminium: {
+    label: 'Long-span aluminium', name: 'Long-span aluminium roofing sheets (0.55 mm)', unit: 'm²', battenM: 0.9,
+    shop: { category: 'roofing', q: 'long span aluminium' },
+  },
+  'stone-coated': {
+    label: 'Stone-coated steel tiles', name: 'Stone-coated steel roof tiles', unit: 'piece', m2PerPiece: 0.46, battenM: 0.37,
+    shop: { category: 'roofing', q: 'stone coated' },
+  },
+  'concrete-tile': {
+    label: 'Concrete tiles', name: 'Concrete roof tiles', unit: 'piece', m2PerPiece: 0.095, battenM: 0.34,
+    shop: { category: 'roofing', q: 'roof tiles' },
+  },
+  'standing-seam': {
+    label: 'Standing-seam metal', name: 'Standing-seam metal roofing', unit: 'm²', battenM: 0.9, shop: { category: 'roofing', q: 'standing seam' },
+  },
 };
 
 export const ROOF_COLOURS: Record<Exclude<RoofColour, 'auto'>, { label: string; hex: string }> = {
@@ -282,7 +297,8 @@ export const STYLE_COLOUR: Record<DesignBrief['style'], Exclude<RoofColour, 'aut
 
 /** The roof colour to draw: the chosen one, or the style's. */
 export function roofHex(b: Pick<DesignBrief, 'roofColour' | 'style'>): string {
-  return ROOF_COLOURS[b.roofColour === 'auto' || !ROOF_COLOURS[b.roofColour as Exclude<RoofColour, 'auto'>] ? STYLE_COLOUR[b.style] : (b.roofColour as Exclude<RoofColour, 'auto'>)].hex;
+  const chosen = b.roofColour as Exclude<RoofColour, 'auto'>;
+  return ROOF_COLOURS[b.roofColour === 'auto' || !ROOF_COLOURS[chosen] ? STYLE_COLOUR[b.style] : chosen].hex;
 }
 
 export interface Rect { x: number; y: number; w: number; d: number }
