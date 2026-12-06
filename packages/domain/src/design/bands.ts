@@ -15,25 +15,27 @@ const ARRANGED = new Map<string, number[]>();
  * same order as scoring each order from scratch, so ties and floating point resolve exactly as before. Returns the
  * free rooms' indices in the best order (the first found among equals).
  */
-function bestOrder(startKinds: RoomKind[], freeKinds: RoomKind[], endKinds: RoomKind[], startNeighbour: RoomKind | undefined, planned: number[]): number[] {
+function bestOrder(
+  startKinds: RoomKind[], freeKinds: RoomKind[], endKinds: RoomKind[], startNeighbour: RoomKind | undefined, planned: number[],
+): number[] {
   const n = freeKinds.length;
   const all = [...startKinds, ...freeKinds, ...endKinds];
   const total = all.length;
-  const aff = affinity;
-  // Affinities between free rooms (by index), from the last start room to each free room, and from each to the first end room.
-  const ff = freeKinds.map((a) => freeKinds.map((b) => aff(a, b)));
+  // Affinities between free rooms (by index), from the last start room to each free room, and from each to the first
+  // end room.
+  const ff = freeKinds.map((a) => freeKinds.map((b) => affinity(a, b)));
   const lastStart = startKinds.length ? startKinds[startKinds.length - 1]! : null;
-  const fromStart = freeKinds.map((b) => (lastStart ? aff(lastStart, b) : 0));
-  const toEnd = freeKinds.map((a) => (endKinds.length ? aff(a, endKinds[0]!) : 0));
-  const firstNeighbour = (first: RoomKind) => (startNeighbour ? aff(startNeighbour, first) : 0);
+  const fromStart = freeKinds.map((b) => (lastStart ? affinity(lastStart, b) : 0));
+  const toEnd = freeKinds.map((a) => (endKinds.length ? affinity(a, endKinds[0]!) : 0));
+  const firstNeighbour = (first: RoomKind) => (startNeighbour ? affinity(startNeighbour, first) : 0);
   // The sum before any free room: the start neighbour against the first start room, then pairs within the start.
   let base = 0;
   if (startKinds.length) {
     base = firstNeighbour(startKinds[0]!);
-    for (let i = 0; i + 1 < startKinds.length; i++) base += aff(startKinds[i]!, startKinds[i + 1]!);
+    for (let i = 0; i + 1 < startKinds.length; i++) base += affinity(startKinds[i]!, startKinds[i + 1]!);
   }
   const endPairs: number[] = [];
-  for (let i = 0; i + 1 < endKinds.length; i++) endPairs.push(aff(endKinds[i]!, endKinds[i + 1]!));
+  for (let i = 0; i + 1 < endKinds.length; i++) endPairs.push(affinity(endKinds[i]!, endKinds[i + 1]!));
   const kitchenAtStart = startKinds.indexOf('kitchen');
   const kitchenAtEnd = endKinds.indexOf('kitchen');
   const seq = new Array<number>(n);
@@ -84,10 +86,11 @@ export function arrange(items: Item[], startNeighbour?: RoomKind): Item[] {
     // The best order depends only on the kinds of room and their planned positions, so it is worked out once per set.
     // A room's planned position is where it first appears (`indexOf`, as the score has always counted it).
     const planned = free.map((x) => free.indexOf(x));
-    const key = `${startNeighbour ?? ''}|${start.map((x) => x.kind).join(',')}|${free.map((x) => x.kind).join(',')}|${end.map((x) => x.kind).join(',')}|${planned.join(',')}`;
+    const kinds = (xs: Item[]) => xs.map((x) => x.kind);
+    const key = `${startNeighbour ?? ''}|${kinds(start).join(',')}|${kinds(free).join(',')}|${kinds(end).join(',')}|${planned.join(',')}`;
     let order = ARRANGED.get(key);
     if (!order) {
-      order = bestOrder(start.map((x) => x.kind), free.map((x) => x.kind), end.map((x) => x.kind), startNeighbour, planned);
+      order = bestOrder(kinds(start), kinds(free), kinds(end), startNeighbour, planned);
       if (ARRANGED.size >= 4096) ARRANGED.clear();
       ARRANGED.set(key, order);
     }
@@ -103,17 +106,15 @@ export function arrange(items: Item[], startNeighbour?: RoomKind): Item[] {
     seq.forEach((x, i) => { v -= 0.01 * Math.abs(i - free.indexOf(x)); }); // otherwise keep the planned order
     return v;
   };
+  // Many rooms (hotels, schools): improve by swapping pairs while it helps.
   let best = [...free]; let bestV = score(best);
-  {
-    // Many rooms (hotels, schools): improve by swapping pairs while it helps.
-    for (let pass = 0, better = true; pass < 6 && better; pass++) {
-      better = false;
-      for (let i = 0; i < best.length; i++) for (let j = i + 1; j < best.length; j++) {
-        if (best[i]!.kind === best[j]!.kind) continue;
-        const t = [...best]; [t[i], t[j]] = [t[j]!, t[i]!];
-        const v = score(t);
-        if (v > bestV + 1e-9) { best = t; bestV = v; better = true; }
-      }
+  for (let pass = 0, better = true; pass < 6 && better; pass++) {
+    better = false;
+    for (let i = 0; i < best.length; i++) for (let j = i + 1; j < best.length; j++) {
+      if (best[i]!.kind === best[j]!.kind) continue;
+      const t = [...best]; [t[i], t[j]] = [t[j]!, t[i]!];
+      const v = score(t);
+      if (v > bestV + 1e-9) { best = t; bestV = v; better = true; }
     }
   }
   return [...start, ...best, ...end];
@@ -139,7 +140,9 @@ export const BEDROOM_RATIO = 1.6;
 export const bandLength = (items: Item[], D: number) => items.reduce((s, i) => s + baseWidth(i, D), 0);
 
 /** Lays one band out along a; spare length goes to habitable rooms (never to the stair). */
-export function layBand(itemsIn: Item[], band: Local, corridorSide: 'start' | 'end', cfg: DesignConfig, filler: Filler = HOME_FILLER): { item: Item; r: Local; ensuite?: Local }[] {
+export function layBand(
+  itemsIn: Item[], band: Local, corridorSide: 'start' | 'end', cfg: DesignConfig, filler: Filler = HOME_FILLER,
+): { item: Item; r: Local; ensuite?: Local }[] {
   const D = band.lb; const W = band.la;
   let items = itemsIn;
   const base = items.map((i) => baseWidth(i, D));
@@ -161,7 +164,11 @@ export function layBand(itemsIn: Item[], band: Local, corridorSide: 'start' | 'e
     const sum = open.reduce((x, y) => x + y, 0);
     if (!sum) break;
     let used = 0;
-    widths.forEach((w, k) => { if (open[k]) { const add = Math.max(0, Math.min((open[k]! / sum) * spare, cap(items[k]!) - w)); widths[k] = w + add; used += add; } });
+    widths.forEach((w, k) => {
+      if (!open[k]) return;
+      const add = Math.max(0, Math.min((open[k]! / sum) * spare, cap(items[k]!) - w));
+      widths[k] = w + add; used += add;
+    });
     spare -= used;
   }
   // Fillers never go after a stair at the end of a band, so the stair stays aligned between floors.
@@ -174,14 +181,10 @@ export function layBand(itemsIn: Item[], band: Local, corridorSide: 'start' | 'e
   };
   // Leftover length becomes a useful room when it is big enough (a lounge in a home), else a store.
   const fits = (k: RuledKind) => spare >= Math.max(cfg.rooms[k].minDimM, cfg.rooms[k].minM2 / D);
-  if (filler.big && fits(filler.big.kind)) {
-    const r = cfg.rooms[filler.big.kind];
-    insertFiller({ kind: filler.big.kind, name: filler.big.name, target: spare * D, min: r.minM2, minDim: r.minDimM }, spare);
-    spare = 0;
-  }
-  if (filler.small && fits(filler.small.kind)) {
-    const r = cfg.rooms[filler.small.kind];
-    insertFiller({ kind: filler.small.kind, name: filler.small.name, target: spare * D, min: r.minM2, minDim: r.minDimM }, spare);
+  for (const f of [filler.big, filler.small]) {
+    if (!f || !fits(f.kind)) continue;
+    const r = cfg.rooms[f.kind];
+    insertFiller({ kind: f.kind, name: f.name, target: spare * D, min: r.minM2, minDim: r.minDimM }, spare);
     spare = 0;
   }
   if (spare > 0.01) {
@@ -195,23 +198,27 @@ export function layBand(itemsIn: Item[], band: Local, corridorSide: 'start' | 'e
   items.forEach((it, k) => {
     const w = k === items.length - 1 && !it.fixedW ? round(band.a + W - a, 3) : round(widths[k]!, 3);
     // The room on each side of this slot, for annexes (a pantry off the kitchen, a wardrobe off a bedroom).
-    const host = [items[k - 1], items[k + 1]].filter(Boolean).sort((p, q) => (q!.kind === 'kitchen' ? 1 : 0) - (p!.kind === 'kitchen' ? 1 : 0))
+    const host = [items[k - 1], items[k + 1]].filter(Boolean)
+      .sort((p, q) => (q!.kind === 'kitchen' ? 1 : 0) - (p!.kind === 'kitchen' ? 1 : 0))
       .find((n) => n!.kind === 'kitchen' || n!.kind === 'bedroom' || n!.kind === 'master');
+    // Two rooms across the band, `nearD` deep on the hallway side and `farD` on the outside wall: where each starts.
+    const across = (nearD: number, farD: number) => (corridorSide === 'start'
+      ? { near: band.b, far: round(band.b + nearD, 3) }
+      : { near: round(band.b + farD, 3), far: band.b });
     if (lobbied(it, D)) {
       // Wet room on the outside wall (its window), lobby on the hallway side: two doors between it and the house.
       const wet = WET_ROOM[it.kind]!;
       const lobbyD = round(D - wet.d, 3);
-      const near = corridorSide === 'start' ? band.b : round(band.b + wet.d, 3);
-      const far = corridorSide === 'start' ? round(band.b + lobbyD, 3) : band.b;
+      const { near, far } = across(lobbyD, wet.d);
       out.push({ item: { kind: 'corridor', name: wet.lobby, target: 0, min: 0, minDim: 1.2 }, r: { a, b: near, la: w, lb: lobbyD } });
       out.push({ item: it, r: { a, b: far, la: w, lb: wet.d } });
-    } else if (it.kind === 'store' && !/pantry/i.test(it.name) && host && D - STORE_DEPTH >= 1.2 && w * (D - STORE_DEPTH) >= cfg.rooms.store.minM2) {
+    } else if (it.kind === 'store' && !/pantry/i.test(it.name) && host && D - STORE_DEPTH >= 1.2
+      && w * (D - STORE_DEPTH) >= cfg.rooms.store.minM2) {
       // A short store off the hallway; behind it, on the outside wall, a pantry or wardrobe for the room next door.
       const annexD = round(D - STORE_DEPTH, 3);
-      const near = corridorSide === 'start' ? band.b : round(band.b + annexD, 3);
-      const far = corridorSide === 'start' ? round(band.b + STORE_DEPTH, 3) : band.b;
+      const { near, far } = across(STORE_DEPTH, annexD);
       out.push({ item: it, r: { a, b: near, la: w, lb: STORE_DEPTH } });
-      out.push({ item: { kind: 'store', name: host.kind === 'kitchen' ? 'Pantry' : 'Wardrobe', target: 0, min: 0, minDim: 1 }, r: { a, b: far, la: w, lb: annexD } });
+      out.push({ item: annexItem(host.kind === 'kitchen' ? 'Pantry' : 'Wardrobe'), r: { a, b: far, la: w, lb: annexD } });
     } else if (it.withEnsuite) {
       // The ensuite sits behind the master, away from the hallway: entered from the bedroom, with an outside window.
       const ens = cfg.rooms.ensuite;
@@ -223,7 +230,7 @@ export function layBand(itemsIn: Item[], band: Local, corridorSide: 'start' | 'e
       const ensW = round(Math.min(w, Math.max(ens.minDimM, ens.targetM2 / ensD, 2.2)), 3);
       if (w - ensW >= 1.2) {
         out.push({ item: it, r: { a, b: nearB, la: w, lb: mD }, ensuite: { a, b: farB, la: ensW, lb: ensD } });
-        out.push({ item: { kind: 'store', name: 'Walk-in wardrobe', target: 0, min: 0, minDim: 1 }, r: { a: round(a + ensW, 3), b: farB, la: round(w - ensW, 3), lb: ensD } });
+        out.push({ item: annexItem('Walk-in wardrobe'), r: { a: round(a + ensW, 3), b: farB, la: round(w - ensW, 3), lb: ensD } });
       } else {
         out.push({ item: it, r: { a, b: nearB, la: w, lb: mD }, ensuite: { a, b: farB, la: w, lb: ensD } });
       }
@@ -234,6 +241,9 @@ export function layBand(itemsIn: Item[], band: Local, corridorSide: 'start' | 'e
   });
   return out;
 }
+
+/** A store opening off the room beside it (a pantry or wardrobe). */
+const annexItem = (name: string): Item => ({ kind: 'store', name, target: 0, min: 0, minDim: 1 });
 
 /** The master's is simply the ensuite; any other says whose it is. */
 export const ensuiteName = (i: { kind: RoomKind; name: string }) => (i.kind === 'master' ? 'Ensuite' : `${i.name} ensuite`);
