@@ -15,9 +15,9 @@ export const FEEDBACK_STATES = ['open', 'triaged', 'closed'] as const;
 export type FeedbackState = (typeof FEEDBACK_STATES)[number];
 export type FeedbackCommand = 'triage' | 'close' | 'reopen';
 export const feedbackMachine = defineMachine<FeedbackState, FeedbackCommand>('Feedback', FEEDBACK_STATES, [
-  { from: ['open'], command: 'triage', to: 'triaged' },
-  { from: ['open', 'triaged'], command: 'close', to: 'closed' },
-  { from: ['triaged', 'closed'], command: 'reopen', to: 'open' },
+  ['triage', 'open', 'triaged'],
+  ['close', ['open', 'triaged'], 'closed'],
+  ['reopen', ['triaged', 'closed'], 'open'],
 ]);
 
 export const FEEDBACK_MIN_CHARS = 10;

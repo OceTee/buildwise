@@ -11,18 +11,18 @@ export type ListingCommand = 'submit' | 'approve' | 'reject' | 'resubmit' | 'mat
 
 /** `submit`, `resubmit`, `renew`, `reopen` and `material_edit` land in `in_review`; the API may publish straight away when checks pass (§3.8). */
 export const listingMachine = defineMachine<ListingState, ListingCommand>('Listing', LISTING_STATES, [
-  { command: 'submit', from: ['draft'], to: 'in_review' },
-  { command: 'approve', from: ['in_review'], to: 'live' },
-  { command: 'reject', from: ['in_review'], to: 'rejected' },
-  { command: 'resubmit', from: ['rejected'], to: 'in_review' },
-  { command: 'material_edit', from: ['live'], to: 'in_review' },
-  { command: 'flag', from: ['live'], to: 'in_review' },
-  { command: 'expire', from: ['live'], to: 'expired' },
-  { command: 'renew', from: ['expired'], to: 'in_review' },
-  { command: 'close', from: ['live', 'expired', 'in_review', 'draft', 'rejected'], to: 'closed' },
-  { command: 'reopen', from: ['closed'], to: 'in_review' },
-  { command: 'block', from: ['draft', 'in_review', 'live', 'rejected', 'expired', 'closed'], to: 'blocked' },
-  { command: 'overturn', from: ['blocked', 'rejected'], to: 'in_review' },
+  ['submit', 'draft', 'in_review'],
+  ['approve', 'in_review', 'live'],
+  ['reject', 'in_review', 'rejected'],
+  ['resubmit', 'rejected', 'in_review'],
+  ['material_edit', 'live', 'in_review'],
+  ['flag', 'live', 'in_review'],
+  ['expire', 'live', 'expired'],
+  ['renew', 'expired', 'in_review'],
+  ['close', ['live', 'expired', 'in_review', 'draft', 'rejected'], 'closed'],
+  ['reopen', 'closed', 'in_review'],
+  ['block', ['draft', 'in_review', 'live', 'rejected', 'expired', 'closed'], 'blocked'],
+  ['overturn', ['blocked', 'rejected'], 'in_review'],
 ]);
 
 export const CLOSE_REASONS = ['sold', 'no_longer_available', 'other'] as const;

@@ -1,10 +1,10 @@
 import { defineMachine } from './core';
-import { divRound, formatDec, SCALE, pctOf } from './decimal';
+import { formatDec, mulDec, taxedTotals } from './decimal';
 import { calcLine, MATURITY, type LineInput, type Maturity } from './estimates';
 import type { ListingType } from './market';
 import { comparablePrice, UNITS, type PackSize } from './units';
 import { deliveryRecordScore, type PerformanceSummary } from './performance';
-import { r3 } from './num';
+import { plural, r3, unique } from './num';
 
 /**
  * Structured procurement, first slice of Release 3 (spec §3.17, §9.2–§9.4, §10.4 steps 1–7, §13.1, §13.5, §14.1).
@@ -71,13 +71,13 @@ export type RfqState = (typeof RFQ_STATES)[number];
 export type RfqCommand = 'publish' | 'revise' | 'close' | 'award' | 'cancel' | 'no_award';
 
 export const rfqMachine = defineMachine<RfqState, RfqCommand>('Rfq', RFQ_STATES, [
-  { from: ['draft'], command: 'publish', to: 'published' },
+  ['publish', 'draft', 'published'],
   // Changing a published RFQ creates an RfqVersion; the state stays published (§9.2).
-  { from: ['published'], command: 'revise', to: 'published' },
-  { from: ['published'], command: 'close', to: 'closed' },
-  { from: ['closed'], command: 'award', to: 'awarded' },
-  { from: ['closed'], command: 'no_award', to: 'no_award' },
-  { from: ['draft', 'published', 'closed'], command: 'cancel', to: 'cancelled' },
+  ['revise', 'published', 'published'],
+  ['close', 'published', 'closed'],
+  ['award', 'closed', 'awarded'],
+  ['no_award', 'closed', 'no_award'],
+  ['cancel', ['draft', 'published', 'closed'], 'cancelled'],
 ]);
 
 /**
@@ -89,13 +89,13 @@ export type QuoteState = (typeof QUOTE_STATES)[number];
 export type QuoteCommand = 'submit' | 'request_revision' | 'replace' | 'withdraw' | 'expire' | 'reject' | 'accept';
 
 export const quoteMachine = defineMachine<QuoteState, QuoteCommand>('QuoteVersion', QUOTE_STATES, [
-  { from: ['draft'], command: 'submit', to: 'submitted' },
-  { from: ['submitted'], command: 'request_revision', to: 'needs_revision' },
-  { from: ['submitted', 'needs_revision'], command: 'replace', to: 'revised' },
-  { from: ['draft', 'submitted', 'needs_revision'], command: 'withdraw', to: 'withdrawn' },
-  { from: ['submitted', 'needs_revision'], command: 'expire', to: 'expired' },
-  { from: ['submitted', 'needs_revision'], command: 'reject', to: 'rejected' },
-  { from: ['submitted'], command: 'accept', to: 'accepted' },
+  ['submit', 'draft', 'submitted'],
+  ['request_revision', 'submitted', 'needs_revision'],
+  ['replace', ['submitted', 'needs_revision'], 'revised'],
+  ['withdraw', ['draft', 'submitted', 'needs_revision'], 'withdrawn'],
+  ['expire', ['submitted', 'needs_revision'], 'expired'],
+  ['reject', ['submitted', 'needs_revision'], 'rejected'],
+  ['accept', 'submitted', 'accepted'],
 ]);
 /** Versions that still count as the provider's live answer (shown in the comparison). */
 export const LIVE_QUOTE_STATES: readonly QuoteState[] = ['submitted', 'needs_revision'];
@@ -103,24 +103,24 @@ export const LIVE_QUOTE_STATES: readonly QuoteState[] = ['submitted', 'needs_rev
 export const INVITATION_STATES = ['invited', 'viewed', 'quoted', 'declined', 'revoked'] as const;
 export type InvitationState = (typeof INVITATION_STATES)[number];
 export const invitationMachine = defineMachine<InvitationState, 'view' | 'quote' | 'decline' | 'revoke'>('Invitation', INVITATION_STATES, [
-  { from: ['invited'], command: 'view', to: 'viewed' },
-  { from: ['invited', 'viewed', 'quoted'], command: 'quote', to: 'quoted' },
-  { from: ['invited', 'viewed'], command: 'decline', to: 'declined' },
-  { from: ['invited', 'viewed', 'quoted', 'declined'], command: 'revoke', to: 'revoked' },
+  ['view', 'invited', 'viewed'],
+  ['quote', ['invited', 'viewed', 'quoted'], 'quoted'],
+  ['decline', ['invited', 'viewed'], 'declined'],
+  ['revoke', ['invited', 'viewed', 'quoted', 'declined'], 'revoked'],
 ]);
 
 export const ORDER_STATES = ['placed', 'confirmed', 'partially_fulfilled', 'fulfilled', 'closed', 'cancelled', 'disputed'] as const;
 export type OrderState = (typeof ORDER_STATES)[number];
 export type OrderCommand = 'confirm' | 'fulfil_part' | 'fulfil' | 'close' | 'cancel' | 'dispute' | 'resume';
 export const orderMachine = defineMachine<OrderState, OrderCommand>('Order', ORDER_STATES, [
-  { from: ['placed'], command: 'confirm', to: 'confirmed' },
-  { from: ['confirmed', 'partially_fulfilled'], command: 'fulfil_part', to: 'partially_fulfilled' },
-  { from: ['confirmed', 'partially_fulfilled'], command: 'fulfil', to: 'fulfilled' },
-  { from: ['fulfilled'], command: 'close', to: 'closed' },
-  { from: ['placed', 'confirmed'], command: 'cancel', to: 'cancelled' },
-  { from: ['confirmed', 'partially_fulfilled', 'fulfilled'], command: 'dispute', to: 'disputed' },
+  ['confirm', 'placed', 'confirmed'],
+  ['fulfil_part', ['confirmed', 'partially_fulfilled'], 'partially_fulfilled'],
+  ['fulfil', ['confirmed', 'partially_fulfilled'], 'fulfilled'],
+  ['close', 'fulfilled', 'closed'],
+  ['cancel', ['placed', 'confirmed'], 'cancelled'],
+  ['dispute', ['confirmed', 'partially_fulfilled', 'fulfilled'], 'disputed'],
   // Settling a dispute returns the order to confirmed; fulfilment then catches up from its deliveries (fulfilment.ts).
-  { from: ['disputed'], command: 'resume', to: 'confirmed' },
+  ['resume', 'disputed', 'confirmed'],
 ]);
 /**
  * Who runs each order command. `fulfil_part` and `fulfil` follow deliveries, inspections and returns (system,
@@ -206,8 +206,7 @@ export function rfqLineFromQuoteRequest(q: { id: string; listingTitle: string; q
 
 /** The scope label for the whole RFQ: the weakest maturity among its lines wins. */
 export function rfqScopeLabel(lines: Pick<RfqLine, 'provenance'>[]): { maturity: Maturity; label: string; notice: string } {
-  const anyClient = lines.some((l) => l.provenance.maturity !== 'reviewed_cost_plan');
-  const m: Maturity = anyClient ? 'client_specified' : 'reviewed_cost_plan';
+  const m: Maturity = lines.some((l) => l.provenance.maturity !== 'reviewed_cost_plan') ? 'client_specified' : 'reviewed_cost_plan';
   return { maturity: m, label: MATURITY[m].label, notice: MATURITY[m].notice };
 }
 
@@ -215,7 +214,6 @@ export function rfqScopeLabel(lines: Pick<RfqLine, 'provenance'>[]): { maturity:
 export function rfqChanges(prev: RfqLine[], next: RfqLine[]): string[] {
   const out: string[] = [];
   const pm = new Map(prev.map((l) => [l.lineKey, l]));
-  const nm = new Map(next.map((l) => [l.lineKey, l]));
   for (const l of next) {
     const p = pm.get(l.lineKey);
     if (!p) { out.push(`Added: ${l.description}`); continue; }
@@ -223,7 +221,7 @@ export function rfqChanges(prev: RfqLine[], next: RfqLine[]): string[] {
     if ((p.specification ?? '') !== (l.specification ?? '')) out.push(`${l.description}: specification changed`);
     if (p.description !== l.description) out.push(`Renamed: ${p.description} → ${l.description}`);
   }
-  for (const p of prev) if (!nm.has(p.lineKey)) out.push(`Removed: ${p.description}`);
+  for (const p of prev) if (!next.some((l) => l.lineKey === p.lineKey)) out.push(`Removed: ${p.description}`);
   return out;
 }
 
@@ -259,13 +257,10 @@ export interface QuoteTerms {
 }
 export interface QuoteTotals { linesMinor: bigint; deliveryMinor: bigint; taxMinor: bigint; grossMinor: bigint }
 
-export const quoteLineAmount = (l: Pick<QuoteLineInput, 'status' | 'quantity' | 'unitPriceMinor'>) => (l.status === 'excluded' ? 0n : divRound(l.quantity * l.unitPriceMinor, SCALE));
+export const quoteLineAmount = (l: Pick<QuoteLineInput, 'status' | 'quantity' | 'unitPriceMinor'>) => (l.status === 'excluded' ? 0n : mulDec(l.quantity, l.unitPriceMinor));
 
 export function quoteTotals(lines: QuoteLineInput[], terms: Pick<QuoteTerms, 'deliveryMinor' | 'deliveryTaxRatePct'>): QuoteTotals {
-  let linesMinor = 0n; let tax = 0n;
-  for (const l of lines) { const a = quoteLineAmount(l); linesMinor += a; tax += pctOf(a, l.taxRatePct); }
-  tax += pctOf(terms.deliveryMinor, terms.deliveryTaxRatePct);
-  return { linesMinor, deliveryMinor: terms.deliveryMinor, taxMinor: tax, grossMinor: linesMinor + terms.deliveryMinor + tax };
+  return taxedTotals(lines.map((l) => ({ amount: quoteLineAmount(l), taxRatePct: l.taxRatePct })), terms.deliveryMinor, terms.deliveryTaxRatePct);
 }
 
 /** Problems that stop a draft quote being submitted. */
@@ -274,16 +269,17 @@ export function quoteProblems(rfqLines: Pick<RfqLine, 'lineKey' | 'description'>
   const keys = new Set(rfqLines.map((l) => l.lineKey));
   if (!lines.length) p.push('Price at least one line.');
   for (const l of lines) {
+    const name = rfqLines.find((r) => r.lineKey === l.rfqLineKey)?.description ?? 'A line';
     if (!keys.has(l.rfqLineKey)) p.push('A line does not belong to this request.');
-    if (l.status === 'priced' && l.unitPriceMinor <= 0n) p.push(`${rfqLines.find((r) => r.lineKey === l.rfqLineKey)?.description ?? 'A line'}: enter a unit price.`);
-    if (l.status === 'priced' && l.quantity <= 0n) p.push(`${rfqLines.find((r) => r.lineKey === l.rfqLineKey)?.description ?? 'A line'}: enter a quantity.`);
+    if (l.status === 'priced' && l.unitPriceMinor <= 0n) p.push(`${name}: enter a unit price.`);
+    if (l.status === 'priced' && l.quantity <= 0n) p.push(`${name}: enter a quantity.`);
     if (!UNITS[l.unit]) p.push(`Unknown unit "${l.unit}".`);
     if (l.isSubstitution && !l.substitutionNote) p.push('Describe each substitution.');
   }
   if (new Set(lines.map((l) => l.rfqLineKey)).size !== lines.length) p.push('Each request line can be priced once.');
   if (!lines.some((l) => l.status === 'priced')) p.push('Price at least one line, or decline the request instead.');
   if (!terms.validUntil || terms.validUntil < today) p.push('Set a validity date that has not passed.');
-  return [...new Set(p)];
+  return unique(p);
 }
 
 // ---------------------------------------------------------------- comparison (§10.4 step 4)
@@ -335,35 +331,20 @@ function baseQty(q: bigint, unit: string, pack: PackSize | null): number {
 }
 
 export function compareQuotes(rfqLines: RfqLine[], quotes: ComparisonQuote[], noBids: Comparison['noBids'] = []): Comparison {
-  const columns: ComparisonColumn[] = quotes.map((q) => {
-    const t = quoteTotals(q.lines, q.terms);
-    return {
-      quoteId: q.quoteId, versionId: q.versionId, versionNumber: q.versionNumber, providerOrgId: q.providerOrgId, providerName: q.providerName, state: q.state,
-      totals: { linesMinor: String(t.linesMinor), deliveryMinor: String(t.deliveryMinor), taxMinor: String(t.taxMinor), grossMinor: String(t.grossMinor) },
-      terms: { validUntil: q.terms.validUntil, paymentTerms: q.terms.paymentTerms, warranty: q.terms.warranty, leadTimeDays: q.terms.leadTimeDays, exclusions: q.terms.exclusions, notes: q.terms.notes },
-      flags: { partial: false, missingLines: 0, excludedLines: 0, substitutions: 0, nonComparableLines: 0, quantityDiffers: 0, needsRevision: q.state === 'needs_revision', exclusionsStated: q.terms.exclusions.length > 0 },
-      likeForLike: false,
-    };
-  });
   const rows: ComparisonRow[] = rfqLines.map((rl) => {
-    const cells: ComparisonCell[] = quotes.map((q, qi) => {
-      const col = columns[qi]!;
+    const cells = quotes.map((q): ComparisonCell => {
+      const cell = (status: ComparisonCell['status'], flags: CellFlag[], source: ComparisonCell['source'] = null, normalized: ComparisonCell['normalized'] = null): ComparisonCell =>
+        ({ quoteId: q.quoteId, status, source, normalized, comparable: !!normalized, flags, lowest: false });
       const l = q.lines.find((x) => x.rfqLineKey === rl.lineKey);
-      if (!l) { col.flags.missingLines++; return { quoteId: q.quoteId, status: 'missing', source: null, normalized: null, comparable: false, flags: ['missing'], lowest: false }; }
+      if (!l) return cell('missing', ['missing']);
       const source = { offered: l.offered, unit: l.unit, quantity: formatDec(l.quantity, 3), unitPriceMinor: String(l.unitPriceMinor), amountMinor: String(quoteLineAmount(l)), taxRatePct: l.taxRatePct, availability: l.availability, leadTimeDays: l.leadTimeDays, substitutionNote: l.substitutionNote };
-      if (l.status === 'excluded') { col.flags.excludedLines++; return { quoteId: q.quoteId, status: 'excluded', source, normalized: null, comparable: false, flags: ['excluded'], lowest: false }; }
-      const flags: CellFlag[] = [];
-      if (l.isSubstitution) { flags.push('substitution'); col.flags.substitutions++; }
-      const key = sameKey(rl, l);
-      let normalized: ComparisonCell['normalized'] = null;
-      if (!key) { flags.push('non_comparable_unit'); col.flags.nonComparableLines++; }
-      else {
-        if (l.unit !== rl.unit) flags.push('unit_differs');
-        const c = comparablePrice(l.unitPriceMinor, l.unit, l.pack);
-        normalized = { perBaseMinor: c.perBaseMinor ?? Number(l.unitPriceMinor), baseUnit: c.baseUnit };
-        if (Math.abs(baseQty(l.quantity, l.unit, l.pack) - baseQty(rl.quantity, rl.unit, rl.pack)) > 1e-6) { flags.push('quantity_differs'); col.flags.quantityDiffers++; }
-      }
-      return { quoteId: q.quoteId, status: 'priced', source, normalized, comparable: !!key, flags, lowest: false };
+      if (l.status === 'excluded') return cell('excluded', ['excluded'], source);
+      const flags: CellFlag[] = l.isSubstitution ? ['substitution'] : [];
+      if (!sameKey(rl, l)) return cell('priced', [...flags, 'non_comparable_unit'], source);
+      if (l.unit !== rl.unit) flags.push('unit_differs');
+      if (Math.abs(baseQty(l.quantity, l.unit, l.pack) - baseQty(rl.quantity, rl.unit, rl.pack)) > 1e-6) flags.push('quantity_differs');
+      const c = comparablePrice(l.unitPriceMinor, l.unit, l.pack);
+      return cell('priced', flags, source, { perBaseMinor: c.perBaseMinor ?? Number(l.unitPriceMinor), baseUnit: c.baseUnit });
     });
     // Lowest per line only among comparable, non-substituted cells, and only when there is something to compare.
     const pool = cells.filter((c) => c.comparable && !c.flags.includes('substitution'));
@@ -373,21 +354,28 @@ export function compareQuotes(rfqLines: RfqLine[], quotes: ComparisonQuote[], no
     }
     return { line: { lineKey: rl.lineKey, description: rl.description, specification: rl.specification, unit: rl.unit, quantity: formatDec(rl.quantity, 3), provenance: rl.provenance }, cells };
   });
-  for (const c of columns) {
-    c.flags.partial = c.flags.missingLines + c.flags.excludedLines > 0;
-    c.likeForLike = !c.flags.partial && c.flags.substitutions === 0 && c.flags.nonComparableLines === 0 && c.flags.quantityDiffers === 0 && !c.flags.needsRevision;
-  }
+  const columns = quotes.map((q, qi): ComparisonColumn => {
+    const t = quoteTotals(q.lines, q.terms);
+    const count = (f: CellFlag) => rows.filter((r) => r.cells[qi]!.flags.includes(f)).length;
+    const flags = { partial: false, missingLines: count('missing'), excludedLines: count('excluded'), substitutions: count('substitution'), nonComparableLines: count('non_comparable_unit'),
+      quantityDiffers: count('quantity_differs'), needsRevision: q.state === 'needs_revision', exclusionsStated: q.terms.exclusions.length > 0 };
+    flags.partial = flags.missingLines + flags.excludedLines > 0;
+    return {
+      quoteId: q.quoteId, versionId: q.versionId, versionNumber: q.versionNumber, providerOrgId: q.providerOrgId, providerName: q.providerName, state: q.state,
+      totals: { linesMinor: String(t.linesMinor), deliveryMinor: String(t.deliveryMinor), taxMinor: String(t.taxMinor), grossMinor: String(t.grossMinor) },
+      terms: { validUntil: q.terms.validUntil, paymentTerms: q.terms.paymentTerms, warranty: q.terms.warranty, leadTimeDays: q.terms.leadTimeDays, exclusions: q.terms.exclusions, notes: q.terms.notes },
+      flags, likeForLike: !flags.partial && !flags.substitutions && !flags.nonComparableLines && !flags.quantityDiffers && !flags.needsRevision,
+    };
+  });
   const lf = columns.filter((c) => c.likeForLike);
-  let lowestTotal: Comparison['lowestTotal'] = null;
-  let lowestTotalNote: string;
-  if (lf.length >= 2) {
-    const best = lf.reduce((a, b) => (BigInt(b.totals.grossMinor) < BigInt(a.totals.grossMinor) ? b : a));
-    lowestTotal = { quoteId: best.quoteId, grossMinor: best.totals.grossMinor };
-    lowestTotalNote = lf.length === columns.length ? 'Lowest total among quotes that price the same scope.' : `Lowest total among the ${lf.length} like-for-like quotes; the others are not compared on total.`;
-  } else {
-    lowestTotalNote = columns.length < 2 ? 'Only one quote so far.' : 'No lowest total is shown: the quotes do not price the same scope in comparable units.';
-  }
-  return { rows, columns, noBids, lowestTotal, lowestTotalNote, scope: rfqScopeLabel(rfqLines) };
+  const best = lf.length >= 2 ? lf.reduce((a, b) => (BigInt(b.totals.grossMinor) < BigInt(a.totals.grossMinor) ? b : a)) : null;
+  return {
+    rows, columns, noBids,
+    lowestTotal: best && { quoteId: best.quoteId, grossMinor: best.totals.grossMinor },
+    lowestTotalNote: best ? (lf.length === columns.length ? 'Lowest total among quotes that price the same scope.' : `Lowest total among the ${lf.length} like-for-like quotes; the others are not compared on total.`)
+      : columns.length < 2 ? 'Only one quote so far.' : 'No lowest total is shown: the quotes do not price the same scope in comparable units.',
+    scope: rfqScopeLabel(rfqLines),
+  };
 }
 
 // ---------------------------------------------------------------- provider matching (§13.1, §13.5)
@@ -457,38 +445,36 @@ const CHECK_LABELS: Record<CheckType, string> = {
 };
 export const checkLabel = (t: CheckType) => CHECK_LABELS[t] ?? t;
 
-function latestCheck(checks: CheckRecord[], type: CheckType): CheckRecord | undefined {
-  return checks.filter((c) => c.type === type).sort((a, b) => b.checkedAt.localeCompare(a.checkedAt))[0];
-}
+const newest = (checks: CheckRecord[]) => [...checks].sort((a, b) => b.checkedAt.localeCompare(a.checkedAt))[0];
+const latestCheck = (checks: CheckRecord[], type: CheckType) => newest(checks.filter((c) => c.type === type));
+const requiredChecks = (req: MatchRequest, cfg: ProcurementConfig, extra: CheckType[]) => unique([...cfg.requiredChecks[req.rfqType], ...extra]);
 
 /** The newest passed check of a type that is still valid at `at`. */
 export function checkValidAt(checks: CheckRecord[], type: CheckType, at: Date): CheckRecord | null {
-  const ok = checks.filter((c) => c.type === type && c.state === 'passed' && new Date(c.checkedAt) <= at && (!c.expiresAt || new Date(c.expiresAt) >= at));
   // A later failed or revoked check of the same type overrides an earlier pass.
-  const latest = latestCheck(checks, type);
-  if (latest && latest.state !== 'passed') return null;
-  return ok.sort((a, b) => b.checkedAt.localeCompare(a.checkedAt))[0] ?? null;
+  if (latestCheck(checks, type)?.state !== 'passed') return null;
+  return newest(checks.filter((c) => c.type === type && c.state === 'passed' && new Date(c.checkedAt) <= at && (!c.expiresAt || new Date(c.expiresAt) >= at))) ?? null;
 }
+
+/** A listing serves the request's area: listed there, named as a service area, or within the service radius. */
+const serves = (l: ProviderCandidate['listings'][number], req: MatchRequest, cfg: ProcurementConfig) =>
+  l.areaCode === req.areaCode || l.serviceAreas.includes(req.areaCode) || (l.distanceKm != null && l.distanceKm <= cfg.serviceRadiusKm);
 
 /** Category and area coverage (§13.1.1): a live listing in the category that serves the area. */
 export function coverageReasons(c: Pick<ProviderCandidate, 'listings'>, req: MatchRequest, cfg: ProcurementConfig): string[] {
   if (!c.listings.length) return [`No live listing in ${req.categoryName}.`];
-  if (!c.listings.some((l) => l.areaCode === req.areaCode || l.serviceAreas.includes(req.areaCode) || (l.distanceKm != null && l.distanceKm <= cfg.serviceRadiusKm))) return [`Does not serve ${req.areaLabel}.`];
-  return [];
+  return c.listings.some((l) => serves(l, req, cfg)) ? [] : [`Does not serve ${req.areaLabel}.`];
 }
 
 /** The required checks (pack values plus any the request adds) a provider lacks at the deadline. */
 export function checkReasons(c: Pick<ProviderCandidate, 'checks'>, req: MatchRequest, cfg: ProcurementConfig, extraChecks: CheckType[] = []): string[] {
-  const reasons: string[] = [];
   const at = new Date(req.deadline);
-  for (const t of [...new Set([...cfg.requiredChecks[req.rfqType], ...extraChecks])]) {
-    if (checkValidAt(c.checks, t, at)) continue;
+  return requiredChecks(req, cfg, extraChecks).filter((t) => !checkValidAt(c.checks, t, at)).map((t) => {
     // Said from the record, not the clock: the latest check passed and lapses before the deadline.
     const latest = latestCheck(c.checks, t);
     const expiresBeforeDeadline = latest?.state === 'passed' && !!latest.expiresAt && new Date(latest.checkedAt) <= new Date(latest.expiresAt) && new Date(latest.expiresAt) < at;
-    reasons.push(expiresBeforeDeadline ? `${checkLabel(t)} check expires before the deadline.` : `${checkLabel(t)} check not passed.`);
-  }
-  return reasons;
+    return `${checkLabel(t)} check ${expiresBeforeDeadline ? 'expires before the deadline' : 'not passed'}.`;
+  });
 }
 
 const clamp = (n: number) => Math.max(0, Math.min(1, n));
@@ -496,7 +482,7 @@ const clamp = (n: number) => Math.max(0, Math.min(1, n));
 /** Soft ranking factors, each 0–1, with the detail a client sees under "why this provider" (§13.1.2–3). */
 export function rankingFactors(c: Pick<ProviderCandidate, (typeof RANKING_INPUTS)[number]>, req: MatchRequest, cfg: ProcurementConfig): MatchFactor[] {
   const w = cfg.rankingWeights;
-  const serving = c.listings.filter((l) => l.areaCode === req.areaCode || l.serviceAreas.includes(req.areaCode) || (l.distanceKm != null && l.distanceKm <= cfg.serviceRadiusKm));
+  const serving = c.listings.filter((l) => serves(l, req, cfg));
   const pool = serving.length ? serving : c.listings;
   const spec = pool.some((l) => l.matchesSpec) ? 1 : 0.5;
   const listed = pool.length > 0;
@@ -513,7 +499,7 @@ export function rankingFactors(c: Pick<ProviderCandidate, (typeof RANKING_INPUTS
   const txReviews = transactionReviewAverage != null && transactionReviewCount >= 3;
   const rated = txReviews ? transactionReviewAverage! : reviewCount >= 3 && reviewAverage != null ? reviewAverage : null;
   const history = clamp(0.15 * Math.min(passed, 3) + 0.1 * Math.min(awards, 3) + (rated != null ? 0.25 * (rated / 5) : 0));
-  const historyDetail = [passed ? `${passed} passed check${passed === 1 ? '' : 's'}` : 'No passed checks', awards ? `${awards} award${awards === 1 ? '' : 's'}` : null,
+  const historyDetail = [passed ? plural(passed, 'passed check') : 'No passed checks', awards ? plural(awards, 'award') : null,
     rated != null ? `rated ${rated.toFixed(1)} from ${txReviews ? `${transactionReviewCount} order reviews` : `${reviewCount} website reviews`}` : null].filter(Boolean).join(', ');
   const record = deliveryRecordScore(performance);
   const local = pool.some((l) => l.areaCode === req.areaCode);
@@ -521,12 +507,9 @@ export function rankingFactors(c: Pick<ProviderCandidate, (typeof RANKING_INPUTS
   const distance = local ? 1 : clamp(1 - km / cfg.distanceZeroKm);
   const distanceDetail = !listed ? 'No listing to measure distance from' : local ? `Based in ${req.areaLabel}` : pool.some((l) => l.serviceAreas.includes(req.areaCode)) ? `Serves ${req.areaLabel} (about ${Math.round(km)} km away)` : `About ${Math.round(km)} km away`;
   const prices = pool.map((l) => l.perBaseMinor).filter((x): x is number => x != null);
-  let price = 0.5; let priceDetail = 'No comparable advertised price';
-  if (prices.length && c.marketMedianPerBase) {
-    const ratio = Math.min(...prices) / c.marketMedianPerBase;
-    price = clamp(1 - (ratio - 0.8) / 0.4);
-    priceDetail = ratio <= 0.98 ? `Advertised prices below the local median` : ratio >= 1.02 ? 'Advertised prices above the local median' : 'Advertised prices near the local median';
-  }
+  const ratio = prices.length && c.marketMedianPerBase ? Math.min(...prices) / c.marketMedianPerBase : null;
+  const price = ratio == null ? 0.5 : clamp(1 - (ratio - 0.8) / 0.4);
+  const priceDetail = ratio == null ? 'No comparable advertised price' : `Advertised prices ${ratio <= 0.98 ? 'below' : ratio >= 1.02 ? 'above' : 'near'} the local median`;
   const f = (key: keyof RankingWeights, label: string, value: number, detail: string): MatchFactor => ({ key, label, value: r3(value), weight: w[key], contribution: r3(value * w[key]), detail });
   return [
     f('specFit', 'Specification fit', listed ? spec : 0.5, !listed ? `No live listing in ${req.categoryName} (named by the client)` : spec === 1 ? `Lists ${req.categoryName}` : `Lists ${req.categoryName}, specification to confirm`),
@@ -556,11 +539,12 @@ export function matchProviders(candidates: ProviderCandidate[], req: MatchReques
   const ineligible: ProviderExclusion[] = [];
   const at = new Date(req.deadline);
   const extra = opts.extraChecks ?? [];
+  const required = requiredChecks(req, cfg, extra);
   for (const c of candidates) {
     const sc = opts.screen?.(c) ?? { reasons: [], waiveCoverage: false, labels: [], warnings: [], preferred: false };
     const coverage = coverageReasons(c, req, cfg);
     const reasons = [...sc.reasons, ...(c.active ? [] : [c.inactiveReason ?? 'Not accepting requests at the moment.']), ...(sc.waiveCoverage ? [] : coverage), ...checkReasons(c, req, cfg, extra)];
-    if (reasons.length) { ineligible.push({ orgId: c.orgId, name: c.name, handle: c.handle, eligible: false, reasons: [...new Set(reasons)] }); continue; }
+    if (reasons.length) { ineligible.push({ orgId: c.orgId, name: c.name, handle: c.handle, eligible: false, reasons: unique(reasons) }); continue; }
     const inputs = { listings: c.listings, checks: c.checks, stats: c.stats, marketMedianPerBase: c.marketMedianPerBase };
     const factors = rankingFactors(inputs, req, cfg);
     const score = r3(factors.reduce((s, x) => s + x.contribution, 0));
@@ -568,7 +552,7 @@ export function matchProviders(candidates: ProviderCandidate[], req: MatchReques
     eligible.push({
       orgId: c.orgId, name: c.name, handle: c.handle, eligible: true, score, factors, why, promoted: !!c.promoted,
       labels: sc.labels, warnings: sc.waiveCoverage ? [...sc.warnings, ...coverage] : sc.warnings, preferred: sc.preferred,
-      checksAtDeadline: [...new Set([...cfg.requiredChecks[req.rfqType], ...extra])].map((t) => ({ type: t, validUntil: checkValidAt(c.checks, t, at)?.expiresAt ?? null })),
+      checksAtDeadline: required.map((t) => ({ type: t, validUntil: checkValidAt(c.checks, t, at)?.expiresAt ?? null })),
     });
   }
   eligible.sort((a, b) => Number(b.preferred) - Number(a.preferred) || b.score - a.score || a.name.localeCompare(b.name) || a.orgId.localeCompare(b.orgId));
@@ -581,7 +565,7 @@ export function matchProviders(candidates: ProviderCandidate[], req: MatchReques
     weights: cfg.rankingWeights,
     assistedSourcing: {
       offered, eligibleCount: eligible.length, target: cfg.targetEligibleProviders,
-      message: offered ? `Only ${eligible.length} eligible provider${eligible.length === 1 ? '' : 's'} for ${req.categoryName} in ${req.areaLabel}. Our operations team can look for more suppliers for you.` : null,
+      message: offered ? `Only ${plural(eligible.length, 'eligible provider')} for ${req.categoryName} in ${req.areaLabel}. Our operations team can look for more suppliers for you.` : null,
     },
   };
 }

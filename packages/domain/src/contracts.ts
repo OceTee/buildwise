@@ -24,17 +24,17 @@ export type MilestoneCommand = 'ready' | 'start' | 'claim' | 'accept' | 'reject'
 const ACTIVE: MilestoneState[] = ['not_started', 'ready', 'in_progress', 'awaiting_client'];
 
 export const milestoneMachine = defineMachine<MilestoneState, MilestoneCommand>('Milestone', MILESTONE_STATES, [
-  { from: ['not_started'], command: 'ready', to: 'ready' },
-  { from: ['not_started', 'ready'], command: 'start', to: 'in_progress' },
+  ['ready', 'not_started', 'ready'],
+  ['start', ['not_started', 'ready'], 'in_progress'],
   // The provider says the milestone is done; only the client confirms it complete.
-  { from: ['in_progress'], command: 'claim', to: 'awaiting_client' },
-  { from: ['awaiting_client'], command: 'accept', to: 'complete' },
-  { from: ['awaiting_client'], command: 'reject', to: 'in_progress' },
-  { from: ACTIVE, command: 'block', to: 'blocked' },
-  { from: ['blocked'], command: 'unblock', to: 'ready' },
-  { from: [...ACTIVE, 'blocked'], command: 'dispute', to: 'disputed' },
-  { from: ['disputed'], command: 'resolve', to: 'in_progress' },
-  { from: [...ACTIVE, 'blocked', 'disputed'], command: 'cancel', to: 'cancelled' },
+  ['claim', 'in_progress', 'awaiting_client'],
+  ['accept', 'awaiting_client', 'complete'],
+  ['reject', 'awaiting_client', 'in_progress'],
+  ['block', ACTIVE, 'blocked'],
+  ['unblock', 'blocked', 'ready'],
+  ['dispute', [...ACTIVE, 'blocked'], 'disputed'],
+  ['resolve', 'disputed', 'in_progress'],
+  ['cancel', [...ACTIVE, 'blocked', 'disputed'], 'cancelled'],
 ]);
 export const MILESTONE_ACTOR: Record<MilestoneCommand, 'client' | 'provider' | 'either'> = {
   ready: 'client', start: 'provider', claim: 'provider', accept: 'client', reject: 'client', block: 'either', unblock: 'either', dispute: 'either', resolve: 'client', cancel: 'client',
@@ -117,16 +117,16 @@ export type VariationCommand = 'assess' | 'submit' | 'return' | 'approve' | 'rej
 
 export const variationMachine = defineMachine<VariationState, VariationCommand>('Variation', VARIATION_STATES, [
   // The provider prices the change (cost and time); a priced proposal can be re-priced before review.
-  { from: ['proposed', 'impact_assessed'], command: 'assess', to: 'impact_assessed' },
-  { from: ['impact_assessed'], command: 'submit', to: 'under_review' },
+  ['assess', ['proposed', 'impact_assessed'], 'impact_assessed'],
+  ['submit', 'impact_assessed', 'under_review'],
   // The client sends it back for a new price (negotiation; every round is kept in the history).
-  { from: ['under_review'], command: 'return', to: 'proposed' },
-  { from: ['under_review'], command: 'approve', to: 'approved' },
-  { from: ['under_review'], command: 'reject', to: 'rejected' },
-  { from: ['proposed', 'impact_assessed', 'under_review'], command: 'withdraw', to: 'withdrawn' },
-  { from: ['approved'], command: 'instruct', to: 'instructed' },
-  { from: ['instructed'], command: 'execute', to: 'executed' },
-  { from: ['executed'], command: 'value', to: 'valued' },
+  ['return', 'under_review', 'proposed'],
+  ['approve', 'under_review', 'approved'],
+  ['reject', 'under_review', 'rejected'],
+  ['withdraw', ['proposed', 'impact_assessed', 'under_review'], 'withdrawn'],
+  ['instruct', 'approved', 'instructed'],
+  ['execute', 'instructed', 'executed'],
+  ['value', 'executed', 'valued'],
 ]);
 /** `proposer` means the side that proposed the variation. */
 export const VARIATION_ACTOR: Record<VariationCommand, 'client' | 'provider' | 'either' | 'proposer'> = {

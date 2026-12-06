@@ -20,17 +20,17 @@ export type EstimateState = (typeof ESTIMATE_STATES)[number];
 export type EstimateCommand = 'submit' | 'assign' | 'request_information' | 'request_changes' | 'resume' | 'complete_review' | 'issue' | 'accept' | 'expire' | 'supersede' | 'withdraw';
 
 export const estimateMachine = defineMachine<EstimateState, EstimateCommand>('EstimateVersion', ESTIMATE_STATES, [
-  { from: ['draft'], command: 'submit', to: 'submitted' },
-  { from: ['submitted'], command: 'assign', to: 'under_review' },
-  { from: ['under_review'], command: 'request_information', to: 'information_required' },
-  { from: ['under_review'], command: 'request_changes', to: 'changes_requested' },
-  { from: ['information_required', 'changes_requested'], command: 'resume', to: 'under_review' },
-  { from: ['under_review'], command: 'complete_review', to: 'reviewed' },
-  { from: ['reviewed'], command: 'issue', to: 'issued' },
-  { from: ['issued'], command: 'accept', to: 'accepted' },
-  { from: ['issued'], command: 'expire', to: 'expired' },
-  { from: ['issued', 'accepted', 'expired'], command: 'supersede', to: 'superseded' },
-  { from: ['draft', 'submitted', 'under_review', 'information_required', 'changes_requested', 'reviewed', 'issued'], command: 'withdraw', to: 'withdrawn' },
+  ['submit', 'draft', 'submitted'],
+  ['assign', 'submitted', 'under_review'],
+  ['request_information', 'under_review', 'information_required'],
+  ['request_changes', 'under_review', 'changes_requested'],
+  ['resume', ['information_required', 'changes_requested'], 'under_review'],
+  ['complete_review', 'under_review', 'reviewed'],
+  ['issue', 'reviewed', 'issued'],
+  ['accept', 'issued', 'accepted'],
+  ['expire', 'issued', 'expired'],
+  ['supersede', ['issued', 'accepted', 'expired'], 'superseded'],
+  ['withdraw', ['draft', 'submitted', 'under_review', 'information_required', 'changes_requested', 'reviewed', 'issued'], 'withdrawn'],
 ]);
 /** Who may run each command: the client side or the assigned reviewer. */
 export const ESTIMATE_ACTOR: Record<EstimateCommand, 'client' | 'reviewer' | 'system'> = {

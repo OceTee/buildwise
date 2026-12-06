@@ -9,3 +9,7 @@ export const inflate = <T extends { x: number; y: number; w: number; d: number }
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** "a, b, c and 3 more". */
 export const listed = (xs: string[], max: number) => (xs.length > max ? `${xs.slice(0, max).join(', ')} and ${xs.length - max} more` : xs.join(', '));
+/** Distinct values, first occurrence order. */
+export const unique = <T>(xs: Iterable<T>) => [...new Set(xs)];
+export const HOUR_MS = 3_600_000;
+export const DAY_MS = 86_400_000;

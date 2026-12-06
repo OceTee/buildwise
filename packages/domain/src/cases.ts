@@ -82,20 +82,20 @@ export type CaseState = (typeof CASE_STATES)[number];
 export type CaseCommand = 'triage' | 'request_info' | 'party_reply' | 'investigate' | 'propose' | 'revise' | 'decide' | 'appeal' | 'take_appeal' | 'decide_appeal' | 'close';
 
 export const caseMachine = defineMachine<CaseState, CaseCommand>('Case', CASE_STATES, [
-  { from: ['open'], command: 'triage', to: 'triaged' },
-  { from: ['triaged', 'under_investigation', 'proposed_resolution'], command: 'request_info', to: 'awaiting_party' },
+  ['triage', 'open', 'triaged'],
+  ['request_info', ['triaged', 'under_investigation', 'proposed_resolution'], 'awaiting_party'],
   // The awaited party answers: the case goes back to the investigator.
-  { from: ['awaiting_party'], command: 'party_reply', to: 'under_investigation' },
-  { from: ['triaged', 'awaiting_party'], command: 'investigate', to: 'under_investigation' },
-  { from: ['triaged', 'under_investigation'], command: 'propose', to: 'proposed_resolution' },
+  ['party_reply', 'awaiting_party', 'under_investigation'],
+  ['investigate', ['triaged', 'awaiting_party'], 'under_investigation'],
+  ['propose', ['triaged', 'under_investigation'], 'proposed_resolution'],
   // A party objects to the proposal with something new: back to investigation.
-  { from: ['proposed_resolution'], command: 'revise', to: 'under_investigation' },
-  { from: ['proposed_resolution'], command: 'decide', to: 'resolved' },
-  { from: ['resolved'], command: 'appeal', to: 'appealed' },
-  { from: ['appealed'], command: 'take_appeal', to: 'under_appeal_review' },
-  { from: ['under_appeal_review'], command: 'decide_appeal', to: 'final' },
+  ['revise', 'proposed_resolution', 'under_investigation'],
+  ['decide', 'proposed_resolution', 'resolved'],
+  ['appeal', 'resolved', 'appealed'],
+  ['take_appeal', 'appealed', 'under_appeal_review'],
+  ['decide_appeal', 'under_appeal_review', 'final'],
   // No appeal within the window: the decision is final.
-  { from: ['resolved'], command: 'close', to: 'final' },
+  ['close', 'resolved', 'final'],
 ]);
 
 export type CaseActor = 'staff' | 'party' | 'system' | 'staff_or_system';

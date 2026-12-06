@@ -62,11 +62,11 @@ export function reviewEligibility(e: InteractionEvidence, now: Date, cooldownDay
 export type QuoteRequestState = 'sent' | 'viewed' | 'answered' | 'declined' | 'expired' | 'listing_unavailable';
 export const quoteRequestMachine = defineMachine<QuoteRequestState, 'view' | 'answer' | 'decline' | 'expire' | 'listing_gone'>('QuoteRequest',
   ['sent', 'viewed', 'answered', 'declined', 'expired', 'listing_unavailable'], [
-    { command: 'view', from: ['sent'], to: 'viewed' },
-    { command: 'answer', from: ['sent', 'viewed'], to: 'answered' },
-    { command: 'decline', from: ['sent', 'viewed'], to: 'declined' },
-    { command: 'expire', from: ['sent', 'viewed'], to: 'expired' },
-    { command: 'listing_gone', from: ['sent', 'viewed'], to: 'listing_unavailable' },
+    ['view', 'sent', 'viewed'],
+    ['answer', ['sent', 'viewed'], 'answered'],
+    ['decline', ['sent', 'viewed'], 'declined'],
+    ['expire', ['sent', 'viewed'], 'expired'],
+    ['listing_gone', ['sent', 'viewed'], 'listing_unavailable'],
   ]);
 
 // ---------- Promotions (§3.13) ----------
@@ -75,15 +75,15 @@ export type PromotionCommand = 'pay' | 'activate' | 'pause' | 'resume' | 'expire
 
 export const promotionMachine = defineMachine<PromotionState, PromotionCommand>('Promotion',
   ['pending_payment', 'paid', 'active', 'paused', 'expired', 'cancelled', 'refunded', 'credited', 'forfeited'], [
-    { command: 'pay', from: ['pending_payment'], to: 'paid' },
-    { command: 'cancel', from: ['pending_payment'], to: 'cancelled' },
-    { command: 'activate', from: ['paid'], to: 'active' },
-    { command: 'pause', from: ['active'], to: 'paused' },
-    { command: 'resume', from: ['paused'], to: 'active' },
-    { command: 'expire', from: ['active'], to: 'expired' },
-    { command: 'refund', from: ['paid', 'active', 'paused'], to: 'refunded' },
-    { command: 'credit', from: ['active', 'paused', 'paid'], to: 'credited' },
-    { command: 'forfeit', from: ['active', 'paused'], to: 'forfeited' },
+    ['pay', 'pending_payment', 'paid'],
+    ['cancel', 'pending_payment', 'cancelled'],
+    ['activate', 'paid', 'active'],
+    ['pause', 'active', 'paused'],
+    ['resume', 'paused', 'active'],
+    ['expire', 'active', 'expired'],
+    ['refund', ['paid', 'active', 'paused'], 'refunded'],
+    ['credit', ['active', 'paused', 'paid'], 'credited'],
+    ['forfeit', ['active', 'paused'], 'forfeited'],
   ]);
 
 /** Remaining promoted time is tracked in seconds so a pause never consumes paid time (§3.13). */
