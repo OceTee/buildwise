@@ -801,7 +801,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     };
   });
 
-    async function asProvider(sql: Sql, user: Actor, id: string) {
+  async function asProvider(sql: Sql, user: Actor, id: string) {
     const r = await rfqRow(sql, id);
     const side = await sideOf(sql, user, r);
     if (side.side !== 'provider') throw notFound('Invitation');
@@ -867,7 +867,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     if (side.side === 'provider' && side.orgId !== v.provider_org_id) throw notFound('Quote');
     return { v, r, side };
   }
-    async function ownQv(sql: Sql, user: Actor, id: string) {
+  async function ownQv(sql: Sql, user: Actor, id: string) {
     const x = await loadQv(sql, user, id);
     if (x.side.side !== 'provider') throw notFound('Quote');
     return { ...x, side: x.side };
@@ -986,7 +986,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     return { state: 'withdrawn' };
   });
 
-    async function quoteFor(sql: Sql, user: Actor, id: string) {
+  async function quoteFor(sql: Sql, user: Actor, id: string) {
     const q = await rowOr404(sql, 'quotes', id, 'Quote');
     const r = await rfqRow(sql, q.rfq_id);
     const side = await sideOf(sql, user, r);

@@ -73,7 +73,7 @@ export async function openCase(sql: Sql, s: Services, i: OpenCaseInput): Promise
   const other: CaseSide = i.raisedSide === 'client' ? 'provider' : 'client';
   await tellSide(sql, row, other, `A case was opened on ${ref('PO', i.order.number)}`, `${caseRef(row.number)}: ${caseTypeLabel(i.type)}. Kọ́léNest staff will review it; you can add your side on the order page.`);
   await publish(sql, 'CaseOpened', { caseId: id, orderId: i.order.id, orgId: i.order.provider_org_id, severity, ...pick(i, 'type source') });
-  await act(sql, i.raisedBy, 'case.opened', 'Case', id, { reason: i.summary, metadata: { orderId: i.order.id, discrepancyId: i.discrepancyId ?? null, type: i.type, severity, safety, source: i.source } });
+  await act(sql, i.raisedBy, 'case.opened', 'Case', id, { reason: i.summary, metadata: { orderId: i.order.id, ...pick(i, 'discrepancyId? type'), severity, safety, source: i.source } });
   return { id, number: row.number, reference: caseRef(row.number), created: true, safety, emergencyMessage: safety ? cfg.emergencyMessage : null };
 }
 
@@ -172,7 +172,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
     if (!canAct(side)) throw forbidden('Only the project owner or a manager can raise a case for the client.');
     if (unconfirmed(side.o)) throw conflict('NO_TRANSACTION', 'The supplier has not confirmed this order. Cancel it instead.');
     if (body.discrepancyId && !(await one(sql, `select 1 from delivery_discrepancies where id = $1 and order_id = $2`, [body.discrepancyId, side.o.id]))) throw notFound('Discrepancy');
-    const out = await openCase(sql, s, { order: side.o, source: body.discrepancyId ? 'discrepancy' : 'order', discrepancyId: body.discrepancyId ?? null, ...pick(body, 'type summary'), raisedBy: user.id, raisedSide: side.side });
+    const out = await openCase(sql, s, { order: side.o, source: body.discrepancyId ? 'discrepancy' : 'order', ...pick(body, 'discrepancyId? type summary'), raisedBy: user.id, raisedSide: side.side });
     if (!out.created) throw conflict('CASE_EXISTS', `${out.reference} is already open for this. Add to it instead.`, { caseId: out.id });
     return out;
   });
@@ -390,7 +390,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
     if (partyText) await logMessage(sql, c, { author: user.id, role: 'staff', body: partyText });
     if (partyText && tell) await tellSide(sql, c, tell, `${caseRef(c.number)}: ${CASE_STATE_LABEL[to]}`, partyText.slice(0, 240));
     await publish(sql, event, { caseId: c.id, orderId: c.order_id, orgId: c.provider_org_id, command: cmd, state: to });
-    await act(sql, user.id, `case.${cmd}`, 'Case', c.id, { reason: body.note ?? body.resolution ?? null, metadata: { from: c.state, to, severity: body.severity ?? null, type: body.type ?? null, outcome: body.outcome ?? null, appealOutcome: body.appealOutcome ?? null, side: body.side ?? null } });
+    await act(sql, user.id, `case.${cmd}`, 'Case', c.id, { reason: body.note ?? body.resolution ?? null, metadata: { from: c.state, to, ...pick(body, 'severity? type? outcome? appealOutcome? side?') } });
     return { state: to };
   });
 }

@@ -75,7 +75,7 @@ export function registerSupplierLists(app: FastifyInstance, s: Services) {
     if (org.id === p.owner_org_id) throw unprocessable('OWN_ORGANIZATION', 'Your own organization cannot go on your supplier lists.');
     for (const c of body.categorySlugs) if (!(await one(sql, `select 1 from categories where slug = $1`, [c]))) throw invalid('Unknown category.', 'categorySlugs', `Unknown category ${c}.`);
     const validUntil = body.validUntil ?? (body.kind === 'approved' ? new Date(Date.now() + cfg.approvedDefaultMonths * 30.44 * 86_400_000).toISOString().slice(0, 10) : null);
-    const entry = { kind: body.kind, reason: body.reason ?? null, validFrom: body.validFrom ?? null, validUntil, categorySlugs: body.categorySlugs };
+    const entry = { ...pick(body, 'kind reason? validFrom?'), validUntil, categorySlugs: body.categorySlugs };
     const problems = listEntryProblems(entry, today());
     if (problems.length) throw unprocessable('LIST_ENTRY_INVALID', problems[0]!, { problems });
     const entries = await count(sql, `select count(*)::int as n from supplier_lists where owner_org_id = $1 and removed_at is null`, [p.owner_org_id]);

@@ -353,7 +353,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     for (const l of pod.lines) await sql.query(`update delivery_lines set received_qty = $3 where delivery_id = $1 and line_key = $2`, [d.id, l.lineKey, formatDec(l.quantity)]);
     const receivedAt = new Date(body.receivedAt).toISOString();
     const hash = sha256(canonicalJson({
-      kind: 'ProofOfDelivery', deliveryId: d.id, orderId: o.id, receivedBy: body.receivedBy, receivedAt, notes: body.notes ?? null, proofRevisionId: body.proofRevisionId ?? null,
+      kind: 'ProofOfDelivery', deliveryId: d.id, orderId: o.id, receivedBy: body.receivedBy, receivedAt, ...pick(body, 'notes? proofRevisionId?'),
       lines: pod.lines.map((l) => ({ lineKey: l.lineKey, quantity: formatDec(l.quantity) })),
     }));
     await sql.query(`update deliveries set state = $2, received_by_name = $3, received_at = $4, pod_recorded_by = $5, pod_recorded_at = now(), pod_notes = $6, pod_proof_revision_id = $7, pod_hash = $8, version = version + 1, updated_at = now() where id = $1`,
@@ -378,7 +378,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     const f = await loadFulfilment(sql, o);
     const dl = f.deliveries.find((x) => x.id === d.id)!;
     const names = descriptions(f);
-    const out = inspectionOutcome(dl.lines, body.lines.map((l) => ({ lineKey: l.lineKey, accepted: parseDec(l.accepted) ?? 0n, rejected: parseDec(l.rejected) ?? 0n, kind: l.kind ?? null, note: l.note ?? null })), names);
+    const out = inspectionOutcome(dl.lines, body.lines.map((l) => ({ lineKey: l.lineKey, accepted: parseDec(l.accepted) ?? 0n, rejected: parseDec(l.rejected) ?? 0n, ...pick(l, 'kind? note?') })), names);
     problemsOr('INSPECTION_INVALID', out.problems);
     for (const l of out.lines) await sql.query(`update delivery_lines set accepted_qty = $3, rejected_qty = $4 where delivery_id = $1 and line_key = $2`, [d.id, l.lineKey, formatDec(l.accepted), formatDec(l.rejected)]);
     for (const x of out.discrepancies) {
@@ -542,7 +542,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     const m = matchOf(s, f, input, null);
     const id = uuidv7();
     const hash = sha256(canonicalJson({
-      kind: 'SupplierInvoice', orderId: o.id, number: body.invoiceNumber, issuedOn: body.issuedOn, dueOn: body.dueOn ?? null, currency: o.currency, ...pick(input, 'statedTotalMinor:str deliveryMinor:str deliveryTaxRatePct'), lines: input.lines.map((l) => ({ ...l, quantity: formatDec(l.quantity), unitPriceMinor: String(l.unitPriceMinor) })),
+      kind: 'SupplierInvoice', orderId: o.id, number: body.invoiceNumber, ...pick(body, 'issuedOn dueOn?'), currency: o.currency, ...pick(input, 'statedTotalMinor:str deliveryMinor:str deliveryTaxRatePct'), lines: input.lines.map((l) => ({ ...l, quantity: formatDec(l.quantity), unitPriceMinor: String(l.unitPriceMinor) })),
     }));
     const state = invoiceMachine.next('submitted', matchCommand('submitted', m)!);
     const own = { order_id: o.id, project_id: o.project_id, provider_org_id: o.provider_org_id };

@@ -375,7 +375,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     const id = uuidv7();
     await insert(sql, 'measurements', {
       id, project_id: r.project_id, revision_id: r.id, ...pick(body, 'page kind label layer'),
-      'geometry::jsonb': JSON.stringify({ points: body.points, count: body.count ?? null, depth: body.depth ?? null }),
+      'geometry::jsonb': JSON.stringify(pick(body, 'points count? depth?')),
       value: formatDec(res.value), ...pick(res, 'unit derivation'), calibration_id: c?.id, author: user.id,
     });
     const m = (await one(sql, `select m.*, u.display_name from measurements m join users u on u.id = m.author where m.id = $1`, [id]))!;

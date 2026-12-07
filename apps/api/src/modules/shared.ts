@@ -28,10 +28,14 @@ export const act = (sql: Sql, actor: string | null, action: string, targetType: 
   audit(sql, { actorUserId: actor, action, targetType, targetId, ...more });
 
 const AS: Record<string, (v: any) => unknown> = { iso, day, json, q3, num: Number, str: String, big: BigInt };
-/** Row columns under camelCase keys, in order: `pick(r, 'id created_at:iso')` is `{ id: r.id, createdAt: iso(r.created_at) }`. */
+/**
+ * Row columns under camelCase keys, in order: `pick(r, 'id created_at:iso note?')` is
+ * `{ id: r.id, createdAt: iso(r.created_at), note: r.note ?? null }`.
+ */
 export const pick = (r: Row, cols: string): any => Object.fromEntries(cols.split(' ').map((c) => {
-  const [col, as] = c.split(':') as [string, string?];
-  return [col.replace(/_(\w)/g, (_, x: string) => x.toUpperCase()), as ? AS[as]!(r[col]) : r[col]];
+  const [spec, as] = c.split(':') as [string, string?];
+  const col = spec.replace(/\?$/, '');
+  return [col.replace(/_(\w)/g, (_, x: string) => x.toUpperCase()), as ? AS[as]!(r[col]) : col === spec ? r[col] : r[col] ?? null];
 }));
 
 /** `insert into table (…) values (…)` from a column → value map; a `::type` suffix on a column casts its parameter; undefined is null. */

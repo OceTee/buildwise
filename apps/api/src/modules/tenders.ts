@@ -13,7 +13,6 @@ import { act, fresh, insert, invalid, manages, oneOr404, pick, required, routes,
 
 /** Sealed tenders (spec §10.5, §19.2). Bids are RFQ quote versions, sealed by RLS (`app_rfq_prices_open`) until the opening. */
 
-
 export const packageInput = z.object({
   scope: z.string().trim().min(1).max(8000),
   siteVisitRequired: z.boolean().default(false),
@@ -40,8 +39,7 @@ async function documentsFor(sql: Sql, projectId: string, ids: string[]): Promise
 
 function packageFrom(s: Services, b: PackageBody, documents: TenderDocument[]): TenderPackage {
   return {
-    ...pick(b, 'scope siteVisitRequired'), siteVisitNote: b.siteVisitNote ?? null, startDate: b.startDate ?? null, finishDate: b.finishDate ?? null,
-    conditions: b.conditions ?? null, requiredChecks: b.requiredChecks as CheckType[], retentionPct: b.retentionPct ?? s.pack.tenders.defaultRetentionPct,
+    ...pick(b, 'scope siteVisitRequired siteVisitNote? startDate? finishDate? conditions?'), requiredChecks: b.requiredChecks as CheckType[], retentionPct: b.retentionPct ?? s.pack.tenders.defaultRetentionPct,
     responseFields: b.responseFields ?? s.pack.tenders.defaultResponseFields, documents,
   };
 }
@@ -172,7 +170,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
   }
   const tenderOnly = (r: Row) => { if (r.kind !== 'tender') throw notFound('Tender'); };
   const STALE = 'Someone else changed this tender. Reload and try again.';
-    async function tenderFor(sql: Sql, user: Actor, id: string) {
+  async function tenderFor(sql: Sql, user: Actor, id: string) {
     const r = await rfqRow(sql, id);
     tenderOnly(r);
     return { r, side: await sideOf(sql, user, r) };
