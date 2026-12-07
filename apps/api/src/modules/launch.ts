@@ -12,12 +12,7 @@ import { route, type Client, type Services } from '../http/route.js';
 import { auditAs, badRequest, publish, sha256, tooMany } from '../platform/platform.js';
 import { type Row } from './rows.js';
 
-/**
- * The pre-launch waitlist (`POST /v1/waitlist`, public), anonymous journey analytics (`POST /v1/events`, public) and
- * the owner's launch gate (`/v1/moderation/launch*`, staff area `launch`: operations admins only). Every table is
- * server-only (026), so the public routes write and the staff routes read in system context. Nothing here is shown
- * on a public page.
- */
+/** The waitlist, anonymous journey analytics and the launch gate (ops admins). Every table is server-only, so all runs in system context. */
 
 const hashOf = (s: Services, kind: string, value: string) => sha256(`${s.config.authSecret}:waitlist:${kind}:${value}`);
 
@@ -28,11 +23,7 @@ export function journeySession(s: Services, client: Client, day: string): string
 
 const SHEET_FIELDS = ['role', 'name', 'phone', 'email', 'country', 'state', 'town', 'building', 'land', 'start', 'plan', 'business', 'offers', 'areas', 'channels', 'heard', 'page', 'referrer'] as const;
 
-/**
- * Forwards one sign-up to the Google Sheet (called by the outbox dispatcher for `WaitlistJoined`). True when sent;
- * false when no Sheet is set, the row is gone (removed on request) or was sent before. Throws when the Sheet fails,
- * so the event is retried.
- */
+/** Forwards one sign-up to the Google Sheet: true when sent, false when there is nothing to send; throws so a failure retries. */
 export async function forwardWaitlistRow(s: Services, sql: Sql, id: string): Promise<boolean> {
   if (!s.waitlistSheet.live) return false;
   const r = await one<Row>(sql, `select * from waitlist where id = $1 for update`, [id]);
@@ -152,7 +143,6 @@ async function exportCsv(s: Services, sql: Sql, what: (typeof EXPORTS)[number]):
   return { rows: lines.length, csv: toCsv([`estimate, last ${c.days} days, USD`, 'calls', 'unit_cost', 'cost'], lines) };
 }
 
-/** The launch gate's staff routes: operations admins only, in system context (every table here is server-only). */
 const STAFF = { auth: 'staff', staffRoles: STAFF_ACCESS.launch, systemContext: true } as const;
 
 export function registerLaunch(app: FastifyInstance, s: Services) {

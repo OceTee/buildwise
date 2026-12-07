@@ -8,13 +8,8 @@ import { getBrain, sessionOf } from './assistant.js';
 import { aiBody, aiClient, askModel, overLimits, plotField } from './ai-route.js';
 
 /**
- * The Builder AI conversation (POST /v1/build/chat). Every message goes to the connected model with the master
- * system prompt and a compact, numbers-only project context the server rebuilds itself (design from plot, brief and
- * edits; cooling, water, energy and budget from the calculators). The model answers questions, using our calculators
- * and the design engine as tools; it never changes the project (the person does that with the app's controls).
- * When no model is connected, over its limits or failing, BuildWise's local assistant answers instead.
- *
- * Registered without route(): the model can take a while, and that must not hold a database transaction open.
+ * The Builder AI chat: the model gets the system prompt and a numbers-only context the server rebuilds, answers with
+ * our calculators and engine as tools, and never changes the project. Otherwise the local assistant answers.
  */
 
 const side = z.enum(['front', 'rear', 'left', 'right']), editSchema: z.ZodType<DesignEdit> = z.union([
@@ -35,7 +30,7 @@ const chatBody = z.object({
   designId: z.string().max(80).nullable().optional(),
   edits: z.array(editSchema).max(200).optional(),
   project: z.record(z.string(), z.unknown()).optional(),
-  /** The AI designer's layout of the chosen design, when it is one (it cannot be regenerated on the server). */
+  /** An AI layout (it cannot be regenerated on the server). */
   layout: z.object({ name: z.string().max(80), idea: z.string().max(400), blocks: z.array(z.any()).max(8), rooms: z.array(z.any()).max(600) }).passthrough().optional(),
 });
 
@@ -98,18 +93,16 @@ export interface Proposal { plot: Plot; brief: Partial<DesignBrief>; label: stri
 
 interface Ctx { plot: { widthM: number; depthM: number } | null; brief: DesignBrief; design: Design | null; project: ProjectRecord; edits: DesignEdit[] }
 
-/** All the plans for a project, from the calculators (shared with the browser). */
 export function plansFor(s: Services, c: Ctx, o: Record<string, unknown> = {}) {
   return c.design ? planProject(c.design, c.project, s.pack.planning, o) : null;
 }
 
-/** The engineering concept (HVAC, electrical, plumbing, drainage, fire, structure and where they meet). */
 export function engineeringFor(s: Services, c: Ctx, o: Record<string, unknown> = {}) {
   const base = plansFor(s, c, o);
   return c.design && base ? engineeringPlans(c.design, c.project, base, s.pack.planning, o) : null;
 }
 
-/** Long lists shortened for the model: the first rows and how many more there are. */
+/** Long lists shortened for the model. */
 const trim = (x: unknown): unknown => (Array.isArray(x) ? (x.length > 40 ? [...x.slice(0, 40).map(trim), `and ${x.length - 40} more`] : x.map(trim)) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, trim(v)])) : x);
 
 /** The compact context the model sees with every message. */
@@ -171,7 +164,7 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
     });
     const prefs = project.preferences;
     let proposal: Proposal | null = null;
-    /** Up to three distinct checked concepts for a plot and brief, as numbers the model (or a template) can explain. */
+    /** Up to three distinct checked concepts, as numbers. */
     const options = (p: Plot, b: DesignBrief) => {
       const set = conceptSet(p, b, prefs, { cfg: s.pack.design });
       return compact({ note: set.note, considered: set.considered, options: set.options.map(({ title, design, tag, reason, tradeoff, points, metrics: m }) => {
@@ -202,7 +195,7 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
       }
       return r;
     };
-    /** With no model: BuildWise's own tools answer what the local assistant routed (numbers from the calculators). */
+    /** With no model: BuildWise's own tools answer what the local assistant routed. */
     const localReply = (): string => {
       const money = (minor: number) => formatMoney({ amountMinor: String(Math.round(minor)), currency: s.pack.currency }, s.pack.locale);
       const plans = plansFor(s, ctx), route = local.route;

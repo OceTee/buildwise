@@ -37,9 +37,7 @@ async function signIn(phone: string, displayName: string) {
   return { token: v.token as string, userId: v.me.id as string, personalOrgId: v.me.organizations.find((o: Json) => o.kind === 'personal').id as string };
 }
 
-// Demo photos are simple illustrations labelled "Demo photo": a soft backdrop, a stack of product shapes in a random
-// arrangement and the item's name. The random arrangement keeps every photo distinct for the duplicate-photo check
-// (a brightness-gradient hash), and they read as placeholders rather than broken images.
+// Demo photos: labelled illustrations, randomly arranged so the duplicate-photo check sees each as distinct.
 let hue = 0, rnd = 20261113;
 const next = () => { rnd = (rnd * 1103515245 + 12345) % 2 ** 31; return rnd / 2 ** 31; };
 async function photo(label: string) {
@@ -72,7 +70,7 @@ async function upload(token: string, orgId: string, label: string, n: number) {
 }
 
 const system = (q: string, params: unknown[]) => s.db.tx({ kind: 'system' }, (sql) => sql.query(q, params));
-/** An established business: its owner joined long ago (outside the new-account posting limits) and its registration check passed. */
+/** An established business: an old account with a passed registration check. */
 async function business(phone: string, displayName: string, details: Json) {
   const owner = await signIn(phone, displayName);
   await system(`update users set created_at = now() - interval '400 days' where id = $1`, [owner.userId]);
@@ -186,7 +184,6 @@ trailer<</Root 1 0 R>>
 const project = await call(buyer.token, 'POST', '/v1/projects', { name: 'Demo bungalow', buildingUse: 'house', areaCode: 'hilltop', floors: 1, grossFloorAreaM2: '120', finishBand: 'standard', siteStatus: 'owned_clear', designStage: 'planning', hasSurvey: true });
 const planPdf = demoPlan();
 const doc = await call(buyer.token, 'POST', `/v1/projects/${project.id}/documents`, { title: 'Ground floor plan', number: 'A-101', docType: 'drawing', discipline: 'architectural', revisionLabel: 'P1', fileName: 'A-101.pdf', bytes: planPdf.length });
-// Uploads go straight to storage when it supports presigned URLs (Vercel Blob), otherwise through the API.
 if (/^https?:/.test(doc.upload.url)) {
   const r = await fetch(doc.upload.url, { method: 'PUT', body: planPdf, headers: { 'content-type': 'application/pdf' } });
   if (!r.ok) throw new Error(`direct upload failed: ${r.status} ${await r.text()}`);

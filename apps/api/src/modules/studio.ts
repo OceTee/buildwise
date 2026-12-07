@@ -9,15 +9,8 @@ import { actingOrg } from './identity.js';
 import { attachPhotos, createListing, listingInput, ownerView, recordVersion, requireOwnListing, storePhoto, submitLike } from './listings.js';
 
 /**
- * Design Studio: certified architects publish the designs they draw in BuildWise as `house-plans` listings, and
- * buyers open them on their own plot (/build?plan=<listingId>).
- *
- *  - GET  /v1/studio/me                     whether the user may publish, per organisation;
- *  - POST /v1/studio/designs                checks the design, creates the listing (same paths as /v1/listings) and submits it for review;
- *  - PUT  /v1/studio/designs/:listingId     replaces the design; a live listing goes back to review;
- *  - GET  /v1/studio/designs/:listingId     the design file, once the listing is live (owners and staff see it before).
- *
- * Certified = the organisation has a passed, unexpired `professional_credential` verification check.
+ * Design Studio: certified architects (a passed, unexpired `professional_credential` check) publish designs as
+ * `house-plans` listings that buyers open on their own plot.
  */
 const CATEGORY = 'house-plans', PNG_PREFIX = 'data:image/png;base64,';
 /** The snapshot as a data URL (~3 MiB of PNG), as for photoreal renders. */
@@ -102,7 +95,6 @@ function pngOf(dataUrl: string) {
   return png;
 }
 
-/** A jsonb value, as the driver gives it (parsed by pg, text from some drivers). */
 const json = (v: unknown) => (typeof v === 'string' ? JSON.parse(v) : v);
 
 async function requireDesignFile(sql: Sql, listingId: string) {

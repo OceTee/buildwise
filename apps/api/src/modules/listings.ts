@@ -14,7 +14,6 @@ import { actingOrg, isMember, memberRole } from './identity.js';
 import { date, json, type Row } from './rows.js';
 import { applyListingStatus, settleListing, settleListings } from './effects.js';
 
-// ---------------------------------------------------------------- categories
 export async function categoryDef(sql: Sql, slug: string, version?: number): Promise<CategoryDef & { version: number }> {
   const row = await one<{ definition: CategoryDef; version: number }>(sql, version ? `select definition, version from category_versions where slug = $1 and version = $2` : `select v.definition, v.version from categories c join category_versions v on v.slug = c.slug and v.version = c.current_version where c.slug = $1 and c.status = 'active'`,
     version ? [slug, version] : [slug]);
@@ -22,7 +21,7 @@ export async function categoryDef(sql: Sql, slug: string, version?: number): Pro
   return { ...json<CategoryDef>(row.definition), version: row.version };
 }
 
-// ---------------------------------------------------------------- reputation and seller card (§3.12)
+// ---------------------------------------------------------------- seller card (§3.12)
 export async function sellerCard(sql: Sql, s: Services, orgId: string) {
   const o = await one<Row>(sql, `select o.*,
       (select count(*)::int from reviews r where r.seller_org_id = o.id and r.status = 'published') as review_n,
@@ -79,7 +78,7 @@ async function firstPhotos(sql: Sql, listingIds: string[]) {
   return new Map(rows.map((ph) => [ph.listing_id, { urls: photoUrls(ph.id), alt: ph.alt_text }]));
 }
 
-/** Public cards for listing rows (selected with the seller's name and verification). */
+/** Public cards for listing rows. */
 export async function cardsFor(sql: Sql, s: Services, rows: Row[]) {
   const photoOf = await firstPhotos(sql, rows.map((r) => r.id));
   return rows.map((l) => ({ ...cardView(l, photoOf.get(l.id) ?? null, s), verified: !!l.verified }));
@@ -123,7 +122,7 @@ async function normalizeInput(sql: Sql, s: Services, input: ListingInput) {
   if (!input.quoteOnRequest && !input.price) throw fieldError('price', 'Enter a price, or choose "quote on request".');
   const priceMinor = input.quoteOnRequest ? null : parseMajor(input.price!, s.pack.currency);
   if (!input.quoteOnRequest && (priceMinor == null || priceMinor <= 0n)) throw fieldError('price', 'Enter a valid price.');
-  // Valid attributes are stored cleaned, others as typed (submission checks them); an edit moves to the current category version (§3.3).
+  // Valid attributes are stored cleaned, others as typed (submission checks them); edits take the current category version (§3.3).
   const att = validateAttributes(cat, input.attributes), attrs = att.ok ? att.clean : input.attributes, pack = packSizeOf(cat, input.attributes);
   const cmp = priceMinor != null ? comparablePrice(priceMinor, input.unit, pack) : null;
   const filled = cat.attributes.filter((a) => input.attributes[a.key] != null && input.attributes[a.key] !== '').length;
@@ -144,7 +143,6 @@ export async function attachPhotos(sql: Sql, listingId: string, orgId: string, i
 }
 
 const listingRow = async (sql: Sql, id: string) => (await one<Row>(sql, `select * from listings where id = $1`, [id]))!;
-/** The owner's view of a listing as it is now in the database. */
 const freshOwnerView = async (sql: Sql, s: Services, id: string) => ownerView(sql, s, await listingRow(sql, id));
 
 async function snapshot(sql: Sql, listingId: string) {
@@ -162,7 +160,7 @@ export async function recordVersion(sql: Sql, listingId: string, userId: string,
 async function requireOwnListing(sql: Sql, userId: string, id: string) {
   const l = await one<Row>(sql, `select * from listings where id = $1`, [id]), role = l && await memberRole(sql, l.seller_org_id, userId);
   if (!role || role === 'billing') throw notFound('Listing');
-  // The seller sees (and acts on) the listing as it is now: one past its end date is expired here and then.
+  // One past its end date is expired here and then.
   return (await settleListing(sql, l!)) ? listingRow(sql, id) : l!;
 }
 
@@ -205,7 +203,7 @@ async function evaluate(sql: Sql, s: Services, l: Row, user: Actor) {
     priceOutlier({ priceMinor: BigInt(l.price_minor), unit: l.unit, pack: packOf(l) }, observed, s.pack.moderation.outlierMinObservations, s.pack.moderation.outlierFactor);
   const rejections = await count(sql, `select count(*)::int as n from moderation_decisions d join listings x on x.id = d.listing_id where x.seller_org_id = $1 and d.decision in ('reject', 'block') and d.created_at > now() - interval '90 days'`, [l.seller_org_id]);
   const reports = await count(sql, `select org_open_report_count($1) as n`, [l.seller_org_id]);
-  // Established = the seller has had listings live for the configured number of days, with no recent rejections.
+  // Established: listings live for long enough, with no recent rejections or open reports.
   const firstLive = await one<{ days: number | null }>(sql, `select floor(extract(epoch from now() - min(published_at)) / 86400)::int as days from listings where seller_org_id = $1 and published_at is not null`, [l.seller_org_id]);
   const established = (firstLive?.days ?? 0) >= s.pack.moderation.establishedSellerMinLiveDays && rejections === 0 && reports === 0, result = runChecks({
     category: cat, title: l.title, description: l.description, attributes: l.attributes ?? {}, photoCount: photos.length, textFindings: findings,
@@ -235,8 +233,8 @@ async function submitLike(sql: Sql, s: Services, l: Row, user: Actor, command: L
   return out;
 }
 
-// ---------------------------------------------------------------- shared create paths (also used by the Design Studio)
-/** Runs an upload through the photo pipeline (decode, strip metadata, sizes, dHash), stores it and records it for the org. */
+// ---------------------------------------------------------------- create paths (also the Design Studio's)
+/** Runs an upload through the photo pipeline, stores it and records it for the org. */
 export async function storePhoto(sql: Sql, s: Services, orgId: string, userId: string, body: Buffer, alt: string | null = null) {
   let out;
   try { out = await processPhoto(body); } catch (e) { if (e instanceof PhotoError) throw unprocessable('INVALID_PHOTO', e.message); throw e; }
@@ -247,10 +245,10 @@ export async function storePhoto(sql: Sql, s: Services, orgId: string, userId: s
   return { id, width: out.width, height: out.height, urls: photoUrls(id) };
 }
 
-/** Creates a draft listing for an org the user may act for, with its photos, first version and audit entry. */
+/** Creates a draft listing with its photos, first version and audit entry. */
 export async function createListing(sql: Sql, s: Services, user: Actor, body: ListingInput, auditMetadata?: Record<string, unknown>) {
   const org = await actingOrg(sql, user.id, body.orgId), n = await normalizeInput(sql, s, body), id = uuidv7();
-  // Test accounts make test listings; a real seller's listing before launch (payments still off) is a founding seller's.
+  // Test accounts make test listings; a real seller's listing before payments open is a founding seller's.
   const testData = (await one<{ t: boolean }>(sql, `select (coalesce((select is_test from organizations where id = $1), false) or coalesce((select is_test from users where id = $2), false)) as t`, [org.id, user.id]))?.t === true;
   await sql.query(
     `insert into listings (id, short_id, seller_org_id, created_by, category_slug, category_version, listing_type, status, title, description, attributes, price_minor, currency, unit, negotiable, quote_on_request,
@@ -275,7 +273,7 @@ export type SearchQuery = z.infer<typeof searchQuery>;
 
 export interface SearchOptions { limit?: number; since?: Date }
 
-/** The columns a result needs for its card, its score and its placement: never the search vector or the description. */
+/** The columns a result needs (never the search vector or the description). */
 const SEARCH_COLUMNS = ['id', 'short_id', 'title', 'category_slug', 'listing_type', 'price_minor', 'currency', 'unit', 'negotiable', 'quote_on_request',
   'pack_value', 'pack_unit', 'compare_key', 'per_base_minor', 'price_confirmed_at', 'area_code', 'delivery_offered', 'published_at', 'lat', 'lng',
   'completeness', 'seller_org_id', 'attributes', 'prelaunch_seller'].map((c) => `l.${c}`).join(', ');
@@ -306,7 +304,7 @@ export async function searchMany(sql: Sql, s: Services, searches: ({ q: SearchQu
     const where: string[] = [`l.status = 'live'`, `l.expires_at > now()`];
     if (q.category) { const c = p(q.category); where.push(`l.category_slug in (select slug from categories where slug = ${c}::text or parent_slug = ${c}::text)`); }
     const area = areas[i];
-    // Products match the seller's area; services, hire and logistics match the buyer's area against service areas (§3.5).
+    // Products match the seller's area; services also match their service areas (§3.5).
     if (area) where.push(`(l.area_code = ${p(area.code)} or ${p(area.code)} = any(l.service_areas))`);
     let rankExpr = '0::real';
     if (q.q) {
@@ -345,8 +343,7 @@ export async function searchMany(sql: Sql, s: Services, searches: ({ q: SearchQu
   for (const x of promoRows) if (x.kind === 'package') pkgW.set(x.org_id, Math.max(pkgW.get(x.org_id) ?? -Infinity, Number(x.slot_weight)));
 
   const now = Date.now();
-  // Each search is placed first; its cards are drawn once the shown listings' first photos are in.
-  type Build = (card: (l: Row) => SearchResult['groups'][number]['items'][number]['listing']) => SearchResult;
+    type Build = (card: (l: Row) => SearchResult['groups'][number]['items'][number]['listing']) => SearchResult;
   const shown = new Set<string>(), builds: Build[] = searches.map(({ q, limit: limitIn }, i) => {
     const rows = rowsOf[i]!, area = areas[i], scored = rows.map((l) => {
       const freshDays = (now - date(l.price_confirmed_at).getTime()) / 86_400_000, dist = area ? distanceKm(area, { lat: l.lat, lng: l.lng }) : 0;
@@ -393,7 +390,7 @@ export async function searchMany(sql: Sql, s: Services, searches: ({ q: SearchQu
 }
 
 // ---------------------------------------------------------------- routes
-/** Scraping-prone public pages share a tighter per-IP limit. */
+/** Scraping-prone pages share a tighter per-IP limit. */
 const BROWSE = { bucket: 'browse', perMinute: (c: Services['config']) => c.rateLimit.browsePerMinute };
 
 export function registerListings(app: FastifyInstance, s: Services) {
@@ -408,13 +405,12 @@ export function registerListings(app: FastifyInstance, s: Services) {
         const d = json<CategoryDef>(r.definition);
         return { slug: r.slug, parent: r.parent_slug, name: r.name, version: r.current_version, listingType: d.listingType, priceUnits: d.priceUnits, minPhotos: d.minPhotos, attributes: d.attributes, seoText: d.seoText ?? null, liveCount: count.get(r.slug) ?? 0 };
       });
-      // The same for everyone; the live counts may be a minute old.
-      reply.header('cache-control', 'public, max-age=60, s-maxage=60, stale-while-revalidate=300');
+            reply.header('cache-control', 'public, max-age=60, s-maxage=60, stale-while-revalidate=300');
       return { items: defs.map((d) => ({ ...d, liveCount: d.parent ? d.liveCount : defs.filter((c) => c.parent === d.slug || c.slug === d.slug).reduce((a, c) => a + c.liveCount, 0) })) };
     },
   });
 
-  // Photos: uploaded as raw image bytes, processed before they can be shown anywhere (§3.16).
+  // Photos arrive as raw bytes and are processed before they can be shown (§3.16).
   route(app, s, {
     method: 'POST', url: '/v1/photos', auth: 'user',
     query: z.object({ orgId: z.uuid().optional(), alt: z.string().trim().max(150).optional() }),
@@ -546,7 +542,7 @@ export function registerListings(app: FastifyInstance, s: Services) {
         seller: await sellerCard(sql, s, l.seller_org_id),
         favourite: user ? !!(await one(sql, `select 1 from favourites where user_id = $1 and listing_id = $2`, [user.id, l.id])) : false,
         similar: await similar(), safetyTips: s.pack.safetyTips,
-        // A Design Studio design behind the listing: buyers can open it on their own plot (/build?plan=<id>).
+        // A Design Studio design buyers can open on their own plot.
         hasDesignFile: !!(await one<{ has: boolean }>(sql, `select listing_has_design_file($1) as has`, [l.id]))?.has,
       };
     },
