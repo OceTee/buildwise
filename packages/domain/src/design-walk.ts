@@ -14,12 +14,12 @@ export interface WalkReport { ok: boolean; findings: WalkFinding[]; /** What was
 
 const { shared, openLivingBoundary } = ENGINE;
 const PRIVATE: ReadonlySet<RoomKind> = new Set(['bedroom', 'master', 'bathroom', 'ensuite', 'wc', 'store']);
-type Need = { must: FurnishingKind[]; text: string };
-const WASH: Need = { must: ['toilet', 'basin', 'shower'], text: 'wash' }, SLEEP: Need = { must: ['bed'], text: 'sleep' };
+type Need = [must: FurnishingKind[], text: string];
+const WASH: Need = [['toilet', 'basin', 'shower'], 'wash'], SLEEP: Need = [['bed'], 'sleep'];
 const NEEDS: Partial<Record<RoomKind, Need>> = {
-  wc: { must: ['toilet', 'basin'], text: 'use the toilet and wash hands' }, bathroom: WASH, ensuite: WASH,
-  kitchen: { must: ['counter', 'fridge'], text: 'cook' }, 'living-kitchen': { must: ['sofa', 'counter', 'fridge', 'dining-table'], text: 'cook, eat and sit' }, dining: { must: ['dining-table'], text: 'eat' },
-  living: { must: ['sofa'], text: 'sit together' }, bedroom: SLEEP, master: SLEEP,
+  wc: [['toilet', 'basin'], 'use the toilet and wash hands'], bathroom: WASH, ensuite: WASH,
+  kitchen: [['counter', 'fridge'], 'cook'], 'living-kitchen': [['sofa', 'counter', 'fridge', 'dining-table'], 'cook, eat and sit'], dining: [['dining-table'], 'eat'],
+  living: [['sofa'], 'sit together'], bedroom: SLEEP, master: SLEEP,
 };
 const bed = (k?: RoomKind) => k === 'bedroom' || k === 'master';
 const SAY: Partial<Record<FurnishingKind, string>> = { toilet: 'a toilet', basin: 'a basin', shower: 'a shower', counter: 'a worktop', fridge: 'a fridge', 'dining-table': 'a table', sofa: 'a sofa', bed: 'a bed' };
@@ -102,8 +102,9 @@ function walkHouse(d: Design): WalkReport {
     for (const r of home) {
       const need = NEEDS[r.kind];
       if (r.storey !== s || !need) continue;
-      const missing = need.must.filter((k) => !items.some((f) => f.kind === k && (f.roomId === r.id || (r.kind === 'kitchen' && k === 'fridge' && home.some((o) => o.id === f.roomId && o.kind === 'store' && shared(o, r))))));
-      if (missing.length) add('stop', r.name, `Nobody could ${need.text} here: no room for ${missing.map((k) => SAY[k] ?? k).join(' and ')}.`);
+      const [must, text] = need;
+      const missing = must.filter((k) => !items.some((f) => f.kind === k && (f.roomId === r.id || (r.kind === 'kitchen' && k === 'fridge' && home.some((o) => o.id === f.roomId && o.kind === 'store' && shared(o, r))))));
+      if (missing.length) add('stop', r.name, `Nobody could ${text} here: no room for ${missing.map((k) => SAY[k] ?? k).join(' and ')}.`);
       if (bed(r.kind) && !items.some((f) => f.roomId === r.id && f.kind === 'wardrobe')
         && !home.some((o) => /wardrobe/i.test(o.name) && o.storey === s && doorBetween(d.openings, o, r))) add('stop', r.name, 'It has no wardrobe, and no wall free for one.');
     }
@@ -138,7 +139,7 @@ function walkHouse(d: Design): WalkReport {
   if (kitchen && dining && !links.get(kitchen.id)!.has(dining.id) && ![...links.get(kitchen.id)!].some((id) => links.get(id)!.has(dining.id))) {
     add('note', dining.name, 'Food has to be carried a long way from the kitchen.');
   }
-  if (kitchen && !doors.some((o) => o.roomId === kitchen.id) && ![...links.get(kitchen.id)!].some((id) => doors.some((o) => o.roomId === id && byId.get(id)?.kind !== 'living'))) add('note', kitchen.name, 'No back door near the kitchen for shopping, rubbish and gas.');
+  if (kitchen && !doors.some((o) => o.roomId === kitchen.id) && ![...links.get(kitchen.id)!].some((id) => doors.some((o) => o.roomId === id && kindOf(id) !== 'living'))) add('note', kitchen.name, 'No back door near the kitchen for shopping, rubbish and gas.');
   const stops = findings.filter((f) => f.level === 'stop').length;
   return { ok: stops === 0, findings, did, score: Math.max(0, 100 - stops * 40 - (findings.length - stops) * 4) };
 }
