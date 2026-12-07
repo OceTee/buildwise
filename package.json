@@ -23,9 +23,9 @@
     "golden": "pnpm --filter @bw/api exec tsx ../../packages/domain/bench/avatars/run.ts 80 20261204 --golden-check=../../packages/domain/bench/avatars/golden/avatars-80.json && pnpm --filter @bw/api exec tsx ../../packages/domain/bench/avatars/run.ts --sweep 40 1 --golden-check=../../packages/domain/bench/avatars/golden/sweep-40.json"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
+    "@types/node": "^24.19.4",
     "esbuild": "^0.28.2",
     "typescript": "~5.9.3",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.2"
   }
 }
