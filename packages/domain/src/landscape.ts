@@ -95,6 +95,9 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>): Lan
   const items: LandscapeItem[] = [];
   const notes: string[] = [];
   const add = (it: LandscapeItem) => { if (it.w > 0.05 && it.d > 0.05) items.push({ ...it, x: r2(it.x), y: r2(it.y), w: r2(it.w), d: r2(it.d) }); };
+  /** An item with its rectangle last (an id, what it is, its label and height, then anything more). */
+  const put = (id: string, kind: LandscapeKind, label: string, r: Rect, heightM?: number, more = {}) =>
+    add({ id, kind, label, ...(heightM === undefined ? {} : { heightM }), ...more, ...r });
   const blocks = groundRects(d);
   const paved: Rect[] = [];
   const pave = (id: string, use: LandscapeItem['use'], material: PavingMaterial, label: string,
@@ -105,7 +108,7 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>): Lan
     .flatMap((e): Rect[] => groundRects({ blocks: [{ ...d.blocks[0]!, kind: 'house', x: e.x, y: e.y, w: e.w, d: e.d }],
       shape: d.shape })).concat(gardenSteps(d));
 
-  if (o.lawn) add({ id: 'lawn', kind: 'lawn', label: 'Lawn', x: T, y: T, w: W - 2 * T, d: D - 2 * T });
+  if (o.lawn) put('lawn', 'lawn', 'Lawn', { x: T, y: T, w: W - 2 * T, d: D - 2 * T });
 
   let drive: Rect | null = null;
   if (o.driveway !== 'none') {
@@ -160,28 +163,28 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>): Lan
       const c = drive.x + drive.w / 2; const w = Math.min(gw, drive.w);
       const g = { x: Math.max(0.3, c - w / 2), y: 0, w, d: T };
       gates.push(g);
-      add({ id: 'gate', kind: 'gate', label: `${o.gate === 'sliding' ? 'Sliding' : 'Swing'} vehicle gate`, heightM: 2.1, ...g });
+      put('gate', 'gate', `${o.gate === 'sliding' ? 'Sliding' : 'Swing'} vehicle gate`, g, 2.1);
     }
     const px = walk && walk.y < 0.5 ? walk.x + walk.w / 2 - 0.5 : gates[0] ? gates[0].x + gates[0].w + 0.4 : W / 2 - 0.5;
     const pg = { x: Math.min(W - 1.4, Math.max(0.3, px)), y: 0, w: 1, d: T };
     if (!gates.some((g) => hits(inflate(g, 0.2), pg))) {
       gates.push(pg);
-      add({ id: 'gate-pedestrian', kind: 'gate', label: 'Pedestrian gate', heightM: 2.1, ...pg });
+      put('gate-pedestrian', 'gate', 'Pedestrian gate', pg, 2.1);
     }
     const h = 2.1; const railing = o.fence === 'block-railing';
     // With railings the street side is a low wall you can see over; the sides and the back stay full height.
     const label = railing ? 'Low wall with railing' : 'Block fence';
     subtract({ x: 0, y: 0, w: W, d: T }, gates, 0.2).forEach((s,
-      i) => add({ id: `fence-front-${i}`, kind: 'fence', label, heightM: railing ? 0.75 : h, ...(railing ? { railing, railM: 1.35 } : {}), ...s }));
+      i) => put(`fence-front-${i}`, 'fence', label, s, railing ? 0.75 : h, railing ? { railing, railM: 1.35 } : {}));
     for (const [id, x, y, w, dd] of [['left', 0, T, T, D - 2 * T], ['right', W - T, T, T, D - 2 * T], ['rear', 0, D - T, W, T]] as const) {
-      add({ id: `fence-${id}`, kind: 'fence', label: 'Block fence', heightM: h, x, y, w, d: dd });
+      put(`fence-${id}`, 'fence', 'Block fence', { x, y, w, d: dd }, h);
     }
   }
 
   if (o.hedge) {
     const cut = [...gates, ...paved].map((r) => inflate(r, 0.3));
     subtract({ x: T + 0.1, y: T + 0.1, w: W - 2 * T - 0.2, d: 0.6 },
-      cut).forEach((s, i) => add({ id: `hedge-${i}`, kind: 'hedge', label: 'Hedge', heightM: 1.2, ...s }));
+      cut).forEach((s, i) => put(`hedge-${i}`, 'hedge', 'Hedge', s, 1.2));
   }
 
   // Flower beds along the street side of the house.
@@ -193,7 +196,7 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>): Lan
     for (const b of blocks.filter((k) => k.kind === 'house' && !blocks.some((q) => q !== k && Math.abs(q.y + q.d - k.y) < 1e-6))) {
       const strip = { x: b.x, y: b.y - off - 0.8, w: b.w, d: 0.8 };
       if (strip.y < T + 0.2) continue;
-      subtract(strip, blocked, 1).forEach((s, i) => { beds.push(s); add({ id: `bed-${b.id}-${i}`, kind: 'bed', label: 'Flower bed', ...s }); });
+      subtract(strip, blocked, 1).forEach((s, i) => { beds.push(s); put(`bed-${b.id}-${i}`, 'bed', 'Flower bed', s); });
     }
   }
 
@@ -202,14 +205,13 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>): Lan
   for (const [i, c] of courts.entries()) {
     if (c.front && d.parking.some((p) => hits(p, c))) continue;
     const cx = c.x + c.w / 2, cy = c.y + c.d / 2;
-    if (c.enclosed && (!o.apron || bent)) add({ id: `court-${i}`, kind: 'paving', use: 'walkway', material: hard, label: 'Courtyard paving', x: c.x,
-      y: c.y, w: c.w, d: c.d });
-    if (o.trees !== 'none' && Math.min(c.w, c.d) >= 3.2) add({ id: `court-tree-${i}`, kind: c.w * c.d > 22 ? 'tree' : 'palm', label: 'Courtyard tree',
-      heightM: 5, ...sq(cx, cy, 2.2) });
+    const court = { x: c.x, y: c.y, w: c.w, d: c.d };
+    if (c.enclosed && (!o.apron || bent)) add({ id: `court-${i}`, kind: 'paving', use: 'walkway', material: hard, label: 'Courtyard paving', ...court });
+    if (o.trees !== 'none' && Math.min(c.w, c.d) >= 3.2) put(`court-tree-${i}`, c.w * c.d > 22 ? 'tree' : 'palm', 'Courtyard tree', sq(cx, cy, 2.2), 5);
     const w = Math.min(2.4, c.w - 2.4); const bed = { x: cx - w / 2, y: c.y + c.d - (o.apron ? 0.95 : 0.15) - 0.7, w, d: 0.7 };
     if (o.flowerBeds && c.w > 3.6 && c.d > 3.6 && !c.front && bed.y > cy + 0.8) {
       beds.push(bed);
-      add({ id: `court-bed-${i}`, kind: 'bed', label: 'Courtyard planting', ...bed });
+      put(`court-bed-${i}`, 'bed', 'Courtyard planting', bed);
     }
   }
 
@@ -228,13 +230,13 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>): Lan
   if (o.pool) {
     const cx = front.x + front.w / 2;
     const p = scan(8, 4, (r) => Math.abs(r.x + r.w / 2 - cx) + (r.y - rearY) * 0.5) ?? scan(6, 3, (r) => Math.abs(r.x + r.w / 2 - cx));
-    if (p) add({ id: 'pool', kind: 'pool', label: `Swimming pool (${p.w} × ${p.d} m)`, ...p });
+    if (p) put('pool', 'pool', `Swimming pool (${p.w} × ${p.d} m)`, p);
     else notes.push('A swimming pool does not fit in the back garden with paths round it; a larger plot or a smaller house would make room.');
   }
   if (o.gazebo) {
     const bq = blocks.find((b) => b.kind === 'outbuilding');
     const g = scan(3.5, 3.5, (r) => (bq ? -Math.hypot(r.x - bq.x, r.y - bq.y) : -r.y));
-    if (g) add({ id: 'gazebo', kind: 'gazebo', label: 'Gazebo', heightM: 3, ...g });
+    if (g) put('gazebo', 'gazebo', 'Gazebo', g, 3);
     else notes.push('A gazebo does not fit in the back garden.');
   }
 
@@ -257,9 +259,10 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>): Lan
       const palm = p.y < 5;
       const c = sq(p.x, p.y, 2 * (palm ? 1.5 : 2));
       const clear = [...blocks.map((b) => inflate(b, palm ? 1.5 : 2.5)), ...[...paved, ...d.parking, ...gates].map((q) => inflate(q, 0.6)),
-        ...outdoor.map((q) => inflate(q, palm ? 1.2 : 2)), ...items.filter((i) => i.kind === 'pool' || i.kind === 'gazebo').map((q) => inflate(q, 0.5)), ...placed];
+        ...outdoor.map((q) => inflate(q, palm ? 1.2 : 2)), ...items.filter((i) => i.kind === 'pool' || i.kind === 'gazebo').map((q) => inflate(q, 0.5)),
+        ...placed];
       if (clear.some((q) => hits(q, sq(p.x, p.y, 0.8))) || placed.some((q) => hits(q, c))) continue;
-      add({ id: `tree-${placed.length}`, kind: palm ? 'palm' : 'tree', label: palm ? 'Palm' : 'Shade tree', heightM: palm ? 6 : 7, ...c });
+      put(`tree-${placed.length}`, palm ? 'palm' : 'tree', palm ? 'Palm' : 'Shade tree', c, palm ? 6 : 7);
       placed.push(c);
     }
   }
@@ -268,8 +271,7 @@ export function planLandscape(d: Design, optsIn: Partial<LandscapeOptions>): Lan
     let k = 0;
     const light = (x: number, y: number) => {
       const r = { x: x - 0.12, y: y - 0.12, w: 0.25, d: 0.25 };
-      if (!outdoor.some((q) => hits(inflate(q, 0.1), r)) && !blocks.some((q) => hits(q, r))) add({ id: `light-${k++}`, kind: 'light',
-        label: 'Garden light', heightM: 0.8, ...r });
+      if (!outdoor.some((q) => hits(inflate(q, 0.1), r)) && !blocks.some((q) => hits(q, r))) put(`light-${k++}`, 'light', 'Garden light', r, 0.8);
     };
     if (walk) for (let y = walk.y + 1.5, i = 0; y < walk.y + walk.d - 0.5; y += 3, i++) light(i % 2 ? walk.x - 0.3 : walk.x + walk.w + 0.3, y);
     if (drive) for (let y = 2; y < drive.y + drive.d - 0.5; y += 4) {
