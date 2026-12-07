@@ -1,11 +1,7 @@
 /**
- * Held-out evaluation of the BuildWise assistant's reading of a message: none of these sentences is in the training
- * examples (assistant-seed.ts). They measure what the intent accuracy does not: whether the brief, the purpose, the
- * taste, the priorities, revisions and tool routing are read as distinct inputs, turn after turn.
- *
- * `evaluateAssistant` scores any brain (the current one, or a retrained candidate) so the two can be compared before a
- * candidate replaces the incumbent. A reply that does not carry a field at all (an older model) scores it as wrong,
- * except the guard checks (`unset`, `noSpend`), which only fail when something was wrongly filled in.
+ * Held-out evaluation of the assistant's reading (none of these sentences is in assistant-seed.ts): brief, purpose,
+ * taste, priorities, revisions and routing as distinct inputs, turn after turn, so a retrained candidate can be compared
+ * with the incumbent. A missing field scores as wrong, except the guards (`unset`, `noSpend`), which fail only on a wrong value.
  */
 import { respond, type AssistantIntent, type AssistantState, type Brain } from './assistant';
 import type { DesignBrief, Plot } from './design';
@@ -115,11 +111,7 @@ export const ASSISTANT_EVAL: EvalCase[] = [
   c('ref-2', 'reference', 'a four bedroom two storey family home with a study, gaming room and gym, contemporary tropical', { intent: 'build_home', storeys: 2, bedrooms: 4, study: true, features: ['gaming', 'gym'], purpose: 'family', taste: 'tropical' }),
 ];
 
-/**
- * A second set, written after the rules were finished and scored once without tuning against it: the honest measure
- * of how the reading holds up on wording it has not been shaped to. Do not adjust rules to these cases; add new
- * training examples and new cases instead.
- */
+/** Written after the rules and never tuned against: do not adjust rules to these cases; add training examples and new cases instead. */
 export const ASSISTANT_EVAL_BLIND: EvalCase[] = [
   c('blind-1', 'click', 'Terrace houses · tenants · Abuja · 100 × 100 ft · Modern & clean', { intent: 'build_home', type: 'terrace', purpose: 'tenants', taste: 'modern', plot: [30.48, 30.48], place: 'Abuja' }),
   c('blind-2', 'click', 'Bungalow for our family in Enugu, simple and welcoming, more privacy, 15 by 30 m', { intent: 'build_home', type: 'bungalow', purpose: 'family', taste: 'simple', priorities: ['privacy'], plot: [15, 30], place: 'Enugu' }),
@@ -150,8 +142,6 @@ export const ASSISTANT_EVAL_BLIND: EvalCase[] = [
   c('blind-27', 'reference', 'an off grid house in Abeokuta, we have 12 to 18 million for solar and want to add batteries later', { intent: 'build_home', place: 'Abeokuta', solarBudgetMinor: [1_200_000_000, 1_800_000_000], future: true }),
   c('blind-28', 'reference', 'a 4 bedroom duplex with a home office, games room and gym, modern tropical feel', { intent: 'build_home', type: 'duplex', bedrooms: 4, study: true, features: ['gaming', 'gym'], taste: 'tropical' }),
 ];
-
-// ---------------------------------------------------------------- conversations
 
 export interface EvalTurn { text: string; expect: EvalExpect }
 export interface EvalConversation {
@@ -191,8 +181,6 @@ export const CONVERSATION_EVAL: EvalConversation[] = [
   },
 ];
 
-// ---------------------------------------------------------------- scoring
-
 export interface EvalFailure { id: string; text: string; field: string; want: unknown; got: unknown }
 export interface EvalReport {
   checks: number; passed: number; accuracy: number;
@@ -205,34 +193,43 @@ export interface EvalReport {
 
 type Reply = ReturnType<typeof respond> & { preferences?: Record<string, unknown>; revision?: { smaller?: string[]; keep?: string[] } | null; route?: string };
 
+type Check = [field: string, want: unknown, got: unknown, ok: boolean];
+
 const near = (a: number, b: number) => Math.abs(a - b) <= 0.06;
+/** An equality check for each of `keys` the expectation sets. */
+const same = (out: Check[], want: object, got: object | undefined, keys: string[]) => {
+  for (const k of keys) {
+    const w = (want as Record<string, unknown>)[k]; const g = (got as Record<string, unknown> | undefined)?.[k];
+    if (w !== undefined) out.push([k, w, g, g === w]);
+  }
+};
 const sameSet = (a: unknown, b: string[]) => Array.isArray(a) && a.length === b.length && b.every((x) => a.includes(x));
 const hasAll = (got: unknown, want: string[]) => Array.isArray(got) && want.every((x) => got.includes(x));
 const plotIs = (want: [number, number] | null, got: Plot | null) => (want === null ? got === null : !!got && near(got.widthM, want[0]) && near(got.depthM, want[1]));
 
 /** Every expectation of one reply, as [field, want, got, passed]. */
-function check(r: Reply, e: EvalExpect): [string, unknown, unknown, boolean][] {
-  const out: [string, unknown, unknown, boolean][] = [];
+function check(r: Reply, e: EvalExpect): Check[] {
+  const out: Check[] = [];
   const brief = (r.brief ?? {}) as Record<string, unknown>;
   const pref = r.preferences;
-  const add = (field: string, want: unknown, got: unknown, ok: boolean) => out.push([field, want, got, ok]);
-  if (e.intent !== undefined) add('intent', e.intent, r.intent, r.intent === e.intent);
-  for (const k of ['type', 'storeys', 'bedrooms', 'study', 'bq'] as const) if (e[k] !== undefined) add(k, e[k], brief[k], brief[k] === e[k]);
+  const add = (...c: Check) => out.push(c);
+  same(out, e, r, ['intent']);
+  same(out, e, brief, ['type', 'storeys', 'bedrooms', 'study', 'bq']);
   if (e.features) add('features', e.features, brief.features, hasAll(brief.features, e.features));
   if (e.plot !== undefined) add('plot', e.plot, r.plot, plotIs(e.plot, r.plot));
-  for (const k of ['purpose', 'taste', 'grandFocus', 'place', 'finish', 'budgetMinor'] as const) if (e[k] !== undefined) add(k, e[k], pref?.[k], pref?.[k] === e[k]);
+  same(out, e, pref, ['purpose', 'taste', 'grandFocus', 'place', 'finish', 'budgetMinor']);
   if (e.priorities) add('priorities', e.priorities, pref?.priorities, sameSet(pref?.priorities, e.priorities));
-  for (const k of ['chooseForMe', 'plotUnknown', 'future'] as const) if (e[k] !== undefined) add(k, e[k], pref?.[k], pref?.[k] === e[k]);
+  same(out, e, pref, ['chooseForMe', 'plotUnknown', 'future']);
   if (e.solarBudgetMinor) { const g = pref?.solarBudgetMinor as number[] | undefined; add('solarBudgetMinor', e.solarBudgetMinor, g, !!g && g[0] === e.solarBudgetMinor[0] && g[1] === e.solarBudgetMinor[1]); }
-  if (e.smaller) add('smaller', e.smaller, r.revision?.smaller, !!r.revision?.smaller && e.smaller.every((x) => r.revision!.smaller!.includes(x)));
-  if (e.keep) add('keep', e.keep, r.revision?.keep, !!r.revision?.keep && e.keep.every((x) => r.revision!.keep!.includes(x)));
-  if (e.route !== undefined) add('route', e.route, r.route, r.route === e.route);
+  if (e.smaller) add('smaller', e.smaller, r.revision?.smaller, hasAll(r.revision?.smaller, e.smaller));
+  if (e.keep) add('keep', e.keep, r.revision?.keep, hasAll(r.revision?.keep, e.keep));
+  same(out, e, r, ['route']);
   for (const k of e.unset ?? []) add(`unset:${k}`, undefined, brief[k], brief[k] === undefined);
   if (e.noSpend) add('noSpend', 'no budget or finish', { budgetMinor: pref?.budgetMinor, finish: pref?.finish }, pref?.budgetMinor === undefined && pref?.finish === undefined);
   return out;
 }
 
-function report(rows: { id: string; group: string; text: string; checks: [string, unknown, unknown, boolean][] }[]): EvalReport {
+function report(rows: { id: string; group: string; text: string; checks: Check[] }[]): EvalReport {
   const byGroup: EvalReport['byGroup'] = {}; const byField: EvalReport['byField'] = {}; const failures: EvalFailure[] = [];
   let checks = 0, passed = 0, casesPassed = 0;
   const bump = (m: EvalReport['byGroup'], k: string, ok: boolean) => { const x = (m[k] ??= { checks: 0, passed: 0, accuracy: 0 }); x.checks++; if (ok) x.passed++; };
@@ -256,10 +253,7 @@ export function evaluateAssistant(brain: Brain, cases: EvalCase[] = ASSISTANT_EV
   return report(cases.map((k) => ({ id: k.id, group: k.group, text: k.text, checks: check(respond(brain, k.text, stateOf(k.state)) as Reply, k.expect) })));
 }
 
-/**
- * Scores a brain on conversations: each turn is read against what the earlier turns established, and at the end the
- * brief and choices must still hold everything that was said (group `retained`).
- */
+/** Scores a brain on conversations: each turn read on what came before, and at the end nothing said may be lost (group `retained`). */
 export function evaluateConversations(brain: Brain, convs: EvalConversation[] = CONVERSATION_EVAL): EvalReport {
   const rows: Parameters<typeof report>[0] = [];
   for (const conv of convs) {
@@ -274,11 +268,11 @@ export function evaluateConversations(brain: Brain, convs: EvalConversation[] = 
       state = { plot: r.plot ?? state.plot, brief: { ...state.brief, ...b, ...(features.length ? { features } : {}) } as Partial<DesignBrief> };
       for (const k of ['purpose', 'taste'] as const) if (r.preferences?.[k] !== undefined) kept[k] = r.preferences[k];
     });
-    const f = conv.final; const b = state.brief as Record<string, unknown>;
-    const fin: [string, unknown, unknown, boolean][] = [];
-    for (const k of ['type', 'bedrooms', 'study'] as const) if (f[k] !== undefined) fin.push([k, f[k], b[k], b[k] === f[k]]);
+    const f = conv.final; const b = state.brief;
+    const fin: Check[] = [];
+    same(fin, f, b, ['type', 'bedrooms', 'study']);
     if (f.features) fin.push(['features', f.features, b.features, hasAll(b.features, f.features)]);
-    for (const k of ['purpose', 'taste'] as const) if (f[k] !== undefined) fin.push([k, f[k], kept[k], kept[k] === f[k]]);
+    same(fin, f, kept, ['purpose', 'taste']);
     if (f.plot !== undefined) fin.push(['plot', f.plot, state.plot, plotIs(f.plot, state.plot)]);
     rows.push({ id: `${conv.id}#end`, group: 'retained', text: '(the brief at the end)', checks: fin });
   }
