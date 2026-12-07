@@ -46,12 +46,11 @@ for (const [as, bs, score, why] of RULES) {
   for (const a of [as].flat()) for (const b of [bs].flat()) { TABLE.set(`${a}|${b}`, { score, why }); TABLE.set(`${b}|${a}`, { score, why }); }
 }
 
-export function affinity(a: RoomKind, b: RoomKind): number { return TABLE.get(`${a}|${b}`)?.score ?? 0; }
+export const affinity = (a: RoomKind, b: RoomKind): number => TABLE.get(`${a}|${b}`)?.score ?? 0;
 
 /** The rules as plain lines for an AI architect. */
-export function planningPrinciples(): string[] {
-  return RULES.map(([a, b, s, why]) => `${s > 0 ? 'Together' : 'Apart'} (${s > 0 ? '+' : ''}${s}): ${[a].flat().join('/')} and ${[b].flat().join('/')}: ${why}.`);
-}
+export const planningPrinciples = (): string[] =>
+  RULES.map(([a, b, s, why]) => `${s > 0 ? 'Together' : 'Apart'} (${s > 0 ? '+' : ''}${s}): ${[a].flat().join('/')} and ${[b].flat().join('/')}: ${why}.`);
 
 export interface Relation { a: string; b: string; score: number; why: string }
 

@@ -32,13 +32,11 @@ export function toPlan(s: Shape | undefined | null, X: number, Y: number): [numb
   return [s.xc + (X - s.xc) / stretchAt(s, Y), Y];
 }
 /** Which way the plan's x points on the ground (radians, from +x towards +y). */
-export function turnAt(s: Shape | undefined | null, x: number): number { return s?.kind === 'round' ? (x - s.xm) / s.rm : 0; }
+export const turnAt = (s: Shape | undefined | null, x: number): number => s?.kind === 'round' ? (x - s.xm) / s.rm : 0;
 
-export function trueArea(s: Shape | undefined | null, r: Rect): number {
-  // The stretch is straight-line in y, so the middle gives it exactly (within the triangle's own length).
-  return bends(s) ? r.w * r.d * stretchAt(s, r.y + r.d / 2) : r.w * r.d;
-}
-export function trueWidth(s: Shape | undefined | null, r: Rect): number { return r.w * stretchAt(s, r.y + r.d / 2); }
+// The stretch is straight-line in y, so the middle gives it exactly (within the triangle's own length).
+export const trueArea = (s: Shape | undefined | null, r: Rect): number => (bends(s) ? r.w * r.d * stretchAt(s, r.y + r.d / 2) : r.w * r.d);
+export const trueWidth = (s: Shape | undefined | null, r: Rect): number => r.w * stretchAt(s, r.y + r.d / 2);
 /** The true length of a straight plan line: along the front it is stretched, towards the point it slants. */
 export function trueLength(s: Shape | undefined | null, l: { dir: 'h' | 'v'; at: number; from: number; to: number }): number {
   const n = l.to - l.from; if (!bends(s)) return n;
@@ -51,9 +49,9 @@ export function truePerimeter(s: Shape | undefined | null, r: Rect): number {
   return h(r.y) + h(r.y + r.d) + v(r.x) + v(r.x + r.w);
 }
 /** The shape a block is bent by: the house's, or none for the boys' quarters, which stand straight. */
-export function shapeOf(d: Pick<Design, 'blocks' | 'shape'>, block: string): Shape | undefined { return d.blocks.find((b) => b.id === block)?.kind === 'outbuilding' ? undefined : d.shape; }
-export function roomArea(d: Pick<Design, 'blocks' | 'shape'>, r: Rect & { block: string }): number { return trueArea(shapeOf(d, r.block), r); }
-export function blockArea(d: Pick<Design, 'blocks' | 'shape'>, b: Block): number { return trueArea(shapeOf(d, b.id), b); }
+export const shapeOf = (d: Pick<Design, 'blocks' | 'shape'>, block: string): Shape | undefined => d.blocks.find((b) => b.id === block)?.kind === 'outbuilding' ? undefined : d.shape;
+export const roomArea = (d: Pick<Design, 'blocks' | 'shape'>, r: Rect & { block: string }): number => trueArea(shapeOf(d, r.block), r);
+export const blockArea = (d: Pick<Design, 'blocks' | 'shape'>, b: Block): number => trueArea(shapeOf(d, b.id), b);
 /** The true area of a roof plane (plan x, plan y, height), bent as the house is: measured in small pieces. */
 export function bentArea(s: Shape | undefined | null, poly: [number, number, number][]): number {
   type P = [number, number, number]; const minus = (a: P, b: P): P => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -99,7 +97,7 @@ const boxOf = (pts: [number, number][]): Rect => {
 };
 export const groundBox = (s: Shape | undefined | null, rects: Rect[]): Rect => boxOf(rects.flatMap((r) => groundOutline(s, r)));
 
-export function liftOfBlock(s: Shape | undefined | null, block: string): number { return s?.kind === 'split' && (s.raised.includes(block) || s.steps.block === block) ? s.lift : 0; }
+export const liftOfBlock = (s: Shape | undefined | null, block: string): number => s?.kind === 'split' && (s.raised.includes(block) || s.steps.block === block) ? s.lift : 0;
 /** The lift at a plan point: the raised block it is in or on the edge of. */
 export function liftAt(d: Pick<Design, 'blocks' | 'shape'>, x: number, y: number): number {
   const s = d.shape; if (s?.kind !== 'split') return 0;
