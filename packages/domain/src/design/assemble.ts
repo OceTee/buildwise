@@ -151,7 +151,7 @@ export function assemble(plot: Plot, brief: DesignBrief, cfg: DesignConfig, enve
 
   const house = isHouse(brief.type);
   const parking: Rect[] = [];
-  let parkingAisles: Rect[] = []; let parkingAccessible = 0;
+  let lot: ParkingLayout | null = null;
   // Houses park in front; larger buildings in one row across the frontage. More cars, or another position, go to parking.ts.
   const pos = brief.parkingPosition ?? 'auto';
   const generated = brief.parking > 2 || (pos !== 'auto' && pos !== 'front');
@@ -170,14 +170,13 @@ export function assemble(plot: Plot, brief: DesignBrief, cfg: DesignConfig, enve
     const order: (keyof typeof areas)[] = pos === 'front' || pos === 'under' ? ['front']
       : pos === 'side' ? (areas.left.w >= areas.right.w ? ['left', 'right'] : ['right', 'left'])
         : pos === 'back' ? (canBack ? ['back'] : []) : ['front', 'left', 'right', ...(canBack ? ['back' as const] : [])];
-    let best: ParkingLayout | null = null;
     for (const k of order) {
       const a = areas[k]; if (a.w < 2.5 || a.d < 5) continue;
       const lay = layoutParking(a, brief.parking, avoid, cfg.parking);
-      if (!best || lay.bays.length > best.bays.length) best = lay;
-      if (best.bays.length >= brief.parking && (pos !== 'court' || k !== 'front')) break;
+      if (!lot || lay.bays.length > lot.bays.length) lot = lay;
+      if (lot.bays.length >= brief.parking && (pos !== 'court' || k !== 'front')) break;
     }
-    if (best) { parking.push(...best.bays); parkingAisles = best.aisles; parkingAccessible = best.accessible; }
+    if (lot) parking.push(...lot.bays);
   }
   for (let i = 0; i < (generated ? 0 : brief.parking); i++) {
     if (brief.site && house) {
@@ -218,7 +217,7 @@ export function assemble(plot: Plot, brief: DesignBrief, cfg: DesignConfig, enve
     plot, brief, envelope, footprint, blocks, parking, storeys, storeyHeightM: house ? cfg.storeyHeightM : typeOf(brief).storeyHeightM, slabM: cfg.slabM,
     rooms, walls, openings, roof, metrics, checks: [], review: { score: 0, highlights: [], considerations: [], source: 'engine' },
     elements: [], finishes: [],
-    ...(parkingAisles.length && { parkingAisles }), ...(parkingAccessible && { parkingAccessible }),
+    ...(lot?.aisles.length && { parkingAisles: lot.aisles }), ...(lot?.accessible && { parkingAccessible: lot.accessible }),
   };
   if (own) {
     design.elements = meta.elements!; design.finishes = meta.finishes ?? defaultFinishes(blocks, brief);
