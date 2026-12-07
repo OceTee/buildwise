@@ -16,7 +16,6 @@ export interface RoomRequest {
   /** 'wide' is along the street, 'deep' into the plot. */
   along: 'wide' | 'deep' | null; amount: Amount;
 }
-/** The whole house larger or smaller: every room with it. */
 export interface HouseRequest { grow: 1 | -1; share: number | null; toM2: number | null; byM2: number | null; words: string; amount: Amount }
 export type RoomReading = { kind: 'none' } | { kind: 'house'; request: HouseRequest }
   | { kind: 'which'; request: RoomRequest; options: { id: string; name: string }[] } | { kind: 'change'; requests: RoomRequest[] };
@@ -59,7 +58,6 @@ const ALSO: [RegExp, RoomKind[]][] = [
   [/\bprayer(?: room)?\b/, ['prayer']], [/\b(hall(?:way)?|lobby|landing|passage|corridor|foyer)\b/, ['corridor']],
 ];
 
-/** The rooms some words could mean. */
 export function roomsMeant(text: string, d: Design): Room[] {
   const t = norm(text); const rooms = d.rooms.filter((r) => r.kind !== 'stair' && r.kind !== 'lift');
   // "Bedroom 2's bathroom", "the toilet in bedroom 3", "the master's bathroom".
@@ -73,7 +71,6 @@ export function roomsMeant(text: string, d: Design): Room[] {
     if (named.length) return named;
     if (own.length) return own.slice(0, 1);
   }
-  // Their exact names, longest first.
   const said = t.replace(/\bbed room\b/g, 'bedroom').replace(/\bbath room\b/g, 'bathroom');
   const exact = rooms.filter((r) => new RegExp(`\\b${norm(r.name).replace(/[^a-z0-9 ]/g, '.')}\\b`).test(said)).sort((a, b) => b.name.length - a.name.length);
   const full = exact.filter((r) => r.name.length === exact[0]!.name.length);
@@ -89,7 +86,7 @@ export function roomsMeant(text: string, d: Design): Room[] {
     if (num) {
       const numbered = new RegExp(`\\b${num}\\b`);
       const named = found.filter((r) => numbered.test(r.name) && r.kind === kinds[0]); if (named.length) return named.slice(0, 1);
-      // "Bathroom 2" in a house whose bathrooms have no such number: the second in order, or the one belonging to bedroom 2.
+      // "Bathroom 2" with no such number: the second in order, or bedroom 2's.
       const own = found.filter((r) => r.kind === 'ensuite' && numbered.test(r.name)); if (own.length) return own;
       const order = found.filter((r) => r.kind === kinds[0] || (kinds[0] === 'bathroom' && r.kind === 'ensuite'));
       if (kinds[0] === 'bathroom' && order[Number(num) - 1]) return [order[Number(num) - 1]!];
@@ -123,7 +120,6 @@ export function readHouseRequest(text: string): HouseRequest | null {
   };
 }
 
-/** Reads a message for size changes: the whole house, or particular rooms. */
 export function readRoomRequests(text: string, d: Design, lastRoom?: string): RoomReading {
   const t = norm(text);
   const everything = EVERY_ROOM.test(t) && readHouseRequest(text);
@@ -141,7 +137,6 @@ export function readRoomRequests(text: string, d: Design, lastRoom?: string): Ro
     if (!up && !down && !dbl && !half && !max && !(sizeWords && SETS_SIZE.test(bit))) continue;
     if (isQuestion(bit)) continue;
     let rooms = roomsMeant(bit, d); if (!rooms.length && /\b(it|that|this|same)\b/.test(bit)) rooms = last; if (!rooms.length) continue; last = rooms;
-    // "Too small" wants bigger; "too big" wants smaller; "not big enough" wants bigger.
     const grow: 1 | -1 = dbl || max ? 1 : half ? -1 : /\bnot (?:big|large|wide|long|spacious) enough\b|too (?:small|tiny|tight|cramped|narrow|short)/.test(bit) ? 1
       : down && !up ? -1 : down && up ? (bit.search(SMALLER) < bit.search(BIGGER) && !/more/.test(bit) ? -1 : 1) : 1;
     const deg = degreeOf(bit);
@@ -162,7 +157,6 @@ export function readRoomRequests(text: string, d: Design, lastRoom?: string): Ro
   return { kind: 'change', requests: all.flatMap((r) => r.rooms.map((id) => ({ ...r, rooms: [id] }))) };
 }
 
-/** The design with the edits so far. */
 const editedDesign = (base: Design, edits: DesignEdit[], cfg: DesignConfig) => (edits.length ? applyEdits(base, edits, cfg).design : base);
 /**
  * Tries more edits after `edits`: the reason they are refused or add a failed check, null when `keep` says no or they
@@ -181,7 +175,7 @@ const trier = (base: Design, edits: DesignEdit[], now: Design, cfg: DesignConfig
   };
 };
 
-/** The whole house larger (or smaller): every room grows together and the plan stays the same. */
+/** The whole house larger (or smaller), every room with it, keeping the plan. */
 export function tryHouseRequest(base: Design, edits: DesignEdit[], q: HouseRequest, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): RoomChange {
   const now = editedDesign(base, edits, cfg); const A = now.metrics.grossFloorM2;
   const target = q.toM2 ?? (q.byM2 ? A + q.grow * q.byM2 : A * (q.grow === 1 ? 1 + (q.share ?? 0.2) : 1 - Math.min(0.45, q.share ?? 0.2)));
@@ -222,7 +216,6 @@ export function nudgeHouse(q: HouseRequest, more: boolean): HouseRequest {
   return { ...q, grow: more ? q.grow : q.grow === 1 ? -1 : 1, share: 0.07, toM2: null, byM2: null, amount: 'a little' };
 }
 
-/** The same request again, a little further or a little back. */
 export function nudge(q: RoomRequest, more: boolean): RoomRequest {
   return {
     ...q, grow: more ? q.grow : q.grow === 1 ? -1 : 1, share: 0.07, toM2: null, byM2: null, byM: null, amount: 'a little', words: more ? 'a little more' : 'a little less',
@@ -241,7 +234,6 @@ export function readFollowUp(text: string): 'undo' | 'more' | 'less' | null {
 
 export interface RoomChange {
   ok: boolean; room: string; name: string; before: number; after: number; target: number; edits: DesignEdit[]; design: Design;
-  /** Rooms that changed with it (m² before and after), and the floor area of the whole house. */
   others: { name: string; storey: number; before: number; after: number }[]; houseBefore: number; houseAfter: number; message: string;
 }
 /** How much each kind of room is missed when it gives up space. */
@@ -250,7 +242,7 @@ const MISSED: Partial<Record<RoomKind, number>> = {
   bathroom: 1.6, ensuite: 1.5, wc: 2,
 };
 
-/** Tries a request on the design: the wall moves that come nearest to it without breaking a rule. */
+/** The wall moves that come nearest to a request without breaking a rule. */
 export function tryRoomRequest(base: Design, edits: DesignEdit[], q: RoomRequest, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): RoomChange {
   const now = editedDesign(base, edits, cfg); const r = now.rooms.find((x) => x.id === q.rooms[0])!; const A = r.w * r.d;
   const horizontal = q.along === 'wide', vertical = q.along === 'deep';

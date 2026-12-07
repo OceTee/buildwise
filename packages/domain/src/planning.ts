@@ -287,9 +287,6 @@ export const DEFAULT_PLANNING_CONFIG: PlanningConfig = {
   structure: DEFAULT_STRUCTURE_CONFIG,
 };
 
-// ---------------------------------------------------------------- results
-
-/** One line of working: what was worked out, the value, and how. */
 export interface CalcStep { label: string; value: number; unit: string; how: string }
 export interface Calc<T> { result: T; steps: CalcStep[]; assumptions: string[]; warnings: string[] }
 
@@ -301,7 +298,7 @@ export interface CoolingOptions { airConditioning: boolean; kitchenAc: boolean }
 export interface CoolingRoom { roomId: string; name: string; areaM2: number; loadW: number; btu: number; ac: { btu: number; units: number; inputKw: number } | null; fans: number; hoursPerDay: number; kwhPerDay: number }
 
 const PEOPLE = { master: 2, bedroom: 2, study: 1, kitchen: 2 };
-/** Room-by-room preliminary cooling loads from the actual rooms and windows of the design. */
+/** Room-by-room preliminary cooling loads from the design's rooms and windows. */
 export function coolingPlan(d: Design, opts: CoolingOptions, cfg: PlanningConfig = DEFAULT_PLANNING_CONFIG): Calc<{ rooms: CoolingRoom[]; acUnits: number; inputKw: number; kwhPerDay: number; fans: number }> {
   const c = cfg.cooling;
   const houseIds = new Set(d.blocks.filter((b) => b.kind === 'house').map((b) => b.id));
@@ -402,7 +399,7 @@ export type LoadCategory = 'essential' | 'comfort' | 'heavy' | 'scheduled' | 'fu
 export interface Load { id: string; name: string; category: LoadCategory; watts: number; qty: number; hoursPerDay: number; surgeFactor: number }
 export interface SolarOptions { enabled: boolean; cover: 'essential' | 'most' | 'all'; autonomyDays: number }
 
-/** A starting load schedule for the house, from its rooms, cooling and water plans. The person edits it. */
+/** A starting load schedule from the rooms, cooling and water plans; the person edits it. */
 export function defaultLoads(d: Design, cooling: ReturnType<typeof coolingPlan> | null, water: WaterPlan | null): Load[] {
   const rooms = d.rooms.filter((r) => r.kind !== 'corridor' && r.kind !== 'stair');
   const lights = sumOf(rooms, (r) => (roomArea(d, r) > 16 ? 2 : 1)) + d.rooms.filter((r) => r.kind === 'corridor').length * 2 + 4;
@@ -431,7 +428,7 @@ export function defaultLoads(d: Design, cooling: ReturnType<typeof coolingPlan> 
   }
   const pump = water?.result.pump;
   if (pump) loads.push({ id: 'pump', name: `Borehole pump (${pump.hp} hp)`, category: 'scheduled', watts: Math.round(pump.kw * 1000), qty: 1, hoursPerDay: DEFAULT_PLANNING_CONFIG.water.pumpHoursPerDay, surgeFactor: 3 });
-  // Larger buildings: equipment in proportion to their floor area, besides the household-style list above.
+  // Larger buildings: equipment in proportion to their floor area.
   if (!isHouse(d.brief.type)) {
     const wPerM2: Partial<Record<string, number>> = { office: 15, 'mixed-use': 8, shops: 20, hotel: 6, school: 4, clinic: 15, 'event-hall': 6, worship: 3, warehouse: 3, apartments: 4, terrace: 4 };
     const w = wPerM2[d.brief.type] ?? 5;
@@ -452,7 +449,6 @@ export function energyPlan(loadsIn: Load[], solar: SolarOptions, cfg: PlanningCo
   const daily = kwh(loads);
   const byCat = Object.fromEntries((['essential', 'comfort', 'heavy', 'scheduled', 'future'] as LoadCategory[]).map((c) => [c, r2(kwh(loads.filter((l) => l.category === c)))])) as Record<LoadCategory, number>;
   const connectedKw = sumOf(loads, (l) => l.watts * l.qty) / 1000;
-  // Peak demand: each load by the likelihood of running together; the surge of the biggest motor starting.
   const peakOf = (ls: Load[]) => sumOf(ls, (l) => (l.watts * l.qty * e.simultaneity[l.category]) / 1000);
   const surgeOf = (ls: Load[]) => ls.reduce((m, l) => Math.max(m, (l.watts * l.surgeFactor) / 1000), 0);
   const peakKw = peakOf(loads);
@@ -525,7 +521,6 @@ export function budgetPlan(d: Design, input: BudgetInput, systems: { cooling?: R
   const c = cfg.cost;
   const gfa = d.metrics.grossFloorM2;
   const rate = c.perM2Minor[input.finish];
-  // Larger and specialist buildings cost more or less per m² than a home (frames, services, finishes).
   const type = BUILDING_TYPES[d.brief.type];
   const factor = type?.costFactor ?? 1;
   const floorOf = (ks: RoomKind[]) => sumOf(d.rooms, (r) => (ks.includes(r.kind) ? roomArea(d, r) : 0));
@@ -569,7 +564,7 @@ export function budgetPlan(d: Design, input: BudgetInput, systems: { cooling?: R
   const total = sumOf(lines, (l) => l.minor);
   const gap = input.budgetMinor !== null ? total - input.budgetMinor : null;
 
-  // Value engineering when the budget falls short: what each option saves.
+  // Value engineering when the budget falls short.
   const options: { label: string; savesMinor: number; note: string }[] = [];
   const option = (label: string, savesMinor: number, note: string) => options.push({ label, savesMinor, note });
   if (gap !== null && gap > 0) {

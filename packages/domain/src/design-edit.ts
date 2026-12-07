@@ -49,7 +49,7 @@ export function designKey(plot: Plot, brief: DesignBrief, designId: string): str
   return JSON.stringify({ w: plot.widthM, d: plot.depthM, b: rooms, id: designId });
 }
 
-/** Applies the edits in order. `results[i]` is null when edit i applied, or the reason it was refused. */
+/** `results[i]` is null when edit i applied, else the reason it was refused. */
 export function applyEdits(base: Design, edits: DesignEdit[], cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): { design: Design; results: (string | null)[] } {
   let state: State = { blocks: base.blocks.map((b) => ({ ...b })), rooms: base.rooms.map((r) => ({ ...r })) };
   const results = edits.map((e) => {
@@ -162,7 +162,7 @@ function move(base: Design, s: State, room: Room, side: EditSide, by: number, cf
   return blockEdge ? extend(base, s, block, side, to, cfg) : partition(s, room, h, at, to, cfg);
 }
 
-/** Moves an inside wall: every room along it on that floor and wing changes, the line stays straight. */
+/** An inside wall: every room along it on that floor and wing changes; the line stays straight. */
 function partition(s: State, seed: Room, h: boolean, at: number, to: number, cfg: DesignConfig): State | string {
   const same = s.rooms.filter((x) => x.storey === seed.storey && x.block === seed.block);
   const lowEdge = (x: Room) => (h ? x.y + x.d : x.x + x.w);
@@ -194,7 +194,7 @@ function partition(s: State, seed: Room, h: boolean, at: number, to: number, cfg
   return { ...s, rooms: s.rooms.map((x) => (low.has(x) ? withSide(x, h ? 'rear' : 'right', to) : high.has(x) ? withSide(x, h ? 'front' : 'left', to) : x)) };
 }
 
-/** Moves an outside wall of a wing: the wing and every room along that side, on every floor, change. */
+/** An outside wall of a wing: the wing and every room along that side change. */
 function extend(base: Design, s: State, block: Block, side: EditSide, to: number, cfg: DesignConfig): State | string {
   const env = base.envelope;
   const ov = (a0: number, a1: number, b0: number, b1: number) => Math.min(a1, b1) - Math.max(a0, b0) > 0.05;
@@ -253,7 +253,6 @@ function grow(base: Design, s: State, by: number, cfgIn: DesignConfig): State | 
     return base.brief.site ? 'The house already fills the ground you chose for it. Choose a larger place for the building to make it bigger.'
       : 'The house already fills the part of your land that may be built on.';
   }
-  // Each grid line's new place when stretched by k from `from`; any value maps through its nearest line.
   const mapOf = (a: typeof ax, k: number, from: number) => {
     const out = new Map<number, number>(); let at = from; out.set(a.lines[0]!, at);
     a.spans.forEach((q, i) => { at += q.len * (q.still ? 1 : k); out.set(a.lines[i + 1]!, r2(at)); });
