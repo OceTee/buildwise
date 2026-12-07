@@ -3,7 +3,7 @@
 import { BUILDING_TYPES, type BuildingType, type FeatureKey } from '../building';
 import { cleanCounts, type HomeRoomKey, type RoomCounts } from '../home-rooms';
 import { parsePlotSize } from './brief';
-import type { DesignBrief, Plot } from './types';
+import type { DesignBrief, Plot, RoofFinish, RoofKind } from './types';
 
 /** Extra rooms in a person's own words, beyond those read as features of any building. */
 const HOME_WORDS: [FeatureKey, RegExp][] = [
@@ -23,7 +23,7 @@ export interface BriefReading { intent: BuildIntent; plot: Plot | null; brief: P
 const NUMBER_WORDS: Record<string, number> = {
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, twenty: 20,
 };
-const NUM = '(\\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty)';
+const NUM = `(\\d+|${Object.keys(NUMBER_WORDS).join('|')})`;
 
 /** "All ensuite", "every room with its own toilet", "one bathroom per room": a bathroom for each bedroom. */
 const EVERY_ROOM_ENSUITE = [
@@ -44,6 +44,8 @@ const CLOSED_KITCHEN = [
   /\bkitchen (?:closed off|behind (?:its own )?walls?|separate(?:d)? from|with (?:its own )?(?:walls?|door))/,
 ];
 const anyOf = (res: RegExp[], t: string) => res.some((re) => re.test(t));
+/** The value of the first row whose words appear. */
+const firstOf = <T>(rows: [RegExp, T][], t: string) => rows.find(([re]) => re.test(t))?.[1];
 
 /** Building types recognised in plain words, most specific first. */
 const TYPE_WORDS: [BuildingType, RegExp][] = [
@@ -60,10 +62,23 @@ const TYPE_WORDS: [BuildingType, RegExp][] = [
   ['apartments', /\b(block of (?:flats|apartments)|apartment (?:block|building|complex)|blocks? of \d+ flats|\d+ flats|apartments|\d+ units)\b/],
 ];
 
-/**
- * A rule-based reading of what someone typed, used when the AI is not connected (and as a cross-check).
- * It only fills what the words clearly say; everything else stays unset.
- */
+/** What the units of each type are called, and whether a total is shared between floors. */
+const UNIT_WORDS: Partial<Record<BuildingType, [string, boolean]>> = {
+  hotel: ['(?:guest )?rooms?|keys|suites', true], apartments: ['flats|apartments|units', true], shops: ['shops|stores|lock[- ]?ups|stalls', true],
+  'mixed-use': ['shops|stores|lock[- ]?ups', false], school: ['classrooms?', true], clinic: ['consulting rooms?|wards?', false],
+  office: ['office suites|suites', true], terrace: ['(?:terraced? )?(?:houses|homes|units|townhouses|duplexes)', false],
+  'event-hall': ['seats?|seater|people|guests|worshippers|capacity', false], worship: ['seats?|seater|people|guests|worshippers|capacity', false],
+  warehouse: ['m2|m²|sqm|square met(?:re|er)s', false],
+};
+const FEATURE_WORDS: [FeatureKey, RegExp][] = [
+  ['gym', /\b(gym|fitness)\b/], ['cinema', /\b(cinema|movie room|theatre room|theater room)\b/],
+  ['gaming', /\b(gaming|game room|games room|playstation)\b/], ['laundry', /\blaundry\b/], ['prayer', /\bprayer room\b/],
+  ['family-lounge', /\bfamily (?:lounge|room)\b/], ['lift', /\b(lift|elevator)\b/], ['conference', /\b(conference|boardroom)\b/],
+  ['restaurant', /\b(restaurant|bar and restaurant)\b/], ['canteen', /\b(canteen|cafeteria)\b/], ['library', /\blibrary\b/],
+  ['lab', /\b(lab|labs|laboratory)\b/], ['pharmacy', /\bpharmacy\b/], ['upper-offices', /\boffices (?:above|upstairs)\b/],
+];
+
+/** A rule-based reading of what someone typed (no AI, or as a cross-check): it fills only what the words clearly say. */
 export function readBriefText(text: string): BriefReading {
   const t = ` ${text.toLowerCase().replace(/[‐–—]/g, '-')} `;
   const brief: Partial<DesignBrief> = {};
@@ -103,29 +118,13 @@ export function readBriefText(text: string): BriefReading {
   if (!type && /\bduplex\b/.test(t)) brief.type = 'duplex';
   // How big: rooms, flats, shops, classrooms, seats or floor area, as the type counts it.
   const count = (re: string) => { const m = t.match(new RegExp(`\\b${NUM}\\s*-?\\s*(?:${re})\\b`)); return m ? num(m[1]!) : undefined; };
-  const perFloor = (n: number | undefined) => (n === undefined ? undefined
-    : Math.ceil(n / Math.max(1, brief.storeys ?? BUILDING_TYPES[type ?? 'bungalow'].storeys.default)));
-  const capacity = () => { const m = t.match(/capacity (?:of )?(\d+)/); return m ? Number(m[1]) : undefined; };
-  const units = type === 'hotel' ? perFloor(count('(?:guest )?rooms?|keys|suites'))
-    : type === 'apartments' ? perFloor(count('flats|apartments|units'))
-    : type === 'shops' ? perFloor(count('shops|stores|lock[- ]?ups|stalls'))
-    : type === 'mixed-use' ? count('shops|stores|lock[- ]?ups')
-    : type === 'school' ? perFloor(count('classrooms?'))
-    : type === 'clinic' ? count('consulting rooms?|wards?')
-    : type === 'office' ? perFloor(count('office suites|suites'))
-    : type === 'terrace' ? count('(?:terraced? )?(?:houses|homes|units|townhouses|duplexes)')
-    : type === 'event-hall' || type === 'worship' ? count('seats?|seater|people|guests|worshippers|capacity') ?? capacity()
-    : type === 'warehouse' ? count('m2|m²|sqm|square met(?:re|er)s')
-    : undefined;
+  const [words, shared] = (type && UNIT_WORDS[type]) || [];
+  let units = words === undefined ? undefined : count(words);
+  if (shared && units !== undefined) units = Math.ceil(units / Math.max(1, brief.storeys ?? BUILDING_TYPES[type ?? 'bungalow'].storeys.default));
+  const capacity = t.match(/capacity (?:of )?(\d+)/);
+  if (units === undefined && capacity && (type === 'event-hall' || type === 'worship')) units = Number(capacity[1]);
   if (units !== undefined && units > 0) brief.units = units;
-  const feats: [FeatureKey, RegExp][] = [
-    ['gym', /\b(gym|fitness)\b/], ['cinema', /\b(cinema|movie room|theatre room|theater room)\b/],
-    ['gaming', /\b(gaming|game room|games room|playstation)\b/], ['laundry', /\blaundry\b/], ['prayer', /\bprayer room\b/],
-    ['family-lounge', /\bfamily (?:lounge|room)\b/], ['lift', /\b(lift|elevator)\b/], ['conference', /\b(conference|boardroom)\b/],
-    ['restaurant', /\b(restaurant|bar and restaurant)\b/], ['canteen', /\b(canteen|cafeteria)\b/], ['library', /\blibrary\b/],
-    ['lab', /\b(lab|labs|laboratory)\b/], ['pharmacy', /\bpharmacy\b/], ['upper-offices', /\boffices (?:above|upstairs)\b/],
-  ];
-  const found = feats.filter(([, re]) => re.test(t)).map(([f]) => f);
+  const found = FEATURE_WORDS.filter(([, re]) => re.test(t)).map(([f]) => f);
   const dropped = (what: string) => new RegExp(`\\b${DROP_WORDS} (?:the |a |an |any )?(?:${what})`).test(t);
   for (const [k, re] of HOME_WORDS) if (re.test(t) && !dropped(re.source)) found.push(k);
   if (found.length) brief.features = [...new Set(found)];
@@ -144,24 +143,23 @@ export function readBriefText(text: string): BriefReading {
   else if (/\b(ensuite|en-suite|master bath)\b/.test(t)) brief.ensuite = true;
   if (new RegExp(`\\b${DROP_WORDS} (?:the |a |an )?(?:bq|boys'? ?quarters?|staff quarters?)\\b`).test(t)) brief.bq = false;
   else if (/\b(bq|boys'? ?quarters?|staff quarters?|servants'? quarters?|domestic quarters?)\b/.test(t)) brief.bq = true;
-  if (/\b(parapet|concealed|hidden) roof\b/.test(t)) brief.roof = 'hidden';
-  else if (/\bflat roof\b/.test(t)) brief.roof = 'flat';
-  else if (/\bdutch gable\b/.test(t)) brief.roof = 'dutch';
-  else if (/\bmansard\b/.test(t)) brief.roof = 'mansard';
-  else if (/\bbutterfly\b/.test(t)) brief.roof = 'butterfly';
-  else if (/\b(shed|skillion|mono[- ]?pitch(ed)?|lean[- ]to) roof\b/.test(t)) brief.roof = 'shed';
-  else if (/\bgable\b/.test(t)) brief.roof = 'gable';
-  else if (/\bhip(ped)? roof\b/.test(t)) brief.roof = 'hip';
-  if (/\bstone[- ]coated\b/.test(t)) brief.roofFinish = 'stone-coated';
-  else if (/\b(concrete|clay) (roof )?tiles?\b/.test(t)) brief.roofFinish = 'concrete-tile';
-  else if (/\bstanding[- ]seam\b/.test(t)) brief.roofFinish = 'standing-seam';
-  else if (/\b(long[- ]?span|aluminium|aluminum) (roof|roofing|sheets?)\b/.test(t)) brief.roofFinish = 'aluminium';
+  const roof = firstOf<RoofKind>([
+    [/\b(parapet|concealed|hidden) roof\b/, 'hidden'], [/\bflat roof\b/, 'flat'], [/\bdutch gable\b/, 'dutch'], [/\bmansard\b/, 'mansard'],
+    [/\bbutterfly\b/, 'butterfly'], [/\b(shed|skillion|mono[- ]?pitch(ed)?|lean[- ]to) roof\b/, 'shed'], [/\bgable\b/, 'gable'], [/\bhip(ped)? roof\b/, 'hip'],
+  ], t);
+  if (roof) brief.roof = roof;
+  const finish = firstOf<RoofFinish>([
+    [/\bstone[- ]coated\b/, 'stone-coated'], [/\b(concrete|clay) (roof )?tiles?\b/, 'concrete-tile'], [/\bstanding[- ]seam\b/, 'standing-seam'],
+    [/\b(long[- ]?span|aluminium|aluminum) (roof|roofing|sheets?)\b/, 'aluminium'],
+  ], t);
+  if (finish) brief.roofFinish = finish;
   const cars = t.match(/(\d|one|two)\s*-?\s*(?:car|parking)/);
   if (cars) brief.parking = num(cars[1]!);
   else if (/\b(garage|parking|car port|carport)\b/.test(t)) brief.parking = 1;
-  if (/\b(modern|contemporary|minimalist)\b/.test(t)) brief.style = 'modern';
-  else if (/\b(classic|traditional|colonial)\b/.test(t)) brief.style = 'classic';
-  else if (/\b(tropical|veranda|verandah|breezy)\b/.test(t)) brief.style = 'tropical';
+  const style = firstOf<DesignBrief['style']>([
+    [/\b(modern|contemporary|minimalist)\b/, 'modern'], [/\b(classic|traditional|colonial)\b/, 'classic'], [/\b(tropical|veranda|verandah|breezy)\b/, 'tropical'],
+  ], t);
+  if (style) brief.style = style;
   const plot = parsePlotSize(t);
   const building = /\b(build|house|home|bungalow|duplex|bedroom|bed\b|flat|apartment|storey)/.test(t)
     || brief.bedrooms !== undefined || !!type;
