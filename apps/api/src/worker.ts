@@ -11,22 +11,17 @@ import { PENDING_TTL_HOURS } from './modules/promotions.js';
 import { trainAssistant } from './modules/assistant.js';
 import { runProcurementTimers } from './modules/procurement.js';
 import { runCaseTimers } from './modules/cases.js';
-import { audit, notify, publish } from './platform/platform.js';
+import { auditAs, notify, publish } from './platform/platform.js';
+import { date, json } from './modules/rows.js';
 import { sendSms } from './platform/sms.js';
 import { inBackground } from './platform/background.js';
 import { runWithContext, scrubText } from './platform/observability.js';
 import { heartbeat } from './modules/ops.js';
 import { forwardWaitlistRow } from './modules/launch.js';
 
-/**
- * Background work (spec §3.14): dispatch outbox events to SMS/email mirrors, run time-based transitions and
- * send saved-search alerts. Every job is idempotent, so running it twice or on two instances is safe.
- */
+/** Background work (§3.14). Every job is idempotent, so running it twice or on two instances is safe. */
 
-/**
- * Events that are also copied off the platform (email or SMS, by each person's preferences), with the topic the
- * preference is kept under and the short text. Texts never carry message bodies, prices or codes.
- */
+/** Events copied off the platform (email or SMS, by preference topic). Texts never carry message bodies, prices or codes. */
 const MIRRORED: Record<string, { topic: NotificationTopic; text: (p: Record<string, any>) => string | null }> = {
   ListingPublished: { topic: 'listings', text: () => 'Your listing is live.' },
   ListingRejected: { topic: 'listings', text: () => 'Your listing needs changes. See My ads for the reason.' },
@@ -52,10 +47,7 @@ async function recipientsOf(sql: Sql, payload: Record<string, any>) {
 type OutboxRow = { event_id: string; event_type: string; payload: any };
 const LEASE = `interval '5 minutes'`;
 
-/**
- * Claims pending events (all, or only the given ids) so no other dispatcher sends them: `for update skip locked`
- * passes over rows another dispatcher is claiming, and a claim is a 5-minute lease in case its holder dies.
- */
+/** Claims pending events (all, or the given ids): `skip locked` passes over other dispatchers' rows; a claim is a 5-minute lease. */
 async function claim(s: Services, batch: number, ids?: string[]): Promise<OutboxRow[]> {
   return s.db.tx({ kind: 'system' }, (sql) => many<OutboxRow>(sql,
     `update outbox set claimed_at = now(), attempts = attempts + 1
@@ -69,12 +61,10 @@ async function claim(s: Services, batch: number, ids?: string[]): Promise<Outbox
 /** Sends one claimed event's copies, then marks it dispatched. Throws only when nothing could be delivered. */
 async function deliver(s: Services, e: OutboxRow) {
   await s.db.tx({ kind: 'system' }, async (sql) => {
-    const payload = typeof e.payload === 'string' ? JSON.parse(e.payload) : e.payload;
-    const m = MIRRORED[e.event_type];
-    const text = m?.text(payload);
+    const payload = json<Record<string, any>>(e.payload), m = MIRRORED[e.event_type], text = m?.text(payload);
     const errors: string[] = [];
     let delivered = 0;
-    /** One copy: counted when it goes; a failure (or an SMS over its daily cap) is noted instead. */
+    // One copy: counted when it goes; a failure (or an SMS over its daily cap) is noted instead.
     const attempt = async (send: () => Promise<boolean>) => { try { if (await send()) delivered += 1; } catch (err) { errors.push(String(err).slice(0, 200)); } };
     const sms = async (phone: string, body: string) => {
       const r = await sendSms(sql, s.pack, s.sms, phone, body, 'notification');
@@ -85,7 +75,6 @@ async function deliver(s: Services, e: OutboxRow) {
     if (e.event_type === 'ProjectInvitationSent' && payload.phone) {
       await attempt(() => sms(payload.phone, `You have been invited to the project "${String(payload.projectName).slice(0, 80)}" on KoleNest. Sign in with this number to accept.`));
     }
-    // A waitlist sign-up is copied to the owner's Google Sheet when one is set (WAITLIST_SHEET_URL).
     if (e.event_type === 'WaitlistJoined' && payload.waitlistId) await attempt(() => forwardWaitlistRow(s, sql, String(payload.waitlistId)));
     if (m && text) {
       for (const p of await recipientsOf(sql, payload)) {
@@ -110,16 +99,11 @@ async function dispatch(s: Services, events: OutboxRow[]) {
 }
 
 /** The scheduled dispatcher: everything pending, oldest first. */
-export async function dispatchOutbox(s: Services, batch = 50): Promise<number> {
-  return dispatch(s, await claim(s, batch));
-}
+export const dispatchOutbox = async (s: Services, batch = 50) => dispatch(s, await claim(s, batch));
+/** The events a request just committed. */
+export const dispatchEvents = async (s: Services, ids: string[]) => (ids.length ? dispatch(s, await claim(s, ids.length, ids)) : 0);
 
-/** Dispatches the events a request just committed (called in the background right after the response). */
-export async function dispatchEvents(s: Services, ids: string[]): Promise<number> {
-  return ids.length ? dispatch(s, await claim(s, ids.length, ids)) : 0;
-}
-
-/** How many rows a statement returned (an update or delete `returning` them). */
+/** How many rows a statement returned. */
 const count = async (sql: Sql, q: string, params: unknown[] = []) => (await sql.query(q, params)).rows.length;
 
 export async function runExpiries(s: Services): Promise<Record<string, number>> {
@@ -130,11 +114,9 @@ export async function runExpiries(s: Services): Promise<Record<string, number>> 
     const listings = await many<{ id: string }>(sql, `select id from listings where status = 'live' and expires_at <= now() order by expires_at limit 500 for update skip locked`);
     for (const l of listings) await applyListingStatus(sql, l.id, 'expired', null, 'expire');
     out.listings = listings.length;
-
     const promos = await many<{ id: string; listing_id: string }>(sql, `update promotion_purchases set status = 'expired', remaining_seconds = 0 where status = 'active' and ends_at <= now() returning id, listing_id`);
     for (const p of promos) await publish(sql, 'PromotionExpired', { purchaseId: p.id, listingId: p.listing_id });
     out.promotions = promos.length;
-
     const proc = await runProcurementTimers(sql, s);
     Object.assign(out, { rfqsClosed: proc.closed, tendersOpened: proc.opened, quotesExpired: proc.expired });
     const cases = await runCaseTimers(sql, s);
@@ -145,8 +127,7 @@ export async function runExpiries(s: Services): Promise<Record<string, number>> 
     out.quotes = await count(sql, `update quote_requests set status = 'expired' where status in ('sent', 'viewed') and expires_at <= now() returning id`);
     out.restrictions = await count(sql, `update seller_restrictions set status = 'expired' where status = 'active' and ends_at <= now() returning id`);
     out.estimates = await count(sql, `update estimate_versions set state = 'expired', updated_at = now() where state = 'issued' and valid_until <= now() returning id`);
-    await sql.query(`delete from otp_codes where created_at < now() - interval '2 days'`);
-    await sql.query(`delete from idempotency_keys where created_at < now() - interval '2 days'`);
+    for (const t of ['otp_codes', 'idempotency_keys']) await sql.query(`delete from ${t} where created_at < now() - interval '2 days'`);
     return out;
   });
 }
@@ -164,8 +145,8 @@ export async function runSavedSearches(s: Services): Promise<number> {
       if (!row) return;
       ss.last_checked_at = row.last_checked_at;
       const now = (await one<{ now: unknown }>(sql, `select now() as now`))!.now;
-      const q = { sort: 'newest', page: 1, ...(typeof ss.query === 'string' ? JSON.parse(ss.query) : ss.query) } as SearchQuery;
-      const total = await searchListings(sql, s, q, { since: new Date(String(ss.last_checked_at)), limit: 50 }).then((r) => r.total, () => 0);
+      const q = { sort: 'newest', page: 1, ...json<object>(ss.query) } as SearchQuery;
+      const total = await searchListings(sql, s, q, { since: date(ss.last_checked_at), limit: 50 }).then((r) => r.total, () => 0);
       await sql.query(`update saved_searches set last_checked_at = $2 where id = $1`, [ss.id, now]);
       if (total > 0) {
         const params = new URLSearchParams(Object.entries(q).filter(([k, v]) => v != null && k !== 'page').map(([k, v]) => [k, String(v)] as [string, string]));
@@ -179,15 +160,12 @@ export async function runSavedSearches(s: Services): Promise<number> {
 }
 
 /**
- * Retention (spec §20.3, windows in the market pack's `privacy.retention`): deletes expired export archives, old
- * sign-in sessions and contact-reveal logs (device ids go first), redacts the website chats of deleted users once
- * their retention has passed (unless a report holds them), and pseudonymises deleted accounts after the holding
- * window. Every step selects only rows it has not done yet, so running it again changes nothing. It runs in the full
- * worker cycle (in-process worker and the daily cron), not in the per-request catch-up: its windows are days long.
+ * Retention (§20.3, `privacy.retention`): purges export archives, old sessions and contact reveals, redacts deleted
+ * users' chats (unless a report holds them) and pseudonymises deleted accounts. Each step selects only rows not yet
+ * done. Full worker cycle only, not the per-request catch-up: its windows are days long.
  */
 export async function runRetention(s: Services): Promise<Record<string, number>> {
-  const r = s.pack.privacy.retention;
-  const out: Record<string, number> = {};
+  const r = s.pack.privacy.retention, out: Record<string, number> = {};
   const archives = await s.db.tx({ kind: 'system' }, (sql) => many<{ id: string; storage_key: string }>(sql,
     `select id, storage_key from data_exports where purged_at is null and created_at < now() - make_interval(days => $1) order by created_at limit 200`, [s.pack.privacy.export.keepDays]));
   for (const a of archives) {
@@ -195,7 +173,6 @@ export async function runRetention(s: Services): Promise<Record<string, number>>
     await s.db.tx({ kind: 'system' }, (sql) => sql.query(`update data_exports set purged_at = now() where id = $1`, [a.id]));
   }
   out.exportsPurged = archives.length;
-
   return s.db.tx({ kind: 'system' }, async (sql) => {
     // Like the expiries, one instance at a time: two would each audit the same pseudonymisation.
     if (!(await one<{ got: boolean }>(sql, `select pg_try_advisory_xact_lock(727276) as got`))?.got) return { ...out, skipped: 1 };
@@ -207,7 +184,6 @@ export async function runRetention(s: Services): Promise<Record<string, number>>
     out.waitlistHashesCleared = await count(sql, `update waitlist set ip_hash = '', device_hash = null where ip_hash <> '' and created_at < now() - interval '2 days' returning 1`);
     out.journeyEventsDeleted = await count(sql, `delete from journey_events where day < current_date - 400 returning 1`);
     out.revealsPseudonymised = await count(sql, `update contact_reveals set device_id = null where device_id is not null and created_at < now() - make_interval(days => $1) returning 1`, [r.contactRevealPseudonymiseDays]);
-
     // Website chats where one side deleted their account, quiet for the retention window and not held by an open report.
     const threads = (await many<{ id: string }>(sql,
       `select t.id from threads t
@@ -221,17 +197,14 @@ export async function runRetention(s: Services): Promise<Record<string, number>>
     out.chatMessagesRedacted = threads.length ? await count(sql, `update messages set body = '', redacted_at = now() where thread_id = any($1::uuid[]) and redacted_at is null returning 1`, [threads]) : 0;
     if (threads.length) await sql.query(`update quote_requests set notes = null, answer_note = null, redacted_at = now() where thread_id = any($1::uuid[]) and redacted_at is null`, [threads]);
     out.chatThreadsRedacted = threads.length;
-
     // Deleted accounts: the held name, phone and email are erased after the holding window.
     const due = await many<{ id: string }>(sql,
       `select id from users where status = 'deleted' and pseudonymised_at is null and coalesce(deleted_at, created_at) < now() - make_interval(days => $1) limit 200`, [r.deletedAccountDays]);
     for (const u of due) {
       await sql.query(`update users set erasure_snapshot = null, pseudonymised_at = now(), display_name = 'Deleted user', phone_e164 = null, email = null where id = $1`, [u.id]);
-      await sql.query(`delete from sessions where user_id = $1`, [u.id]);
-      await sql.query(`delete from otp_codes where user_id = $1`, [u.id]);
-      await sql.query(`delete from thread_reads where user_id = $1`, [u.id]);
+      for (const t of ['sessions', 'otp_codes', 'thread_reads']) await sql.query(`delete from ${t} where user_id = $1`, [u.id]);
       await sql.query(`update contact_reveals set device_id = null where viewer_user_id = $1 and device_id is not null`, [u.id]);
-      await audit(sql, { actorUserId: null, action: 'account.pseudonymised', targetType: 'User', targetId: u.id, reason: 'retention window passed' });
+      await auditAs(sql, null, 'account.pseudonymised', 'User', u.id, undefined, 'retention window passed');
     }
     out.accountsPseudonymised = due.length;
     return out;
@@ -249,14 +222,11 @@ export async function runDocumentJobs(s: Services): Promise<number> {
 export interface WorkerLog { info(obj: object, msg: string): void; error(obj: object, msg: string): void }
 const silent: WorkerLog = { info: () => undefined, error: () => undefined };
 
-/** The full worker cycle, and the catch-up run after ordinary requests (not under the id of the request that started it). */
+/** The full worker cycle, and the catch-up run after requests (not under the id of the request that started it). */
 const WORKER = { prefix: 'worker', route: 'worker', beat: 'worker_cycle', job: 'worker-cycle' };
 const CATCH_UP = { prefix: 'catchup', route: 'catch-up', beat: 'timed_work', job: 'catch-up' };
 
-/**
- * Runs `work` under its own correlation id (`<prefix>-<uuid>`): events it publishes carry it, its log lines and any
- * error report name it, and `ops_heartbeats.<beat>` records when it ran and how it went (read by /health/details).
- */
+/** Runs `work` under its own correlation id (`<prefix>-<uuid>`) and records how it went in `ops_heartbeats.<beat>`. */
 function recorded<T extends { dispatched: number; alerts: number }>(s: Services, { prefix, route, beat, job }: typeof WORKER,
   work: (cycleId: string) => Promise<T>, done?: (r: T, durationMs: number) => void): Promise<T> {
   const cycleId = `${prefix}-${uuidv7()}`;
@@ -281,20 +251,17 @@ function recorded<T extends { dispatched: number; alerts: number }>(s: Services,
 const guarded = <T, F>(s: Services, job: string, run: () => Promise<T>, failed: F, onError?: (e: unknown) => void) =>
   run().catch((e) => { s.errors.capture(e, { tags: { job } }); onError?.(e); return failed; });
 
-/** One full cycle of background work, recorded in `ops_heartbeats.worker_cycle` (an alert fires when it is over 26 h old). */
+/** One full cycle of background work. */
 export async function runWorkerCycle(s: Services, log: WorkerLog = silent) {
   return recorded(s, WORKER, async (cycleId) => {
     const logged = (message: string) => (err: unknown) => log.error({ err, correlationId: cycleId }, message);
     await runDocumentJobs(s);
-    // The assistant retrains from platform activity every few hours (it skips itself in between).
+    // Each job below gates itself (retraining every few hours, the library, engine jobs, the daily backup).
     const assistant = await guarded(s, 'train-assistant', () => trainAssistant(s), null, logged('assistant training failed'));
     const expiries = await runExpiries(s);
     const retention = await runRetention(s);
-    // The weekly library (the only web search): a few keys at a time, at most every few hours.
     const library = await guarded(s, 'library', () => runLibraryJob(s), { failed: 1 });
-    // The design engine's jobs: catalogue, held plan ideas, price check, seller demand, morning summary (each gates itself).
     const engineJobs = await runEngineJobs(s);
-    // The daily backup of the database and listing photos (gates itself to once a day; photo copies every run).
     const backup = await guarded(s, 'backup', () => runBackup(s), { failed: 1 }, logged('backup failed'));
     const alerts = await runSavedSearches(s);
     const dispatched = await dispatchOutbox(s);
@@ -306,34 +273,27 @@ export async function runWorkerCycle(s: Services, log: WorkerLog = silent) {
   });
 }
 
-/**
- * The time-based part of the worker cycle: expiries and deadlines, saved-search alerts, document retries and the
- * outbox. Run by the cron, and opportunistically after ordinary requests (see `catchUpAfterRequests`).
- */
+/** The time-based part of the worker cycle, run by the cron and after ordinary requests (`catchUpAfterRequests`). */
 export async function runTimedWork(s: Services) {
   await runDocumentJobs(s);
   const expiries = await runExpiries(s);
   const alerts = await runSavedSearches(s);
   const dispatched = await dispatchOutbox(s);
-  // On a serverless host the library job also rides on ordinary requests (it gates itself to every few hours).
   await guarded(s, 'library', () => runLibraryJob(s), undefined);
   await guarded(s, 'backup', () => runBackup(s), undefined);
   return { expiries, alerts, dispatched };
 }
 
 /**
- * Serverless hosts may only allow a daily cron. Instead of a per-minute one, ordinary requests run the timed work
- * in the background at most once per `intervalMs` per instance (the expiries take a cross-instance try-lock, so
- * two instances never run them together). Returns the hook to call after each response.
+ * Serverless hosts may only allow a daily cron, so requests run the timed work in the background at most once per
+ * `intervalMs` per instance. Returns the hook to call after each response.
  */
 export function catchUpAfterRequests(s: Services, intervalMs: number, log: (m: string, e?: unknown) => void = () => undefined) {
-  let last = 0;
-  let running = false;
+  let last = 0, running = false;
   return () => {
     const now = Date.now();
     if (intervalMs <= 0 || running || now - last < intervalMs) return;
-    last = now;
-    running = true;
+    last = now; running = true;
     inBackground(() => recorded(s, CATCH_UP, () => runTimedWork(s)).finally(() => { running = false; }), (e) => log('catch-up failed', e));
   };
 }
