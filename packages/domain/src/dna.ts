@@ -2,7 +2,7 @@
  * A layout's DNA (brief 5.3): six traits (footprint, entrance, circulation, private zone, stairs, outdoor) read from the
  * finished design, so options are compared on what a person sees. Two options shown together share at most `DNA_MAX_SHARED`.
  */
-import type { Design, Rect } from './design';
+import type { Design, Rect, Room } from './design';
 import { groundRects } from './shape';
 import { mainBedrooms } from './links';
 import { isHouse } from './building';
@@ -86,8 +86,8 @@ export function footprintShape(d: Design): FootprintShape {
   const rects = groundRects(d).filter((r) => r.kind === 'house');
   if (!rects.length) return 'rectangle';
   const house = houseBlocks(d);
-  const groups: Rect[][] = [];
-  for (const b of house) { const hit = groups.filter((g) => g.some((o) => touching(o, b))); const merged = [b, ...hit.flat()]; for (const h of hit) groups.splice(groups.indexOf(h), 1); groups.push(merged); }
+  let groups: Rect[][] = [];
+  for (const b of house) { const hit = groups.filter((g) => g.some((o) => touching(o, b))); groups = [...groups.filter((g) => !hit.includes(g)), [b, ...hit.flat()]]; }
   if (groups.length >= 2 && d.shape?.kind !== 'split') return 'two-blocks';
   const g = close(raster(rects), 2);
   const rs = regions(g).filter((r) => r.cells * CELL * CELL >= (r.hole ? 4 : 3));
@@ -124,7 +124,7 @@ export function layoutDna(d: Design): LayoutDna {
   const longest = Math.max(0, ...corridors.map((r) => Math.max(r.w, r.d) / Math.max(0.5, Math.min(r.w, r.d))));
   const corrLen = Math.max(0, ...corridors.map((r) => Math.max(r.w, r.d)));
   const open = d.rooms.some((r) => r.kind === 'living-kitchen') || d.brief.kitchen === 'open';
-  const circ: CirculationKind = footprint === 'courtyard' || footprint === 'round' ? 'courtyard'
+  const circulation: CirculationKind = footprint === 'courtyard' || footprint === 'round' ? 'courtyard'
     : corridors.some((r) => /gallery/i.test(r.name)) || (longest >= 3.2 && corrLen >= 6) ? 'corridor'
       : open && sumOf(corridors, areaOf) < 0.06 * d.metrics.grossFloorM2 ? 'open-plan' : 'central-hall';
   const beds = mainBedrooms(d);
@@ -136,11 +136,11 @@ export function layoutDna(d: Design): LayoutDna {
     if (beds.filter((r) => r.storey > 0).length / beds.length >= 0.6) priv = 'upstairs';
     else {
       const bedBlocks = new Set(beds.map((r) => r.block)); const pubBlocks = new Set(pub.map((r) => r.block));
-      const yBeds = beds.reduce((s, r) => s + r.y + r.d / 2, 0) / beds.length, yPub = pub.length ? pub.reduce((s, r) => s + r.y + r.d / 2, 0) / pub.length : frontY;
+      const midY = (rs: Room[]) => rs.reduce((s, r) => s + r.y + r.d / 2, 0) / rs.length, spanX = (rs: Room[]): [number, number] => [Math.min(...rs.map((r) => r.x)), Math.max(...rs.map((r) => r.x + r.w))];
+      const yBeds = midY(beds), yPub = pub.length ? midY(pub) : frontY;
       // Own wing: no living rooms in the bedrooms' blocks, which stand apart or reach out sideways past the living rooms.
       const separate = [...bedBlocks].every((b) => !pubBlocks.has(b));
-      const [p0, p1] = pub.length ? [Math.min(...pub.map((r) => r.x)), Math.max(...pub.map((r) => r.x + r.w))] : [x0, x1];
-      const b0 = Math.min(...beds.map((r) => r.x)), b1 = Math.max(...beds.map((r) => r.x + r.w));
+      const [p0, p1] = pub.length ? spanX(pub) : [x0, x1], [b0, b1] = spanX(beds);
       const overlapX = lap(p0, p1, b0, b1) / Math.max(1, b1 - b0);
       const apart = [...bedBlocks].some((b) => { const bb = blockOf(b); return !!bb && !house.some((o) => o !== bb && !bedBlocks.has(o.id) && !/gallery|link/i.test(o.name) && shares(o, bb, 1.2)); });
       priv = separate && (apart || overlapX < 0.35) ? 'own-wing' : yBeds - yPub >= 2.5 ? 'back' : 'beside';
@@ -163,7 +163,7 @@ export function layoutDna(d: Design): LayoutDna {
     const terrace = d.elements.some((e) => e.storey === 0 && ['veranda', 'pergola'].includes(e.kind) && e.y + e.d / 2 > frontY + (backY - frontY) * 0.6);
     outdoor = front >= Math.max(6, back * 1.2) ? 'front-garden' : side >= 4 && side >= back * 0.8 ? 'side-garden' : terrace ? 'back-terrace' : 'back-garden';
   }
-  return { footprint, entrance, circulation: circ, private: priv, stairs, outdoor };
+  return { footprint, entrance, circulation, private: priv, stairs, outdoor };
 }
 
 /** Whether a trait applies to a layout at all (no stairs in a bungalow, no bedroom zone in a school). */

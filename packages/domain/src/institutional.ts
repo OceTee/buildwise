@@ -63,8 +63,8 @@ export function reliefFor(d: Pick<Design, 'blocks' | 'walls' | 'elements' | 'ope
       const want = w.from + ((w.to - w.from) * k) / (n + 1);
       const spots = Array.from({ length: 41 }, (_, i) => want + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.2).filter((c) => c - W / 2 > w.from + 0.4 && c + W / 2 < w.to - 0.4);
       const c = spots.find((x) => clear(x, ops)); const s = c ?? spots.find((x) => clear(x, ops.filter((o) => o.kind === 'door'))); if (s === undefined) continue;
-      const t = c === undefined ? 0.16 : 0.12; const at = w.out < 0 ? w.at - t - 0.02 : w.at + 0.02;
-      out.push({ kind: c === undefined ? 'screen' : 'feature-wall', storey: 0, ...(w.dir === 'h' ? { x: r2(s - W / 2), y: r2(at), w: W, d: t } : { x: r2(at), y: r2(s - W / 2), w: t, d: W }), heightM: r2(w.storeys * d.storeyHeightM), material, label: 'Bay' });
+      const screen = c === undefined, t = screen ? 0.16 : 0.12, at = w.out < 0 ? w.at - t - 0.02 : w.at + 0.02;
+      out.push({ kind: screen ? 'screen' : 'feature-wall', storey: 0, ...(w.dir === 'h' ? { x: r2(s - W / 2), y: r2(at), w: W, d: t } : { x: r2(at), y: r2(s - W / 2), w: t, d: W }), heightM: r2(w.storeys * d.storeyHeightM), material, label: 'Bay' });
     }
   }
   return out;

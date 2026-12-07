@@ -219,10 +219,11 @@ export function frameAnswerProblems(frames: Frame[], choice: Choice, cfg: Design
   if (!frame) return [`There is no frame "${String(choice.frame)}": choose one of ${frames.map((f) => f.key).join(', ')}.`];
   const out: string[] = [];
   const given = new Map(answered(choice).filter((s) => typeof s.id === 'string' && Array.isArray(s.rooms)).map((s) => [s.id as string, (s.rooms as { kind?: unknown }[]).map((r) => r.kind as RoomKind)]));
+  const kindsIn = (s: FrameStrip) => given.get(s.id) ?? s.rooms.map((r) => r.kind), count = (ks: RoomKind[], k: RoomKind) => ks.filter((x) => x === k).length;
   for (const s of frame.strips) {
-    const kinds = given.get(s.id) ?? s.rooms.map((r) => r.kind);
+    const kinds = kindsIn(s);
     for (const k of new Set(kinds)) {
-      const n = kinds.filter((x) => x === k).length, most = mostOf(s, k, frame.brief, cfg);
+      const n = count(kinds, k), most = mostOf(s, k, frame.brief, cfg);
       if (n > most) out.push(`Strip ${s.id} has ${n} ${k} rooms but holds at most ${most}: move ${n - most} to another strip on floor ${s.storey}.`);
     }
     const cells = kinds.filter((k) => CELLS.has(k)).length, allowed = s.rooms.filter((r) => CELLS.has(r.kind)).length;
@@ -230,9 +231,9 @@ export function frameAnswerProblems(frames: Frame[], choice: Choice, cfg: Design
   }
   for (const floor of [0, 1]) {
     const on = frame.strips.filter((s) => s.storey === floor);
-    const have = on.flatMap((s) => given.get(s.id) ?? s.rooms.map((r) => r.kind));
+    const have = on.flatMap(kindsIn);
     for (const w of tally(on.flatMap((s) => s.rooms))) {
-      const n = have.filter((k) => k === w.kind).length;
+      const n = count(have, w.kind);
       if (n < w.count) out.push(`Floor ${floor} has ${n} ${w.kind} rooms; place all ${w.count}.`);
     }
   }

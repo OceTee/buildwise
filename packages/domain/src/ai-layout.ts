@@ -49,13 +49,14 @@ const within = (r: { x: number; y: number; w: number; d: number }, b: { x: numbe
 const onEdge = (v: number, e: number) => (Math.abs(v - e) <= 0.25 ? e : v);
 const listOf = <T>(v: T[] | undefined) => (Array.isArray(v) ? v : []);
 const cut = (v: unknown, n: number) => String(v).slice(0, n);
+const at = (v: number) => r2(snap(v));
 
 /** Tidies a layout: snapped coordinates, rooms nudged onto block edges, upper floors repeated in tall buildings. */
 export function normaliseLayout(layout: AiLayout, briefIn: Partial<DesignBrief>): AiLayout {
   const brief = normaliseBrief(briefIn);
   const blocks = layout.blocks.map((b) => ({
     ...b, id: cut(b.id, 12), name: cut(b.name, 40),
-    x: r2(snap(b.x)), y: r2(snap(b.y)), w: r2(snap(b.x + b.w) - snap(b.x)), d: r2(snap(b.y + b.d) - snap(b.y)), storeys: Math.max(1, Math.min(10, Math.round(b.storeys))),
+    x: at(b.x), y: at(b.y), w: r2(snap(b.x + b.w) - snap(b.x)), d: r2(snap(b.y + b.d) - snap(b.y)), storeys: Math.max(1, Math.min(10, Math.round(b.storeys))),
   }));
   const byId = new Map(blocks.map((b) => [b.id, b]));
   const rooms = layout.rooms
@@ -69,7 +70,7 @@ export function normaliseLayout(layout: AiLayout, briefIn: Partial<DesignBrief>)
   const elements = listOf(layout.elements)
     .filter((e) => e && ELEMENT_KINDS.includes(e.kind))
     .map((e) => ({
-      kind: e.kind, storey: Math.max(0, Math.round(e.storey ?? 0)), x: r2(snap(e.x)), y: r2(snap(e.y)), w: r2(Math.max(0.1, snap(e.w))), d: r2(Math.max(0.1, snap(e.d))),
+      kind: e.kind, storey: Math.max(0, Math.round(e.storey ?? 0)), x: at(e.x), y: at(e.y), w: r2(Math.max(0.1, snap(e.w))), d: r2(Math.max(0.1, snap(e.d))),
       ...(e.heightM ? { heightM: r2(Math.max(0.3, Math.min(40, e.heightM))) } : {}),
       ...(isMaterial(e.material) ? { material: e.material } : {}),
       ...(e.label ? { label: cut(e.label, 40) } : {}),
@@ -79,9 +80,11 @@ export function normaliseLayout(layout: AiLayout, briefIn: Partial<DesignBrief>)
   const top = Math.max(0, ...rooms.map((r) => r.storey));
   if (brief.storeys >= 4 && top >= 1 && top < brief.storeys - 1) {
     const typical = rooms.filter((r) => r.storey === 1), balconies = elements.filter((e) => e.storey === 1 && e.kind === 'balcony');
-    for (let s = top + 1; s < brief.storeys; s++) rooms.push(...typical.map((r) => ({ ...r, storey: s, name: r.name.replace(/\b1(\d{2})\b/, `${s}$1`).replace(/(Flat|Ward|Shop|Classroom|Office suite) 1/, `$1 ${s}`) })));
+    for (let s = top + 1; s < brief.storeys; s++) {
+      rooms.push(...typical.map((r) => ({ ...r, storey: s, name: r.name.replace(/\b1(\d{2})\b/, `${s}$1`).replace(/(Flat|Ward|Shop|Classroom|Office suite) 1/, `$1 ${s}`) })));
+      elements.push(...balconies.map((e) => ({ ...e, storey: s })));
+    }
     for (const b of blocks) if (typical.some((r) => r.block === b.id)) b.storeys = brief.storeys;
-    for (let s = top + 1; s < brief.storeys; s++) elements.push(...balconies.map((e) => ({ ...e, storey: s })));
   }
   const finishes = listOf(layout.finishes)
     .filter((f) => f && byId.has(String(f.block)) && isMaterial(f.walls))
@@ -113,7 +116,7 @@ function coverage(b: AiLayoutBlock, rooms: AiLayoutRoom[]): { gapM2: number; ove
     const y0 = Math.max(0, cell(r.y - b.y)); const y1 = Math.min(ny, cell(r.y + r.d - b.y));
     for (let j = y0; j < y1; j++) for (let i = x0; i < x1; i++) grid[j * nx + i] = Math.min(255, grid[j * nx + i]! + 1);
   }
-  let gaps = 0; let over = 0; let gapAt: [number, number] | null = null;
+  let gaps = 0, over = 0, gapAt: [number, number] | null = null;
   for (let k = 0; k < grid.length; k++) {
     if (grid[k] === 0) { gaps++; if (!gapAt) gapAt = [r2(b.x + (k % nx) * step), r2(b.y + Math.floor(k / nx) * step)]; }
     else if (grid[k]! > 1) over++;
@@ -150,13 +153,12 @@ export function designFromLayout(plot: Plot, briefIn: Partial<DesignBrief>, raw:
         [c.overlapM2 > 0.3, `Block ${b.id} floor ${s}: rooms overlap by ${c.overlapM2} m².`],
       ]));
     }
-    const above = layout.rooms.filter((r) => r.block === b.id && r.storey >= b.storeys);
-    if (above.length) problems.push(`Block ${b.id} has ${b.storeys} storey(s) but rooms on floor ${above[0]!.storey}.`);
+    const above = layout.rooms.find((r) => r.block === b.id && r.storey >= b.storeys);
+    if (above) problems.push(`Block ${b.id} has ${b.storeys} storey(s) but rooms on floor ${above.storey}.`);
   }
-  for (let i = 0; i < layout.blocks.length; i++) for (let j = i + 1; j < layout.blocks.length; j++) {
-    const a = layout.blocks[i]!; const c = layout.blocks[j]!;
+  layout.blocks.forEach((a, i) => layout.blocks.slice(i + 1).forEach((c) => {
     if (lap(a.x, a.x + a.w, c.x, c.x + c.w) > 0.05 && lap(a.y, a.y + a.d, c.y, c.y + c.d) > 0.05) problems.push(`Blocks ${a.id} and ${c.id} overlap; blocks may touch but not overlap.`);
-  }
+  }));
   const count = (k: RoomKind[]) => layout.rooms.filter((r) => k.includes(r.kind)).length;
   const storeys = Math.max(0, ...layout.blocks.filter((b) => !b.outbuilding).map((b) => b.storeys));
   if (storeys !== brief.storeys) problems.push(`The main building has ${storeys} storey(s); the brief asks for ${brief.storeys}.`);
@@ -178,8 +180,8 @@ export function designFromLayout(plot: Plot, briefIn: Partial<DesignBrief>, raw:
   }
   const uk = ({ apartments: 'flat', hotel: 'guest-room', school: 'classroom', shops: 'shop' } as Partial<Record<string, RoomKind>>)[brief.type];
   if (uk && BUILDING_TYPES[brief.type].units?.perFloor) {
-    const want = Math.max(1, Math.round(brief.units * Math.max(1, brief.storeys - (brief.type === 'hotel' ? 0.5 : 0)) * 0.8));
-    if (count([uk]) < want) problems.push(`Only ${count([uk])} ${uk}s in the whole building; the brief asks for about ${brief.units} per floor.`);
+    const n = count([uk]);
+    if (n < Math.max(1, Math.round(brief.units * Math.max(1, brief.storeys - (brief.type === 'hotel' ? 0.5 : 0)) * 0.8))) problems.push(`Only ${n} ${uk}s in the whole building; the brief asks for about ${brief.units} per floor.`);
   }
   for (const f of brief.features) if (NEEDS_ROOM.has(f) && !count([f as RoomKind])) problems.push(`The brief asks for a ${f} room.`);
 
