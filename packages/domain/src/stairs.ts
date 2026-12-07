@@ -1,8 +1,6 @@
 /**
- * How a stair really runs inside its room: one straight flight, or (where the room is wide enough) two flights folded
- * back on a half landing so it starts and ends at the same end. Which way it runs follows where the halls meet it, so
- * a person can step onto it below and off it above. The 3D model, the walk, the drawings and the openings in the walls
- * all read this one answer.
+ * How a stair runs inside its room: one straight flight, or (in a wide enough room) two flights folded on a half
+ * landing. Its direction follows where the halls meet it below and above. The 3D model, walk, drawings and openings all read it.
  */
 import type { Rect, Room, RoomKind } from './design';
 
@@ -23,7 +21,6 @@ export interface StairRun {
   landing: StairStep | null;
   /** Floor strips at the foot (this storey) and at the head (the storey above). */
   foot: Rect; head: Rect;
-  /** Hall sides at the foot and the head: 'end' (across the stair) or a side. */
   risers: number;
 }
 type Like = Pick<Room, 'x' | 'y' | 'w' | 'd' | 'kind' | 'storey'>;
@@ -63,7 +60,7 @@ export function stairRun(rooms: Like[], r: Like, riseM = 3): StairRun {
   const risers = Math.max(10, Math.round(riseM / 0.175));
   const short = Math.min(r.w, r.d);
   const axis: 'x' | 'y' = r.w >= r.d ? 'x' : 'y';
-  const L = axis === 'x' ? r.w : r.d; const W = axis === 'x' ? r.d : r.w;
+  const [L, W] = axis === 'x' ? [r.w, r.d] : [r.d, r.w];
   const place = (u0: number, u1: number, v0: number, v1: number, low: boolean): Rect => {
     const a = low ? u0 : L - u1; const b = low ? u1 : L - u0;
     return axis === 'x' ? { x: r.x + a, y: r.y + v0, w: b - a, d: v1 - v0 } : { x: r.x + v0, y: r.y + a, w: v1 - v0, d: b - a };
@@ -83,9 +80,8 @@ export function stairRun(rooms: Like[], r: Like, riseM = 3): StairRun {
   }
   const at = (low: boolean) => { const f = score(rooms, strip(r, axis, low, STAIR_LANDING_M), r.storey); const h = score(rooms, strip(r, axis, !low, STAIR_LANDING_M), r.storey + 1); return Math.min(f, h) * 10 + f + h + (low ? 0.01 : 0); };
   const low = at(true) >= at(false);
-  // Up against the far end, leaving room to step off at the top.
-  // A landing at the foot (to step onto from a side door and turn) when the run is long enough to keep the goings
-  // comfortable (0.23 m or more); otherwise the flight starts just inside the foot as before.
+  // Up against the far end, leaving room to step off at the top; a landing at the foot (to step on from a side door and
+  // turn) when the run keeps the goings comfortable (0.23 m or more), else the flight starts just inside the foot.
   const topM = Math.min(0.7, L * 0.16); const footM = (L - topM - 0.9) / (risers - 1) >= 0.23 ? 0.9 : (L - topM - 0.8) / (risers - 1) >= 0.21 ? 0.8 : 0.1;
   const go = Math.min(0.28, (L - topM - footM) / (risers - 1));
   const first = L - topM - (risers - 1) * go;

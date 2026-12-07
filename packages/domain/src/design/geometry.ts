@@ -1,12 +1,12 @@
 /** Plan geometry shared by the engine: rectangles, their edges, the walls they share and the open air beyond them. */
 
-import { round } from '../num';
+import { r2, r3 } from '../num';
 import type { Opening, Rect, Room, Wall } from './types';
 
 /** A rectangle shrunk to whole centimetres on every side, so plans drawn in it survive the Design Studio's 1 cm snap. */
 export function cmInside(r: Rect): Rect {
   const x = Math.ceil(r.x * 100 - 1e-6) / 100; const y = Math.ceil(r.y * 100 - 1e-6) / 100;
-  return { x, y, w: round(Math.floor((r.x + r.w) * 100 + 1e-6) / 100 - x, 2), d: round(Math.floor((r.y + r.d) * 100 + 1e-6) / 100 - y, 2) };
+  return { x, y, w: r2(Math.floor((r.x + r.w) * 100 + 1e-6) / 100 - x), d: r2(Math.floor((r.y + r.d) * 100 + 1e-6) / 100 - y) };
 }
 
 /** Point in polygon (even-odd), plan metres. */
@@ -18,7 +18,7 @@ export function pointInPolygon(x: number, y: number, poly: [number, number][]): 
   }
   return inside;
 }
-/** A rectangle wholly inside a polygon: its corners inside (with a little tolerance), and no polygon corner poking into it. */
+/** A rectangle wholly inside a polygon: its corners inside (with a little tolerance), no polygon corner poking into it. */
 export function rectInPolygon(r: Rect, poly: [number, number][]): boolean {
   const e = 0.03;
   const corners: [number, number][] = [
@@ -29,7 +29,7 @@ export function rectInPolygon(r: Rect, poly: [number, number][]): boolean {
 }
 
 /** Turned round across the ground it may stand on. */
-export const flipIn = (e: Rect) => <T extends Rect>(r: T): T => ({ ...r, x: round(e.x + e.w - (r.x - e.x) - r.w, 3) });
+export const flipIn = (e: Rect) => <T extends Rect>(r: T): T => ({ ...r, x: r3(e.x + e.w - (r.x - e.x) - r.w) });
 
 /** Clear distance between two rectangles (0 when they touch or overlap). */
 export function clearance(a: Rect, b: Rect): number {
@@ -44,7 +44,7 @@ export function bbox(rs: Rect[]): Rect {
   return roundRect({ x, y, w: Math.max(...rs.map((r) => r.x + r.w)) - x, d: Math.max(...rs.map((r) => r.y + r.d)) - y });
 }
 
-export function roundRect(r: Rect): Rect { return { x: round(r.x, 3), y: round(r.y, 3), w: round(r.w, 3), d: round(r.d, 3) }; }
+export function roundRect(r: Rect): Rect { return { x: r3(r.x), y: r3(r.y), w: r3(r.w), d: r3(r.d) }; }
 
 /** A plan position as whole millimetres, for comparing and keying lines. */
 export const key = (n: number) => Math.round(n * 1000);
@@ -80,8 +80,7 @@ export function outsidePieces(r: Room, rooms: Room[]): Edge[] {
     }
     const ks = [...cuts].sort((p, q) => p - q).map((k) => k / 1000);
     const [nx, ny] = OUTWARD[e.side];
-    // Every probe of this edge stands on one line just outside it, within the edge's span: only rooms across that
-    // line and near that span can hold one (a looser form of `within`, which still decides each probe).
+    // Every probe stands on one line just outside the edge: only rooms across it near the span can hold one (`within` decides).
     const line = e.dir === 'h' ? e.at + ny * PROBE : e.at + nx * PROBE;
     const across = others.filter((o) => (e.dir === 'h'
       ? line > o.y + 1e-4 && line < o.y + o.d - 1e-4 && o.x + o.w > e.from - 0.01 && o.x < e.to + 0.01
@@ -90,7 +89,7 @@ export function outsidePieces(r: Room, rooms: Room[]): Edge[] {
       const a = ks[i]!; const b = ks[i + 1]!; const mid = (a + b) / 2;
       const [px, py] = e.dir === 'h' ? [mid, line] : [line, mid];
       if (across.some((o) => within(o, px, py))) continue;
-      const last = out[out.length - 1];
+      const last = out.at(-1);
       if (last && last.side === e.side && Math.abs(last.to - a) < 1e-6) last.to = b;
       else out.push({ ...e, from: a, to: b });
     }
@@ -100,7 +99,7 @@ export function outsidePieces(r: Room, rooms: Room[]): Edge[] {
 
 /** The stretch of wall two rectangles share, if any. */
 export function shared(r: Rect, o: Rect): Edge | null {
-  // Rectangles clearly apart share nothing (a looser test than the one below, so it never turns away a real match).
+  // Clearly apart: a looser test than the one below, so it never turns away a real match.
   if (r.x > o.x + o.w + 1e-3 || o.x > r.x + r.w + 1e-3 || r.y > o.y + o.d + 1e-3 || o.y > r.y + r.d + 1e-3) return null;
   for (const e of edges(r)) {
     for (const f of edges(o)) {
@@ -125,17 +124,20 @@ export const longestFirst = (p: { from: number; to: number }, q: { from: number;
 export const windowWalls = (openings: Opening[], roomId: string) =>
   new Set(openings.filter((o) => o.roomId === roomId && o.kind === 'window').map((o) => `${o.dir}:${key(o.at)}`)).size;
 
+/** A wall on one of a rectangle's two edges across its direction, and that edge's span along it. */
+const onEdge = (r: Rect, w: Wall) => {
+  const [a0, a1, from, to] = w.dir === 'h' ? [r.y, r.y + r.d, r.x, r.x + r.w] : [r.x, r.x + r.w, r.y, r.y + r.d];
+  return { on: Math.abs(w.at - a0) < 1e-6 || Math.abs(w.at - a1) < 1e-6, from, to };
+};
+
 /** True when a wall lies along one of the room's edges. */
 export function touches(r: Rect, w: Wall): boolean {
-  return w.dir === 'h'
-    ? (Math.abs(w.at - r.y) < 1e-6 || Math.abs(w.at - (r.y + r.d)) < 1e-6) && Math.min(w.to, r.x + r.w) - Math.max(w.from, r.x) > 0.05
-    : (Math.abs(w.at - r.x) < 1e-6 || Math.abs(w.at - (r.x + r.w)) < 1e-6) && Math.min(w.to, r.y + r.d) - Math.max(w.from, r.y) > 0.05;
+  const { on, from, to } = onEdge(r, w);
+  return on && Math.min(w.to, to) - Math.max(w.from, from) > 0.05;
 }
 
 /** True when a wall lies on the boundary of a block. */
 export function onRect(b: Rect, w: Wall): boolean {
-  const mid = (w.from + w.to) / 2;
-  return w.dir === 'h'
-    ? (Math.abs(w.at - b.y) < 1e-6 || Math.abs(w.at - (b.y + b.d)) < 1e-6) && mid >= b.x - 1e-6 && mid <= b.x + b.w + 1e-6
-    : (Math.abs(w.at - b.x) < 1e-6 || Math.abs(w.at - (b.x + b.w)) < 1e-6) && mid >= b.y - 1e-6 && mid <= b.y + b.d + 1e-6;
+  const { on, from, to } = onEdge(b, w); const mid = (w.from + w.to) / 2;
+  return on && mid >= from - 1e-6 && mid <= to + 1e-6;
 }

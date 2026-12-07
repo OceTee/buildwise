@@ -1,7 +1,7 @@
 /** Where a building may stand: the building lines, the ground the person chose, and room sizes scaled to it. */
 
 import { isHouse } from '../building';
-import { round } from '../num';
+import { r2, r3 } from '../num';
 import { parkingDepthFor } from '../parking';
 import { normaliseBrief } from './brief';
 import { programme, type Item } from './programme';
@@ -12,10 +12,7 @@ export function buildingLines(plot: Plot, cfg: DesignConfig = DEFAULT_DESIGN_CON
   const sb = cfg.setbacksM;
   return { x: sb.side, y: sb.front, w: plot.widthM - 2 * sb.side, d: plot.depthM - sb.front - sb.rear };
 }
-/**
- * The rules with room sizes scaled to the ground the person chose: a larger area makes larger rooms (and halls in
- * proportion), a smaller one smaller rooms, never under the minimums. Without a chosen area nothing changes.
- */
+/** The rules with room sizes (and halls in proportion) scaled to the ground the person chose, never under the minimums. */
 export function sizedConfig(plot: Plot, brief: DesignBrief, cfg: DesignConfig, fill = 1): DesignConfig {
   if (cfg.sizeScale !== undefined || !isHouse(brief.type)) return cfg;
   // Without a chosen area, the rooms follow the brief's own room scale (a floor-area range, a resize, the ladder).
@@ -34,47 +31,45 @@ export function scaleRooms(cfg: DesignConfig, k: number): DesignConfig {
   const s = k > 1 ? Math.sqrt(k) : 1;
   const rooms = Object.fromEntries(Object.entries(cfg.rooms).map(([kind, r]) => {
     const f = HABITABLE.has(kind as RoomKind) || kind === 'kitchen' ? k : Math.min(k, 1.25);
-    return [kind, { ...r, targetM2: Math.max(r.minM2, round(r.targetM2 * f, 2)) }];
+    return [kind, { ...r, targetM2: Math.max(r.minM2, r2(r.targetM2 * f)) }];
   })) as DesignConfig['rooms'];
   return {
-    ...cfg, rooms, sizeScale: round(s, 3),
-    maxHouseHallM: round(cfg.maxHouseHallM * Math.min(s, 1.35), 2), maxHousePassageM: round(cfg.maxHousePassageM * Math.min(s, 1.25), 2),
+    ...cfg, rooms, sizeScale: r3(s), maxHouseHallM: r2(cfg.maxHouseHallM * Math.min(s, 1.35)), maxHousePassageM: r2(cfg.maxHousePassageM * Math.min(s, 1.25)),
   };
 }
 
 /** The buildable area inside the setbacks, and where the house can start once the parking in front is kept clear. */
 export function siteFrame(plot: Plot, brief: DesignBrief, cfg: DesignConfig) {
   const envelope = buildingLines(plot, cfg);
-  // Room kept in front for the cars when they park there (or Kọ́léNest decides and a row by the gate holds them).
+  // Room kept in front for the cars when they park there (or a row by the gate holds them).
   const pos = brief.parkingPosition ?? 'auto';
   const front = pos === 'front' || pos === 'under' || (pos === 'auto' && brief.parking <= 4);
   const parkDepth = !brief.parking || !front ? 0
     : brief.parking <= 2 ? cfg.parking.depthM + 0.5 : parkingDepthFor(brief.parking, envelope.w, cfg.parking);
   // The building lines cut to the box from (x0, y0) to (x1, y1).
   const clip = (x0: number, y0: number, x1: number, y1: number): Rect => {
-    const x = round(Math.max(envelope.x, x0), 2), y = round(Math.max(envelope.y, y0), 2);
-    return { x, y, w: round(Math.min(envelope.x + envelope.w, x1) - x, 2), d: round(Math.min(envelope.y + envelope.d, y1) - y, 2) };
+    const x = r2(Math.max(envelope.x, x0)), y = r2(Math.max(envelope.y, y0));
+    return { x, y, w: r2(Math.min(envelope.x + envelope.w, x1) - x), d: r2(Math.min(envelope.y + envelope.d, y1) - y) };
   };
   if (brief.region && !brief.site) {
-    // The person marked a region: the building is placed within its bounds (and the building lines) and must stay inside
-    // the region itself (the `region` check); cars park in front of it, or on what is left.
+    // A marked region: the building stands within its bounds (the `region` check keeps it inside); cars park in front.
     const xs = brief.region.map((p) => p[0]), ys = brief.region.map((p) => p[1]);
     const zone = clip(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
-    return { envelope: zone, fy0: round(Math.max(zone.y, parkDepth), 2) };
+    return { envelope: zone, fy0: r2(Math.max(zone.y, parkDepth)) };
   }
   if (brief.site) {
-    // The person chose the ground: the building stays inside it (and the building lines); cars park on what is left.
-    const z = brief.site;
-    const zone = clip(z.x, z.y, z.x + z.w, z.y + z.d);
+    // Chosen ground: the building stays inside it; cars park on what is left.
+    const { x, y, w, d } = brief.site;
+    const zone = clip(x, y, x + w, y + d);
     return { envelope: zone, fy0: zone.y };
   }
-  return { envelope, fy0: round(Math.max(envelope.y, parkDepth), 2) };
+  return { envelope, fy0: r2(Math.max(envelope.y, parkDepth)) };
 }
 
 /** The buildable area inside the setbacks, and the front depth kept for parking. */
 export function siteLimits(
   plot: Plot, brief: Partial<DesignBrief>, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG,
 ): { envelope: Rect; forecourtY: number } {
-  const f = siteFrame(plot, normaliseBrief(brief), cfg);
-  return { envelope: f.envelope, forecourtY: f.fy0 };
+  const { envelope, fy0 } = siteFrame(plot, normaliseBrief(brief), cfg);
+  return { envelope, forecourtY: fy0 };
 }
