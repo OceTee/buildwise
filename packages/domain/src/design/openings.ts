@@ -18,6 +18,9 @@ const PRIVATE: RoomKind[] = ['bathroom', 'ensuite', 'wc', 'store', 'master', 'be
 export const HIGH_LIT: ReadonlySet<RoomKind> = new Set(['store', 'stair', 'plant', 'loading', 'laundry']);
 
 type Span = [number, number];
+export const lenOf = (e: { from: number; to: number }) => e.to - e.from;
+type Line = { dir: 'h' | 'v'; at: number };
+export const sameLine = (a: Line, b: Line, tol = 1e-6) => a.dir === b.dir && Math.abs(a.at - b.at) < tol;
 type Add = (o: Omit<Opening, 'id'>) => void;
 const centred = (from: number, to: number, w: number) => {
   const c = (from + to) / 2;
@@ -38,11 +41,11 @@ export function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], bri
     add({ storey: r.storey, kind: 'window', dir: e.dir, at: r3(e.at), from, to, sillM, headM, external: true, roomId: r.id, label });
   const door = (r: Room, e: Edge, w: number, external: boolean, label: string, at: 'centre' | 'end' = 'centre') => {
     const atM = r3(e.at);
-    const span = e.to - e.from;
+    const span = lenOf(e);
     const neighbour = span >= 2 * cfg.minDoorM + 0.4 && !external && house && r.storey === 0 && rooms.find((other) => {
       if (other === r || other.storey !== r.storey) return false;
       const edge = shared(r, other);
-      return edge?.dir === e.dir && Math.abs(edge.at - e.at) < 1e-3 && edge.from <= e.from && edge.to >= e.to;
+      return !!edge && sameLine(edge, e, 1e-3) && edge.from <= e.from && edge.to >= e.to;
     });
     const style: PassageStyle | undefined = neighbour
       ? ((LIVING_KINDS.has(r.kind) && (LIVING_KINDS.has(neighbour.kind) || neighbour.kind === 'corridor'))
@@ -76,9 +79,9 @@ export function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], bri
       const e = longest(outside);
       if (house && r.glazing === 'full-height') {
         // A gallery: glass between piers, wide doors to the court or garden on its longest side.
-        const doorsOn = e && e.to - e.from >= 3 ? e : undefined;
+        const doorsOn = e && lenOf(e) >= 3 ? e : undefined;
         for (const g of outside) {
-          const L = g.to - g.from; if (L < 1.4) continue;
+          const L = lenOf(g); if (L < 1.4) continue;
           const n = Math.max(1, Math.round(L / 2.5)); const bay = L / n;
           for (let k = 0; k < n; k++) {
             const way = g === doorsOn && k === Math.floor(n / 2) && !(r.name === 'Entrance hall' && g.side === 'front');
@@ -89,14 +92,14 @@ export function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], bri
       } else if (!house) {
         // Larger buildings: a window every few metres.
         for (const g of outside) {
-          const n = Math.floor((g.to - g.from) / 2.4) || (g.to - g.from >= 1 ? 1 : 0); const bay = (g.to - g.from) / n;
+          const n = Math.floor(lenOf(g) / 2.4) || (lenOf(g) >= 1 ? 1 : 0); const bay = lenOf(g) / n;
           for (let k = 0; k < n; k++) {
             addWindow(r, g, centred(g.from + bay * k, g.from + bay * (k + 1), Math.min(1.5, bay - 0.4)), sill, head, `${r.name} window`);
           }
         }
-      } else if (Math.max(r.w, r.d) > 3 && e && e.to - e.from >= 0.9) {
+      } else if (Math.max(r.w, r.d) > 3 && e && lenOf(e) >= 0.9) {
         // No dark passages: a hall over 3 m long gets a window.
-        addWindow(r, e, centred(e.from, e.to, Math.min(1.2, e.to - e.from - 0.3)), sill, head, `${r.name} window`);
+        addWindow(r, e, centred(e.from, e.to, Math.min(1.2, lenOf(e) - 0.3)), sill, head, `${r.name} window`);
       }
       continue;
     }
@@ -133,14 +136,24 @@ export function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], bri
         if (e) door(r, e, cfg.doorM.external, true, `${r.name} entrance`);
       }
     }
+    if (r.kind === 'kitchen') {
+      const dining = same.find((h) => h.kind === 'dining' && shared(r, h));
+      const e = dining && shared(r, dining)!;
+      if (e && lenOf(e) >= 1.2 && !out.some((o) => o.roomId === r.id && o.kind === 'door' && sameLine(o, e))) {
+        door(r, e, cfg.doorM.internal, false, 'Kitchen to dining door');
+      }
+    }
+    const exit = (e: Edge | undefined, least: number, w: number | ((e: Edge) => number), label: string, at?: 'end') => {
+      if (e && lenOf(e) >= least) door(r, e, typeof w === 'number' ? w : w(e), true, label, at);
+    };
     if (r.storey === 0 && living) {
       // An entrance hall on the street takes the front door: the visitor arrives in a hall, not the lounge.
       const entry = rooms.find((c) => c.kind === 'corridor' && c.storey === 0 && c.name === 'Entrance hall' && !!streetward(outsideOf.get(c.id)!));
       if (entry && !out.some((o) => o.label === 'Front door')) {
         const side = cfg.entrySide
-          ? outsideOf.get(entry.id)!.filter((x) => x.dir === 'v' && x.to - x.from >= cfg.doorM.entrance + 0.4).sort(longestFirst)[0] : undefined;
+          ? outsideOf.get(entry.id)!.filter((x) => x.dir === 'v' && lenOf(x) >= cfg.doorM.entrance + 0.4).sort(longestFirst)[0] : undefined;
         const e = side ?? streetward(outsideOf.get(entry.id)!)!;
-        door(entry, e, Math.min(cfg.doorM.entrance, e.to - e.from - 0.2), true, 'Front door');
+        door(entry, e, Math.min(cfg.doorM.entrance, lenOf(e) - 0.2), true, 'Front door');
       }
       // Else the living room's street side, its hall, a street hall elsewhere (a pavilion plan), any outside wall.
       const front = entry ? undefined : streetward(outside);
@@ -154,39 +167,21 @@ export function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], bri
       // Still no door: wide off the dining room or lounge.
       const hub = !out.some((o) => o.roomId === r.id && o.kind === 'door') && same.find((h) => (h.kind === 'dining' || h.kind === 'lounge') && shared(r, h));
       const e = hub && shared(r, hub)!;
-      if (e && e.to - e.from >= 1.4) door(r, e, Math.min(2.4, e.to - e.from - 0.4), false, `${r.name} opening`);
+      if (e && lenOf(e) >= 1.4) door(r, e, Math.min(2.4, lenOf(e) - 0.4), false, `${r.name} opening`);
+      if (courtyard) exit(longest(outside.filter((e) => e.side === 'rear')), 3, 1.8, 'Garden doors', 'end');
     }
-    if (r.kind === 'kitchen') {
-      const dining = same.find((h) => h.kind === 'dining' && shared(r, h));
-      const e = dining && shared(r, dining)!;
-      if (e && e.to - e.from >= 1.2 && !out.some((o) => o.roomId === r.id && o.kind === 'door' && Math.abs(o.at - e.at) < 1e-6 && o.dir === e.dir)) {
-        door(r, e, cfg.doorM.internal, false, 'Kitchen to dining door');
-      }
-    }
-    if (r.storey === 0 && living && courtyard) {
-      const back = longest(outside.filter((e) => e.side === 'rear'));
-      if (back && back.to - back.from >= 3) door(r, back, 1.8, true, 'Garden doors', 'end');
-    }
-    if (r.storey === 0 && r.kind === 'kitchen') {
-      const side = longest(outside.filter((e) => e.side !== 'front'));
-      if (side && side.to - side.from >= cfg.doorM.external + 2.1) door(r, side, cfg.doorM.external, true, 'Kitchen door', 'end');
-    }
-    if (r.storey === 0 && r.kind === 'shop') {
-      const front = streetward(outside);
-      if (front && front.to - front.from >= 1.5) door(r, front, Math.min(2.4, front.to - front.from - 0.4), true, `${r.name} front`);
-    }
-    if (r.storey === 0 && r.kind === 'loading') {
-      const e = streetward(outside) ?? longest(outside);
-      if (e && e.to - e.from >= 3.4) door(r, e, 3.0, true, 'Loading door');
-    }
-    if (r.storey === 0 && (r.kind === 'hall' || r.kind === 'warehouse')) {
-      const e = longest(outside.filter((x) => x.side !== 'front')) ?? longest(outside);
-      if (e && e.to - e.from >= 2.2) door(r, e, 1.8, true, 'Fire exit', 'end');
+    if (r.storey === 0) {
+      const back = longest(outside.filter((e) => e.side !== 'front'));
+      if (r.kind === 'kitchen') exit(back, cfg.doorM.external + 2.1, cfg.doorM.external, 'Kitchen door', 'end');
+      // Shops open to the street; loading bays and halls get wide doors and fire exits.
+      if (r.kind === 'shop') exit(streetward(outside), 1.5, (e) => Math.min(2.4, lenOf(e) - 0.4), `${r.name} front`);
+      if (r.kind === 'loading') exit(streetward(outside) ?? longest(outside), 3.4, 3.0, 'Loading door');
+      if (r.kind === 'hall' || r.kind === 'warehouse') exit(back ?? longest(outside), 2.2, 1.8, 'Fire exit', 'end');
     }
     if (r.kind === 'stair') {
       for (const e of stairOpenings(rooms, r, cfg.storeyHeightM)) {
-        const w = Math.min(e.to - e.from - 0.1, 2.2); const [a, b] = centred(e.from, e.to, w); const at = r3(e.at);
-        const onLine = (k: Wall | Opening) => k.storey === e.storey && k.dir === e.dir && Math.abs(k.at - at) < 1e-6;
+        const w = Math.min(lenOf(e) - 0.1, 2.2); const [a, b] = centred(e.from, e.to, w); const at = r3(e.at);
+        const onLine = (k: Wall | Opening) => k.storey === e.storey && sameLine(k, { dir: e.dir, at });
         const wall = walls.some((k) => onLine(k) && k.from <= a + 1e-6 && k.to >= b - 1e-6);
         if (wall && w >= 0.6 && !out.some((o) => onLine(o) && Math.min(b, o.to) - Math.max(a, o.from) > 1e-6)) {
           add({ ...doorOp(e.storey, e, [a, b], cfg.doorHeightM, false, r.id, 'Stair opening'), passage: 'open' });
@@ -199,7 +194,7 @@ export function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], bri
     if (!sorted.length) continue;
     if (WET.has(r.kind) || HIGH_LIT.has(r.kind) || r.kind === 'warehouse') {
       const e = sorted[0]!;
-      const w = Math.min(cfg.window.wetWidthM, e.to - e.from - 0.3);
+      const w = Math.min(cfg.window.wetWidthM, lenOf(e) - 0.3);
       if (w >= 0.3) addWindow(r, e, centred(e.from, e.to, w), cfg.window.wetSillM, cfg.window.wetSillM + cfg.window.wetHeightM, `${r.name} window`);
       continue;
     }
@@ -208,7 +203,7 @@ export function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], bri
     let crossDone = false;
     for (const e of sorted) {
       if (needM2 <= 0 && crossDone) break;
-      const onWall = (o: Opening) => o.storey === r.storey && o.dir === e.dir && Math.abs(o.at - e.at) < 1e-6;
+      const onWall = (o: Opening) => o.storey === r.storey && sameLine(o, e);
       // The longest stretch clear of doors, with 0.3 m returns.
       const span = clearOf(e.from + 0.3, e.to - 0.3, out.filter((o) => o.kind === 'door' && onWall(o)), 0.3, 0.6)
         .sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]))[0];
@@ -236,9 +231,9 @@ export function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], bri
       const r = rooms.find((x) => x.storey === 0 && x.kind === kind && mine(x));
       if (!r) continue;
       const outside = outsideOf.get(r.id)!;
-      const side = cfg.entrySide ? outside.filter((x) => x.dir === 'v' && x.to - x.from >= 1.4).sort(longestFirst)[0] : undefined;
+      const side = cfg.entrySide ? outside.filter((x) => x.dir === 'v' && lenOf(x) >= 1.4).sort(longestFirst)[0] : undefined;
       const e = side ?? streetward(outside) ?? longest(outside);
-      if (e && e.to - e.from >= 1.2) { door(r, e, Math.min(1.8, e.to - e.from - 0.2), true, 'Main entrance'); break; }
+      if (e && lenOf(e) >= 1.2) { door(r, e, Math.min(1.8, lenOf(e) - 0.2), true, 'Main entrance'); break; }
     }
   }
   return clearOfDoors(out, rooms, outsideOf);
@@ -254,7 +249,7 @@ export function trueOpenings(ops: Opening[], shape: Shape | undefined, walls: Wa
     const others = ops.filter((p) => p !== o && p.storey === o.storey && p.dir === 'h' && Math.abs(p.at - o.at) < 1e-3);
     const lo = Math.max(w ? w.from + 0.12 : o.from, ...others.filter((p) => p.to <= o.from + 1e-6).map((p) => p.to + 0.15));
     const hi = Math.min(w ? w.to - 0.12 : o.to, ...others.filter((p) => p.from >= o.to - 1e-6).map((p) => p.from - 0.15));
-    const c = (o.from + o.to) / 2, want = (o.to - o.from) / k;
+    const c = (o.from + o.to) / 2, want = lenOf(o) / k;
     const from = Math.max(lo, Math.min(c - want / 2, hi - want)), to = Math.min(hi, Math.max(c + want / 2, lo + want));
     return to - from > 0.2 ? { ...o, from: r3(from), to: r3(to) } : o;
   });
@@ -263,7 +258,7 @@ export function trueOpenings(ops: Opening[], shape: Shape | undefined, walls: Wa
 /** A window by an external door (a hall may get its window before the front door) moves to the longest clear stretch, or goes. */
 function clearOfDoors(out: Opening[], rooms: Room[], outsideOf: Map<string, Edge[]>): Opening[] {
   const gap = 0.15;
-  const clash = (a: Opening, b: Opening) => a !== b && a.storey === b.storey && a.dir === b.dir && Math.abs(a.at - b.at) < 1e-6
+  const clash = (a: Opening, b: Opening) => a !== b && a.storey === b.storey && sameLine(a, b)
     && Math.min(a.to, b.to) - Math.max(a.from, b.from) > -gap + 1e-6;
   const kept = [...out];
   for (const w of out) {
@@ -272,11 +267,11 @@ function clearOfDoors(out: Opening[], rooms: Room[], outsideOf: Map<string, Edge
     const others = kept.filter((o) => o !== w && o.storey === w.storey);
     let best: { e: Edge; from: number; to: number } | null = null;
     for (const e of room ? outsideOf.get(room.id) ?? [] : []) {
-      const free = clearOf(e.from + 0.2, e.to - 0.2, others.filter((o) => o.dir === e.dir && Math.abs(o.at - e.at) < 1e-3), gap, 0.45);
-      for (const [p, q] of free) if (q - p >= 0.45 && (!best || q - p > best.to - best.from)) best = { e, from: p, to: q };
+      const free = clearOf(e.from + 0.2, e.to - 0.2, others.filter((o) => sameLine(o, e, 1e-3)), gap, 0.45);
+      for (const [p, q] of free) if (q - p >= 0.45 && (!best || q - p > lenOf(best))) best = { e, from: p, to: q };
     }
     if (!best) { kept.splice(kept.indexOf(w), 1); continue; }
-    const [from, to] = centred(best.from, best.to, Math.min(w.to - w.from, best.to - best.from));
+    const [from, to] = centred(best.from, best.to, Math.min(lenOf(w), lenOf(best)));
     kept[kept.indexOf(w)] = { ...w, dir: best.e.dir, at: r3(best.e.at), from, to };
   }
   return kept;
@@ -288,9 +283,9 @@ function ownDoors(rooms: Room[], out: Opening[], add: Add, cfg: DesignConfig) {
     const beds = rooms.filter((b) => b.storey === r.storey && (b.kind === 'master' || b.kind === 'bedroom') && sharedLength(r, b) >= cfg.minDoorM + 0.2);
     const own = beds.find((b) => r.name.startsWith(b.name)) ?? beds.find((b) => b.kind === 'master') ?? beds[0]; if (!own) continue;
     const e = shared(r, own)!;
-    if (out.some((o) => o.kind === 'door' && o.storey === r.storey && o.dir === e.dir && Math.abs(o.at - e.at) < 1e-3
+    if (out.some((o) => o.kind === 'door' && o.storey === r.storey && sameLine(o, e, 1e-3)
       && Math.min(o.to, e.to) - Math.max(o.from, e.from) > 0.35)) continue;
-    add(doorOp(r.storey, e, centred(e.from, e.to, Math.min(cfg.doorM.wet, e.to - e.from - 0.2)), cfg.doorHeightM, false, r.id, 'Ensuite door'));
+    add(doorOp(r.storey, e, centred(e.from, e.to, Math.min(cfg.doorM.wet, lenOf(e) - 0.2)), cfg.doorHeightM, false, r.id, 'Ensuite door'));
   }
 }
 
@@ -304,7 +299,7 @@ function connect(rooms: Room[], out: Opening[], add: Add, cfg: DesignConfig, bri
     const r = byId.get(o.roomId);
     const x = r && rooms.find((y) => {
       const e = y.id !== r.id && y.storey === o.storey && shared(r, y);
-      return !!e && e.dir === o.dir && Math.abs(e.at - o.at) < 1e-3 && Math.min(e.to, o.to) - Math.max(e.from, o.from) > 0.1;
+      return !!e && sameLine(e, o, 1e-3) && Math.min(e.to, o.to) - Math.max(e.from, o.from) > 0.1;
     });
     acrossCache.set(o, x);
     return x;
@@ -344,7 +339,7 @@ function connect(rooms: Room[], out: Opening[], add: Add, cfg: DesignConfig, bri
         .sort((p, q) => rank(p) - rank(q) || len(q) - len(p))[0];
       if (!host) return false;
       const e = shared(r, host)!;
-      const wide = Math.min(r.kind === 'corridor' || host.kind === 'corridor' ? 1.6 : cfg.doorM.internal, e.to - e.from - 0.2);
+      const wide = Math.min(r.kind === 'corridor' || host.kind === 'corridor' ? 1.6 : cfg.doorM.internal, lenOf(e) - 0.2);
       add(doorOp(r.storey, e, centred(e.from, e.to, wide), cfg.doorHeightM, false, (r.kind === 'corridor' ? host : r).id, `${r.name} opening`));
       return true;
     });
