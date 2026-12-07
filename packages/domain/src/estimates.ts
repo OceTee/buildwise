@@ -239,7 +239,7 @@ export function parseQuantityCsv(text: string, defaultSection: string, maxRows =
     const unit = normalizeUnit(unitRaw);
     const message = !description ? 'Description is empty.' : qty == null || qty < 0n ? `Quantity "${c[ci.q] ?? ''}" is not a number.` : !unit ? `Unit "${unitRaw}" is not recognised.` : null;
     if (message) errors.push({ row, message });
-    else rows.push({ row, section: (ci.s >= 0 && c[ci.s]) || defaultSection, description: description.slice(0, 300), specification: ci.sp >= 0 ? c[ci.sp] || null : null, quantity: qty!, unit: unit!, originalUnit: unitRaw, notes: ci.n >= 0 ? c[ci.n] || null : null });
+    else rows.push({ row, section: c[ci.s] || defaultSection, description: description.slice(0, 300), specification: c[ci.sp] || null, quantity: qty!, unit: unit!, originalUnit: unitRaw, notes: c[ci.n] || null });
   }
   if (lines.length - 1 > maxRows) errors.push({ row: maxRows + 2, message: `Only the first ${maxRows} rows were imported.` });
   return { rows, errors };
