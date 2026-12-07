@@ -39,7 +39,7 @@ export type OrderSide =
 
 /** A member of the order's project (client side), or a member of the awarded organization. Anyone else gets a 404. */
 export async function orderSide(sql: Sql, user: Actor, id: string): Promise<OrderSide> {
-  const o = await one<Row>(sql, `select * from orders where id = $1`, [id]);
+  const o = await one(sql, `select * from orders where id = $1`, [id]);
   if (!o) throw notFound('Order');
   const access = await clientAccess(sql, user, o.project_id);
   if (access) {

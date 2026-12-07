@@ -2,14 +2,14 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { canonicalJson, evaluateBids, lateAnswerWarning, openingBlocker, openingRecord, packageProblems, questionBlocker, responseNotes, scoreProblems, TENDER_FIELD_KEYS, uuidv7, visibleClarifications, type BidAtOpening, type CheckType, type Clarification, type ComparisonColumn, type OpeningRecord, type QuoteState, type TenderDocument, type TenderField, type TenderPackage, type TenderResponse, TENDER_FIELDS } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
-import { route, type Actor, type Services } from '../http/route.js';
-import { audit, badRequest, conflict, forbidden, notFound, publish, sha256, unprocessable } from '../platform/platform.js';
+import { type Actor, type Services } from '../http/route.js';
+import { badRequest, conflict, forbidden, notFound, publish, sha256, unprocessable } from '../platform/platform.js';
 import { downloadLink } from './documents.js';
 import { projectAccess, type ProjectAccess } from './projects.js';
 import { myOrgIds, notifyOrg } from './parties.js';
 import { invite, invitedOrgs, notifyInvited, rfqRef, rfqRow, sealOf, sideOf, tellRfqOwner } from './procurement.js';
 import { day, json, today, type Row } from './rows.js';
-import { fresh, idParams, insert, invalid, manages, required, rowOr404 } from './shared.js';
+import { act, fresh, insert, invalid, manages, required, routes, rowOr404 } from './shared.js';
 
 /**
  * Sealed tenders for trade packages (spec §10.5, §19.2): the package, clarifications shared with every bidder, the
@@ -35,7 +35,7 @@ export type PackageBody = z.infer<typeof packageInput>;
 
 async function documentsFor(sql: Sql, projectId: string, ids: string[]): Promise<TenderDocument[]> {
   if (!ids.length) return [];
-  const rows = await many<Row>(sql, `select r.id, r.document_id, r.revision_label, r.sha256, r.state, r.detected_type, r.original_name, d.title, d.restricted from document_revisions r join documents d on d.id = r.document_id where r.id = any($1::uuid[]) and r.project_id = $2`, [ids, projectId]);
+  const rows = await many(sql, `select r.id, r.document_id, r.revision_label, r.sha256, r.state, r.detected_type, r.original_name, d.title, d.restricted from document_revisions r join documents d on d.id = r.document_id where r.id = any($1::uuid[]) and r.project_id = $2`, [ids, projectId]);
   if (rows.length !== new Set(ids).size) throw badRequest('INVALID_REFERENCE', 'A scope document is not in this project.');
   const bad = rows.find((r) => r.state !== 'available');
   if (bad) throw unprocessable('DOCUMENT_NOT_READY', `${bad.title} is still being processed. Attach it when it is available.`);
@@ -65,7 +65,7 @@ export async function createPackage(sql: Sql, s: Services, rfq: { id: string; pr
 }
 
 export async function packageOf(sql: Sql, rfqId: string): Promise<TenderPackage | null> {
-  const p = await one<Row>(sql, `select * from tender_packages where rfq_id = $1`, [rfqId]);
+  const p = await one(sql, `select * from tender_packages where rfq_id = $1`, [rfqId]);
   if (!p) return null;
   return {
     scope: p.scope, siteVisitRequired: p.site_visit_required, siteVisitNote: p.site_visit_note, startDate: day(p.start_date), finishDate: day(p.finish_date), conditions: p.conditions,
@@ -79,16 +79,16 @@ function packageView(p: TenderPackage | null) {
 }
 
 async function clarifications(sql: Sql, rfqId: string, viewer: { side: 'client' } | { side: 'provider'; orgId: string }) {
-  const rows = await many<Row>(sql, `select c.*, a.org_id from tender_clarifications c left join tender_clarification_askers a on a.clarification_id = c.id where c.rfq_id = $1 order by c.created_at`, [rfqId]);
+  const rows = await many(sql, `select c.*, a.org_id from tender_clarifications c left join tender_clarification_askers a on a.clarification_id = c.id where c.rfq_id = $1 order by c.created_at`, [rfqId]);
   const list: Clarification[] = rows.map((r) => ({ id: r.id, askedByOrgId: r.asked_side === 'client' ? null : r.org_id ?? 'unknown', question: r.question, answer: r.answer, answeredAt: iso(r.answered_at), createdAt: iso(r.created_at)! }));
   const out = visibleClarifications(list, viewer);
   if (viewer.side !== 'client') return out;
-  const names = new Map((await many<Row>(sql, `select id, name from organizations where id = any($1::uuid[])`, [[...new Set(list.map((c) => c.askedByOrgId).filter((x): x is string => !!x && x !== 'unknown'))]])).map((o) => [o.id, o.name]));
+  const names = new Map((await many(sql, `select id, name from organizations where id = any($1::uuid[])`, [[...new Set(list.map((c) => c.askedByOrgId).filter((x): x is string => !!x && x !== 'unknown'))]])).map((o) => [o.id, o.name]));
   return out.map((c) => ({ ...c, askedBy: c.askedByOrgId ? names.get(c.askedByOrgId) ?? null : null }));
 }
 
 async function openingOf(sql: Sql, rfqId: string) {
-  const o = await one<Row>(sql, `select * from tender_openings where rfq_id = $1`, [rfqId]);
+  const o = await one(sql, `select * from tender_openings where rfq_id = $1`, [rfqId]);
   return o ? { openedAt: iso(o.opened_at), openedBy: o.opened_by, record: json<OpeningRecord>(o.record), recordHash: o.record_hash } : null;
 }
 
@@ -119,9 +119,9 @@ export async function tenderProviderExtras(sql: Sql, s: Services, r: Row, orgId:
 export async function tenderComparisonExtras(sql: Sql, s: Services, r: Row, columns: ComparisonColumn[], user: Actor, access: ProjectAccess) {
   const cfg = s.pack.tenders;
   const pkg = (await packageOf(sql, r.id))!;
-  const versions = columns.length ? await many<Row>(sql, `select id, quote_id, tender_response from quote_versions where id = any($1::uuid[])`, [columns.map((c) => c.versionId)]) : [];
-  const scores = await many<Row>(sql, `select evaluator_id, quote_id, criterion, score from tender_scores where rfq_id = $1`, [r.id]);
-  const decl = await many<Row>(sql, `select d.user_id, d.conflict, d.details, d.created_at, u.display_name from tender_declarations d join users u on u.id = d.user_id where d.rfq_id = $1 order by d.created_at`, [r.id]);
+  const versions = columns.length ? await many(sql, `select id, quote_id, tender_response from quote_versions where id = any($1::uuid[])`, [columns.map((c) => c.versionId)]) : [];
+  const scores = await many(sql, `select evaluator_id, quote_id, criterion, score from tender_scores where rfq_id = $1`, [r.id]);
+  const decl = await many(sql, `select d.user_id, d.conflict, d.details, d.created_at, u.display_name from tender_declarations d join users u on u.id = d.user_id where d.rfq_id = $1 order by d.created_at`, [r.id]);
   const ev = evaluateBids(columns, scores.map((x) => ({ evaluatorId: x.evaluator_id, quoteId: x.quote_id, criterion: x.criterion, score: Number(x.score) })), decl.map((d) => ({ evaluatorId: d.user_id, conflict: d.conflict })), cfg);
   const mine = decl.find((d) => d.user_id === user.id);
   return {
@@ -149,10 +149,10 @@ export async function openTender(sql: Sql, s: Services, r: Row, userId: string |
   if (blocker) throw conflict('NOT_OPENABLE', blocker);
   const openedAt = new Date().toISOString();
   await sql.query(`update rfqs set opened_at = $2, opened_by = $3, state = 'closed', closed_at = $2, close_reason = 'Bids opened at the deadline', version = version + 1, updated_at = now() where id = $1`, [r.id, openedAt, userId]);
-  const inv = await many<Row>(sql, `select i.provider_org_id, i.state as inv_state, o.name, q.id as quote_id, q.status, q.current_version_id from rfq_invitations i join organizations o on o.id = i.provider_org_id
+  const inv = await many(sql, `select i.provider_org_id, i.state as inv_state, o.name, q.id as quote_id, q.status, q.current_version_id from rfq_invitations i join organizations o on o.id = i.provider_org_id
     left join quotes q on q.invitation_id = i.id where i.rfq_id = $1 and i.state <> 'revoked' order by o.name`, [r.id]);
   const vids = inv.map((i) => i.current_version_id).filter(Boolean);
-  const vs = vids.length ? await many<Row>(sql, `select id, number, state, submitted_at, snapshot_hash, totals from quote_versions where id = any($1::uuid[])`, [vids]) : [];
+  const vs = vids.length ? await many(sql, `select id, number, state, submitted_at, snapshot_hash, totals from quote_versions where id = any($1::uuid[])`, [vids]) : [];
   const bids: BidAtOpening[] = inv.map((i) => {
     const v = vs.find((x) => x.id === i.current_version_id);
     const state: BidAtOpening['state'] = i.inv_state === 'declined' ? 'declined' : !i.quote_id || i.status === 'draft' ? 'none' : (v?.state as QuoteState) ?? (i.status as QuoteState);
@@ -164,13 +164,14 @@ export async function openTender(sql: Sql, s: Services, r: Row, userId: string |
     id: uuidv7(), rfq_id: r.id, project_id: r.project_id, opened_at: openedAt, opened_by: userId, 'record::jsonb': JSON.stringify(record), record_hash: hash,
   });
   await publish(sql, 'TenderOpened', { rfqId: r.id, projectId: r.project_id, bids: record.bids.length, recordHash: hash });
-  await audit(sql, { actorUserId: userId, action: 'tender.opened', targetType: 'Rfq', targetId: r.id, metadata: { bids: record.bids.map((b) => ({ quoteVersionId: b.quoteVersionId, snapshotHash: b.snapshotHash })), recordHash: hash, competition: record.competition } });
+  await act(sql, userId, 'tender.opened', 'Rfq', r.id, { metadata: { bids: record.bids.map((b) => ({ quoteVersionId: b.quoteVersionId, snapshotHash: b.snapshotHash })), recordHash: hash, competition: record.competition } });
   await tellRfqOwner(sql, r, 'Tender bids opened', `${r.title}: ${record.note}`);
   for (const b of record.bids) await notifyOrg(sql, b.providerOrgId, { kind: 'rfq', title: 'Tender bids opened', body: `${r.title}: the bids were opened together at the deadline.`, link: `/provider/rfqs/${r.id}` });
   return { record, recordHash: hash };
 }
 
 export function registerTenders(app: FastifyInstance, s: Services) {
+  const api = routes(app, s);
   const cfg = s.pack.tenders;
 
   async function manageable(sql: Sql, user: Actor, id: string) {
@@ -188,62 +189,54 @@ export function registerTenders(app: FastifyInstance, s: Services) {
     return { r, side: await sideOf(sql, user, r) };
   }
 
-  route(app, s, {
-    method: 'PUT', url: '/v1/rfqs/:id/package', auth: 'user', params: idParams, body: packageInput.extend({ expectedVersion: z.number().int() }),
-    handler: async ({ sql, params, body, user }) => {
-      const { r } = await manageable(sql, user, params.id);
-      tenderOnly(r);
-      if (r.state !== 'draft') throw conflict('NOT_DRAFT', 'The package is fixed once the tender is published. Publish a clarification or revise the tender instead.');
-      fresh(r, body.expectedVersion, STALE);
-      const pkg = await createPackage(sql, s, r as { id: string; project_id: string }, body, user.id);
-      await sql.query(`update rfqs set version = version + 1, updated_at = now() where id = $1`, [r.id]);
-      return { package: packageView(pkg) };
-    },
+  api('PUT', '/v1/rfqs/:id/package', { body: packageInput.extend({ expectedVersion: z.number().int() }) }, async ({ sql, params, body, user }) => {
+    const { r } = await manageable(sql, user, params.id);
+    tenderOnly(r);
+    if (r.state !== 'draft') throw conflict('NOT_DRAFT', 'The package is fixed once the tender is published. Publish a clarification or revise the tender instead.');
+    fresh(r, body.expectedVersion, STALE);
+    const pkg = await createPackage(sql, s, r as { id: string; project_id: string }, body, user.id);
+    await sql.query(`update rfqs set version = version + 1, updated_at = now() where id = $1`, [r.id]);
+    return { package: packageView(pkg) };
   });
 
   // Bidders download the issued scope documents through the tender, never through the project.
-  route(app, s, {
-    method: 'POST', url: '/v1/rfqs/:id/documents/:revisionId/link', auth: 'user', params: z.object({ id: z.uuid(), revisionId: z.uuid() }), successStatus: 200,
-    handler: async ({ sql, params, user }) => {
-      const { r, side } = await tenderFor(sql, user, params.id);
-      if (side.side === 'provider' && r.state === 'draft') throw notFound('Tender');
-      const d = (await packageOf(sql, r.id))?.documents.find((x) => x.revisionId === params.revisionId);
-      if (!d) throw notFound('Document');
-      const link = downloadLink(s, d.revisionId, d.type, d.fileName);
-      if (side.side === 'provider') await audit(sql, { actorUserId: user.id, action: 'tender.document_downloaded', targetType: 'DocumentRevision', targetId: d.revisionId, metadata: { rfqId: r.id, orgId: side.orgId } });
-      return link;
-    },
+  api('POST', '/v1/rfqs/:id/documents/:revisionId/link', { params: z.object({ id: z.uuid(), revisionId: z.uuid() }), successStatus: 200 }, async ({ sql, params, user }) => {
+    const { r, side } = await tenderFor(sql, user, params.id);
+    if (side.side === 'provider' && r.state === 'draft') throw notFound('Tender');
+    const d = (await packageOf(sql, r.id))?.documents.find((x) => x.revisionId === params.revisionId);
+    if (!d) throw notFound('Document');
+    const link = downloadLink(s, d.revisionId, d.type, d.fileName);
+    if (side.side === 'provider') await act(sql, user.id, 'tender.document_downloaded', 'DocumentRevision', d.revisionId, { metadata: { rfqId: r.id, orgId: side.orgId } });
+    return link;
   });
 
   // ---------------------------------------------------------------- clarifications (§10.5 step 5)
-  route(app, s, {
-    method: 'POST', url: '/v1/rfqs/:id/clarifications', auth: 'user', params: idParams,
+  api('POST', '/v1/rfqs/:id/clarifications', {
     body: z.object({ question: z.string().trim().min(5).max(2000), answer: z.string().trim().min(2).max(4000).optional() }),
-    handler: async ({ sql, params, body, user }) => {
-      const r = await rfqRow(sql, params.id);
-      tenderOnly(r);
-      if (r.state !== 'published') throw conflict('NOT_OPEN', 'This tender is not open for clarifications.');
-      const side = await sideOf(sql, user, r);
-      const id = uuidv7();
-      if (side.side === 'provider') {
-        const qb = questionBlocker(iso(r.deadline)!, cfg);
-        if (qb) throw conflict('QUESTIONS_CLOSED', qb);
-        await insert(sql, 'tender_clarifications', { id, rfq_id: r.id, project_id: r.project_id, asked_side: 'provider', question: body.question });
-        await insert(sql, 'tender_clarification_askers', {
-          clarification_id: id, rfq_id: r.id, project_id: r.project_id, org_id: side.orgId, user_id: user.id,
-        });
-        await tellRfqOwner(sql, r, 'A bidder asked a question', r.title);
-        await publish(sql, 'TenderQuestionAsked', { rfqId: r.id, clarificationId: id });
-        return { id, warning: null };
-      }
-      if (!manages(side.access)) throw forbidden();
-      // A notice from the client goes to every bidder at once (an addendum to the package).
-      if (!body.answer) throw required('answer', 'Write the clarification for bidders.');
-      await sql.query(`insert into tender_clarifications (id, rfq_id, project_id, asked_side, question, answer, answered_by, answered_at) values ($1, $2, $3, 'client', $4, $5, $6, now())`, [id, r.id, r.project_id, body.question, body.answer, user.id]);
-      await tellBidders(sql, r, 'A tender clarification was published');
-      await audit(sql, { actorUserId: user.id, action: 'tender.clarification_published', targetType: 'Rfq', targetId: r.id, metadata: { clarificationId: id } });
-      return { id, warning: lateAnswerWarning(iso(r.deadline)!, cfg) };
-    },
+  }, async ({ sql, params, body, user }) => {
+    const r = await rfqRow(sql, params.id);
+    tenderOnly(r);
+    if (r.state !== 'published') throw conflict('NOT_OPEN', 'This tender is not open for clarifications.');
+    const side = await sideOf(sql, user, r);
+    const id = uuidv7();
+    if (side.side === 'provider') {
+      const qb = questionBlocker(iso(r.deadline)!, cfg);
+      if (qb) throw conflict('QUESTIONS_CLOSED', qb);
+      await insert(sql, 'tender_clarifications', { id, rfq_id: r.id, project_id: r.project_id, asked_side: 'provider', question: body.question });
+      await insert(sql, 'tender_clarification_askers', {
+        clarification_id: id, rfq_id: r.id, project_id: r.project_id, org_id: side.orgId, user_id: user.id,
+      });
+      await tellRfqOwner(sql, r, 'A bidder asked a question', r.title);
+      await publish(sql, 'TenderQuestionAsked', { rfqId: r.id, clarificationId: id });
+      return { id, warning: null };
+    }
+    if (!manages(side.access)) throw forbidden();
+    // A notice from the client goes to every bidder at once (an addendum to the package).
+    if (!body.answer) throw required('answer', 'Write the clarification for bidders.');
+    await sql.query(`insert into tender_clarifications (id, rfq_id, project_id, asked_side, question, answer, answered_by, answered_at) values ($1, $2, $3, 'client', $4, $5, $6, now())`, [id, r.id, r.project_id, body.question, body.answer, user.id]);
+    await tellBidders(sql, r, 'A tender clarification was published');
+    await act(sql, user.id, 'tender.clarification_published', 'Rfq', r.id, { metadata: { clarificationId: id } });
+    return { id, warning: lateAnswerWarning(iso(r.deadline)!, cfg) };
   });
 
   async function tellBidders(sql: Sql, r: Row, title: string) {
@@ -252,117 +245,96 @@ export function registerTenders(app: FastifyInstance, s: Services) {
     await publish(sql, 'TenderClarificationPublished', { rfqId: r.id, bidders: orgs.length });
   }
 
-  route(app, s, {
-    method: 'POST', url: '/v1/tender-clarifications/:id/answer', auth: 'user', params: idParams, successStatus: 200,
-    body: z.object({ answer: z.string().trim().min(2).max(4000) }),
-    handler: async ({ sql, params, body, user }) => {
-      const c = await rowOr404(sql, 'tender_clarifications', params.id, 'Clarification');
-      const { r } = await manageable(sql, user, c.rfq_id);
-      if (r.state !== 'published') throw conflict('NOT_OPEN', 'This tender is no longer open.');
-      if (c.answered_at) throw conflict('ALREADY_ANSWERED', 'This question is answered. Publish another clarification to add to it.');
-      await sql.query(`update tender_clarifications set answer = $2, answered_by = $3, answered_at = now() where id = $1`, [c.id, body.answer, user.id]);
-      await tellBidders(sql, r, 'A tender question was answered');
-      await audit(sql, { actorUserId: user.id, action: 'tender.clarification_answered', targetType: 'Rfq', targetId: r.id, metadata: { clarificationId: c.id } });
-      return { answered: true, warning: lateAnswerWarning(iso(r.deadline)!, cfg) };
-    },
+  api('POST', '/v1/tender-clarifications/:id/answer', { successStatus: 200, body: z.object({ answer: z.string().trim().min(2).max(4000) }) }, async ({ sql, params, body, user }) => {
+    const c = await rowOr404(sql, 'tender_clarifications', params.id, 'Clarification');
+    const { r } = await manageable(sql, user, c.rfq_id);
+    if (r.state !== 'published') throw conflict('NOT_OPEN', 'This tender is no longer open.');
+    if (c.answered_at) throw conflict('ALREADY_ANSWERED', 'This question is answered. Publish another clarification to add to it.');
+    await sql.query(`update tender_clarifications set answer = $2, answered_by = $3, answered_at = now() where id = $1`, [c.id, body.answer, user.id]);
+    await tellBidders(sql, r, 'A tender question was answered');
+    await act(sql, user.id, 'tender.clarification_answered', 'Rfq', r.id, { metadata: { clarificationId: c.id } });
+    return { answered: true, warning: lateAnswerWarning(iso(r.deadline)!, cfg) };
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/rfqs/:id/clarifications', auth: 'user', params: idParams,
-    handler: async ({ sql, params, user }) => {
-      const { r, side } = await tenderFor(sql, user, params.id);
-      return { items: await clarifications(sql, r.id, side.side === 'client' ? { side: 'client' } : { side: 'provider', orgId: side.orgId }) };
-    },
+  api('GET', '/v1/rfqs/:id/clarifications', {}, async ({ sql, params, user }) => {
+    const { r, side } = await tenderFor(sql, user, params.id);
+    return { items: await clarifications(sql, r.id, side.side === 'client' ? { side: 'client' } : { side: 'provider', orgId: side.orgId }) };
   });
 
   // ---------------------------------------------------------------- opening (§10.5, §19.2)
-  route(app, s, {
-    method: 'POST', url: '/v1/rfqs/:id/open', auth: 'user', params: idParams, successStatus: 200,
-    body: z.object({ expectedVersion: z.number().int() }),
-    handler: async ({ sql, params, body, user }) => {
-      const { r } = await manageable(sql, user, params.id);
-      tenderOnly(r);
-      fresh(r, body.expectedVersion, STALE);
-      const res = await openTender(sql, s, r, user.id);
-      return { state: 'closed', opening: res.record, recordHash: res.recordHash };
-    },
+  api('POST', '/v1/rfqs/:id/open', { successStatus: 200, body: z.object({ expectedVersion: z.number().int() }) }, async ({ sql, params, body, user }) => {
+    const { r } = await manageable(sql, user, params.id);
+    tenderOnly(r);
+    fresh(r, body.expectedVersion, STALE);
+    const res = await openTender(sql, s, r, user.id);
+    return { state: 'closed', opening: res.record, recordHash: res.recordHash };
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/rfqs/:id/opening', auth: 'user', params: idParams,
-    handler: async ({ sql, params, user }) => {
-      const r = await rfqRow(sql, params.id);
-      tenderOnly(r);
-      await projectAccess(sql, user, r.project_id, 'rfq.read');
-      const o = await openingOf(sql, r.id);
-      if (!o) throw notFound('Opening record');
-      return o;
-    },
+  api('GET', '/v1/rfqs/:id/opening', {}, async ({ sql, params, user }) => {
+    const r = await rfqRow(sql, params.id);
+    tenderOnly(r);
+    await projectAccess(sql, user, r.project_id, 'rfq.read');
+    const o = await openingOf(sql, r.id);
+    if (!o) throw notFound('Opening record');
+    return o;
   });
 
   // ---------------------------------------------------------------- evaluation (§10.5 step 4)
-  route(app, s, {
-    method: 'POST', url: '/v1/rfqs/:id/declaration', auth: 'user', params: idParams,
-    body: z.object({ conflict: z.boolean(), details: z.string().trim().max(1000).optional() }),
-    handler: async ({ sql, params, body, user }) => {
-      const { r } = await manageable(sql, user, params.id);
-      tenderOnly(r);
-      if (body.conflict && (!body.details || body.details.length < 5)) throw required('details', 'Describe the conflict of interest.');
-      if (await one(sql, `select 1 from tender_declarations where rfq_id = $1 and user_id = $2`, [r.id, user.id])) throw conflict('ALREADY_DECLARED', 'You have already declared your interests for this tender.');
-      await insert(sql, 'tender_declarations', {
-        id: uuidv7(), rfq_id: r.id, project_id: r.project_id, user_id: user.id, conflict: body.conflict, details: body.details ?? null,
-      });
-      await audit(sql, { actorUserId: user.id, action: body.conflict ? 'tender.conflict_declared' : 'tender.no_conflict_declared', targetType: 'Rfq', targetId: r.id, reason: body.details ?? null });
-      return { declared: true, canScore: !body.conflict };
-    },
+  api('POST', '/v1/rfqs/:id/declaration', { body: z.object({ conflict: z.boolean(), details: z.string().trim().max(1000).optional() }) }, async ({ sql, params, body, user }) => {
+    const { r } = await manageable(sql, user, params.id);
+    tenderOnly(r);
+    if (body.conflict && (!body.details || body.details.length < 5)) throw required('details', 'Describe the conflict of interest.');
+    if (await one(sql, `select 1 from tender_declarations where rfq_id = $1 and user_id = $2`, [r.id, user.id])) throw conflict('ALREADY_DECLARED', 'You have already declared your interests for this tender.');
+    await insert(sql, 'tender_declarations', {
+      id: uuidv7(), rfq_id: r.id, project_id: r.project_id, user_id: user.id, conflict: body.conflict, details: body.details ?? null,
+    });
+    await act(sql, user.id, body.conflict ? 'tender.conflict_declared' : 'tender.no_conflict_declared', 'Rfq', r.id, { reason: body.details ?? null });
+    return { declared: true, canScore: !body.conflict };
   });
 
-  route(app, s, {
-    method: 'PUT', url: '/v1/rfqs/:id/scores', auth: 'user', params: idParams,
+  api('PUT', '/v1/rfqs/:id/scores', {
     body: z.object({ quoteId: z.uuid(), scores: z.array(z.object({ criterion: z.string().max(40), score: z.number().int(), note: z.string().trim().max(1000).optional() })).min(1).max(10) }),
-    handler: async ({ sql, params, body, user }) => {
-      const { r } = await manageable(sql, user, params.id);
-      tenderOnly(r);
-      if (!r.opened_at) throw conflict('SEALED', 'Bids are scored after they are opened.');
-      if (r.state !== 'closed') throw conflict('DECIDED', 'Scores are fixed once the tender is decided.');
-      const d = await one<Row>(sql, `select conflict from tender_declarations where rfq_id = $1 and user_id = $2`, [r.id, user.id]);
-      if (!d) throw conflict('DECLARE_FIRST', 'Declare your interests before you score.');
-      if (d.conflict) throw forbidden('You declared a conflict of interest, so you do not score this tender.');
-      const q = await one(sql, `select 1 from quotes where id = $1 and rfq_id = $2 and status <> 'draft'`, [body.quoteId, r.id]);
-      if (!q) throw notFound('Bid');
-      const problems = scoreProblems(body.scores, cfg);
-      if (problems.length) throw badRequest('VALIDATION_FAILED', problems[0]!);
-      for (const x of body.scores) {
-        await sql.query(`insert into tender_scores (id, rfq_id, project_id, quote_id, evaluator_id, criterion, score, note) values ($1, $2, $3, $4, $5, $6, $7, $8)
-          on conflict (rfq_id, quote_id, evaluator_id, criterion) do update set score = excluded.score, note = excluded.note, updated_at = now()`, [uuidv7(), r.id, r.project_id, body.quoteId, user.id, x.criterion, x.score, x.note ?? null]);
-      }
-      return { saved: body.scores.length };
-    },
+  }, async ({ sql, params, body, user }) => {
+    const { r } = await manageable(sql, user, params.id);
+    tenderOnly(r);
+    if (!r.opened_at) throw conflict('SEALED', 'Bids are scored after they are opened.');
+    if (r.state !== 'closed') throw conflict('DECIDED', 'Scores are fixed once the tender is decided.');
+    const d = await one(sql, `select conflict from tender_declarations where rfq_id = $1 and user_id = $2`, [r.id, user.id]);
+    if (!d) throw conflict('DECLARE_FIRST', 'Declare your interests before you score.');
+    if (d.conflict) throw forbidden('You declared a conflict of interest, so you do not score this tender.');
+    const q = await one(sql, `select 1 from quotes where id = $1 and rfq_id = $2 and status <> 'draft'`, [body.quoteId, r.id]);
+    if (!q) throw notFound('Bid');
+    const problems = scoreProblems(body.scores, cfg);
+    if (problems.length) throw badRequest('VALIDATION_FAILED', problems[0]!);
+    for (const x of body.scores) {
+      await sql.query(`insert into tender_scores (id, rfq_id, project_id, quote_id, evaluator_id, criterion, score, note) values ($1, $2, $3, $4, $5, $6, $7, $8)
+        on conflict (rfq_id, quote_id, evaluator_id, criterion) do update set score = excluded.score, note = excluded.note, updated_at = now()`, [uuidv7(), r.id, r.project_id, body.quoteId, user.id, x.criterion, x.score, x.note ?? null]);
+    }
+    return { saved: body.scores.length };
   });
 
   // ---------------------------------------------------------------- named (nominated) suppliers (§10.4 step 2)
-  route(app, s, {
-    method: 'POST', url: '/v1/rfqs/:id/nominations', auth: 'user', params: idParams, successStatus: 200,
+  api('POST', '/v1/rfqs/:id/nominations', {
+    successStatus: 200,
     body: z.object({ handles: z.array(z.string().trim().min(2).max(80)).min(1).max(20), remove: z.boolean().default(false) }),
-    handler: async ({ sql, params, body, user }) => {
-      const { r } = await manageable(sql, user, params.id);
-      if (r.sourcing_mode !== 'nominated') throw conflict('NOT_NOMINATED_MODE', 'Switch the request to “Suppliers you name” first.');
-      if (!['draft', 'published'].includes(r.state)) throw conflict('INVALID_TRANSITION', 'Suppliers can only be named before the request closes.');
-      const orgs = await many<Row>(sql, `select id, handle, name from organizations where handle = any($1::text[])`, [body.handles.map((h) => h.replace(/^@/, ''))]);
-      const unknown = body.handles.filter((h) => !orgs.some((o) => o.handle === h.replace(/^@/, '')));
-      if (unknown.length) throw invalid(`No supplier has the handle ${unknown[0]}.`, 'handles', 'Use the handle from the supplier’s profile page.');
-      const current: string[] = r.nominated_org_ids ?? [];
-      const next = body.remove ? current.filter((x) => !orgs.some((o) => o.id === x)) : [...new Set([...current, ...orgs.map((o) => o.id)])];
-      if (next.length > s.pack.sourcing.maxNominated) throw conflict('TOO_MANY_NOMINATED', `Name at most ${s.pack.sourcing.maxNominated} suppliers.`);
-      if (!body.remove && (await myOrgIds(sql, user)).some((o) => orgs.some((x) => x.id === o))) throw unprocessable('OWN_ORGANIZATION', 'You cannot name your own organization (conflict of interest).');
-      await sql.query(`update rfqs set nominated_org_ids = $2, version = version + 1, updated_at = now() where id = $1`, [r.id, next]);
-      await audit(sql, { actorUserId: user.id, action: body.remove ? 'rfq.nominations_removed' : 'rfq.nominated', targetType: 'Rfq', targetId: r.id, metadata: { orgIds: orgs.map((o) => o.id) } });
-      // Once published, a newly named supplier who passes the checks is invited straight away.
-      if (body.remove || r.state !== 'published') return { nominated: next.length, invited: [], refused: [] };
-      const updated = await rfqRow(sql, r.id);
-      const { invited, refused } = await invite(sql, s, updated, user, orgs.map((o) => o.id), 'matched');
-      await notifyInvited(sql, updated, invited, updated.kind === 'tender' ? 'Invitation to tender' : 'New request for quotes', updated.title);
-      return { nominated: next.length, invited, refused };
-    },
+  }, async ({ sql, params, body, user }) => {
+    const { r } = await manageable(sql, user, params.id);
+    if (r.sourcing_mode !== 'nominated') throw conflict('NOT_NOMINATED_MODE', 'Switch the request to “Suppliers you name” first.');
+    if (!['draft', 'published'].includes(r.state)) throw conflict('INVALID_TRANSITION', 'Suppliers can only be named before the request closes.');
+    const orgs = await many(sql, `select id, handle, name from organizations where handle = any($1::text[])`, [body.handles.map((h) => h.replace(/^@/, ''))]);
+    const unknown = body.handles.filter((h) => !orgs.some((o) => o.handle === h.replace(/^@/, '')));
+    if (unknown.length) throw invalid(`No supplier has the handle ${unknown[0]}.`, 'handles', 'Use the handle from the supplier’s profile page.');
+    const current: string[] = r.nominated_org_ids ?? [];
+    const next = body.remove ? current.filter((x) => !orgs.some((o) => o.id === x)) : [...new Set([...current, ...orgs.map((o) => o.id)])];
+    if (next.length > s.pack.sourcing.maxNominated) throw conflict('TOO_MANY_NOMINATED', `Name at most ${s.pack.sourcing.maxNominated} suppliers.`);
+    if (!body.remove && (await myOrgIds(sql, user)).some((o) => orgs.some((x) => x.id === o))) throw unprocessable('OWN_ORGANIZATION', 'You cannot name your own organization (conflict of interest).');
+    await sql.query(`update rfqs set nominated_org_ids = $2, version = version + 1, updated_at = now() where id = $1`, [r.id, next]);
+    await act(sql, user.id, body.remove ? 'rfq.nominations_removed' : 'rfq.nominated', 'Rfq', r.id, { metadata: { orgIds: orgs.map((o) => o.id) } });
+    // Once published, a newly named supplier who passes the checks is invited straight away.
+    if (body.remove || r.state !== 'published') return { nominated: next.length, invited: [], refused: [] };
+    const updated = await rfqRow(sql, r.id);
+    const { invited, refused } = await invite(sql, s, updated, user, orgs.map((o) => o.id), 'matched');
+    await notifyInvited(sql, updated, invited, updated.kind === 'tender' ? 'Invitation to tender' : 'New request for quotes', updated.title);
+    return { nominated: next.length, invited, refused };
   });
 }

@@ -15,7 +15,7 @@ const isoOf = (v: unknown) => (v == null ? null : new Date(String(v)).toISOStrin
 export async function performanceFor(sql: Sql, s: Services, orgIds: string[]): Promise<Map<string, ProviderPerformance>> {
   const out = new Map<string, ProviderPerformance>();
   if (!orgIds.length) return out;
-  const rows = await many<Row>(sql, `select * from provider_performance_inputs($1::uuid[], $2)`, [orgIds, s.pack.performance.windowDays]);
+  const rows = await many(sql, `select * from provider_performance_inputs($1::uuid[], $2)`, [orgIds, s.pack.performance.windowDays]);
   for (const r of rows) {
     const inputs: PerformanceInputs = {
       deliveries: arr<Row>(r.deliveries).map((d) => ({ scheduledDate: String(d.scheduledDate).slice(0, 10), state: d.state, arrivedAt: isoOf(d.arrivedAt), inspected: !!d.inspected, discrepancies: Number(d.discrepancies ?? 0) })),
@@ -34,7 +34,7 @@ export interface TransactionReviewStats { summary: ReviewSummary; average: numbe
 export async function transactionReviewStats(sql: Sql, s: Services, orgIds: string[]): Promise<Map<string, TransactionReviewStats>> {
   const out = new Map<string, TransactionReviewStats>();
   if (!orgIds.length) return out;
-  const rows = await many<Row>(sql, `select provider_org_id, ratings from transaction_reviews where provider_org_id = any($1::uuid[]) and author_side = 'client' and status = 'published'`, [orgIds]);
+  const rows = await many(sql, `select provider_org_id, ratings from transaction_reviews where provider_org_id = any($1::uuid[]) and author_side = 'client' and status = 'published'`, [orgIds]);
   for (const id of orgIds) {
     const mine = rows.filter((r) => r.provider_org_id === id).map((r) => ({ ratings: json<Record<string, number>>(r.ratings) }));
     const summary = reviewSummary(mine, s.pack.performance.minSample);

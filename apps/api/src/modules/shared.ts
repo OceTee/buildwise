@@ -1,11 +1,28 @@
-import { z } from 'zod';
+import type { FastifyInstance } from 'fastify';
+import type { ZodType } from 'zod';
 import { formatMoney, orderMachine, type OrderCommand } from '@bw/domain';
 import { one, type Sql } from '../db/database.js';
-import type { Services } from '../http/route.js';
+import { idParams, route, type RouteDef, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, notFound, publish } from '../platform/platform.js';
 import { type Row } from './rows.js';
 
 /** Small helpers shared by the project, estimate, procurement, fulfilment and trust modules. */
+
+type Auth = 'public' | 'user' | 'staff';
+type Schema = ZodType | undefined;
+/**
+ * `route()` with the method and URL up front: `auth` defaults to `'user'`, and a URL with `:id` and no `params`
+ * schema takes `idParams`.
+ */
+export const routes = (app: FastifyInstance, s: Services) =>
+  <B extends Schema = undefined, Q extends Schema = undefined, P extends Schema = typeof idParams, A extends Auth = 'user'>(
+    method: RouteDef<B, Q, P, A>['method'], url: string, opts: Omit<RouteDef<B, Q, P, A>, 'method' | 'url' | 'auth' | 'handler'> & { auth?: A },
+    handler: RouteDef<B, Q, P, A>['handler'],
+  ) => route(app, s, { method, url, auth: 'user' as A, params: (url.includes(':id') ? idParams : undefined) as P, ...opts, handler });
+
+/** An audit entry by `actor` on one target. */
+export const act = (sql: Sql, actor: string | null, action: string, targetType: string, targetId: string, more: { reason?: string | null; metadata?: Record<string, unknown> } = {}) =>
+  audit(sql, { actorUserId: actor, action, targetType, targetId, ...more });
 
 /** `insert into table (…) values (…)` from a column → value map; a `::type` suffix on a column casts its parameter. */
 export async function insert(sql: Sql, table: string, row: Record<string, unknown>) {
@@ -52,7 +69,7 @@ export const invalid = (message: string, path: string, detail = message) => badR
 /** A 400 for a field the action needs. */
 export const required = (path: string, message = 'Give a reason.') => invalid(message, path, 'Required.');
 
-export const idParams = z.object({ id: z.uuid() });
+export { idParams };
 
 /** Owners and managers run a project's procurement; staff on an access session only read. */
 export const manages = (a: { role: string; viaStaffSession: boolean }) => !a.viaStaffSession && ['owner', 'manager'].includes(a.role);
