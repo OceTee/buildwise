@@ -1,41 +1,35 @@
 /**
- * Planning calculators: cooling, water, energy (with optional solar) and budget. Deterministic, so the AI explains
- * numbers instead of inventing them. Every result carries how it was worked out (steps), what was assumed and what
- * to watch. All rates and factors come from the market pack's `planning` section and are [Proposed] until a
- * qualified professional confirms them for a market.
+ * Planning calculators (cooling, water, energy with optional solar, budget): deterministic, so the AI explains numbers
+ * instead of inventing them. Rates come from the market pack and are [Proposed] until a professional confirms them.
  */
 import { HABITABLE, MATERIALS, WET, type Design, type MaterialKey, type RoomKind } from './design';
 import { cladAreas } from './finishes';
 import { roomArea, shapeOf, trueLength } from './shape';
 import { BUILDING_TYPES, isHouse } from './building';
-import { r1, r2 } from './num';
-
-// ---------------------------------------------------------------- configuration
+import { r1, r2, sumOf } from './num';
 
 export type FinishBand = 'basic' | 'standard' | 'premium';
 export type CostStage = 'substructure' | 'frame' | 'walls' | 'roof' | 'openings' | 'finishes' | 'services';
 
 export interface PlanningConfig {
   cost: {
-    /** Construction cost per m² of gross floor, by finish band, in minor units. */
+    /** Per m² of gross floor, minor units. */
     perM2Minor: Record<FinishBand, number>;
-    /** How the building cost splits by stage (fractions, adding up to 1). */
+    /** Fractions adding up to 1. */
     split: Record<CostStage, number>;
     feesPct: number; permitsPct: number; externalWorksPct: number; furniturePct: number; contingencyPct: number;
     /** ± band shown around every preliminary figure. */
     uncertaintyPct: number;
     solarPerKwpMinor: number; batteryPerKwhMinor: number; inverterPerKwMinor: number;
     acPerUnitMinor: Record<number, number>; boreholeMinor: number; pumpPerHpMinor: number; tankPerLitreMinor: number; heaterPerUnitMinor: number;
-    /** Bathrooms and kitchens cost more per m² than dry rooms. The rate per m² already holds a usual share of them (`share` of the floor);
-    a plan with more or less of them moves the estimate by the difference. */
+    /** Wet rooms cost more per m²; the rate assumes `share` of the floor, and a plan moves it by the difference. */
     wetRooms: { share: number; extraPerM2Minor: number }; kitchens: { share: number; extraPerM2Minor: number };
-    /** What cladding a square metre of wall costs above painted render, supplied and fixed. */
+    /** Per m² above painted render, supplied and fixed. */
     claddingExtraPerM2Minor: Partial<Record<MaterialKey, number>>;
     priceDate: string;
   };
   energy: {
     peakSunHours: number; performanceRatio: number; panelW: number;
-    /** Where the market is, for the path of the sun (degrees north). */
     latitudeDeg: number;
     batteryDoD: number; roundTripEfficiency: number; inverterHeadroom: number; systemVoltage: number;
     nightShare: number; inverterSizesKw: number[];
@@ -49,24 +43,15 @@ export interface PlanningConfig {
     wPerM2: Partial<Record<RoomKind, number>>; wPerPerson: number; glassWPerM2: number; acSizesBtu: number[]; cop: number;
     hoursPerDay: Partial<Record<RoomKind, number>>; dutyCycle: number; fanW: number;
   };
-  /** Mechanical, electrical, plumbing and fire concept values (mep.ts). */
   mep: MepConfig;
-  /** Structural concept values (structure.ts). */
   structure: StructureConfig;
 }
 
-/** What a room of one kind needs from the services: people (at least `people`, and one per `m2PerPerson`), heat, light, sockets and air. */
+/** What a room of one kind needs from the services; people and sockets are at least the count and one per the area. */
 export interface RoomServices {
   people: number; m2PerPerson: number; activity: 'rest' | 'seated' | 'active' | 'exercise';
-  /** Small power running in the room, W/m². */
-  equipWPerM2: number;
-  /** Maintained light level, lux (0 = no fittings). */
-  lux: number;
-  /** Double socket outlets: at least `sockets`, and one per `m2PerSocket`. */
-  sockets: number; m2PerSocket: number;
-  /** Outside air per person when the building is mechanically ventilated, L/s. */
-  freshLps: number;
-  /** Air-conditioned when the building has air conditioning. */
+  /** Small power, W/m²; maintained lux (0 = no fittings); double sockets; outside air per person if ventilated, L/s. */
+  equipWPerM2: number; lux: number; sockets: number; m2PerSocket: number; freshLps: number;
   cooled: boolean;
 }
 
@@ -75,44 +60,43 @@ export type FixtureKind = 'wc' | 'basin' | 'shower' | 'sink' | 'washer' | 'tap';
 
 export interface MepConfig {
   climate: { outdoorC: number; outdoorGPerKg: number; indoorC: number; indoorGPerKg: number };
-  /** Heat flow through each part of the envelope, W/m²K (roof = ceiling under a ventilated roof space). */
+  /** W/m²K (roof = ceiling under a ventilated roof space). */
   uValue: { wall: number; roof: number; roofInsulated: number; glass: number; door: number };
-  /** Extra temperature difference from sun on the outside surface (after the wall's time lag), K. */
+  /** Extra K from sun on the outside surface, after the wall's time lag. */
   solAirK: { wall: Record<CompassPoint, number>; roof: number };
-  /** Peak sun through clear glass by the way it faces, W/m², and the share that reaches the room as cooling load. */
+  /** Peak sun through clear glass, W/m², and the share that becomes cooling load. */
   solarGlassWPerM2: Record<CompassPoint, number>; glassFactor: number;
-  /** Shade from an overhang: share of sun removed per metre of projection per metre of window height, up to `max`; what a screen lets through. */
+  /** Sun removed per projection/window-height ratio of an overhang, up to `max`; what a screen lets through. */
   shade: { perRatio: number; max: number; screenPass: number };
   personW: Record<RoomServices['activity'], { sensible: number; latent: number }>;
   infiltrationAch: number;
-  /** Share of the rooms' own peaks that meet at one time: the sun when orientation is unknown, and everything else. */
+  /** Share of the rooms' own peaks that coincide (sun when orientation is unknown; the rest). */
   blockDiversity: { solar: number; home: number; other: number };
   supplyDeltaK: number;
   largeAcBtu: number[]; maxSplitBtu: number; ventSystemKw: { splitHomeUnits: number; vrfKw: number; chillerKw: number };
   duct: { frictionPaPerM: number; branchMs: number; mainMs: number; extractMs: number; kitchenMs: number; maxMainLps: number; maxHeightMm: number; roundMm: number[] };
-  /** Extract rates: a fixed L/s or air changes per hour, whichever is larger. */
+  /** Extract: L/s or air changes per hour, whichever is larger. */
   extract: Partial<Record<RoomKind, { lps: number; ach: number }>>; hotelBathLps: number; commercialKitchenAch: number; hoodLps: number;
   naturalVent: { openableShare: number; minPctOfFloor: number };
   rooms: Partial<Record<RoomKind, RoomServices>>; defaultRoom: RoomServices;
   lighting: { fittings: { name: string; lumens: number; watts: number; kinds: RoomKind[] }[]; utilisation: number; maintenance: number; pointsPerCircuit: number; wattsPerCircuit: number };
   electrical: {
     phaseV: number; lineV: number; powerFactor: number;
-    /** Copper cable in conduit or trunking: mm², amps at 30 °C, mV/A/m single phase. */
+    /** Copper in conduit: mm², amps at 30 °C, mV/A/m single phase. */
     cables: { mm2: number; amps: number; mvAm: number }[];
     ambientFactor: number; breakersA: number[]; dropPct: { lighting: number; power: number };
     ringAreaM2: number; socketsPerRadial: number; smallPowerWPerM2: { home: number; other: number };
     cookerKw: number; liftKw: number;
     diversity: { lightingHome: number; lightingOther: number; cooker: number; heaters: number; cooling: number; motors: number };
-    /** Coincidence between this many similar dwellings or lettings (ascending). */
+    /** Coincidence between this many similar dwellings (ascending). */
     coincidence: [number, number][];
     maxSinglePhaseA: number; spareWaysPct: number; boardWays: number[]; transformerKva: number[]; ownTransformerKva: number; earthOhms: number;
   };
   plumbing: {
-    /** Loading units for private and public use. */
     loading: Record<FixtureKind, { private: number; public: number }>;
-    /** Probable demand: loading units against L/s (ascending). */
+    /** Loading units against L/s (ascending). */
     demand: [number, number][];
-    /** Pressure pipe (PP-R): outside size and bore, mm. */
+    /** PP-R pipe: outside size and bore, mm. */
     pipes: { mm: number; boreMm: number }[];
     maxVelocityMs: number; minHeadM: number; maxHeadM: number; frictionMPerM: number; fittingsFactor: number; boosterHeadM: number;
     hotLitresPerPersonDay: number; hotRiseK: number; centralHotRooms: number; showerHeadM: number;
@@ -136,7 +120,7 @@ export interface MepConfig {
     stormMinutes: number;
   };
   fire: {
-    /** People for escape, m² each, where it differs from the services figure. */
+    /** m² per person for escape, where it differs from the services figure. */
     m2PerPerson: Partial<Record<RoomKind, number>>;
     onewayTravelM: number; travelM: number; exitMmPerPerson: number; oneStairPeople: number; twoStairStoreys: number;
     detectorM2: { smoke: number; heat: number };
@@ -149,7 +133,7 @@ export interface MepConfig {
     wetRiserTankL: number;
     sprinklerM2: number;
   };
-  /** Plant rooms for larger buildings: share of gross floor and least sizes, m². */
+  /** Plant rooms: least sizes, m², and shaft share of floor. */
   plant: { electricalM2: number; pumpM2: number; generatorM2: number; shaftPctOfFloor: number };
 }
 
@@ -161,11 +145,10 @@ export interface StructureConfig {
   flatRoofFinishKnM2: number;
   roofLiveKnM2: number;
   wallKnM2: number;
-  /** Characteristic live load by use, kN/m². */
   liveKnM2: { home: number; office: number; shop: number; classroom: number; assembly: number; storage: number; circulation: number; plant: number };
   loadFactor: { dead: number; live: number };
   concreteMpa: number; steelMpa: number;
-  /** Average stress used to size columns at concept, N/mm² on the gross section at ultimate load. */
+  /** Concept column stress, N/mm² on the gross section at ultimate load. */
   columnStressMpa: number; columnSizesMm: number[];
   slab: { minMm: number; solidMaxM: number; ribbedMaxM: number; oneWayRatio: number; twoWayRatio: number; ribbedRatio: number; waffleRatio: number };
   beam: { ratio: number; minDepthMm: number; widthMm: number; wideMm: number; warnM: number };
@@ -173,7 +156,6 @@ export interface StructureConfig {
   cantileverM: number; timberTrussM: number; trussRatio: number; trussSpacingM: number;
   bearingKpa: number; softBearingKpa: number; footingMinM: number; footingCoverRaft: number; pileStoreys: number; stripMinMm: number;
   shearWallStoreys: number; steelKgM3: { slab: number; beam: number; column: number; footing: number };
-  /** Least column side is its clear height over this. */
   slenderRatio: number; frameSpacingM: number;
 }
 
@@ -308,51 +290,43 @@ export const DEFAULT_PLANNING_CONFIG: PlanningConfig = {
 export interface CalcStep { label: string; value: number; unit: string; how: string }
 export interface Calc<T> { result: T; steps: CalcStep[]; assumptions: string[]; warnings: string[] }
 
-const pick = (sizes: number[], need: number) => sizes.find((s) => s >= need) ?? sizes[sizes.length - 1]!;
+const pick = (sizes: number[], need: number) => sizes.find((s) => s >= need) ?? sizes.at(-1)!;
 
 // ---------------------------------------------------------------- cooling
 
 export interface CoolingOptions { airConditioning: boolean; kitchenAc: boolean }
 export interface CoolingRoom { roomId: string; name: string; areaM2: number; loadW: number; btu: number; ac: { btu: number; units: number; inputKw: number } | null; fans: number; hoursPerDay: number; kwhPerDay: number }
 
+const PEOPLE = { master: 2, bedroom: 2, study: 1, kitchen: 2 };
 /** Room-by-room preliminary cooling loads from the actual rooms and windows of the design. */
 export function coolingPlan(d: Design, opts: CoolingOptions, cfg: PlanningConfig = DEFAULT_PLANNING_CONFIG): Calc<{ rooms: CoolingRoom[]; acUnits: number; inputKw: number; kwhPerDay: number; fans: number }> {
   const c = cfg.cooling;
-  const steps: CalcStep[] = [];
-  const rooms: CoolingRoom[] = [];
   const houseIds = new Set(d.blocks.filter((b) => b.kind === 'house').map((b) => b.id));
-  for (const r of d.rooms.filter((x) => houseIds.has(x.block) && HABITABLE.has(x.kind))) {
+  const rooms = d.rooms.filter((x) => houseIds.has(x.block) && HABITABLE.has(x.kind)).map((r): CoolingRoom => {
     const area = roomArea(d, r);
-    const people = r.kind === 'master' || r.kind === 'bedroom' ? 2 : r.kind === 'study' ? 1 : r.kind === 'kitchen' ? 2 : 4;
-    const glass = d.openings.filter((o) => o.roomId === r.id && o.kind === 'window').reduce((s, o) => s + trueLength(shapeOf(d, r.block), o) * (o.headM - o.sillM), 0);
+    const people = (PEOPLE as Record<string, number>)[r.kind] ?? 4;
+    const glass = sumOf(d.openings.filter((o) => o.roomId === r.id && o.kind === 'window'), (o) => trueLength(shapeOf(d, r.block), o) * (o.headM - o.sillM));
     const loadW = area * (c.wPerM2[r.kind] ?? 130) + people * c.wPerPerson + glass * c.glassWPerM2;
     const btu = loadW * 3.412;
-    const wantsAc = opts.airConditioning && (r.kind !== 'kitchen' || opts.kitchenAc) && r.kind !== 'dining';
-    let ac: CoolingRoom['ac'] = null;
-    if (wantsAc) {
-      const max = c.acSizesBtu[c.acSizesBtu.length - 1]!;
-      const units = Math.max(1, Math.ceil(btu / max));
-      const size = pick(c.acSizesBtu, btu / units);
-      ac = { btu: size, units, inputKw: r2((units * size) / 3412 / c.cop) };
-    }
+    const units = Math.max(1, Math.ceil(btu / c.acSizesBtu.at(-1)!));
+    const size = pick(c.acSizesBtu, btu / units);
+    const ac = opts.airConditioning && (r.kind !== 'kitchen' || opts.kitchenAc) && r.kind !== 'dining' ? { btu: size, units, inputKw: r2((units * size) / 3412 / c.cop) } : null;
     const hours = ac ? c.hoursPerDay[r.kind] ?? 4 : 0;
     const fans = r.kind === 'kitchen' ? 0 : 1;
     const kwh = (ac ? ac.inputKw * hours * c.dutyCycle : 0) + (fans * c.fanW * (ac ? 4 : 10)) / 1000;
-    rooms.push({ roomId: r.id, name: r.name, areaM2: r1(area), loadW: Math.round(loadW), btu: Math.round(btu), ac, fans, hoursPerDay: hours, kwhPerDay: r2(kwh) });
-  }
-  const acUnits = rooms.reduce((s, r) => s + (r.ac?.units ?? 0), 0);
-  const inputKw = r2(rooms.reduce((s, r) => s + (r.ac?.inputKw ?? 0), 0));
-  const kwhPerDay = r1(rooms.reduce((s, r) => s + r.kwhPerDay, 0));
-  const fans = rooms.reduce((s, r) => s + r.fans, 0);
-  steps.push(
-    { label: 'Cooling load per room', value: rooms.reduce((s, r) => s + r.loadW, 0), unit: 'W', how: `floor area × W/m² by room type + ${c.wPerPerson} W per person + window glass × ${c.glassWPerM2} W/m² of sun through glass` },
-    { label: 'Air-conditioner units', value: acUnits, unit: 'units', how: `smallest standard size (${c.acSizesBtu.map((b) => b / 1000 + 'k').join(', ')} BTU/h) at or above each room's load` },
-    { label: 'Electrical input of all ACs together', value: inputKw, unit: 'kW', how: `cooling capacity ÷ 3,412 BTU/h per kW ÷ COP ${c.cop} (inverter units)` },
-    { label: 'Cooling energy per day', value: kwhPerDay, unit: 'kWh/day', how: `input kW × hours of use × ${c.dutyCycle} duty cycle, plus ${c.fanW} W ceiling fans` },
-  );
+    return { roomId: r.id, name: r.name, areaM2: r1(area), loadW: Math.round(loadW), btu: Math.round(btu), ac, fans, hoursPerDay: hours, kwhPerDay: r2(kwh) };
+  });
+  const acUnits = sumOf(rooms, (r) => r.ac?.units ?? 0);
+  const inputKw = r2(sumOf(rooms, (r) => r.ac?.inputKw ?? 0));
+  const kwhPerDay = r1(sumOf(rooms, (r) => r.kwhPerDay));
   return {
-    result: { rooms, acUnits, inputKw, kwhPerDay, fans },
-    steps,
+    result: { rooms, acUnits, inputKw, kwhPerDay, fans: sumOf(rooms, (r) => r.fans) },
+    steps: [
+      { label: 'Cooling load per room', value: sumOf(rooms, (r) => r.loadW), unit: 'W', how: `floor area × W/m² by room type + ${c.wPerPerson} W per person + window glass × ${c.glassWPerM2} W/m² of sun through glass` },
+      { label: 'Air-conditioner units', value: acUnits, unit: 'units', how: `smallest standard size (${c.acSizesBtu.map((b) => b / 1000 + 'k').join(', ')} BTU/h) at or above each room's load` },
+      { label: 'Electrical input of all ACs together', value: inputKw, unit: 'kW', how: `cooling capacity ÷ 3,412 BTU/h per kW ÷ COP ${c.cop} (inverter units)` },
+      { label: 'Cooling energy per day', value: kwhPerDay, unit: 'kWh/day', how: `input kW × hours of use × ${c.dutyCycle} duty cycle, plus ${c.fanW} W ceiling fans` },
+    ],
     assumptions: [
       'Loads are rules of thumb for a hot, humid climate with a roof that is not insulated; roof insulation and shading can cut them by a quarter or more.',
       'Kitchens are ventilated with an extractor rather than air-conditioned unless you choose otherwise.',
@@ -361,7 +335,6 @@ export function coolingPlan(d: Design, opts: CoolingOptions, cfg: PlanningConfig
     warnings: inputKw > 6 ? [`All ACs together draw about ${inputKw} kW: this drives the inverter and generator size. Run bedroom units at night and living-room units by day.`] : [],
   };
 }
-
 // ---------------------------------------------------------------- water
 
 export interface WaterOptions { occupants: number; borehole: boolean; hotWater: boolean; storageDays?: number }
@@ -371,29 +344,28 @@ export function waterPlan(d: Design, opts: WaterOptions, cfg: PlanningConfig = D
   const people = Math.max(1, Math.round(opts.occupants));
   const days = opts.storageDays ?? w.storageDays;
   const demand = people * w.litresPerPersonDay;
-  const storage = demand * days;
   // Tanks: as few as possible, largest first.
   const tanks: number[] = [];
-  let left = storage;
-  const largest = w.tankSizesL[w.tankSizesL.length - 1]!;
-  while (left > largest) { tanks.push(largest); left -= largest; }
+  const largest = w.tankSizesL.at(-1)!;
+  let left = demand * days;
+  for (; left > largest; left -= largest) tanks.push(largest);
   if (left > 0) tanks.push(pick(w.tankSizesL, left));
+  const storageL = sumOf(tanks, (t) => t);
   const wet = d.rooms.filter((r) => WET.has(r.kind));
   // Flats and hotel rooms have their own bathrooms; a public toilet room holds a WC per 4 m² or so.
-  const own = d.rooms.filter((r) => r.kind === 'flat' || r.kind === 'guest-room').length;
-  const flatBaths = d.rooms.filter((r) => r.kind === 'flat').length * Math.floor((d.brief.bedrooms ?? 2) / 2);
-  const showers = wet.filter((r) => r.kind !== 'wc' && r.kind !== 'toilets').length + own + flatBaths;
-  const wcCount = wet.reduce((s2, r) => s2 + (r.kind === 'toilets' ? Math.max(2, Math.round((r.w * r.d) / 4)) : 1), 0) + own + flatBaths;
+  const count = (k: RoomKind) => d.rooms.filter((r) => r.kind === k).length;
+  const own = count('flat') + count('guest-room') + count('flat') * Math.floor((d.brief.bedrooms ?? 2) / 2);
+  const showers = wet.filter((r) => r.kind !== 'wc' && r.kind !== 'toilets').length + own;
+  const wcCount = sumOf(wet, (r) => (r.kind === 'toilets' ? Math.max(2, Math.round((r.w * r.d) / 4)) : 1)) + own;
   const steps: CalcStep[] = [
     { label: 'Daily water use', value: demand, unit: 'litres/day', how: `${people} people × ${w.litresPerPersonDay} L per person per day` },
-    { label: 'Storage', value: tanks.reduce((s, t) => s + t, 0), unit: 'litres', how: `${days} days of use, in standard tanks: ${tanks.map((t) => `${t} L`).join(' + ')}` },
+    { label: 'Storage', value: storageL, unit: 'litres', how: `${days} days of use, in standard tanks: ${tanks.map((t) => `${t} L`).join(' + ')}` },
   ];
   let pump: { hp: number; kw: number; flowM3h: number; headM: number; kwhPerDay: number } | null = null;
   if (opts.borehole) {
     const flowM3h = demand / 1000 / w.pumpHoursPerDay;
     const head = (w.boreholeDepthM + w.tankHeightM) * 1.15;
-    const kw = (1000 * 9.81 * (flowM3h / 3600) * head) / 1000 / w.pumpEfficiency;
-    const hp = pick(w.pumpSizesHp, kw / 0.746);
+    const hp = pick(w.pumpSizesHp, (1000 * 9.81 * (flowM3h / 3600) * head) / 1000 / w.pumpEfficiency / 0.746);
     pump = { hp, kw: r2(hp * 0.746), flowM3h: r2(flowM3h), headM: r1(head), kwhPerDay: r2(hp * 0.746 * w.pumpHoursPerDay) };
     steps.push(
       { label: 'Pump flow', value: pump.flowM3h, unit: 'm³/h', how: `daily use pumped in ${w.pumpHoursPerDay} hours` },
@@ -407,7 +379,7 @@ export function waterPlan(d: Design, opts: WaterOptions, cfg: PlanningConfig = D
   steps.push({ label: 'Septic tank (indicative)', value: septicL, unit: 'litres', how: 'about 400 L per person, at least 3,000 L; the engineer sizes it with the soakaway' });
   return {
     result: {
-      people, demandLPerDay: demand, storageL: tanks.reduce((s, t) => s + t, 0), tanks, pump, heaters,
+      people, demandLPerDay: demand, storageL, tanks, pump, heaters,
       heaterKwhPerDay: r2(heaters * w.heaterKw * w.heaterHoursPerDay), fixtures: { wcs: wcCount, basins: wcCount, showers }, septicL,
     },
     steps,
@@ -416,7 +388,7 @@ export function waterPlan(d: Design, opts: WaterOptions, cfg: PlanningConfig = D
       opts.borehole ? `Borehole depth of ${w.boreholeDepthM} m is assumed; the driller confirms depth and yield after a survey.` : 'Mains or delivered water is assumed (no borehole).',
       'A water engineer or plumber should confirm pipe sizes, pump and treatment (filtration, chlorination) for your water quality.',
     ],
-    warnings: tanks.reduce((s, t) => s + t, 0) >= 5000 ? ['Over 5,000 L on a tank stand is heavy: the stand needs an engineered base; consider part of the storage at ground level with a booster pump.'] : [],
+    warnings: storageL >= 5000 ? ['Over 5,000 L on a tank stand is heavy: the stand needs an engineered base; consider part of the storage at ground level with a booster pump.'] : [],
   };
 }
 export type WaterPlan = ReturnType<typeof waterPlan>;
@@ -430,7 +402,7 @@ export interface SolarOptions { enabled: boolean; cover: 'essential' | 'most' | 
 /** A starting load schedule for the house, from its rooms, cooling and water plans. The person edits it. */
 export function defaultLoads(d: Design, cooling: ReturnType<typeof coolingPlan> | null, water: WaterPlan | null): Load[] {
   const rooms = d.rooms.filter((r) => r.kind !== 'corridor' && r.kind !== 'stair');
-  const lights = rooms.reduce((s, r) => s + (roomArea(d, r) > 16 ? 2 : 1), 0) + d.rooms.filter((r) => r.kind === 'corridor').length * 2 + 4;
+  const lights = sumOf(rooms, (r) => (roomArea(d, r) > 16 ? 2 : 1)) + d.rooms.filter((r) => r.kind === 'corridor').length * 2 + 4;
   const loads: Load[] = [
     { id: 'lights', name: 'LED lighting (inside and outside)', category: 'essential', watts: 10, qty: lights, hoursPerDay: 6, surgeFactor: 1 },
     { id: 'fridge', name: 'Fridge-freezer', category: 'essential', watts: 150, qty: 1, hoursPerDay: 10, surgeFactor: 3 },
@@ -446,16 +418,22 @@ export function defaultLoads(d: Design, cooling: ReturnType<typeof coolingPlan> 
   if (cooling) {
     const fans = cooling.result.fans;
     if (fans) loads.push({ id: 'fans', name: 'Ceiling fans', category: 'comfort', watts: 75, qty: fans, hoursPerDay: 8, surgeFactor: 1 });
-    for (const r of cooling.result.rooms.filter((x) => x.ac)) {
-      loads.push({ id: `ac-${r.roomId}`, name: `Air conditioner, ${r.name} (${r.ac!.btu / 1000}k BTU${r.ac!.units > 1 ? ` × ${r.ac!.units}` : ''})`, category: 'heavy', watts: Math.round((r.ac!.inputKw * 1000) / r.ac!.units), qty: r.ac!.units, hoursPerDay: r2(r.hoursPerDay * 0.7), surgeFactor: 1.5 });
+    for (const { roomId, name, ac, hoursPerDay } of cooling.result.rooms) {
+      if (!ac) continue;
+      loads.push({
+        id: `ac-${roomId}`, name: `Air conditioner, ${name} (${ac.btu / 1000}k BTU${ac.units > 1 ? ` × ${ac.units}` : ''})`, category: 'heavy',
+        watts: Math.round((ac.inputKw * 1000) / ac.units), qty: ac.units, hoursPerDay: r2(hoursPerDay * 0.7), surgeFactor: 1.5,
+      });
     }
   }
-  if (water?.result.pump) loads.push({ id: 'pump', name: `Borehole pump (${water.result.pump.hp} hp)`, category: 'scheduled', watts: Math.round(water.result.pump.kw * 1000), qty: 1, hoursPerDay: DEFAULT_PLANNING_CONFIG.water.pumpHoursPerDay, surgeFactor: 3 });
+  const pump = water?.result.pump;
+  if (pump) loads.push({ id: 'pump', name: `Borehole pump (${pump.hp} hp)`, category: 'scheduled', watts: Math.round(pump.kw * 1000), qty: 1, hoursPerDay: DEFAULT_PLANNING_CONFIG.water.pumpHoursPerDay, surgeFactor: 3 });
   // Larger buildings: equipment in proportion to their floor area, besides the household-style list above.
   if (!isHouse(d.brief.type)) {
     const wPerM2: Partial<Record<string, number>> = { office: 15, 'mixed-use': 8, shops: 20, hotel: 6, school: 4, clinic: 15, 'event-hall': 6, worship: 3, warehouse: 3, apartments: 4, terrace: 4 };
     const w = wPerM2[d.brief.type] ?? 5;
-    loads.push({ id: 'equipment', name: `Equipment and sockets (about ${w} W/m² over ${Math.round(d.metrics.grossFloorM2)} m²)`, category: 'comfort', watts: Math.round(w * d.metrics.grossFloorM2), qty: 1, hoursPerDay: 8, surgeFactor: 1.2 });
+    const gfa = d.metrics.grossFloorM2;
+    loads.push({ id: 'equipment', name: `Equipment and sockets (about ${w} W/m² over ${Math.round(gfa)} m²)`, category: 'comfort', watts: Math.round(w * gfa), qty: 1, hoursPerDay: 8, surgeFactor: 1.2 });
     const lifts = new Set(d.rooms.filter((r) => r.kind === 'lift').map((r) => `${r.x},${r.y}`)).size;
     if (lifts) loads.push({ id: 'lift', name: 'Passenger lift', category: 'heavy', watts: 11000, qty: lifts, hoursPerDay: 1.5, surgeFactor: 2 });
   }
@@ -467,12 +445,12 @@ export function defaultLoads(d: Design, cooling: ReturnType<typeof coolingPlan> 
 export function energyPlan(loadsIn: Load[], solar: SolarOptions, cfg: PlanningConfig = DEFAULT_PLANNING_CONFIG) {
   const e = cfg.energy;
   const loads = loadsIn.filter((l) => l.qty > 0 && l.watts > 0);
-  const kwh = (ls: Load[]) => ls.reduce((s, l) => s + (l.watts * l.qty * l.hoursPerDay) / 1000, 0);
+  const kwh = (ls: Load[]) => sumOf(ls, (l) => (l.watts * l.qty * l.hoursPerDay) / 1000);
   const daily = kwh(loads);
   const byCat = Object.fromEntries((['essential', 'comfort', 'heavy', 'scheduled', 'future'] as LoadCategory[]).map((c) => [c, r2(kwh(loads.filter((l) => l.category === c)))])) as Record<LoadCategory, number>;
-  const connectedKw = loads.reduce((s, l) => s + l.watts * l.qty, 0) / 1000;
+  const connectedKw = sumOf(loads, (l) => l.watts * l.qty) / 1000;
   // Peak demand: each load by the likelihood of running together; the surge of the biggest motor starting.
-  const peakOf = (ls: Load[]) => ls.reduce((s, l) => s + (l.watts * l.qty * e.simultaneity[l.category]) / 1000, 0);
+  const peakOf = (ls: Load[]) => sumOf(ls, (l) => (l.watts * l.qty * e.simultaneity[l.category]) / 1000);
   const surgeOf = (ls: Load[]) => ls.reduce((m, l) => Math.max(m, (l.watts * l.surgeFactor) / 1000), 0);
   const peakKw = peakOf(loads);
   const surge = surgeOf(loads);
@@ -488,20 +466,17 @@ export function energyPlan(loadsIn: Load[], solar: SolarOptions, cfg: PlanningCo
   if (solar.enabled) {
     const covered = loads.filter((l) => l.category !== 'future' && (solar.cover === 'all' || l.category === 'essential' || (solar.cover === 'most' && l.category !== 'heavy')));
     const coveredKwh = kwh(covered);
-    const arrayKwp = coveredKwh / (e.peakSunHours * e.performanceRatio);
-    const panels = Math.ceil((arrayKwp * 1000) / e.panelW);
+    const panels = Math.ceil(((coveredKwh / (e.peakSunHours * e.performanceRatio)) * 1000) / e.panelW);
     const usable = (coveredKwh * e.nightShare * Math.max(0.5, solar.autonomyDays)) / e.roundTripEfficiency;
     const nominal = usable / e.batteryDoD;
-    const coveredPeak = peakOf(covered);
-    const coveredSurge = surgeOf(covered);
-    const inverterKw = pick(e.inverterSizesKw, Math.max(coveredPeak * e.inverterHeadroom, coveredSurge / 2));
+    const inverterKw = pick(e.inverterSizesKw, Math.max(peakOf(covered) * e.inverterHeadroom, surgeOf(covered) / 2));
     system = {
       coveredKwh: r1(coveredKwh), arrayKwp: r2((panels * e.panelW) / 1000), panels,
       batteryUsableKwh: r1(usable), batteryNominalKwh: r1(nominal), batteryAh: Math.ceil((nominal * 1000) / e.systemVoltage),
       inverterKw, dailyYieldKwh: r1(((panels * e.panelW) / 1000) * e.peakSunHours * e.performanceRatio),
     };
     steps.push(
-      { label: 'Energy the solar system covers', value: system.coveredKwh, unit: 'kWh/day', how: solar.cover === 'essential' ? 'essential loads only' : solar.cover === 'most' ? 'everything except heavy appliances' : 'every load' },
+      { label: 'Energy the solar system covers', value: system.coveredKwh, unit: 'kWh/day', how: { essential: 'essential loads only', most: 'everything except heavy appliances', all: 'every load' }[solar.cover] },
       { label: 'Solar array', value: system.arrayKwp, unit: 'kWp', how: `covered kWh ÷ (${e.peakSunHours} peak sun hours × ${e.performanceRatio} performance ratio), as ${panels} × ${e.panelW} W panels` },
       { label: 'Battery, usable', value: system.batteryUsableKwh, unit: 'kWh', how: `${Math.round(e.nightShare * 100)}% of covered energy is used after dark × ${solar.autonomyDays} day(s) of autonomy ÷ ${e.roundTripEfficiency} round-trip efficiency` },
       { label: 'Battery, nominal', value: system.batteryNominalKwh, unit: 'kWh', how: `usable ÷ ${e.batteryDoD} depth of discharge (lithium iron phosphate); ${system.batteryAh} Ah at ${e.systemVoltage} V` },
@@ -535,12 +510,10 @@ export type EnergyPlan = ReturnType<typeof energyPlan>;
 // ---------------------------------------------------------------- budget
 
 export interface BudgetInput {
-  /** What the person can spend on the whole project (minor units), if they said. */
   budgetMinor: number | null;
   landIncluded: boolean;
   landCostMinor: number;
   finish: FinishBand;
-  /** The landscaping or external works, if planned; otherwise an allowance. */
   externalWorks: boolean;
   furniture: boolean;
 }
@@ -548,67 +521,71 @@ export interface BudgetInput {
 export function budgetPlan(d: Design, input: BudgetInput, systems: { cooling?: ReturnType<typeof coolingPlan> | null; water?: WaterPlan | null; energy?: EnergyPlan | null }, cfg: PlanningConfig = DEFAULT_PLANNING_CONFIG) {
   const c = cfg.cost;
   const gfa = d.metrics.grossFloorM2;
+  const rate = c.perM2Minor[input.finish];
   // Larger and specialist buildings cost more or less per m² than a home (frames, services, finishes).
   const type = BUILDING_TYPES[d.brief.type];
   const factor = type?.costFactor ?? 1;
-  const floorOf = (ks: RoomKind[]) => d.rooms.reduce((s, r) => s + (ks.includes(r.kind) ? roomArea(d, r) : 0), 0);
-  const fit = c.perM2Minor[input.finish] / c.perM2Minor.standard;
+  const floorOf = (ks: RoomKind[]) => sumOf(d.rooms, (r) => (ks.includes(r.kind) ? roomArea(d, r) : 0));
   // A home's own mix of bathrooms and kitchen against the usual one.
-  const mix = isHouse(d.brief.type) && c.wetRooms && c.kitchens ? Math.round(((floorOf(['bathroom', 'ensuite', 'wc']) - c.wetRooms.share * gfa) * c.wetRooms.extraPerM2Minor + (floorOf(['kitchen']) + floorOf(['living-kitchen']) * 0.28 - c.kitchens.share * gfa) * c.kitchens.extraPerM2Minor) * fit) : 0;
-  const building = gfa * c.perM2Minor[input.finish] * factor + mix;
+  const mix = isHouse(d.brief.type) && c.wetRooms && c.kitchens ? Math.round(((floorOf(['bathroom', 'ensuite', 'wc']) - c.wetRooms.share * gfa) * c.wetRooms.extraPerM2Minor
+    + (floorOf(['kitchen']) + floorOf(['living-kitchen']) * 0.28 - c.kitchens.share * gfa) * c.kitchens.extraPerM2Minor) * (rate / c.perM2Minor.standard)) : 0;
+  const building = gfa * rate * factor + mix;
   // Whole currency units: an estimate with kobo in it claims a precision it does not have.
-  const whole = (minor: number) => Math.round(minor / 100) * 100;
-  const stages = (Object.keys(c.split) as CostStage[]).map((k) => ({ stage: k, minor: whole(building * c.split[k]) }));
-  const lines: { key: string; label: string; minor: number; basis: string; optional?: boolean }[] = [
-    { key: 'building', label: 'Building (structure to finishes)', minor: Math.round(building), basis: `${gfa} m² × ${Math.round((c.perM2Minor[input.finish] * factor) / 100).toLocaleString('en')} per m² (${input.finish} finish${factor !== 1 ? `, ${type!.label.toLowerCase()} rate ×${factor}` : ''})${Math.abs(mix) >= 100_00 ? `, ${mix > 0 ? 'plus' : 'less'} ${Math.round(Math.abs(mix) / 100).toLocaleString('en')} for ${mix > 0 ? 'more' : 'less'} bathroom and kitchen than usual` : ''}` },
-  ];
+  const stages = (Object.keys(c.split) as CostStage[]).map((k) => ({ stage: k, minor: Math.round(building * c.split[k] / 100) * 100 }));
+  const lines: { key: string; label: string; minor: number; basis: string; optional?: boolean }[] = [];
+  const add = (key: string, label: string, minor: number, basis: string, optional?: true) =>
+    lines.push(optional ? { key, label, minor, basis, optional } : { key, label, minor, basis });
+  const share = (of: number, pct: number) => Math.round(of * pct / 100);
+  const money = (minor: number) => Math.round(minor / 100).toLocaleString('en');
+  add('building', 'Building (structure to finishes)', Math.round(building), `${gfa} m² × ${money(rate * factor)} per m² (${input.finish} finish${factor !== 1 ? `, ${type!.label.toLowerCase()} rate ×${factor}` : ''})${Math.abs(mix) >= 100_00 ? `, ${mix > 0 ? 'plus' : 'less'} ${money(Math.abs(mix))} for ${mix > 0 ? 'more' : 'less'} bathroom and kitchen than usual` : ''}`);
   const sys = { cooling: 0, water: 0, solar: 0 };
   if (systems.cooling) {
-    sys.cooling = systems.cooling.result.rooms.reduce((s, r) => s + (r.ac ? (c.acPerUnitMinor[r.ac.btu] ?? 0) * r.ac.units : 0), 0);
-    if (sys.cooling) lines.push({ key: 'cooling', label: 'Air conditioners (supplied and installed)', minor: sys.cooling, basis: `${systems.cooling.result.acUnits} inverter split units`, optional: true });
+    sys.cooling = sumOf(systems.cooling.result.rooms, (r) => (r.ac ? (c.acPerUnitMinor[r.ac.btu] ?? 0) * r.ac.units : 0));
+    if (sys.cooling) add('cooling', 'Air conditioners (supplied and installed)', sys.cooling, `${systems.cooling.result.acUnits} inverter split units`, true);
   }
   if (systems.water) {
     const w = systems.water.result;
     sys.water = (w.pump ? c.boreholeMinor + w.pump.hp * c.pumpPerHpMinor : 0) + w.storageL * c.tankPerLitreMinor + w.heaters * c.heaterPerUnitMinor;
-    lines.push({ key: 'water', label: 'Water supply (borehole, pump, tanks, heaters)', minor: Math.round(sys.water), basis: `${w.pump ? 'borehole and pump, ' : ''}${w.storageL} L storage${w.heaters ? `, ${w.heaters} heaters` : ''}` });
+    add('water', 'Water supply (borehole, pump, tanks, heaters)', Math.round(sys.water), `${w.pump ? 'borehole and pump, ' : ''}${w.storageL} L storage${w.heaters ? `, ${w.heaters} heaters` : ''}`);
   }
-  if (systems.energy?.result.solar) {
-    const s = systems.energy.result.solar;
+  const s = systems.energy?.result.solar;
+  if (s) {
     sys.solar = s.arrayKwp * c.solarPerKwpMinor + s.batteryNominalKwh * c.batteryPerKwhMinor + s.inverterKw * c.inverterPerKwMinor;
-    lines.push({ key: 'solar', label: 'Solar power (panels, battery, inverter, installation)', minor: Math.round(sys.solar), basis: `${s.arrayKwp} kWp, ${s.batteryNominalKwh} kWh battery, ${s.inverterKw} kW inverter`, optional: true });
+    add('solar', 'Solar power (panels, battery, inverter, installation)', Math.round(sys.solar), `${s.arrayKwp} kWp, ${s.batteryNominalKwh} kWh battery, ${s.inverterKw} kW inverter`, true);
   }
   const clad = cladAreas(d).map((x) => ({ ...x, minor: Math.round(x.m2 * (c.claddingExtraPerM2Minor?.[x.material] ?? 0)) })).filter((x) => x.minor > 0);
-  const cladding = clad.reduce((s, x) => s + x.minor, 0);
-  if (cladding) lines.push({ key: 'cladding', label: 'Wall cladding above painted render', minor: cladding, basis: clad.map((x) => `${Math.round(x.m2)} m² ${MATERIALS[x.material].label.toLowerCase()}`).join(', '), optional: true });
+  const cladding = sumOf(clad, (x) => x.minor);
+  if (cladding) add('cladding', 'Wall cladding above painted render', cladding, clad.map((x) => `${Math.round(x.m2)} m² ${MATERIALS[x.material].label.toLowerCase()}`).join(', '), true);
   const construction = building + cladding + sys.cooling + sys.water + sys.solar;
-  if (input.externalWorks) lines.push({ key: 'external', label: 'Fence, gate, paving and landscaping', minor: Math.round(construction * c.externalWorksPct / 100), basis: `${c.externalWorksPct}% of construction (allowance)` });
-  lines.push({ key: 'fees', label: 'Architect, engineers and quantity surveyor', minor: Math.round(construction * c.feesPct / 100), basis: `${c.feesPct}% of construction` });
-  lines.push({ key: 'permits', label: 'Permits and approvals', minor: Math.round(construction * c.permitsPct / 100), basis: `${c.permitsPct}% of construction (varies by state)` });
-  if (input.furniture) lines.push({ key: 'furniture', label: 'Furniture and appliances', minor: Math.round(building * c.furniturePct / 100), basis: `${c.furniturePct}% of the building cost`, optional: true });
-  const subtotal = lines.reduce((s, l) => s + l.minor, 0);
-  lines.push({ key: 'contingency', label: 'Contingency', minor: Math.round(subtotal * c.contingencyPct / 100), basis: `${c.contingencyPct}% for the unexpected; do not spend it on upgrades` });
-  if (input.landIncluded && input.landCostMinor > 0) lines.push({ key: 'land', label: 'Land', minor: input.landCostMinor, basis: 'as you stated' });
-  const total = lines.reduce((s, l) => s + l.minor, 0);
+  if (input.externalWorks) add('external', 'Fence, gate, paving and landscaping', share(construction, c.externalWorksPct), `${c.externalWorksPct}% of construction (allowance)`);
+  add('fees', 'Architect, engineers and quantity surveyor', share(construction, c.feesPct), `${c.feesPct}% of construction`);
+  add('permits', 'Permits and approvals', share(construction, c.permitsPct), `${c.permitsPct}% of construction (varies by state)`);
+  if (input.furniture) add('furniture', 'Furniture and appliances', share(building, c.furniturePct), `${c.furniturePct}% of the building cost`, true);
+  add('contingency', 'Contingency', share(sumOf(lines, (l) => l.minor), c.contingencyPct), `${c.contingencyPct}% for the unexpected; do not spend it on upgrades`);
+  if (input.landIncluded && input.landCostMinor > 0) add('land', 'Land', input.landCostMinor, 'as you stated');
+  const total = sumOf(lines, (l) => l.minor);
   const gap = input.budgetMinor !== null ? total - input.budgetMinor : null;
 
   // Value engineering when the budget falls short: what each option saves.
   const options: { label: string; savesMinor: number; note: string }[] = [];
+  const option = (label: string, savesMinor: number, note: string) => options.push({ label, savesMinor, note });
   if (gap !== null && gap > 0) {
     if (input.finish !== 'basic') {
       const lower: FinishBand = input.finish === 'premium' ? 'standard' : 'basic';
-      options.push({ label: `Build to a ${lower} finish now, upgrade later`, savesMinor: Math.round(gfa * (c.perM2Minor[input.finish] - c.perM2Minor[lower])), note: 'Finishes can be upgraded room by room once you live in the house.' });
+      option(`Build to a ${lower} finish now, upgrade later`, Math.round(gfa * (rate - c.perM2Minor[lower])), 'Finishes can be upgraded room by room once you live in the house.');
     }
-    const m2 = Math.ceil(gap / (c.perM2Minor[input.finish] * 1.3));
-    options.push({ label: `Reduce the floor area by about ${m2} m²`, savesMinor: Math.round(m2 * c.perM2Minor[input.finish] * 1.3), note: 'Tighter rooms, fewer hallways, or one bedroom fewer; the Adjust step shows the effect.' });
-    if (sys.solar) options.push({ label: 'Provision for solar now, install later', savesMinor: Math.round(sys.solar * 0.85), note: 'Lay conduits, a battery space and the inverter wall now; add panels and batteries when funds allow.' });
-    if (sys.cooling) options.push({ label: 'Fans now, air conditioners later', savesMinor: Math.round(sys.cooling * 0.85), note: 'Wire and sleeve every AC point during construction so units can be added without breaking walls.' });
-    if (input.furniture) options.push({ label: 'Leave furniture out of the build budget', savesMinor: lines.find((l) => l.key === 'furniture')?.minor ?? 0, note: 'Move in with essentials and furnish over time.' });
-    if (['mansard', 'dutch', 'hidden', 'butterfly'].includes(d.roof.kind)) options.push({ label: 'Choose a simple hip or gable roof', savesMinor: Math.round(building * c.split.roof * 0.15), note: 'Complex roofs need more timber, flashing and labour.' });
-    options.push({ label: 'Build in phases', savesMinor: Math.round(gap), note: 'Complete the structure and roof first, then finishes room by room; a phased plan must still finish the shell before the rains.' });
+    const m2 = Math.ceil(gap / (rate * 1.3));
+    option(`Reduce the floor area by about ${m2} m²`, Math.round(m2 * rate * 1.3), 'Tighter rooms, fewer hallways, or one bedroom fewer; the Adjust step shows the effect.');
+    if (sys.solar) option('Provision for solar now, install later', Math.round(sys.solar * 0.85), 'Lay conduits, a battery space and the inverter wall now; add panels and batteries when funds allow.');
+    if (sys.cooling) option('Fans now, air conditioners later', Math.round(sys.cooling * 0.85), 'Wire and sleeve every AC point during construction so units can be added without breaking walls.');
+    if (input.furniture) option('Leave furniture out of the build budget', lines.find((l) => l.key === 'furniture')?.minor ?? 0, 'Move in with essentials and furnish over time.');
+    if (['mansard', 'dutch', 'hidden', 'butterfly'].includes(d.roof.kind)) option('Choose a simple hip or gable roof', Math.round(building * c.split.roof * 0.15), 'Complex roofs need more timber, flashing and labour.');
+    option('Build in phases', Math.round(gap), 'Complete the structure and roof first, then finishes room by room; a phased plan must still finish the shell before the rains.');
   }
   const band = c.uncertaintyPct / 100;
+  const to1000 = (v: number) => Math.round(v / 100_000) * 100_000;
   return {
-    result: { grossFloorM2: gfa, lines, stages, totalMinor: Math.round(total), lowMinor: Math.round((total * (1 - band)) / 100_000) * 100_000, highMinor: Math.round((total * (1 + band)) / 100_000) * 100_000, budgetMinor: input.budgetMinor, gapMinor: gap === null ? null : Math.round(gap), options },
+    result: { grossFloorM2: gfa, lines, stages, totalMinor: Math.round(total), lowMinor: to1000(total * (1 - band)), highMinor: to1000(total * (1 + band)), budgetMinor: input.budgetMinor, gapMinor: gap === null ? null : Math.round(gap), options },
     steps: [
       { label: 'Building cost', value: Math.round(building / 100), unit: 'currency', how: `gross floor ${gfa} m² × rate per m² for a ${input.finish} finish` },
       { label: 'Total with fees, permits and contingency', value: Math.round(total / 100), unit: 'currency', how: lines.map((l) => l.label).join(' + ') },
@@ -618,7 +595,7 @@ export function budgetPlan(d: Design, input: BudgetInput, systems: { cooling?: R
       `A ±${c.uncertaintyPct}% band applies: this is a budget estimate, not a bill of quantities. A quantity surveyor should price the final drawings.`,
       'Structural reinforcement and foundations depend on the engineer\'s design and the soil; they are inside the building rate but can move it.',
     ],
-    warnings: gap !== null && gap > 0 ? [`The estimate is above your budget by about ${Math.round(gap / 100).toLocaleString('en')}: see the options to close the gap.`] : [],
+    warnings: gap !== null && gap > 0 ? [`The estimate is above your budget by about ${money(gap)}: see the options to close the gap.`] : [],
   };
 }
 export type BudgetPlan = ReturnType<typeof budgetPlan>;
