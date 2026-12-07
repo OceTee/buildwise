@@ -5,7 +5,7 @@ import { PRICE_PENDING_LABEL, experimentArm, formatMoney, listingPath, taxOn, uu
 import { count, iso, many, one, type Sql } from '../db/database.js';
 import { idParams, route, type Services } from '../http/route.js';
 import { InvalidSignature, type CheckoutEvent } from '../platform/providers.js';
-import { ApiError, audit, conflict, forbidden, notFound, notify, publish, signWebhook, unprocessable, verifyWebhook } from '../platform/platform.js';
+import { ApiError, auditAs, conflict, forbidden, notFound, notify, publish, signWebhook, unprocessable, verifyWebhook } from '../platform/platform.js';
 import { memberRole } from './identity.js';
 import { applyProductEvent, checkoutByRef, productStateOf, requireOpen } from './monetisation.js';
 
@@ -82,7 +82,7 @@ export async function applyCheckoutEvent(sql: Sql, s: Services, evt: CheckoutEve
     return done('failed');
   }
   if (String(evt.data.amountMinor) !== String(p.gross_minor) || evt.data.currency !== p.currency) {
-    await audit(sql, { actorUserId: null, action: 'payment.amount_mismatch', targetType: 'PromotionPurchase', targetId: p.id, metadata: { expected: String(p.gross_minor), got: evt.data.amountMinor, currency: evt.data.currency } });
+    await auditAs(sql, null, 'payment.amount_mismatch', 'PromotionPurchase', p.id, { expected: String(p.gross_minor), got: evt.data.amountMinor, currency: evt.data.currency });
     return done('amount_mismatch');
   }
   await sql.query(`update promotion_purchases set status = 'paid', paid_at = now() where id = $1`, [p.id]);
@@ -95,7 +95,7 @@ export async function applyCheckoutEvent(sql: Sql, s: Services, evt: CheckoutEve
     kind: 'promotion', title: 'Payment received',
     body: active ? `Your promotion is running. Invoice ${invoice}.` : `Your promotion starts when the listing is live. Invoice ${invoice}.`, link: '/account/promotions',
   });
-  await audit(sql, { actorUserId: null, action: 'promotion.paid', targetType: 'PromotionPurchase', targetId: p.id, metadata: { invoice, eventId: evt.id } });
+  await auditAs(sql, null, 'promotion.paid', 'PromotionPurchase', p.id, { invoice, eventId: evt.id });
   return done(active ? 'activated' : 'paid');
 }
 
@@ -134,7 +134,7 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
       await sql.query(`insert into promotion_purchases (id, org_id, listing_id, product_code, kind, net_minor, tax_minor, gross_minor, currency, status, remaining_seconds, slot_weight, checkout_ref, created_by, experiment_id, price_level)
                        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending_payment', $10, $11, $12, $13, $14, $15)`,
         [id, l.seller_org_id, body.listingId, product.code, product.kind, net, tax, net + tax, s.pack.currency, product.days * 86_400, product.slotWeight ?? 1, ref, user.id, s.pack.monetisation.experimentId, level]);
-      await audit(sql, { actorUserId: user.id, action: 'promotion.checkout_started', targetType: 'PromotionPurchase', targetId: id, metadata: { product: product.code } });
+      await auditAs(sql, user.id, 'promotion.checkout_started', 'PromotionPurchase', id, { product: product.code });
       // The provider call happens inside the transaction: if it fails, no half-started purchase is left behind.
       const buyer = await one<{ email: string | null }>(sql, `select email from users where id = $1`, [user.id]);
       const { url } = await s.payments.start({
@@ -205,7 +205,7 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
                        values ($1, $2, $3, $4, $5, 0, 0, 0, $6, 'paid', $7, $8, $9, now())`, [id, c.org_id, body.listingId, c.product_code, c.kind, c.currency, c.seconds, c.slot_weight, user.id]);
       await sql.query(`update promotion_credits set used_by_purchase_id = $2 where id = $1`, [c.id, id]);
       const active = await activateIfLive(sql, id);
-      await audit(sql, { actorUserId: user.id, action: 'promotion.credit_applied', targetType: 'PromotionPurchase', targetId: id, metadata: { creditId: c.id } });
+      await auditAs(sql, user.id, 'promotion.credit_applied', 'PromotionPurchase', id, { creditId: c.id });
       return { id, status: active ? 'active' : 'paid' };
     },
   });

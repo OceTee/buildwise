@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { findArea, formatMoney, listingPath, listingStatusAt, messageNotificationTitle, maskPhone, parseMajor, quoteRequestMachine, reviewEligibility, scanText, unitLabel, uuidv7, isKnownUnit } from '@bw/domain';
 import { count, iso, many, one, str, type Sql } from '../db/database.js';
 import { idParams, route, type Actor, type Client, type Services } from '../http/route.js';
-import { audit, badRequest, conflict, forbidden, notFound, notifyCoalesced, publish, readGroup, sha256, tooMany, unprocessable } from '../platform/platform.js';
+import { auditAs, badRequest, conflict, forbidden, notFound, notifyCoalesced, publish, readGroup, sha256, tooMany, unprocessable } from '../platform/platform.js';
 import { isMember, memberRole } from './identity.js';
 import { photoUrls } from './listings.js';
 import { type Row } from './rows.js';
@@ -94,7 +94,7 @@ async function postMessage(sql: Sql, s: Services, threadId: string, senderId: st
     const mirrorTo = [...counts].filter(([, n]) => n === 1).map(([u]) => u);
     await publish(sql, 'MessageSent', { threadId, messageId: id, fromSeller, listingId: t!.listing_id, fromName: from, mirrorTo });
   }
-  else await audit(sql, { actorUserId: senderId, action: 'message.held', targetType: 'Message', targetId: id, reason: 'scam_signals' });
+  else await auditAs(sql, senderId, 'message.held', 'Message', id, undefined, 'scam_signals');
   return { id, flags, held };
 }
 
@@ -231,7 +231,7 @@ export function registerContact(app: FastifyInstance, s: Services) {
     handler: async ({ sql, params, body, user }) => {
       const { t, asBuyer } = await myThread(sql, params.id, user.id);
       await sql.query(`update threads set ${asBuyer ? 'buyer_blocked' : 'seller_blocked'} = $2 where id = $1`, [t.id, body.blocked]);
-      await audit(sql, { actorUserId: user.id, action: body.blocked ? 'thread.blocked' : 'thread.unblocked', targetType: 'Thread', targetId: t.id });
+      await auditAs(sql, user.id, body.blocked ? 'thread.blocked' : 'thread.unblocked', 'Thread', t.id);
       return { blocked: body.blocked };
     },
   });
@@ -340,7 +340,7 @@ export function registerContact(app: FastifyInstance, s: Services) {
       await sql.query(`insert into reviews (id, seller_org_id, author_user_id, rating, body, basis, status) values ($1, $2, $3, $4, $5, $6, $7)`,
         [id, params.orgId, user.id, body.rating, body.body, e.basis, flagged ? 'pending' : 'published']);
       if (!flagged) await publish(sql, 'SellerReviewPublished', { reviewId: id, sellerOrgId: params.orgId });
-      await audit(sql, { actorUserId: user.id, action: 'review.created', targetType: 'Review', targetId: id, metadata: { held: flagged } });
+      await auditAs(sql, user.id, 'review.created', 'Review', id, { held: flagged });
       return { id, status: flagged ? 'pending' : 'published' };
     },
   });

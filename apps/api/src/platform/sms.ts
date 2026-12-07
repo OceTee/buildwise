@@ -1,6 +1,6 @@
 import { crossesWarning, smsCapsFor, smsDay, type MarketPack } from '@bw/domain';
 import { many, one, type Sql } from '../db/database.js';
-import { audit, notify, publish, type MessageChannel } from './platform.js';
+import { auditAs, notify, publish, type MessageChannel } from './platform.js';
 
 /**
  * SMS spend control (spec §16, §21.1): every text message goes through `sendSms`, which counts it against the
@@ -66,7 +66,7 @@ async function opsAlert(sql: Sql, level: 'warning' | 'cap', a: { day: string; sc
   let staff = (await many<{ id: string }>(sql, `select id from users where is_staff and staff_role = 'ops_admin' and status = 'active'`)).map((u) => u.id);
   if (!staff.length) staff = (await many<{ id: string }>(sql, `select id from users where is_staff and status = 'active'`)).map((u) => u.id);
   await notify(sql, staff, { kind: 'ops', title, body, link: null });
-  await audit(sql, { actorUserId: null, action: level === 'cap' ? 'ops.sms_cap_reached' : 'ops.sms_cap_warning', targetType: 'SmsUsage', targetId: `${a.day}:${a.scope}`, metadata: a });
+  await auditAs(sql, null, level === 'cap' ? 'ops.sms_cap_reached' : 'ops.sms_cap_warning', 'SmsUsage', `${a.day}:${a.scope}`, a);
   await publish(sql, 'SmsCapReached', { level, ...a });
   console.warn(`[ops] ${title} (${a.day})`);
 }

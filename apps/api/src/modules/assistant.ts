@@ -7,7 +7,7 @@ import {
   ASSISTANT_INTENTS, type AssistantIntent, type Brain, type BriefField, type IntentModel, type KnowledgeDoc, type LexiconEntry, type TrainingExample, STAFF_ACCESS } from '@bw/domain';
 import { many, one, type Sql } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
-import { audit, notFound } from '../platform/platform.js';
+import { auditAs, notFound } from '../platform/platform.js';
 
 /**
  * Server side of the BuildWise assistant (the model itself lives in @bw/domain).
@@ -253,7 +253,7 @@ export function registerAssistantAdmin(app: FastifyInstance, s: Services) {
                        on conflict (id) do update set question = excluded.question, answer = excluded.answer, tags = excluded.tags, source = 'staff', active = true, updated_by = excluded.updated_by, updated_at = now()`,
         [id, body.question, body.answer, body.tags, user.id]);
       if (body.answersMessageId) await sql.query(`update assistant_messages set unanswered = false, confirmed_intent = 'question', label_source = 'staff' where id = $1`, [body.answersMessageId]);
-      await audit(sql, { actorUserId: user.id, action: 'assistant.knowledge_saved', targetType: 'AssistantKnowledge', targetId: id, metadata: {} });
+      await auditAs(sql, user.id, 'assistant.knowledge_saved', 'AssistantKnowledge', id, {});
       cache = null;
       return { id };
     },
@@ -265,7 +265,7 @@ export function registerAssistantAdmin(app: FastifyInstance, s: Services) {
     handler: async ({ sql, params, user }) => {
       const r = await sql.query(`update assistant_knowledge set active = false, updated_by = $2, updated_at = now() where id = $1 and source <> 'platform' returning id`, [params.id, user.id]);
       if (!r.rows.length) throw notFound('Answer');
-      await audit(sql, { actorUserId: user.id, action: 'assistant.knowledge_archived', targetType: 'AssistantKnowledge', targetId: params.id, metadata: {} });
+      await auditAs(sql, user.id, 'assistant.knowledge_archived', 'AssistantKnowledge', params.id, {});
       cache = null;
       return { archived: true };
     },
@@ -278,7 +278,7 @@ export function registerAssistantAdmin(app: FastifyInstance, s: Services) {
     handler: async ({ sql, params, body, user }) => {
       const r = await sql.query(`update assistant_messages set confirmed_intent = $2, label_source = 'staff', unanswered = case when $3 then false else unanswered end where id = $1 returning id`, [params.id, body.intent, !!body.dismiss]);
       if (!r.rows.length) throw notFound('Message');
-      await audit(sql, { actorUserId: user.id, action: 'assistant.message_labelled', targetType: 'AssistantMessage', targetId: params.id, metadata: { intent: body.intent } });
+      await auditAs(sql, user.id, 'assistant.message_labelled', 'AssistantMessage', params.id, { intent: body.intent });
       return { labelled: true };
     },
   });
@@ -287,7 +287,7 @@ export function registerAssistantAdmin(app: FastifyInstance, s: Services) {
     method: 'POST', url: '/v1/admin/assistant/train', ...STAFF, successStatus: 200,
     handler: async ({ sql, user }) => {
       const report = await trainAssistant(s, { force: true, sql });
-      await audit(sql, { actorUserId: user.id, action: 'assistant.retrained', targetType: 'AssistantModel', targetId: 'latest', metadata: { promoted: report?.promoted ?? false } });
+      await auditAs(sql, user.id, 'assistant.retrained', 'AssistantModel', 'latest', { promoted: report?.promoted ?? false });
       return report;
     },
   });

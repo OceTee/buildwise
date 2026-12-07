@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { designFromLayout, findArea, listingPath, normaliseBrief, validPlot, type AiLayout, type Design, type DesignBrief, type Plot } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
-import { ApiError, audit, badRequest, conflict, notFound } from '../platform/platform.js';
+import { ApiError, auditAs, badRequest, conflict, notFound } from '../platform/platform.js';
 import { plotField } from './ai-route.js';
 import { actingOrg } from './identity.js';
 import { attachPhotos, createListing, listingInput, ownerView, recordVersion, requireOwnListing, storePhoto, submitLike } from './listings.js';
@@ -187,7 +187,7 @@ export function registerStudio(app: FastifyInstance, s: Services) {
       const current = async () => (await one<Record<string, any>>(sql, `select * from listings where id = $1`, [before.id]))!;
       if (live) await submitLike(sql, s, await current(), user, 'material_edit');
       await recordVersion(sql, before.id, user.id, live);
-      await audit(sql, { actorUserId: user.id, action: 'design_file.updated', targetType: 'Listing', targetId: before.id, metadata: { backToReview: live } });
+      await auditAs(sql, user.id, 'design_file.updated', 'Listing', before.id, { backToReview: live });
       const now = await current();
       return { listingId: before.id, status: now.status, version: now.version, listing: await ownerView(sql, s, now) };
     },

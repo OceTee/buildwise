@@ -1,6 +1,6 @@
 import { listingStatusAt, promotionOnListingChange, remainingAfterPause, uuidv7 } from '@bw/domain';
 import { many, one, type Sql } from '../db/database.js';
-import { audit, notify, publish, type EventType } from '../platform/platform.js';
+import { auditAs, notify, publish, type EventType } from '../platform/platform.js';
 
 /** Every member of an organization, billing members included. */
 export async function orgMembers(sql: Sql, orgId: string) {
@@ -46,10 +46,10 @@ export async function applyListingStatus(sql: Sql, listingId: string, to: string
       } else if (action === 'credit') {
         await stop('credited');
         await sql.query(`insert into promotion_credits (id, org_id, source_purchase_id, seconds, kind) values ($1, $2, $3, $4, $5)`, [uuidv7(), p.org_id, p.id, remaining, p.kind]);
-        await audit(sql, { actorUserId, action: 'promotion.credited', targetType: 'PromotionPurchase', targetId: p.id, metadata: { seconds: remaining, listingStatus: to } });
+        await auditAs(sql, actorUserId, 'promotion.credited', 'PromotionPurchase', p.id, { seconds: remaining, listingStatus: to });
       } else if (action === 'forfeit') {
         await stop('forfeited');
-        await audit(sql, { actorUserId, action: 'promotion.forfeited', targetType: 'PromotionPurchase', targetId: p.id, reason: reasonCode ?? null });
+        await auditAs(sql, actorUserId, 'promotion.forfeited', 'PromotionPurchase', p.id, undefined, reasonCode ?? null);
       }
     }
     // Pending quote requests on a listing that is no longer available (§3.10).

@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { RETAINED_AFTER_DELETION, uuidv7 } from '@bw/domain';
 import { count, iso, many, one, str, type Sql } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
-import { audit, conflict, sha256, signFileToken, tooMany } from '../platform/platform.js';
+import { auditAs, conflict, sha256, signFileToken, tooMany } from '../platform/platform.js';
 import { applyListingStatus } from './effects.js';
 import { json, type Row } from './rows.js';
 
@@ -118,7 +118,7 @@ export function registerPrivacy(app: FastifyInstance, s: Services) {
       await s.storage.put(key, body, 'application/json');
       const hash = sha256(body);
       await sql.query(`insert into data_exports (id, user_id, storage_key, bytes, sha256) values ($1, $2, $3, $4, $5)`, [id, user.id, key, body.length, hash]);
-      await audit(sql, { actorUserId: user.id, action: 'account.exported', targetType: 'User', targetId: user.id, metadata: { exportId: id, bytes: body.length } });
+      await auditAs(sql, user.id, 'account.exported', 'User', user.id, { exportId: id, bytes: body.length });
       const ttl = cfg.linkMinutes * 60;
       const token = signFileToken(s.config.authSecret, { op: 'download', key, mime: 'application/json', name: `kolenest-data-${archive.generatedAt.slice(0, 10)}.json` }, ttl);
       return { id, url: `/v1/files/${token}`, expiresInSeconds: ttl, bytes: body.length, sha256: hash };
@@ -179,7 +179,7 @@ export async function deleteAccount(sql: Sql, s: Services, userId: string) {
   await sql.query(`update data_exports set purged_at = now() where user_id = $1 and purged_at is null`, [userId]);
 
   // Staff roles end with the account.
-  if (u.is_staff) await audit(sql, { actorUserId: userId, action: 'staff.role_revoked', targetType: 'User', targetId: userId, reason: 'account deleted', metadata: { role: u.staff_role } });
+  if (u.is_staff) await auditAs(sql, userId, 'staff.role_revoked', 'User', userId, { role: u.staff_role }, 'account deleted');
   await sql.query(`update staff_role_changes set status = 'cancelled', decided_at = now(), decision_note = 'account deleted' where target_user_id = $1 and status = 'pending'`, [userId]);
   await sql.query(`delete from staff_recovery_codes where user_id = $1`, [userId]);
   await sql.query(`delete from staff_mfa where user_id = $1`, [userId]);
@@ -195,6 +195,6 @@ export async function deleteAccount(sql: Sql, s: Services, userId: string) {
     closedListings: open.length, closedBusinesses: plan.closesBusinesses.length, archivedProjects: plan.archivesProjects.length,
     leftBusinesses: plan.leavesBusinesses.length, leftProjects: plan.leavesProjects.length,
   };
-  await audit(sql, { actorUserId: userId, action: 'account.deleted', targetType: 'User', targetId: userId, metadata: counts });
+  await auditAs(sql, userId, 'account.deleted', 'User', userId, counts);
   return { deleted: true, ...counts, retained: RETAINED_AFTER_DELETION };
 }

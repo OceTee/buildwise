@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { DELETION_EFFECTS, maskPhone, normalizePhone, RETAINED_AFTER_DELETION, slugify, uuidv7 } from '@bw/domain';
 import { count, iso, many, one, type Sql } from '../db/database.js';
 import { issueSession, PUBLIC_PACK_CACHE, route, staffSessionVerified, type Actor, type Client, type Services } from '../http/route.js';
-import { ApiError, audit, badRequest, conflict, forbidden, newOtp, notFound, publish, sha256, tooMany, unauthorized, unprocessable } from '../platform/platform.js';
+import { ApiError, auditAs, badRequest, conflict, forbidden, newOtp, notFound, publish, sha256, tooMany, unauthorized, unprocessable } from '../platform/platform.js';
 import { inBackground } from '../platform/background.js';
 import { recordRefusal, reserveSms, sendSms } from '../platform/sms.js';
 import { deleteAccount, deletionPlan } from './privacy.js';
@@ -199,7 +199,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
         // Detach the number from the previous holder; they recover through support or another factor.
         await sql.query(`update users set phone_e164 = null where id = $1`, [user.id]);
         await sql.query(`update sessions set revoked_at = now() where user_id = $1 and revoked_at is null`, [user.id]);
-        await audit(sql, { actorUserId: null, action: 'account.phone_recycled', targetType: 'User', targetId: user.id, metadata: { reason: 'new holder verified the number' } });
+        await auditAs(sql, null, 'account.phone_recycled', 'User', user.id, { reason: 'new holder verified the number' });
         user = null;
       }
       if (user && user.status === 'suspended') throw forbidden('This account is suspended. Contact support to appeal.');
@@ -208,7 +208,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
         user = { id, status: 'active', display_name: body.displayName!, last_seen_at: null };
         isNew = true;
         await publish(sql, 'PhoneVerified', { userId: id });
-        await audit(sql, { actorUserId: id, action: 'account.created', targetType: 'User', targetId: id });
+        await auditAs(sql, id, 'account.created', 'User', id);
       }
       // Signing in again from the same browser replaces that browser's earlier session (a stolen copy of its cookie stops working).
       if (client.deviceId) {
@@ -234,7 +234,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
         [user.id, body.displayName ?? null, body.email !== undefined, body.email ?? null]);
       // The personal seller account carries the person's name on their listings and chats.
       if (body.displayName) await sql.query(`update organizations set name = $2 where kind = 'personal' and id in (select org_id from org_members where user_id = $1 and role = 'owner')`, [user.id, body.displayName]);
-      await audit(sql, { actorUserId: user.id, action: 'account.updated', targetType: 'User', targetId: user.id, metadata: { fields: Object.keys(body) } });
+      await auditAs(sql, user.id, 'account.updated', 'User', user.id, { fields: Object.keys(body) });
       return me(sql, user);
     },
   });
@@ -265,7 +265,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
       if (await one(sql, `select 1 from users where phone_e164 = $1 and id <> $2`, [phone, user.id])) throw conflict('PHONE_IN_USE', 'Another account uses that number.');
       const old = await one<{ phone_e164: string | null }>(sql, `select phone_e164 from users where id = $1`, [user.id]);
       await sql.query(`update users set phone_e164 = $2, phone_verified_at = now() where id = $1`, [user.id, phone]);
-      await audit(sql, { actorUserId: user.id, action: 'account.phone_changed', targetType: 'User', targetId: user.id, metadata: { from: old?.phone_e164 ? maskPhone(old.phone_e164) : null, to: maskPhone(phone) } });
+      await auditAs(sql, user.id, 'account.phone_changed', 'User', user.id, { from: old?.phone_e164 ? maskPhone(old.phone_e164) : null, to: maskPhone(phone) });
       // Tell the old number, so a takeover does not go unnoticed.
       if (old?.phone_e164) await sendSms(sql, s.pack, s.sms, old.phone_e164, `The phone number on your KoleNest account was changed to ${maskPhone(phone)}. If this was not you, contact support now.`, 'notification');
       return me(sql, user);
@@ -286,7 +286,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
     handler: async ({ sql, body, user }) => {
       if (body.everywhere) await sql.query(`update sessions set revoked_at = now() where user_id = $1 and revoked_at is null`, [user.id]);
       else await sql.query(`update sessions set revoked_at = now() where user_id = $1 and id = $2`, [user.id, body.sessionId ?? user.sessionId]);
-      await audit(sql, { actorUserId: user.id, action: body.everywhere ? 'session.revoked_all' : 'session.revoked', targetType: 'User', targetId: user.id });
+      await auditAs(sql, user.id, body.everywhere ? 'session.revoked_all' : 'session.revoked', 'User', user.id);
       return { revoked: true };
     },
   });
@@ -319,7 +319,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
       await sql.query(`insert into organizations (id, kind, name, handle, business_email, area_code, created_by) values ($1, 'business', $2, $3, $4, $5, $6)`,
         [id, body.name, await uniqueHandle(sql, body.name), body.email, body.areaCode, user.id]);
       await sql.query(`insert into org_members (org_id, user_id, role) values ($1, $2, 'owner')`, [id, user.id]);
-      await audit(sql, { actorUserId: user.id, action: 'business.created', targetType: 'Organization', targetId: id, metadata: { name: body.name } });
+      await auditAs(sql, user.id, 'business.created', 'Organization', id, { name: body.name });
       return { id, me: await me(sql, user) };
     },
   });
@@ -350,7 +350,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
         `update organizations set chat_only = coalesce($2, chat_only), business_hours = case when $3::boolean then $4 else business_hours end,
            area_code = coalesce($5, area_code), business_address = case when $6::boolean then $7 else business_address end, publish_address = coalesce($8, publish_address) where id = $1`,
         [params.orgId, body.chatOnly ?? null, body.businessHours !== undefined, body.businessHours ?? null, body.areaCode ?? null, body.businessAddress !== undefined, body.businessAddress ?? null, body.publishAddress ?? null]);
-      await audit(sql, { actorUserId: user.id, action: 'seller.settings_changed', targetType: 'Organization', targetId: params.orgId, metadata: { fields: Object.keys(body) } });
+      await auditAs(sql, user.id, 'seller.settings_changed', 'Organization', params.orgId, { fields: Object.keys(body) });
       return me(sql, user);
     },
   });
@@ -366,7 +366,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
       const target = phone ? await one<{ id: string }>(sql, `select id from users where phone_e164 = $1 and status = 'active'`, [phone]) : null;
       if (!target) throw unprocessable('NO_ACCOUNT', 'Ask them to create an account with that phone number first.');
       await sql.query(`insert into org_members (org_id, user_id, role) values ($1, $2, $3) on conflict (org_id, user_id) do update set role = excluded.role`, [params.orgId, target.id, body.role]);
-      await audit(sql, { actorUserId: user.id, action: 'business.member_added', targetType: 'Organization', targetId: params.orgId, metadata: { role: body.role } });
+      await auditAs(sql, user.id, 'business.member_added', 'Organization', params.orgId, { role: body.role });
       return { added: true };
     },
   });

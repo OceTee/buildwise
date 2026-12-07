@@ -1,5 +1,5 @@
 import type { Sql } from '../db/database.js';
-import { audit, PHOTO_SIZES } from '../platform/platform.js';
+import { auditAs, PHOTO_SIZES } from '../platform/platform.js';
 import type { Services } from '../http/route.js';
 
 /**
@@ -93,7 +93,7 @@ export async function resetTestData(s: Pick<Services, 'db' | 'storage'>, opts: {
       }
     }
     await sql.query(`delete from reset_doom`);
-    await audit(sql, { actorUserId: null, action: 'test_data.reset', targetType: 'database', targetId: 'test-data', reason: opts.approvedBy ?? null, metadata: { rows, photos: photoIds.length } });
+    await auditAs(sql, null, 'test_data.reset', 'database', 'test-data', { rows, photos: photoIds.length }, opts.approvedBy ?? null);
     return { ok: true, rows, photos: photoIds.length, problems, deleted: true };
   });
   if (report.deleted) for (const id of photoIds) for (const size of Object.keys(PHOTO_SIZES)) await s.storage.remove(`photos/${id}/${size}.webp`);

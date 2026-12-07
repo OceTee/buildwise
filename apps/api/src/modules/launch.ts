@@ -9,7 +9,7 @@ import {
 import { iso, many, one, type Sql } from '../db/database.js';
 import { recordBriefShape } from './engine-jobs.js';
 import { route, type Client, type Services } from '../http/route.js';
-import { audit, badRequest, publish, sha256, tooMany } from '../platform/platform.js';
+import { auditAs, badRequest, publish, sha256, tooMany } from '../platform/platform.js';
 import { type Row } from './rows.js';
 
 /**
@@ -228,7 +228,7 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
       if (body.target === 0) await sql.query(`delete from launch_targets where metric = $1 and place = $2`, [body.metric, place]);
       else await sql.query(`insert into launch_targets (metric, place, target, updated_by) values ($1, $2, $3, $4)
           on conflict (metric, place) do update set target = excluded.target, updated_by = excluded.updated_by, updated_at = now()`, [body.metric, place, body.target, user.id]);
-      await audit(sql, { actorUserId: user.id, action: body.target === 0 ? 'launch.target_removed' : 'launch.target_set', targetType: 'launch_target', targetId: `${body.metric}:${place || '(total)'}`, metadata: { metric: body.metric, place, target: body.target, previous: before?.target ?? null } });
+      await auditAs(sql, user.id, body.target === 0 ? 'launch.target_removed' : 'launch.target_set', 'launch_target', `${body.metric}:${place || '(total)'}`, { metric: body.metric, place, target: body.target, previous: before?.target ?? null });
       return { metric: body.metric, place, target: body.target || null };
     },
   });
@@ -245,7 +245,7 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
       if (Number.isNaN(on.getTime()) || on.getTime() > Date.now() + 86_400_000) throw badRequest('VALIDATION_FAILED', 'Check the form.', [{ path: 'checkedOn', message: 'The check cannot be in the future.' }]);
       const id = uuidv7();
       await sql.query(`insert into launch_qs_checks (id, checked_by, checked_on, scope, recorded_by) values ($1, $2, $3, $4, $5)`, [id, body.checkedBy, body.checkedOn, body.scope || null, user.id]);
-      await audit(sql, { actorUserId: user.id, action: 'launch.qs_check_recorded', targetType: 'launch_qs_check', targetId: id, metadata: { checkedBy: body.checkedBy, checkedOn: body.checkedOn } });
+      await auditAs(sql, user.id, 'launch.qs_check_recorded', 'launch_qs_check', id, { checkedBy: body.checkedBy, checkedOn: body.checkedOn });
       return { id };
     },
   });
@@ -258,7 +258,7 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
       if (!p) throw badRequest('VALIDATION_FAILED', 'Check the form.', [{ path: 'phone', message: 'Enter the number as they gave it.' }]);
       const gone = await many<{ tab: string }>(sql, `delete from waitlist where phone_key = $1 returning tab`, [p.key]);
       // The audit names the number only by a keyed hash.
-      await audit(sql, { actorUserId: user.id, action: 'launch.waitlist_removed', targetType: 'waitlist', targetId: hashOf(s, 'phone', p.key).slice(0, 32), metadata: { removed: gone.length, tabs: gone.map((g) => g.tab) } });
+      await auditAs(sql, user.id, 'launch.waitlist_removed', 'waitlist', hashOf(s, 'phone', p.key).slice(0, 32), { removed: gone.length, tabs: gone.map((g) => g.tab) });
       return { removed: gone.length, sheetConnected: s.waitlistSheet.live };
     },
   });
@@ -268,7 +268,7 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
     query: z.object({ what: z.enum(EXPORTS) }),
     handler: async ({ sql, query, user, reply }) => {
       const out = await exportCsv(s, sql, query.what);
-      await audit(sql, { actorUserId: user.id, action: 'launch.exported', targetType: 'launch_export', targetId: query.what, metadata: { rows: out.rows } });
+      await auditAs(sql, user.id, 'launch.exported', 'launch_export', query.what, { rows: out.rows });
       reply.header('content-disposition', `attachment; filename="kolenest-${query.what}-${new Date().toISOString().slice(0, 10)}.csv"`);
       return { __raw: { contentType: 'text/csv; charset=utf-8', body: out.csv } };
     },

@@ -7,7 +7,7 @@ import {
 } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Actor, type Services } from '../http/route.js';
-import { audit, badRequest, conflict, notFound, notify, publish, unprocessable } from '../platform/platform.js';
+import { auditAs, badRequest, conflict, notFound, notify, publish, unprocessable } from '../platform/platform.js';
 import type { CheckoutEvent } from '../platform/providers.js';
 import { canPay, devCheckout, nextInvoiceNumber } from './promotions.js';
 
@@ -81,7 +81,7 @@ export async function applyProductEvent(sql: Sql, s: Services, evt: CheckoutEven
     return 'failed';
   }
   if (String(evt.data.amountMinor) !== String(p.gross_minor) || evt.data.currency !== p.currency) {
-    await audit(sql, { actorUserId: null, action: 'payment.amount_mismatch', targetType: 'ProductPurchase', targetId: p.id, metadata: { expected: String(p.gross_minor), got: evt.data.amountMinor, currency: evt.data.currency } });
+    await auditAs(sql, null, 'payment.amount_mismatch', 'ProductPurchase', p.id, { expected: String(p.gross_minor), got: evt.data.amountMinor, currency: evt.data.currency });
     return 'amount_mismatch';
   }
   const code = p.product_code as PaidProductCode;
@@ -99,7 +99,7 @@ export async function applyProductEvent(sql: Sql, s: Services, evt: CheckoutEven
   }
   await publish(sql, 'ProductPurchased', { purchaseId: p.id, product: code, orgId: p.org_id, invoice, experimentId: p.experiment_id, priceLevel: p.price_level });
   await notify(sql, [p.buyer_user_id], { kind: 'purchase', title: 'Payment received', body: `${def.name}. Invoice ${invoice}.`, link: '/account' });
-  await audit(sql, { actorUserId: null, action: 'product.paid', targetType: 'ProductPurchase', targetId: p.id, metadata: { invoice, eventId: evt.id, product: code } });
+  await auditAs(sql, null, 'product.paid', 'ProductPurchase', p.id, { invoice, eventId: evt.id, product: code });
   return 'paid';
 }
 
@@ -179,7 +179,7 @@ export function registerMonetisation(app: FastifyInstance, s: Services) {
       await sql.query(`insert into product_purchases (id, product_code, price_key, buyer_user_id, org_id, subject, experiment_id, price_level, net_minor, tax_minor, gross_minor, currency, checkout_ref)
                        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
         [id, code, priceKey, user.id, orgId, body.subject, s.pack.monetisation.experimentId, at.level, net, tax, net + tax, s.pack.currency, ref]);
-      await audit(sql, { actorUserId: user.id, action: 'product.checkout_started', targetType: 'ProductPurchase', targetId: id, metadata: { product: code, priceKey, level: at.level } });
+      await auditAs(sql, user.id, 'product.checkout_started', 'ProductPurchase', id, { product: code, priceKey, level: at.level });
       const buyer = await one<{ email: string | null }>(sql, `select email from users where id = $1`, [user.id]);
       const { url } = await s.payments.start({
         ref, amountMinor: BigInt(net + tax), currency: s.pack.currency, returnUrl: `${s.config.publicWebUrl}/checkout/${ref}`,

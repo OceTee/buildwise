@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { FEEDBACK_CATEGORIES, FEEDBACK_CATEGORY_LABELS, STAFF_ACCESS, FEEDBACK_MAX_CHARS, FEEDBACK_MIN_CHARS, FEEDBACK_STATES, feedbackContact, feedbackMachine, feedbackPagePath, screenFeedback, uuidv7, type FeedbackCommand, type FeedbackState } from '@bw/domain';
 import { count, iso, many, one } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
-import { audit, badRequest, conflict, notFound, sha256, tooMany } from '../platform/platform.js';
+import { auditAs, badRequest, conflict, notFound, sha256, tooMany } from '../platform/platform.js';
 import { type Row } from './rows.js';
 
 /**
@@ -100,7 +100,7 @@ export function registerFeedback(app: FastifyInstance, s: Services) {
       const next = feedbackMachine.next(f.status, command);
       const note = body.note || null;
       await sql.query(`update feedback set status = $2, staff_note = coalesce($3, staff_note), updated_by = $4, updated_at = now() where id = $1`, [f.id, next, note, user.id]);
-      await audit(sql, { actorUserId: user.id, action: `feedback.${command}`, targetType: 'feedback', targetId: f.id, reason: note, metadata: { from: f.status, to: next, category: f.category } });
+      await auditAs(sql, user.id, `feedback.${command}`, 'feedback', f.id, { from: f.status, to: next, category: f.category }, note);
       const r = await one<Row>(sql, `${WITH_NAMES} where f.id = $1`, [f.id]);
       return view(r!);
     },

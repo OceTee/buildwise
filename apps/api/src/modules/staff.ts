@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { GRANTABLE_STAFF_ROLES, maskPhone, needsSecondApprover, normalizePhone, STAFF_ACCESS, STAFF_ROLE_LABELS, STAFF_ROLES, uuidv7, type StaffRole } from '@bw/domain';
 import { count, iso, many, one, type Sql } from '../db/database.js';
 import { errorEnvelope, idParams, route, type Actor, type Services } from '../http/route.js';
-import { ApiError, audit, conflict, forbidden, notFound, notify, unprocessable } from '../platform/platform.js';
+import { ApiError, auditAs, conflict, forbidden, notFound, notify, unprocessable } from '../platform/platform.js';
 import { newRecoveryCodes, newTotpSecret, openSecret, otpauthUrl, recoveryCodeHash, sealSecret, totp, verifyTotp } from '../platform/totp.js';
 import { type Row } from './rows.js';
 
@@ -48,10 +48,7 @@ export async function applyRoleChange(sql: Sql, c: { id: string; targetUserId: s
     await sql.query(`update users set is_staff = false, staff_role = null where id = $1`, [c.targetUserId]);
     await endMfa(sql, c.targetUserId);
   }
-  await audit(sql, {
-    actorUserId: c.approvedBy ?? c.requestedBy, action: c.action === 'grant' ? 'staff.role_granted' : 'staff.role_revoked', targetType: 'User', targetId: c.targetUserId,
-    reason: c.reason, metadata: { changeId: c.id, role: c.role, previousRole: t?.is_staff ? t.staff_role : null, requestedBy: c.requestedBy, approvedBy: c.approvedBy, via: c.via },
-  });
+  await auditAs(sql, c.approvedBy ?? c.requestedBy, c.action === 'grant' ? 'staff.role_granted' : 'staff.role_revoked', 'User', c.targetUserId, { changeId: c.id, role: c.role, previousRole: t?.is_staff ? t.staff_role : null, requestedBy: c.requestedBy, approvedBy: c.approvedBy, via: c.via }, c.reason);
   await notify(sql, [c.targetUserId], c.action === 'grant'
     ? { kind: 'staff_role', title: `You are now ${STAFF_ROLE_LABELS[c.role!]} on Kọ́léNest`, body: 'Set up two-step verification the first time you open the staff tools.', link: '/moderation' }
     : { kind: 'staff_role', title: 'Your Kọ́léNest staff access has ended', body: c.reason, link: null });
@@ -120,7 +117,7 @@ export function registerStaff(app: FastifyInstance, s: Services) {
         // Recorded in this transaction (the request answers 422 without throwing), so the count survives.
         const failed = Number(m.failed_attempts) + 1;
         await sql.query(`update staff_mfa set failed_attempts = $2::int, locked_until = case when $2::int >= $3::int then now() + make_interval(mins => $4) else locked_until end where user_id = $1`, [user.id, failed, MAX_FAILED, LOCK_MINUTES]);
-        if (failed >= MAX_FAILED) await audit(sql, { actorUserId: user.id, action: 'staff.mfa_locked', targetType: 'User', targetId: user.id });
+        if (failed >= MAX_FAILED) await auditAs(sql, user.id, 'staff.mfa_locked', 'User', user.id);
         status(422);
         return errorEnvelope(new ApiError(422, 'WRONG_CODE', body.code ? 'That code is not right, or it was already used. Wait for the next code and try again.' : 'That recovery code is not right or was already used.'), req.id);
       }
@@ -129,9 +126,9 @@ export function registerStaff(app: FastifyInstance, s: Services) {
       if (!m.confirmed_at) {
         await sql.query(`update staff_mfa set confirmed_at = now() where user_id = $1`, [user.id]);
         recoveryCodes = await issueRecoveryCodes(sql, user.id);
-        await audit(sql, { actorUserId: user.id, action: 'staff.mfa_enrolled', targetType: 'User', targetId: user.id });
+        await auditAs(sql, user.id, 'staff.mfa_enrolled', 'User', user.id);
       } else if (body.recoveryCode) {
-        await audit(sql, { actorUserId: user.id, action: 'staff.mfa_recovery_code_used', targetType: 'User', targetId: user.id });
+        await auditAs(sql, user.id, 'staff.mfa_recovery_code_used', 'User', user.id);
       }
       await sql.query(`update sessions set mfa_at = now() where id = $1 and user_id = $2`, [user.sessionId, user.id]);
       return { verified: true, ...(recoveryCodes ? { recoveryCodes } : {}) };
@@ -151,7 +148,7 @@ export function registerStaff(app: FastifyInstance, s: Services) {
       requireStepUp(s, user);
       if (s.config.staffMfa === 'off' && !(await one(sql, `select 1 from staff_mfa where user_id = $1 and confirmed_at is not null`, [user.id]))) throw conflict('NOT_ENROLLED', 'Set up two-step verification first.');
       const recoveryCodes = await issueRecoveryCodes(sql, user.id);
-      await audit(sql, { actorUserId: user.id, action: 'staff.mfa_recovery_codes_replaced', targetType: 'User', targetId: user.id });
+      await auditAs(sql, user.id, 'staff.mfa_recovery_codes_replaced', 'User', user.id);
       return { recoveryCodes };
     },
   });
@@ -196,7 +193,7 @@ export function registerStaff(app: FastifyInstance, s: Services) {
         `insert into staff_role_changes (id, target_user_id, action, role, previous_role, reason, requested_by, status, decided_by, decided_at) values ($1, $2, 'grant', $3, $4, $5, $6, $7, $8, $9)`,
         [id, target.id, body.role, target.is_staff ? target.staff_role : null, body.reason, user.id, dual ? 'pending' : 'applied', dual ? null : user.id, dual ? null : new Date()]);
       if (dual) {
-        await audit(sql, { actorUserId: user.id, action: 'staff.grant_requested', targetType: 'User', targetId: target.id, reason: body.reason, metadata: { changeId: id, role: body.role } });
+        await auditAs(sql, user.id, 'staff.grant_requested', 'User', target.id, { changeId: id, role: body.role }, body.reason);
         const others = (await many<{ id: string }>(sql, `select id from users where is_staff and staff_role = 'ops_admin' and status = 'active' and id <> $1`, [user.id])).map((u) => u.id);
         await notify(sql, others, { kind: 'staff_role', title: 'A staff grant needs your approval', body: `${STAFF_ROLE_LABELS[body.role]} for ${target.display_name}`, link: '/moderation/staff' });
         return { id, status: 'pending', note: 'A second operations admin must approve this grant.' };
@@ -238,7 +235,7 @@ export function registerStaff(app: FastifyInstance, s: Services) {
       const c = await pendingChange(sql, params.id);
       const next = c.requested_by === user.id ? 'cancelled' : 'rejected';
       await sql.query(`update staff_role_changes set status = $2, decided_by = $3, decided_at = now(), decision_note = $4 where id = $1`, [c.id, next, user.id, body.note ?? null]);
-      await audit(sql, { actorUserId: user.id, action: next === 'cancelled' ? 'staff.grant_cancelled' : 'staff.grant_rejected', targetType: 'User', targetId: c.target_user_id, reason: body.note ?? null, metadata: { changeId: c.id, role: c.role } });
+      await auditAs(sql, user.id, next === 'cancelled' ? 'staff.grant_cancelled' : 'staff.grant_rejected', 'User', c.target_user_id, { changeId: c.id, role: c.role }, body.note ?? null);
       return { id: c.id, status: next };
     },
   });
@@ -274,7 +271,7 @@ export function registerStaff(app: FastifyInstance, s: Services) {
       const t = await one<Row>(sql, `select is_staff from users where id = $1`, [params.userId]);
       if (!t?.is_staff) throw notFound('Staff member');
       await endMfa(sql, params.userId);
-      await audit(sql, { actorUserId: user.id, action: 'staff.mfa_reset', targetType: 'User', targetId: params.userId, reason: body.reason });
+      await auditAs(sql, user.id, 'staff.mfa_reset', 'User', params.userId, undefined, body.reason);
       return { reset: true };
     },
   });
