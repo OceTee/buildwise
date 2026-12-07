@@ -3,10 +3,8 @@ import type { MarketPack } from './market';
 import { r2, unique } from './num';
 
 /**
- * The pre-launch waitlist and the launch gate (owner-only). Sign-ups come from the public `/waitlist` page and are
- * kept in our own database; the Google Sheet the page used to post to stays as an export the server forwards to.
- * The fields, the two tabs and the checks follow the sheet's Apps Script (`sheet.gs`: `COLUMNS`, `ROLES`, its
- * duplicate check by phone per tab, its honeypot and its formula guard), so both copies hold the same rows.
+ * The pre-launch waitlist and the owner's launch gate. Sign-ups are kept in our database and forwarded to the Google
+ * Sheet; fields, tabs and checks follow its Apps Script (`sheet.gs`) so both copies hold the same rows.
  */
 
 export const WAITLIST_ROLES = ['builder', 'materials', 'plant', 'trade', 'professional'] as const;
@@ -40,7 +38,7 @@ export const WAITLIST_PLAN = ['Yes, I have a drawing', 'No, I need a design'] as
 /** Longest stored text per field, as the sheet's `clean_` (500). */
 export const WAITLIST_TEXT_MAX = 500;
 
-/** A value a spreadsheet would run as a formula (=, +, -, @, or a tab/return first) gets a leading apostrophe, as sheet.gs does. */
+/** A value a spreadsheet would run as a formula gets a leading apostrophe, as sheet.gs does. */
 export function neutraliseFormula(v: string): string {
   return /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
 }
@@ -54,8 +52,8 @@ export function cleanWaitlistText(v: unknown, max = WAITLIST_TEXT_MAX): { text: 
 }
 
 /**
- * The number as the sheet keeps it (digits and a leading +), and a key for the duplicate check: international
- * digits without + or 00, a Nigerian 0803… written as 234803…. Null when there are not 10 to 15 digits.
+ * The number as the sheet keeps it (digits and a leading +), and a duplicate-check key: international digits without
+ * + or 00, a Nigerian 0803… as 234803…. Null unless there are 10 to 15 digits.
  */
 export function waitlistPhone(raw: unknown, country: string): { phone: string; key: string } | null {
   const phone = String(raw ?? '').replace(/[^\d+]/g, '').replace(/(?!^)\+/g, '');
@@ -69,36 +67,33 @@ export function waitlistPhone(raw: unknown, country: string): { phone: string; k
   return { phone, key: digits };
 }
 
-/** The page someone joined from, as a path plus its utm_* parameters only (nothing else from the address is kept). */
-export function waitlistPagePath(url: unknown): string | null {
+const BASE = 'https://kolenest.invalid';
+const urlOf = (url: unknown, base?: string) => {
   if (typeof url !== 'string' || !url) return null;
-  try {
-    const u = new URL(url, 'https://kolenest.invalid');
-    const keep = new URLSearchParams();
-    for (const [k, v] of u.searchParams) if (/^utm_(source|medium|campaign|content|term)$/.test(k)) keep.set(k, v.slice(0, 60));
-    const path = u.pathname.replace(/[^\w\-/.~%]/g, '').slice(0, 200);
-    if (!path.startsWith('/')) return null;
-    const q = keep.toString();
-    return q ? `${path}?${q}` : path;
-  } catch {
-    return null;
-  }
+  try { return new URL(url, base); } catch { return null; }
+};
+
+/** The page someone joined from, as a path plus its utm_* parameters only. */
+export function waitlistPagePath(url: unknown): string | null {
+  const u = urlOf(url, BASE);
+  if (!u) return null;
+  const keep = new URLSearchParams();
+  for (const [k, v] of u.searchParams) if (/^utm_(source|medium|campaign|content|term)$/.test(k)) keep.set(k, v.slice(0, 60));
+  const path = u.pathname.replace(/[^\w\-/.~%]/g, '').slice(0, 200);
+  if (!path.startsWith('/')) return null;
+  const q = keep.toString();
+  return q ? `${path}?${q}` : path;
 }
 
 /** Only the host of the referring page. */
 export function referrerHost(url: unknown): string | null {
-  if (typeof url !== 'string' || !url) return null;
-  try {
-    const u = new URL(url);
-    return /^https?:$/.test(u.protocol) ? u.hostname.slice(0, 120) : null;
-  } catch {
-    return null;
-  }
+  const u = urlOf(url);
+  return u && /^https?:$/.test(u.protocol) ? u.hostname.slice(0, 120) : null;
 }
 
-/** Where a sign-up came from, for growth by source: utm_source, else what they said they heard from, else the referring site. */
+/** Where a sign-up came from: utm_source, else what they said they heard from, else the referring site. */
 export function waitlistSource(input: { page?: string | null; heard?: string | null; referrer?: string | null }): string {
-  const utm = (() => { try { return new URL(input.page ?? '', 'https://kolenest.invalid').searchParams.get('utm_source'); } catch { return null; } })();
+  const utm = urlOf(input.page || '/', BASE)?.searchParams.get('utm_source');
   const norm = (v: string | null | undefined) => (v ?? '').toLowerCase().replace(/^'/, '').replace(/[^\p{L}\p{N} .&-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 40);
   return norm(utm) || norm(input.heard) || (input.referrer ? `site: ${norm(input.referrer)}` : '') || 'not said';
 }
@@ -128,10 +123,8 @@ function picks(v: unknown, allowed: readonly string[]): string {
 const oneOf = (v: unknown, allowed: readonly string[]) => (typeof v === 'string' && allowed.includes(v) ? v : '');
 
 /**
- * Reads a sign-up as the page and the sheet check it: a filled honeypot (`website`) is a bot and is dropped quietly;
- * role, name (2+ letters), a WhatsApp number (10–15 digits), a valid email if given, the state in Nigeria or a town
- * elsewhere, a business name and at least one offer for sellers, and consent. Any country is allowed. Free text is
- * cleaned (formulas neutralised); links and scam phrases are flagged for the owner, not refused.
+ * Reads a sign-up as the page and the sheet check it. A filled honeypot (`website`) is a bot, dropped quietly. Free
+ * text is cleaned (formulas neutralised); links and scam phrases are flagged for the owner, not refused.
  */
 export function readWaitlistSignup(input: WaitlistInput, pack: Pick<MarketPack, 'scamPhrases' | 'prohibitedTerms' | 'restrictedTerms' | 'paymentTerms'>): WaitlistRead {
   if (typeof input.website === 'string' ? input.website.trim() : input.website) return { kind: 'bot' };
@@ -146,7 +139,7 @@ export function readWaitlistSignup(input: WaitlistInput, pack: Pick<MarketPack, 
   const name = text(input.name, 120);
   fail(name.replace(/^'/, '').length < 2, 'name', 'Please enter your name.');
   const countryRaw = text(input.country, 60);
-  const country = countryRaw.replace(/^'/, '') === countryRaw ? countryRaw : '';
+  const country = countryRaw.startsWith("'") ? '' : countryRaw;
   fail(country.length < 2, 'country', 'Please choose or type your country.');
   const phone = waitlistPhone(input.phone, country);
   fail(!phone, 'phone', 'Please enter a WhatsApp number we can reach.');
@@ -181,8 +174,6 @@ export function readWaitlistSignup(input: WaitlistInput, pack: Pick<MarketPack, 
   };
 }
 
-// ---------------------------------------------------------------- launch gate
-
 /** What the owner sets targets for on `/moderation/launch`. A target's place is a country or a town key; '' is the total. */
 export const LAUNCH_METRICS = ['builders_country', 'builders_city', 'sellers_city', 'live_sellers_city'] as const;
 export type LaunchMetric = (typeof LAUNCH_METRICS)[number];
@@ -202,8 +193,6 @@ export function againstTargets(counts: LaunchCount[], targets: { place: string; 
   for (const t of targets) if (t.place && !counts.some((c) => c.place === t.place)) rows.push({ place: t.place, label: t.place, n: 0, target: t.target, met: false });
   return rows.sort((a, b) => b.n - a.n || a.label.localeCompare(b.label));
 }
-
-// ---------------------------------------------------------------- journey analytics
 
 /** The only journey events counted: names from this list, an anonymous daily session, nothing personal. */
 export const JOURNEY_EVENTS = ['visit', 'design_started', 'options_seen', 'design_kept', 'materials_list_reached', 'quote_requested'] as const;
@@ -230,10 +219,7 @@ export interface RunningCost {
   /** AI kinds called in the window with no unit cost set: the total leaves them out. */
   missing: string[];
 }
-/**
- * Running cost per design, as an estimate: AI calls per kind (from `ai_usage`) times the unit costs the owner set,
- * plus the monthly hosting figure prorated to the window, divided by the designs started in it.
- */
+/** Estimated running cost per design: AI calls per kind times the owner's unit costs, plus hosting prorated to the window. */
 export function runningCost(i: { usage: { kind: string; calls: number }[]; unitCosts: Record<string, number>; hostingMonthly: number | null; days: number; designsStarted: number }): RunningCost {
   const lines = i.usage.filter((u) => u.calls > 0).map((u) => {
     const unit = i.unitCosts[u.kind] ?? null;
