@@ -127,8 +127,8 @@ export function readiness(b: Brief, docs: { drawingCount: number; disciplines: s
     const has = docs.disciplines.includes('structural');
     add('structural', 'Structural drawings', has ? 'ok' : 'missing', has ? 'Provided' : `Buildings over ${cls.requiresStructuralBeyondFloors} floor(s) need structural design by a qualified engineer.`);
   }
-  if (b.hasGeotechnical) add('ground', 'Ground investigation', 'ok', 'Available');
-  else add('ground', 'Ground investigation', 'attention', 'Foundations are priced as a provisional sum until a ground investigation is available.');
+  const ground = !!b.hasGeotechnical;
+  add('ground', 'Ground investigation', ground ? 'ok' : 'attention', ground ? 'Available' : 'Foundations are priced as a provisional sum until a ground investigation is available.');
   if (!cls) return { outcome: 'cannot_estimate', items, explanation: 'We cannot estimate this type of project responsibly yet.' };
   if (items.some((i) => i.status === 'missing' && ['design', 'drawings', 'structural'].includes(i.code)) || stage?.measurable === false)
     return { outcome: 'needs_professional', items, explanation: 'An indicative range is available, but a reviewed estimate needs measurable drawings. A designer or engineer may need to complete them first.' };
