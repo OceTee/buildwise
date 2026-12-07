@@ -6,7 +6,7 @@ import {
   type CategoryDef, type ListingCommand, type ReasonCode,
 } from '@bw/domain';
 import { count, iso, many, one, str, type Sql } from '../db/database.js';
-import { idParams, route, type Actor, type Services } from '../http/route.js';
+import { idParams, router, type Actor, type Services } from '../http/route.js';
 import {
   ApiError, PHOTO_SIZES, PhotoError, auditAs, badRequest, conflict, forbidden, notFound, processPhoto, publish, tooMany, unprocessable, type PhotoSize,
 } from '../platform/platform.js';
@@ -394,8 +394,9 @@ export async function searchMany(sql: Sql, s: Services, searches: ({ q: SearchQu
 const BROWSE = { bucket: 'browse', perMinute: (c: Services['config']) => c.rateLimit.browsePerMinute };
 
 export function registerListings(app: FastifyInstance, s: Services) {
-  route(app, s, {
-    method: 'GET', url: '/v1/categories', auth: 'public',
+  const r = router(app, s);
+  r('GET /v1/categories', {
+    auth: 'public',
     query: z.object({ area: s40.optional() }),
     handler: async ({ sql, query, reply }) => {
       const rows = await many<Row>(sql, `select c.slug, c.parent_slug, c.name, c.sort, c.current_version, v.definition from categories c join category_versions v on v.slug = c.slug and v.version = c.current_version where c.status = 'active' order by c.sort, c.name`);
@@ -411,8 +412,8 @@ export function registerListings(app: FastifyInstance, s: Services) {
   });
 
   // Photos arrive as raw bytes and are processed before they can be shown (§3.16).
-  route(app, s, {
-    method: 'POST', url: '/v1/photos', auth: 'user',
+  r('POST /v1/photos', {
+    auth: 'user',
     query: z.object({ orgId: z.uuid().optional(), alt: z.string().trim().max(150).optional() }),
     handler: async ({ sql, query, user, req }) => {
       const org = await actingOrg(sql, user.id, query.orgId);
@@ -421,8 +422,8 @@ export function registerListings(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/media/photos/:photoId/:file', auth: 'public',
+  r('GET /media/photos/:photoId/:file', {
+    auth: 'public',
     params: z.object({ photoId: z.uuid(), file: z.string().regex(/^(thumb|card|full)\.webp$/) }),
     handler: async ({ sql, params, user }) => {
       const ph = await one<{ listing_id: string | null; owner_org_id: string; status: string; live: boolean | null }>(sql,
@@ -436,14 +437,14 @@ export function registerListings(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/listings', auth: 'user',
+  r('POST /v1/listings', {
+    auth: 'user',
     body: listingInput,
     handler: async ({ sql, body, user }) => freshOwnerView(sql, s, (await createListing(sql, s, user, body)).id),
   });
 
-  route(app, s, {
-    method: 'PATCH', url: '/v1/listings/:id', auth: 'user',
+  r('PATCH /v1/listings/:id', {
+    auth: 'user',
     params: idParams,
     body: listingInput.omit({ orgId: true }).extend({ expectedVersion: z.number().int().positive() }),
     handler: async ({ sql, params, body, user }) => {
@@ -468,8 +469,8 @@ export function registerListings(app: FastifyInstance, s: Services) {
   });
 
   for (const command of ['submit', 'resubmit', 'renew', 'reopen'] as const) {
-    route(app, s, {
-      method: 'POST', url: `/v1/listings/:id/${command}`, auth: 'user', successStatus: 200,
+    r(`POST /v1/listings/:id/${command}`, {
+      auth: 'user', successStatus: 200,
       params: idParams,
       body: z.object({ expectedVersion: z.number().int().positive(), confirmPrice: z.boolean().optional() }),
       handler: async ({ sql, params, body, user }) => {
@@ -481,8 +482,8 @@ export function registerListings(app: FastifyInstance, s: Services) {
     });
   }
 
-  route(app, s, {
-    method: 'POST', url: '/v1/listings/:id/close', auth: 'user', successStatus: 200,
+  r('POST /v1/listings/:id/close', {
+    auth: 'user', successStatus: 200,
     params: idParams,
     body: z.object({ reason: z.enum(CLOSE_REASONS) }),
     handler: async ({ sql, params, body, user }) => {
@@ -495,8 +496,8 @@ export function registerListings(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/my/listings', auth: 'user',
+  r('GET /v1/my/listings', {
+    auth: 'user',
     query: z.object({ orgId: z.uuid().optional(), status: z.string().max(20).optional() }),
     handler: async ({ sql, query, user }) => {
       const org = await actingOrg(sql, user.id, query.orgId);
@@ -506,15 +507,15 @@ export function registerListings(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/listings/:id', auth: 'user',
+  r('GET /v1/listings/:id', {
+    auth: 'user',
     params: idParams,
     handler: async ({ sql, params, user }) => ownerView(sql, s, await requireOwnListing(sql, user.id, params.id)),
   });
 
   // ---------------------------------------------------------------- public pages
-  route(app, s, {
-    method: 'GET', url: '/v1/public/listings/:shortId', auth: 'public',
+  r('GET /v1/public/listings/:shortId', {
+    auth: 'public',
     rateLimit: BROWSE,
     params: z.object({ shortId: z.string().regex(/^[0-9a-f]{12}$/) }),
     handler: async ({ sql, params, user }) => {
@@ -548,15 +549,15 @@ export function registerListings(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/search', auth: 'public',
+  r('GET /v1/search', {
+    auth: 'public',
     rateLimit: BROWSE,
     query: searchQuery,
     handler: async ({ sql, query }) => searchListings(sql, s, query),
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/public/sellers/:handle', auth: 'public',
+  r('GET /v1/public/sellers/:handle', {
+    auth: 'public',
     rateLimit: BROWSE,
     params: z.object({ handle: z.string().max(80) }),
     handler: async ({ sql, params }) => {
@@ -575,8 +576,8 @@ export function registerListings(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/public/sitemap', auth: 'public',
+  r('GET /v1/public/sitemap', {
+    auth: 'public',
     handler: async ({ sql }) => {
       // Only curated area–category pairs with real inventory go into sitemaps (§3.6).
       const pairs = await many<{ area_code: string; category_slug: string; n: number }>(sql,

@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { PRICE_PENDING_LABEL, experimentArm, formatMoney, listingPath, taxOn, uuidv7, type PromotionProductDef } from '@bw/domain';
 import { count, iso, many, one, type Sql } from '../db/database.js';
-import { idParams, route, type Services } from '../http/route.js';
+import { idParams, router, type Services } from '../http/route.js';
 import { InvalidSignature, type CheckoutEvent } from '../platform/providers.js';
 import { ApiError, auditAs, conflict, forbidden, found, notFound, notify, publish, signWebhook, unprocessable, verifyWebhook } from '../platform/platform.js';
 import { memberRole } from './identity.js';
@@ -119,8 +119,9 @@ export async function applyCheckoutEvent(sql: Sql, s: Services, evt: CheckoutEve
 }
 
 export function registerPromotions(app: FastifyInstance, s: Services) {
-  route(app, s, {
-    method: 'GET', url: '/v1/promotions/products', auth: 'public',
+  const r = router(app, s);
+  r('GET /v1/promotions/products', {
+    auth: 'public',
     // With payments switched off (the public beta), the seller-boost flag off or its price not yet approved, nothing is for sale.
     handler: async () => {
       const state = productStateOf(s, 'seller_boost');
@@ -128,8 +129,8 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/promotions', auth: 'user',
+  r('POST /v1/promotions', {
+    auth: 'user',
     body: z.object({ listingId: z.uuid(), productCode: z.string().max(40) }),
     handler: async ({ sql, body, user }) => {
       if (!s.config.paymentsOn) throw unprocessable('PAYMENTS_OFF', 'Paid promotions are switched off during the public beta. Listing stays free.');
@@ -153,8 +154,8 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/promotions/:id/cancel', auth: 'user', successStatus: 200,
+  r('POST /v1/promotions/:id/cancel', {
+    auth: 'user', successStatus: 200,
     params: idParams,
     handler: async ({ sql, params, user }) => {
       const p = await one<{ org_id: string; status: string }>(sql, `select org_id, status from promotion_purchases where id = $1`, [params.id]);
@@ -165,8 +166,8 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/my/promotions', auth: 'user',
+  r('GET /v1/my/promotions', {
+    auth: 'user',
     handler: async ({ sql, user }) => {
       const rows = await many<Row>(sql,
         `select p.*, l.title, f.invoice_number from promotion_purchases p join listings l on l.id = p.listing_id left join platform_fees f on f.purchase_id = p.id
@@ -180,8 +181,8 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/my/invoices/:number', auth: 'user',
+  r('GET /v1/my/invoices/:number', {
+    auth: 'user',
     params: z.object({ number: z.string().regex(/^INV-\d{4}-\d{6}$/) }),
     handler: async ({ sql, params, user }) => {
       const f = await one<Row>(sql,
@@ -198,8 +199,8 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
   });
 
   // Credits come from promotions interrupted through no fault of the seller; they restart on another listing.
-  route(app, s, {
-    method: 'POST', url: '/v1/promotion-credits/:id/apply', auth: 'user',
+  r('POST /v1/promotion-credits/:id/apply', {
+    auth: 'user',
     params: idParams,
     body: z.object({ listingId: z.uuid() }),
     handler: async ({ sql, params, body, user }) => {
@@ -219,8 +220,8 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
   });
 
   // ---------------------------------------------------------------- hosted checkout (provider side)
-  route(app, s, {
-    method: 'GET', url: '/v1/checkout/:ref', auth: 'public',
+  r('GET /v1/checkout/:ref', {
+    auth: 'public',
     // The unguessable reference is the key: a signed-in visitor sees what an anonymous one does, not an RLS-filtered view.
     systemContext: true,
     params: refParams,
@@ -241,8 +242,8 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
 
   // The buyer is back from the provider's page. The webhook may not have arrived yet, so ask the provider
   // directly; the event id matches the webhook's, so whichever comes second is a no-op.
-  route(app, s, {
-    method: 'POST', url: '/v1/checkout/:ref/refresh', auth: 'public', successStatus: 200,
+  r('POST /v1/checkout/:ref/refresh', {
+    auth: 'public', successStatus: 200,
     // Applying a provider-confirmed payment is the webhook's work (payment events, invoices): it runs in system
     // context whether or not the returning browser is still signed in, exactly as the webhook does.
     systemContext: true,

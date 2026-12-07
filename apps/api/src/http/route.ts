@@ -55,9 +55,11 @@ export interface Ctx<B, Q, P> {
   status(code: number): void;
 }
 
-export interface RouteDef<B extends ZodType | undefined, Q extends ZodType | undefined, P extends ZodType | undefined, A extends 'public' | 'user' | 'staff'> {
-  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
-  url: string;
+type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+type Z = ZodType | undefined;
+type Auth = 'public' | 'user' | 'staff';
+export interface RouteDef<B extends Z, Q extends Z, P extends Z, A extends Auth> extends RouteSpec<B, Q, P, A> { method: Method; url: string }
+export interface RouteSpec<B extends Z, Q extends Z, P extends Z, A extends Auth> {
   auth: A;
   body?: B; query?: Q; params?: P;
   successStatus?: number;
@@ -159,9 +161,11 @@ function parse<T extends ZodType | undefined>(schema: T, value: unknown, where: 
   return r.data as Infer<T>;
 }
 
-export function route<B extends ZodType | undefined = undefined, Q extends ZodType | undefined = undefined, P extends ZodType | undefined = undefined, A extends 'public' | 'user' | 'staff' = 'public'>(
-  app: FastifyInstance, s: Services, def: RouteDef<B, Q, P, A>,
-) {
+/** `route()` for one module: each route named as "METHOD /url". */
+export const router = (app: FastifyInstance, s: Services) => <B extends Z = undefined, Q extends Z = undefined, P extends Z = undefined, A extends Auth = 'public'>(
+  at: string, def: RouteSpec<B, Q, P, A>) => route(app, s, { ...def, method: at.slice(0, at.indexOf(' ')) as Method, url: at.slice(at.indexOf(' ') + 1) });
+
+export function route<B extends Z = undefined, Q extends Z = undefined, P extends Z = undefined, A extends Auth = 'public'>(app: FastifyInstance, s: Services, def: RouteDef<B, Q, P, A>) {
   if (def.auth === 'staff' && !def.staffRoles?.length) throw new Error(`Staff route ${def.method} ${def.url} must name its staffRoles`);
   registry.push({ method: def.method, url: def.url, auth: def.auth });
   app.route({

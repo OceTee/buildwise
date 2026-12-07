@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { designFromLayout, findArea, listingPath, normaliseBrief, validPlot, type AiLayout, type Design, type DesignBrief, type Plot } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
-import { route, type Services } from '../http/route.js';
+import { router, type Services } from '../http/route.js';
 import { ApiError, auditAs, badRequest, conflict, notFound } from '../platform/platform.js';
 import { plotField } from './ai-route.js';
 import { actingOrg } from './identity.js';
@@ -104,8 +104,9 @@ async function requireDesignFile(sql: Sql, listingId: string) {
 }
 
 export function registerStudio(app: FastifyInstance, s: Services) {
-  route(app, s, {
-    method: 'GET', url: '/v1/studio/me', auth: 'user',
+  const r = router(app, s);
+  r('GET /v1/studio/me', {
+    auth: 'user',
     handler: async ({ sql, user }) => {
       const orgs = await many<{ id: string; name: string; kind: string; role: string; certified: boolean }>(sql,
         `select o.id, o.name, o.kind, m.role,
@@ -117,8 +118,8 @@ export function registerStudio(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/studio/designs', auth: 'user', bodyLimit: BODY_LIMIT,
+  r('POST /v1/studio/designs', {
+    auth: 'user', bodyLimit: BODY_LIMIT,
     body: publishBody,
     handler: async ({ sql, body, user }) => {
       const org = await actingOrg(sql, user.id, body.orgId);
@@ -143,8 +144,8 @@ export function registerStudio(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'PUT', url: '/v1/studio/designs/:listingId', auth: 'user', bodyLimit: BODY_LIMIT,
+  r('PUT /v1/studio/designs/:listingId', {
+    auth: 'user', bodyLimit: BODY_LIMIT,
     params: z.object({ listingId: z.uuid() }),
     body: updateBody,
     handler: async ({ sql, params, body, user }) => {
@@ -174,8 +175,8 @@ export function registerStudio(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/studio/designs/:listingId', auth: 'public', systemContext: true,
+  r('GET /v1/studio/designs/:listingId', {
+    auth: 'public', systemContext: true,
     params: z.object({ listingId: z.uuid() }),
     handler: async ({ sql, params, user }) => {
       const row = await one<Record<string, any>>(sql,

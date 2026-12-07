@@ -5,7 +5,7 @@ import {
   type BuildingType, type PlanPattern, type Plot,
 } from '@bw/domain';
 import { many, one, type Sql } from '../db/database.js';
-import { route, type Services } from '../http/route.js';
+import { router, type Services } from '../http/route.js';
 import { notify } from '../platform/platform.js';
 import { heartbeat } from './ops.js';
 
@@ -176,9 +176,10 @@ export async function recordSourcingDemand(sql: Sql, area: string, categories: s
 }
 
 export function registerEngineJobs(app: FastifyInstance, s: Services) {
+  const r = router(app, s);
   // Pre-solved design ids for a plot and brief shape: the browser rebuilds them and shows them first.
-  route(app, s, {
-    method: 'GET', url: '/v1/build/catalogue', auth: 'public', systemContext: true,
+  r('GET /v1/build/catalogue', {
+    auth: 'public', systemContext: true,
     rateLimit: { bucket: 'browse', perMinute: (c) => c.rateLimit.browsePerMinute },
     query: z.object({ type: z.string().max(30), storeys: z.coerce.number().int().min(1).max(10), bedrooms: z.coerce.number().int().min(0).max(14), plotW: z.coerce.number().positive().max(500), plotD: z.coerce.number().positive().max(500) }),
     handler: async ({ sql, query, reply }) => {

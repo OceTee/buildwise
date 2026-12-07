@@ -5,7 +5,7 @@ import {
   type PaidProductCode, type PriceLevel, type ProductState,
 } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
-import { route, type Actor, type Services } from '../http/route.js';
+import { router, type Actor, type Services } from '../http/route.js';
 import { auditAs, badRequest, conflict, notFound, notify, publish, unprocessable } from '../platform/platform.js';
 import type { CheckoutEvent } from '../platform/providers.js';
 import { canPay, devCheckout, newCheckoutRef, settlePurchase, startCheckout } from './promotions.js';
@@ -107,8 +107,9 @@ const checkoutBody = z.object({
 });
 
 export function registerMonetisation(app: FastifyInstance, s: Services) {
-  route(app, s, {
-    method: 'GET', url: '/v1/products', auth: 'public',
+  const r = router(app, s);
+  r('GET /v1/products', {
+    auth: 'public',
     handler: async ({ user }) => ({
       paymentsOn: s.config.paymentsOn, illustrative: s.pack.illustrative, goodsNote: GOODS_PAYMENT_NOTE, pricePending: PRICE_PENDING_LABEL,
       experimentId: s.pack.monetisation.experimentId,
@@ -116,16 +117,16 @@ export function registerMonetisation(app: FastifyInstance, s: Services) {
     }),
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/me/entitlements', auth: 'user',
+  r('GET /v1/me/entitlements', {
+    auth: 'user',
     handler: async ({ sql, user }) => {
       const rows = await many<Row>(sql, `select * from entitlements where user_id = $1 or org_id in (select org_id from org_members where user_id = $1) order by created_at desc limit 200`, [user.id]);
       return { items: rows.map((r) => ({ id: r.id, product: r.product_code, subject: r.subject, orgId: r.org_id, startsAt: iso(r.starts_at), endsAt: iso(r.ends_at), active: (!r.ends_at || date(r.ends_at).getTime() > Date.now()) })) };
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/products/:code/checkout', auth: 'user',
+  r('POST /v1/products/:code/checkout', {
+    auth: 'user',
     params: z.object({ code: z.string().max(40) }),
     body: checkoutBody,
     handler: async ({ sql, params, body, user }) => {

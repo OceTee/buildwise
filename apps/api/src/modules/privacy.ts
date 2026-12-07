@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { RETAINED_AFTER_DELETION, uuidv7 } from '@bw/domain';
 import { count, iso, many, one, str, type Sql } from '../db/database.js';
-import { route, type Services } from '../http/route.js';
+import { router, type Services } from '../http/route.js';
 import { auditAs, conflict, sha256, signFileToken, tooMany } from '../platform/platform.js';
 import { applyListingStatus } from './effects.js';
 import { json, type Row } from './rows.js';
@@ -98,8 +98,9 @@ export async function buildExport(sql: Sql, s: Services, userId: string) {
 }
 
 export function registerPrivacy(app: FastifyInstance, s: Services) {
-  route(app, s, {
-    method: 'POST', url: '/v1/me/export', auth: 'user',
+  const r = router(app, s);
+  r('POST /v1/me/export', {
+    auth: 'user',
     handler: async ({ sql, user }) => {
       const cfg = s.pack.privacy.export;
       const recent = await count(sql, `select count(*)::int as n from data_exports where user_id = $1 and created_at > now() - interval '1 day'`, [user.id]);

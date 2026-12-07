@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DESIGN_ENGINE_VERSION, choiceKey, designDigest, generateDesigns, learnLeanings, normaliseBrief, redact, respond, uuidv7, validPlot, type AiArchitectReview, type DesignBrief, type GalleryChoice, type LearnedLeanings } from '@bw/domain';
 import { many, one } from '../db/database.js';
-import { clientOf, route, type Services } from '../http/route.js';
+import { clientOf, router, type Services } from '../http/route.js';
 import { badRequest, sha256, tooMany } from '../platform/platform.js';
 import { brainInfo, getBrain, registerAssistantAdmin, sessionOf } from './assistant.js';
 import { registerBuilderAi } from './builder-ai.js';
@@ -23,6 +23,7 @@ const briefPatch = z.object({
 }).strict();
 
 export function registerBuild(app: FastifyInstance, s: Services) {
+  const r = router(app, s);
   registerAssistantAdmin(app, s);
   registerArchitect(app, s);
   registerBuilderAi(app, s);
@@ -38,8 +39,8 @@ export function registerBuild(app: FastifyInstance, s: Services) {
     return learned.value;
   };
 
-  route(app, s, {
-    method: 'GET', url: '/v1/build/config', auth: 'public', systemContext: true,
+  r('GET /v1/build/config', {
+    auth: 'public', systemContext: true,
     handler: async ({ sql }) => {
       await getBrain(s, sql);
       const dream = s.dream.kind !== 'none';
@@ -105,8 +106,8 @@ export function registerBuild(app: FastifyInstance, s: Services) {
 
   // The design idea a person chose from the concepts they were shown: a learning signal, nothing else.
   const choice = z.string().max(40).refine((k) => k === choiceKey(k), 'Not a design from the gallery.');
-  route(app, s, {
-    method: 'POST', url: '/v1/build/choice', auth: 'public', systemContext: true, successStatus: 200,
+  r('POST /v1/build/choice', {
+    auth: 'public', systemContext: true, successStatus: 200,
     body: z.object({
       chosen: choice,
       shown: z.array(choice).min(2).max(40),
@@ -126,8 +127,8 @@ export function registerBuild(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/build/feedback', auth: 'public', systemContext: true, successStatus: 200,
+  r('POST /v1/build/feedback', {
+    auth: 'public', systemContext: true, successStatus: 200,
     body: z.object({
       messageId: z.uuid(),
       outcome: z.enum(['proceeded', 'shopped', 'abandoned']).optional(),
@@ -152,8 +153,8 @@ export function registerBuild(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/build/plans', auth: 'public',
+  r('GET /v1/build/plans', {
+    auth: 'public',
     query: z.object({
       widthM: z.coerce.number().min(6).max(500),
       depthM: z.coerce.number().min(6).max(500),

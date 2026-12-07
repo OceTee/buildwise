@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DELETION_EFFECTS, maskPhone, normalizePhone, RETAINED_AFTER_DELETION, slugify, uuidv7 } from '@bw/domain';
 import { count, iso, many, one, type Sql } from '../db/database.js';
-import { issueSession, PUBLIC_PACK_CACHE, route, staffSessionVerified, type Actor, type Client, type Services } from '../http/route.js';
+import { issueSession, PUBLIC_PACK_CACHE, router, staffSessionVerified, type Actor, type Client, type Services } from '../http/route.js';
 import { ApiError, auditAs, badRequest, conflict, forbidden, found, newOtp, publish, sha256, tooMany, unauthorized, unprocessable } from '../platform/platform.js';
 import { inBackground } from '../platform/background.js';
 import { recordRefusal, reserveSms, sendSms } from '../platform/sms.js';
@@ -140,8 +140,9 @@ export async function actingOrg(sql: Sql, userId: string, orgId?: string | null)
 }
 
 export function registerIdentity(app: FastifyInstance, s: Services) {
-  route(app, s, {
-    method: 'GET', url: '/v1/market', auth: 'public',
+  const r = router(app, s);
+  r('GET /v1/market', {
+    auth: 'public',
     handler: async ({ reply }) => {
       const p = s.pack;
       reply.header('cache-control', PUBLIC_PACK_CACHE);
@@ -153,8 +154,8 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/auth/otp/request', auth: 'public',
+  r('POST /v1/auth/otp/request', {
+    auth: 'public',
     // System context: a browser that is still signed in may ask for a code for another number (sign-in is not their data).
     systemContext: true,
     body: z.object({ phone: phoneField }),
@@ -162,8 +163,8 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
     handler: async ({ sql, body, client }) => issueOtp(sql, s, phoneOrThrow(s, body.phone, true), client, 'sign_in', null),
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/auth/otp/verify', auth: 'public', systemContext: true,
+  r('POST /v1/auth/otp/verify', {
+    auth: 'public', systemContext: true,
     body: z.object({
       phone: phoneField, code: codeField,
       displayName: z.string().trim().min(2).max(60).optional(),
@@ -211,11 +212,11 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
 
   /** The signed-in person's account as this session sees it. */
   const me = (sql: Sql, user: Actor) => meView(sql, user.id, { s, sessionId: user.sessionId });
-  route(app, s, { method: 'GET', url: '/v1/me', auth: 'user', handler: async ({ sql, user }) => me(sql, user) });
+  r('GET /v1/me', { auth: 'user', handler: async ({ sql, user }) => me(sql, user) });
 
   // Correction (§20.2): name, email and, below, the phone number.
-  route(app, s, {
-    method: 'PATCH', url: '/v1/me', auth: 'user',
+  r('PATCH /v1/me', {
+    auth: 'user',
     body: z.object({ displayName: z.string().trim().min(2).max(60).optional(), email: z.email().max(200).nullable().optional() }),
     handler: async ({ sql, body, user }) => {
       await sql.query(`update users set display_name = coalesce($2, display_name), email = case when $3::boolean then $4 else email end where id = $1`,
@@ -229,8 +230,8 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
 
   // Changing the phone number: a code goes to the new number. One-time codes are server-only (016), so this runs in
   // system context like sign-in, every statement scoped to the signed-in account, which is required explicitly.
-  route(app, s, {
-    method: 'POST', url: '/v1/me/phone/request', auth: 'public', systemContext: true,
+  r('POST /v1/me/phone/request', {
+    auth: 'public', systemContext: true,
     body: z.object({ phone: phoneField }),
     handler: async ({ sql, body, user: u, client }) => {
       const user = signedIn(u), phone = phoneOrThrow(s, body.phone, true);
@@ -241,8 +242,8 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/me/phone/verify', auth: 'public', systemContext: true, successStatus: 200,
+  r('POST /v1/me/phone/verify', {
+    auth: 'public', systemContext: true, successStatus: 200,
     body: z.object({ phone: phoneField, code: codeField }),
     handler: async ({ sql, body, user: u }) => {
       const user = signedIn(u), phone = phoneOrThrow(s, body.phone);
@@ -257,16 +258,16 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/me/sessions', auth: 'user',
+  r('GET /v1/me/sessions', {
+    auth: 'user',
     handler: async ({ sql, user }) => ({
       items: (await many<Row>(sql, `select * from sessions where user_id = $1 and revoked_at is null order by last_seen_at desc`, [user.id]))
         .map((x) => ({ id: x.id, deviceLabel: x.device_label ?? 'Browser', createdAt: iso(x.created_at), lastSeenAt: iso(x.last_seen_at), current: x.id === user.sessionId })),
     }),
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/me/sessions/revoke', auth: 'user', successStatus: 200,
+  r('POST /v1/me/sessions/revoke', {
+    auth: 'user', successStatus: 200,
     body: z.object({ sessionId: z.uuid().optional(), everywhere: z.boolean().default(false) }),
     handler: async ({ sql, body, user }) => {
       if (body.everywhere) await sql.query(REVOKE_ALL, [user.id]);
@@ -277,22 +278,22 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
   });
 
   // What deleting the account does and keeps, shown before the person confirms.
-  route(app, s, {
-    method: 'GET', url: '/v1/me/deletion', auth: 'user',
+  r('GET /v1/me/deletion', {
+    auth: 'user',
     handler: async ({ sql, user }) => ({ effects: DELETION_EFFECTS, retained: RETAINED_AFTER_DELETION, holdDays: s.pack.privacy.retention.deletedAccountDays, ...(await deletionPlan(sql, user.id)) }),
   });
 
-  route(app, s, {
-    // System context: deletion ends staff roles, renames the personal seller account's handle and archives projects for
-    // their other members, which row-level security reserves for staff. Every statement names this account.
-    method: 'DELETE', url: '/v1/me', auth: 'public', systemContext: true, successStatus: 200,
+  // System context: deletion ends staff roles, renames the personal seller account's handle and archives projects for
+  // their other members, which row-level security reserves for staff. Every statement names this account.
+  r('DELETE /v1/me', {
+    auth: 'public', systemContext: true, successStatus: 200,
     body: z.object({ confirm: z.literal('DELETE') }),
     handler: async ({ sql, user }) => deleteAccount(sql, s, signedIn(user).id),
   });
 
   // ---------------------------------------------------------------- business sellers
-  route(app, s, {
-    method: 'POST', url: '/v1/businesses', auth: 'user',
+  r('POST /v1/businesses', {
+    auth: 'user',
     body: z.object({ name: z.string().trim().min(2).max(80), email: z.email(), areaCode: z.string().max(40) }),
     handler: async ({ sql, body, user }) => {
       if (!knownArea(s, body.areaCode)) throw badRequest('INVALID_AREA', 'Choose an area in this market.');
@@ -306,8 +307,8 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'PATCH', url: '/v1/organizations/:orgId', auth: 'user',
+  r('PATCH /v1/organizations/:orgId', {
+    auth: 'user',
     params: orgParams,
     body: z.object({
       chatOnly: z.boolean().optional(), businessHours: z.string().trim().max(120).nullable().optional(), areaCode: z.string().max(40).optional(),
@@ -337,8 +338,8 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/organizations/:orgId/members', auth: 'user',
+  r('POST /v1/organizations/:orgId/members', {
+    auth: 'user',
     params: orgParams,
     body: z.object({ phone: phoneField, role: z.enum(['admin', 'member', 'billing']) }),
     handler: async ({ sql, params, body, user }) => {
@@ -354,15 +355,15 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
   });
 
   // ---------------------------------------------------------------- notifications
-  route(app, s, {
-    method: 'GET', url: '/v1/notifications', auth: 'user',
+  r('GET /v1/notifications', {
+    auth: 'user',
     handler: async ({ sql, user }) => {
       const rows = await many<Row>(sql, `select * from notifications where user_id = $1 order by created_at desc limit 100`, [user.id]);
       return { unread: rows.filter((r) => !r.read_at).length, items: rows.map((n) => ({ id: n.id, kind: n.kind, title: n.title, body: n.body, link: n.link, count: n.count ?? 1, read: !!n.read_at, createdAt: iso(n.created_at) })) };
     },
   });
-  route(app, s, {
-    method: 'POST', url: '/v1/notifications/read', auth: 'user', successStatus: 200,
+  r('POST /v1/notifications/read', {
+    auth: 'user', successStatus: 200,
     handler: async ({ sql, user }) => { await sql.query(`update notifications set read_at = now() where user_id = $1 and read_at is null`, [user.id]); return { ok: true }; },
   });
 }

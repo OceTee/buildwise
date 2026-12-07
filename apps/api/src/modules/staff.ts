@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { GRANTABLE_STAFF_ROLES, maskPhone, needsSecondApprover, normalizePhone, STAFF_ACCESS, STAFF_ROLE_LABELS, STAFF_ROLES, uuidv7, type StaffRole } from '@bw/domain';
 import { count, iso, many, one, type Sql } from '../db/database.js';
-import { errorEnvelope, idParams, route, type Actor, type Services } from '../http/route.js';
+import { errorEnvelope, idParams, router, type Actor, type Services } from '../http/route.js';
 import { ApiError, auditAs, conflict, forbidden, notFound, notify, unprocessable } from '../platform/platform.js';
 import { newRecoveryCodes, newTotpSecret, openSecret, otpauthUrl, recoveryCodeHash, sealSecret, totp, verifyTotp } from '../platform/totp.js';
 import { type Row } from './rows.js';
@@ -51,6 +51,7 @@ function staffView(u: Row) {
 }
 
 export function registerStaff(app: FastifyInstance, s: Services) {
+  const r = router(app, s);
   const cfg = () => s.pack.privacy.staff;
 
   // ---------------------------------------------------------------- second factor
@@ -60,8 +61,8 @@ export function registerStaff(app: FastifyInstance, s: Services) {
     return u;
   }
 
-  route(app, s, {
-    method: 'GET', url: '/v1/staff/mfa', auth: 'user',
+  r('GET /v1/staff/mfa', {
+    auth: 'user',
     handler: async ({ sql, user }) => {
       await rawStaff(sql, user.id);
       const m = await one<Row>(sql, `select * from staff_mfa where user_id = $1`, [user.id]), verified = s.config.staffMfa === 'off' || user.isStaff;
@@ -75,8 +76,8 @@ export function registerStaff(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/staff/mfa/enrol', auth: 'user',
+  r('POST /v1/staff/mfa/enrol', {
+    auth: 'user',
     handler: async ({ sql, user }) => {
       const u = await rawStaff(sql, user.id), m = await one<Row>(sql, `select confirmed_at from staff_mfa where user_id = $1`, [user.id]);
       if (m?.confirmed_at) throw conflict('ALREADY_ENROLLED', 'Two-step verification is already set up. Ask an operations admin to reset it if you lost your device.');
@@ -89,8 +90,8 @@ export function registerStaff(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/staff/mfa/verify', auth: 'user', successStatus: 200,
+  r('POST /v1/staff/mfa/verify', {
+    auth: 'user', successStatus: 200,
     body: z.object({ code: z.string().trim().regex(/^\d{6}$/).optional(), recoveryCode: z.string().trim().min(8).max(20).optional() }).refine((b) => !!b.code !== !!b.recoveryCode, 'Enter a code from your app or a recovery code.'),
     handler: async ({ sql, body, user, req, status }) => {
       await rawStaff(sql, user.id);
@@ -132,8 +133,8 @@ export function registerStaff(app: FastifyInstance, s: Services) {
     return codes;
   }
 
-  route(app, s, {
-    method: 'POST', url: '/v1/staff/mfa/recovery-codes', auth: 'staff', staffRoles: STAFF_ROLES,
+  r('POST /v1/staff/mfa/recovery-codes', {
+    auth: 'staff', staffRoles: STAFF_ROLES,
     handler: async ({ sql, user }) => {
       requireStepUp(s, user);
       if (s.config.staffMfa === 'off' && !(await one(sql, `select 1 from staff_mfa where user_id = $1 and confirmed_at is not null`, [user.id]))) throw conflict('NOT_ENROLLED', 'Set up two-step verification first.');
@@ -144,8 +145,8 @@ export function registerStaff(app: FastifyInstance, s: Services) {
   });
 
   // ---------------------------------------------------------------- roles (ops_admin only)
-  route(app, s, {
-    method: 'GET', url: '/v1/moderation/staff', ...ADMIN,
+  r('GET /v1/moderation/staff', {
+    ...ADMIN,
     handler: async ({ sql, user }) => {
       const staff = await many<Row>(sql, `select u.*, m.confirmed_at from users u left join staff_mfa m on m.user_id = u.id where u.is_staff and u.status = 'active' order by u.staff_role, u.display_name`);
       const changes = await many<Row>(sql,
@@ -165,8 +166,8 @@ export function registerStaff(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/moderation/staff/grants', ...ADMIN,
+  r('POST /v1/moderation/staff/grants', {
+    ...ADMIN,
     body: z.object({ phone: z.string().min(6).max(24), role: z.enum(GRANTABLE_STAFF_ROLES), reason: z.string().trim().min(5).max(500) }),
     handler: async ({ sql, body, user }) => {
       requireStepUp(s, user);
@@ -199,8 +200,8 @@ export function registerStaff(app: FastifyInstance, s: Services) {
     return c;
   }
 
-  route(app, s, {
-    method: 'POST', url: '/v1/moderation/staff/changes/:id/approve', ...ADMIN, successStatus: 200,
+  r('POST /v1/moderation/staff/changes/:id/approve', {
+    ...ADMIN, successStatus: 200,
     params: idParams,
     body: noteBody,
     handler: async ({ sql, params, body, user }) => {
@@ -216,8 +217,8 @@ export function registerStaff(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/moderation/staff/changes/:id/reject', ...ADMIN, successStatus: 200,
+  r('POST /v1/moderation/staff/changes/:id/reject', {
+    ...ADMIN, successStatus: 200,
     params: idParams,
     body: noteBody,
     handler: async ({ sql, params, body, user }) => {
@@ -228,8 +229,8 @@ export function registerStaff(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/moderation/staff/:userId/revoke', ...ADMIN, successStatus: 200,
+  r('POST /v1/moderation/staff/:userId/revoke', {
+    ...ADMIN, successStatus: 200,
     params: z.object({ userId: z.uuid() }),
     body: reasonBody,
     handler: async ({ sql, params, body, user }) => {
@@ -249,8 +250,8 @@ export function registerStaff(app: FastifyInstance, s: Services) {
   });
 
   // A staff member who lost their device: the next staff sign-in enrols a new authenticator.
-  route(app, s, {
-    method: 'POST', url: '/v1/moderation/staff/:userId/mfa-reset', ...ADMIN, successStatus: 200,
+  r('POST /v1/moderation/staff/:userId/mfa-reset', {
+    ...ADMIN, successStatus: 200,
     params: z.object({ userId: z.uuid() }),
     body: reasonBody,
     handler: async ({ sql, params, body, user }) => {

@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { findArea, formatMoney, listingPath, listingStatusAt, messageNotificationTitle, maskPhone, parseMajor, quoteRequestMachine, reviewEligibility, scanText, unitLabel, uuidv7, isKnownUnit } from '@bw/domain';
 import { count, iso, many, one, str, type Sql } from '../db/database.js';
-import { idParams, route, type Actor, type Client, type Services } from '../http/route.js';
+import { idParams, router, type Actor, type Client, type Services } from '../http/route.js';
 import { auditAs, badRequest, conflict, forbidden, notFound, notifyCoalesced, publish, readGroup, sha256, tooMany, unprocessable } from '../platform/platform.js';
 import { isMember, memberRole } from './identity.js';
 import { photoUrls } from './listings.js';
@@ -152,9 +152,10 @@ export async function createQuoteRequest(sql: Sql, s: Services, user: Actor, lis
 const messageBody = z.object({ body: z.string().trim().min(1).max(2000) });
 
 export function registerContact(app: FastifyInstance, s: Services) {
+  const r = router(app, s);
   // ---------------------------------------------------------------- chat
-  route(app, s, {
-    method: 'POST', url: '/v1/listings/:id/threads', auth: 'user',
+  r('POST /v1/listings/:id/threads', {
+    auth: 'user',
     params: idParams,
     body: messageBody,
     handler: async ({ sql, params, body, user }) => {
@@ -171,8 +172,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/threads', auth: 'user',
+  r('GET /v1/threads', {
+    auth: 'user',
     handler: async ({ sql, user }) => {
       const rows = await many<Record<string, any>>(sql,
         `select t.*, l.title, l.status as listing_status, l.expires_at as listing_expires_at, o.name as seller_name, u.display_name as buyer_name,
@@ -193,8 +194,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/threads/:id', auth: 'user',
+  r('GET /v1/threads/:id', {
+    auth: 'user',
     params: idParams,
     handler: async ({ sql, params, user }) => {
       const { t } = await myThread(sql, params.id, user.id);
@@ -206,8 +207,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/threads/:id/messages', auth: 'user',
+  r('POST /v1/threads/:id/messages', {
+    auth: 'user',
     params: idParams,
     body: messageBody,
     handler: async ({ sql, params, body, user }) => {
@@ -218,8 +219,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/threads/:id/block', auth: 'user', successStatus: 200,
+  r('POST /v1/threads/:id/block', {
+    auth: 'user', successStatus: 200,
     params: idParams,
     body: z.object({ blocked: z.boolean() }),
     handler: async ({ sql, params, body, user }) => {
@@ -231,8 +232,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
   });
 
   // ---------------------------------------------------------------- phone reveal (§3.10)
-  route(app, s, {
-    method: 'POST', url: '/v1/listings/:id/reveal', auth: 'user', successStatus: 200,
+  r('POST /v1/listings/:id/reveal', {
+    auth: 'user', successStatus: 200,
     params: idParams,
     handler: async ({ sql, params, user, client }) => {
       await requirePhoneVerified(sql, user);
@@ -255,8 +256,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/me/review-prompts', auth: 'user',
+  r('GET /v1/me/review-prompts', {
+    auth: 'user',
     handler: async ({ sql, user }) => {
       const rows = await many<Record<string, any>>(sql,
         `select distinct on (r.seller_org_id) r.id, r.seller_org_id, o.name, l.title from contact_reveals r join organizations o on o.id = r.seller_org_id join listings l on l.id = r.listing_id
@@ -265,8 +266,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/reveals/:id/confirm', auth: 'user', successStatus: 200,
+  r('POST /v1/reveals/:id/confirm', {
+    auth: 'user', successStatus: 200,
     params: idParams,
     body: z.object({ dealt: z.boolean() }),
     handler: async ({ sql, params, body, user }) => {
@@ -278,8 +279,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
   });
 
   // ---------------------------------------------------------------- quote requests (§3.10)
-  route(app, s, {
-    method: 'POST', url: '/v1/listings/:id/quote-requests', auth: 'user',
+  r('POST /v1/listings/:id/quote-requests', {
+    auth: 'user',
     params: idParams,
     body: z.object({
       quantity: z.string().regex(/^\d+(\.\d+)?$/), unit: z.string().max(20), deliveryArea: z.string().max(40),
@@ -289,8 +290,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
   });
 
   for (const action of ['answer', 'decline'] as const) {
-    route(app, s, {
-      method: 'POST', url: `/v1/quote-requests/:id/${action}`, auth: 'user', successStatus: 200,
+    r(`POST /v1/quote-requests/:id/${action}`, {
+      auth: 'user', successStatus: 200,
       params: idParams,
       body: z.object({ price: z.string().max(20).optional(), note: z.string().trim().max(1000).optional() }),
       handler: async ({ sql, params, body, user }) => {
@@ -312,14 +313,14 @@ export function registerContact(app: FastifyInstance, s: Services) {
   }
 
   // ---------------------------------------------------------------- reviews (§3.12)
-  route(app, s, {
-    method: 'GET', url: '/v1/sellers/:orgId/review-eligibility', auth: 'user',
+  r('GET /v1/sellers/:orgId/review-eligibility', {
+    auth: 'user',
     params: z.object({ orgId: z.uuid() }),
     handler: async ({ sql, params, user }) => eligibility(sql, s, params.orgId, user.id),
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/sellers/:orgId/reviews', auth: 'user',
+  r('POST /v1/sellers/:orgId/reviews', {
+    auth: 'user',
     params: z.object({ orgId: z.uuid() }),
     body: z.object({ rating: z.number().int().min(1).max(5), body: z.string().trim().min(10).max(2000) }),
     handler: async ({ sql, params, body, user }) => {
@@ -335,8 +336,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/reviews/:id/reply', auth: 'user', successStatus: 200,
+  r('POST /v1/reviews/:id/reply', {
+    auth: 'user', successStatus: 200,
     params: idParams,
     body: z.object({ body: z.string().trim().min(2).max(1000) }),
     handler: async ({ sql, params, body, user }) => {
@@ -350,8 +351,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
   });
 
   // ---------------------------------------------------------------- favourites and saved searches
-  route(app, s, {
-    method: 'PUT', url: '/v1/favourites/:listingId', auth: 'user', successStatus: 200,
+  r('PUT /v1/favourites/:listingId', {
+    auth: 'user', successStatus: 200,
     params: z.object({ listingId: z.uuid() }),
     body: z.object({ saved: z.boolean() }),
     handler: async ({ sql, params, body, user }) => {
@@ -362,8 +363,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/favourites', auth: 'user',
+  r('GET /v1/favourites', {
+    auth: 'user',
     handler: async ({ sql, user }) => {
       const rows = await many<Record<string, any>>(sql,
         `select l.id, l.title, l.status, l.expires_at, l.price_minor, l.currency, l.unit, f.created_at from favourites f join listings l on l.id = f.listing_id where f.user_id = $1 order by f.created_at desc`, [user.id]);
@@ -371,8 +372,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/saved-searches', auth: 'user',
+  r('POST /v1/saved-searches', {
+    auth: 'user',
     body: z.object({
       label: z.string().trim().min(2).max(80), frequency: z.enum(['instant', 'daily', 'off']).default('daily'),
       query: z.object({ q: z.string().max(100).optional(), category: z.string().max(60).optional(), area: z.string().max(40).optional(), min: z.string().max(20).optional(), max: z.string().max(20).optional(), unit: z.string().max(20).optional() }),
@@ -386,13 +387,13 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/saved-searches', auth: 'user',
+  r('GET /v1/saved-searches', {
+    auth: 'user',
     handler: async ({ sql, user }) => ({ items: (await many<Record<string, any>>(sql, `select * from saved_searches where user_id = $1 order by created_at desc`, [user.id])).map((x) => ({ id: x.id, label: x.label, query: x.query, frequency: x.frequency, createdAt: iso(x.created_at) })) }),
   });
 
-  route(app, s, {
-    method: 'PATCH', url: '/v1/saved-searches/:id', auth: 'user',
+  r('PATCH /v1/saved-searches/:id', {
+    auth: 'user',
     params: idParams,
     body: z.object({ frequency: z.enum(['instant', 'daily', 'off']) }),
     handler: async ({ sql, params, body, user }) => {
@@ -401,8 +402,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'DELETE', url: '/v1/saved-searches/:id', auth: 'user', successStatus: 204,
+  r('DELETE /v1/saved-searches/:id', {
+    auth: 'user', successStatus: 204,
     params: idParams,
     handler: async ({ sql, params, user }) => { await sql.query(`delete from saved_searches where id = $1 and user_id = $2`, [params.id, user.id]); return null; },
   });

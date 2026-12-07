@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { FEEDBACK_CATEGORIES, FEEDBACK_CATEGORY_LABELS, STAFF_ACCESS, FEEDBACK_MAX_CHARS, FEEDBACK_MIN_CHARS, FEEDBACK_STATES, feedbackContact, feedbackMachine, feedbackPagePath, screenFeedback, uuidv7, type FeedbackCommand, type FeedbackState } from '@bw/domain';
 import { count, iso, many, one } from '../db/database.js';
-import { route, type Services } from '../http/route.js';
+import { router, type Services } from '../http/route.js';
 import { auditAs, badRequest, conflict, notFound, sha256, tooMany } from '../platform/platform.js';
 import { type Row } from './rows.js';
 
@@ -25,8 +25,9 @@ function view(r: Row) {
 }
 
 export function registerFeedback(app: FastifyInstance, s: Services) {
-  route(app, s, {
-    method: 'POST', url: '/v1/feedback', auth: 'public', systemContext: true,
+  const r = router(app, s);
+  r('POST /v1/feedback', {
+    auth: 'public', systemContext: true,
     body: z.object({
       category: z.enum(FEEDBACK_CATEGORIES),
       message: z.string().trim().min(FEEDBACK_MIN_CHARS, `Tell us a little more (at least ${FEEDBACK_MIN_CHARS} characters).`).max(FEEDBACK_MAX_CHARS),
@@ -64,8 +65,8 @@ export function registerFeedback(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/moderation/feedback', auth: 'staff', staffRoles: STAFF_ACCESS.feedback,
+  r('GET /v1/moderation/feedback', {
+    auth: 'staff', staffRoles: STAFF_ACCESS.feedback,
     query: z.object({ status: z.enum(FEEDBACK_STATES).optional(), category: z.enum(FEEDBACK_CATEGORIES).optional() }),
     handler: async ({ sql, query }) => {
       const rows = await many<Row>(sql, `${WITH_NAMES}
@@ -81,8 +82,8 @@ export function registerFeedback(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/moderation/feedback/:id/commands/:command', auth: 'staff', staffRoles: STAFF_ACCESS.feedback, successStatus: 200,
+  r('POST /v1/moderation/feedback/:id/commands/:command', {
+    auth: 'staff', staffRoles: STAFF_ACCESS.feedback, successStatus: 200,
     params: z.object({ id: z.uuid(), command: z.enum(['triage', 'close', 'reopen']) }),
     body: z.object({ note: z.string().trim().max(1000).optional() }),
     handler: async ({ sql, params, body, user }) => {

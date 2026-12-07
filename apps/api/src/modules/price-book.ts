@@ -7,7 +7,7 @@ import {
 } from '@bw/domain';
 import { iso, many, type Sql } from '../db/database.js';
 import { recordSourcingDemand } from './engine-jobs.js';
-import { route, type Actor, type Services } from '../http/route.js';
+import { router, type Actor, type Services } from '../http/route.js';
 import { badRequest, notFound, unprocessable } from '../platform/platform.js';
 import { createQuoteRequest } from './contact.js';
 import { searchMany } from './listings.js';
@@ -207,8 +207,9 @@ const quotesBody = z.object({
 });
 
 export function registerPriceBook(app: FastifyInstance, s: Services) {
-  route(app, s, {
-    method: 'POST', url: '/v1/build/sourcing', auth: 'public', successStatus: 200,
+  const r = router(app, s);
+  r('POST /v1/build/sourcing', {
+    auth: 'public', successStatus: 200,
     body: sourcingBody,
     handler: async ({ sql, body, user }) => {
       if (body.area && !findArea(s.pack, body.area)) body = { ...body, area: undefined };
@@ -219,8 +220,8 @@ export function registerPriceBook(app: FastifyInstance, s: Services) {
   });
 
   // "Get quotes": one quote request to each of the 3 to 5 sellers picked, sharing the phone number with them only.
-  route(app, s, {
-    method: 'POST', url: '/v1/build/quotes', auth: 'user',
+  r('POST /v1/build/quotes', {
+    auth: 'user',
     body: quotesBody,
     handler: async ({ sql, body, user }) => {
       const area = findArea(s.pack, body.deliveryArea);

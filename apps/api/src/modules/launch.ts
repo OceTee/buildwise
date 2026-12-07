@@ -8,7 +8,7 @@ import {
 } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { recordBriefShape } from './engine-jobs.js';
-import { route, type Client, type Services } from '../http/route.js';
+import { router, type Client, type Services } from '../http/route.js';
 import { auditAs, badRequest, publish, sha256, tooMany } from '../platform/platform.js';
 import { type Row } from './rows.js';
 
@@ -146,8 +146,9 @@ async function exportCsv(s: Services, sql: Sql, what: (typeof EXPORTS)[number]):
 const STAFF = { auth: 'staff', staffRoles: STAFF_ACCESS.launch, systemContext: true } as const;
 
 export function registerLaunch(app: FastifyInstance, s: Services) {
-  route(app, s, {
-    method: 'POST', url: '/v1/waitlist', auth: 'public', systemContext: true, successStatus: 200,
+  const r = router(app, s);
+  r('POST /v1/waitlist', {
+    auth: 'public', systemContext: true, successStatus: 200,
     body: z.object({
       role: str(20), name: str(500), phone: str(60), email: str(500), country: str(200), state: str(200), town: str(500),
       building: list, land: str(200), start: str(200), plan: str(200), business: str(1000), offers: list, areas: str(1000), channels: list,
@@ -178,8 +179,8 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/events', auth: 'public', systemContext: true, successStatus: 204,
+  r('POST /v1/events', {
+    auth: 'public', systemContext: true, successStatus: 204,
     rateLimit: { bucket: 'events', perMinute: (c) => c.eventsPerMinute },
     // A design start may carry its brief's shape (numbers and building type only) for the engine's catalogue top-up.
     body: z.object({ name: z.enum(JOURNEY_EVENTS), shape: z.object({ type: z.string().regex(/^[a-z-]{3,20}$/), storeys: z.number().int().min(1).max(10), bedrooms: z.number().int().min(0).max(14), plotW: z.number().positive().max(500), plotD: z.number().positive().max(500) }).optional() }),
@@ -193,13 +194,13 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/moderation/launch', ...STAFF,
+  r('GET /v1/moderation/launch', {
+    ...STAFF,
     handler: async ({ sql }) => launchView(s, sql),
   });
 
-  route(app, s, {
-    method: 'PUT', url: '/v1/moderation/launch/targets', ...STAFF,
+  r('PUT /v1/moderation/launch/targets', {
+    ...STAFF,
     body: z.object({ metric: z.enum(LAUNCH_METRICS), place: z.string().trim().max(80).default(''), target: z.number().int().min(0).max(10_000_000) }),
     handler: async ({ sql, body, user }) => {
       const place = targetPlace(body.metric, body.place);
@@ -212,8 +213,8 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/moderation/launch/qs-checks', ...STAFF,
+  r('POST /v1/moderation/launch/qs-checks', {
+    ...STAFF,
     body: z.object({
       checkedBy: z.string().trim().min(2, 'Name the quantity surveyor who checked.').max(120),
       checkedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give the date of the check.'),
@@ -229,8 +230,8 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/moderation/launch/waitlist/remove', ...STAFF, successStatus: 200,
+  r('POST /v1/moderation/launch/waitlist/remove', {
+    ...STAFF, successStatus: 200,
     body: z.object({ phone: z.string().max(60), country: z.string().trim().max(60).default('Nigeria') }),
     handler: async ({ sql, body, user }) => {
       const p = waitlistPhone(body.phone, body.country);
@@ -242,8 +243,8 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/moderation/launch/export', ...STAFF,
+  r('GET /v1/moderation/launch/export', {
+    ...STAFF,
     query: z.object({ what: z.enum(EXPORTS) }),
     handler: async ({ sql, query, user, reply }) => {
       const out = await exportCsv(s, sql, query.what);
