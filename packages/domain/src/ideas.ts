@@ -16,7 +16,6 @@ export interface DesignIdea {
   stacked?: boolean;
   /** Bedrooms down one side of a gallery (single-loaded) rather than both sides of a lobby. */
   single?: boolean;
-  /** Only for one storey, only for two, or either. */
   storeys?: 1 | 2;
   /**
    * A two-storey upper floor: the family lounge across the end of the landing (`lounge`), the master suite over the

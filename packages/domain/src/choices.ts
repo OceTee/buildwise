@@ -60,10 +60,10 @@ export function learnLeanings(all: GalleryChoice[]): LearnedLeanings {
   return out;
 }
 
-/** What applies to this person: their taste's leanings over everyone's. */
+/** Their taste's leanings over everyone's. */
 export const leaningFor = (l: LearnedLeanings | null | undefined, taste: string | null | undefined): Leaning => ({ ...l?.any, ...(taste ? l?.[taste] : {}) });
 
-/** How much a recipe's weight is multiplied by: 1 when nothing has been learned about its parts. */
+/** A recipe's weight multiplier: 1 when nothing is learned about its parts. */
 export function leanWeight(key: string, lean: Leaning = {}): number {
   return Math.max(LEARN.min, Math.min(LEARN.max, Math.exp(partsOf(key).reduce((s, f) => s + (lean[f] ?? 0), 0))));
 }

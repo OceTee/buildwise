@@ -36,7 +36,6 @@ export interface ProjectRecord {
   location: { country: string; state: string; city: string };
   occupants: { adults: number; children: number; elders: number; staff: number };
   lifestyle: string;
-  /** Who it is for, how it should feel and what matters most (kept apart from the brief: see preferences.ts). */
   preferences: Preferences;
   budget: { amountMinor: number | null; includesLand: boolean; landCostMinor: number; finish: FinishBand; externalWorks: boolean; furniture: boolean };
   systems: { airConditioning: boolean; kitchenAc: boolean; borehole: boolean; hotWater: boolean; solar: SolarOptions; loads: Load[] | null; /** What the engineering concept needs to know about the site and choices. */ site: SiteFacts };
@@ -129,7 +128,6 @@ export function recordDecision(p: ProjectRecord, topic: string, choice: string, 
   return { ...p, decisions, revisions };
 }
 
-/** The person confirms or rejects a proposal. */
 export function settleDecision(p: ProjectRecord, id: string, to: 'confirmed' | 'rejected'): ProjectRecord {
   const d = p.decisions.find((x) => x.id === id);
   if (!d) return p;
@@ -149,7 +147,7 @@ const BRIEF_LABELS: Record<keyof DesignBrief, string> = {
 };
 const HOUSE_ONLY = new Set<keyof DesignBrief>(['bathrooms', 'ensuite', 'allEnsuite', 'kitchen', 'study', 'guestWc', 'store', 'bq']);
 
-/** Everything known about the project, each with where it came from. */
+/** Everything known, each with where it came from. */
 export function projectFacts(p: ProjectRecord, plot: Plot | null, brief: DesignBrief, design: Design | null): ProjectFact[] {
   const out: ProjectFact[] = [];
   const f = (id: string, label: string, value: string, status: FactStatus, by: Author, stage: StageKey) => out.push({ id, label, value, status, by, stage });
@@ -202,7 +200,6 @@ export function stageProgress(p: ProjectRecord, plot: Plot | null, design: Desig
 
 export interface ProjectIssue { level: 'info' | 'warn' | 'conflict'; text: string; stage: StageKey }
 
-/** Coordination checks across the systems, the design and the budget. */
 export function projectChecks(p: ProjectRecord, design: Design | null, plans: { cooling?: ReturnType<typeof coolingPlan> | null; water?: WaterPlan | null; energy?: EnergyPlan | null; budget?: BudgetPlan | null; coordination?: CoordinationCheck[] | null }): ProjectIssue[] {
   const out: ProjectIssue[] = [];
   const add = (level: ProjectIssue['level'], text: string, stage: StageKey) => out.push({ level, text, stage });
@@ -267,11 +264,7 @@ export function buildingOccupants(design: Design, p: ProjectRecord): number {
   return Math.max(2, per[design.brief.type] ?? Math.round(gfa / 30));
 }
 
-/**
- * Cooling, water, energy and budget for a design and project, the same in the browser and on the server. `o` holds
- * what-if overrides (occupants, airConditioning, kitchenAc, borehole, hotWater, storageDays, solar, solarCover,
- * autonomyDays, budget in whole currency units, finish, furniture) that leave the project unchanged.
- */
+/** Cooling, water, energy and budget, the same in browser and server; `o` holds what-if overrides (budget in whole units) that leave the project unchanged. */
 export function planProject(design: Design, p: ProjectRecord, cfg: PlanningConfig = DEFAULT_PLANNING_CONFIG, o: Record<string, unknown> = {}) {
   const { systems: sys, budget: b } = p;
   const bool = (k: string, d: boolean) => (typeof o[k] === 'boolean' ? (o[k] as boolean) : d);

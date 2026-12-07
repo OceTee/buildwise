@@ -196,7 +196,6 @@ type Reply = ReturnType<typeof respond> & { preferences?: Record<string, unknown
 type Check = [field: string, want: unknown, got: unknown, ok: boolean];
 
 const near = (a: number, b: number) => Math.abs(a - b) <= 0.06;
-/** An equality check for each of `keys` the expectation sets. */
 const same = (out: Check[], want: object, got: object | undefined, keys: string[]) => {
   for (const k of keys) {
     const w = (want as Record<string, unknown>)[k]; const g = (got as Record<string, unknown> | undefined)?.[k];
@@ -248,7 +247,6 @@ function report(rows: { id: string; group: string; text: string; checks: Check[]
 
 const stateOf = (s?: Partial<AssistantState>): AssistantState => ({ plot: s?.plot ?? null, brief: s?.brief ?? {} });
 
-/** Scores a brain on single messages. */
 export function evaluateAssistant(brain: Brain, cases: EvalCase[] = ASSISTANT_EVAL): EvalReport {
   return report(cases.map((k) => ({ id: k.id, group: k.group, text: k.text, checks: check(respond(brain, k.text, stateOf(k.state)) as Reply, k.expect) })));
 }

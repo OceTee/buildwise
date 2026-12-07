@@ -1,9 +1,7 @@
 /**
- * Plan patterns: how a house is organised (arrangement, kitchen, bedrooms, upper floor, look, mood tags) in BuildWise's
- * own vocabulary, never coordinates or copied geometry. From the ideas library, plans read on the web, licensed
- * marketplace plans and uploads; `normalisePattern` checks what a model read. A remix recipe takes the arrangement from
- * one pattern, kitchen and bedrooms from another and the upper floor from a third; it is encoded in the design id
- * (`mix.<arrangement>.<kitchen>.<bedrooms>.<upper>`), so a remix rebuilds from its id, title and story included.
+ * Plan patterns: how a house is organised, in BuildWise's own vocabulary, never coordinates or copied geometry. A remix
+ * recipe crosses patterns and is encoded in the design id (`mix.<arrangement>.<kitchen>.<bedrooms>.<upper>`), so a
+ * remix rebuilds from its id, title and story included.
  */
 import type { DesignIdea } from './ideas';
 import { DESIGN_IDEAS } from './ideas';
@@ -16,7 +14,7 @@ export const SPECIAL_ARRANGEMENTS: ReadonlySet<FreeParti> = new Set<FreeParti>([
 export type KitchenPlan = 'wing' | 'row';
 export type BedroomPlan = 'gallery' | 'lobby';
 export type UpperPlan = 'lounge' | 'over-living' | 'terrace';
-/** The mood words a pattern can carry: what a person feels in the house, in plain terms. */
+/** The mood words a pattern can carry. */
 export const PATTERN_TAGS = ['garden', 'privacy', 'host', 'breezy', 'grand', 'compact', 'courtyard', 'family', 'light', 'calm', 'formal', 'outdoor'] as const;
 export type PatternTag = (typeof PATTERN_TAGS)[number];
 const TASTE_SET: readonly Taste[] = ['simple', 'modern', 'tropical', 'grand'];
@@ -35,11 +33,10 @@ export interface PlanPattern {
   upper?: UpperPlan;
   taste?: Taste;
   tags: PatternTag[];
-  /** Up to three short phrases describing what makes it work, in BuildWise's words. */
   moves: string[];
 }
 
-/** BuildWise's own ideas as patterns: the library every remix can start from, even with no web access. */
+/** The ideas library as patterns: every remix can start from it, even offline. */
 export const LIBRARY_PATTERNS: PlanPattern[] = DESIGN_IDEAS.map((i) => ({
   id: `lib:${i.key}`, name: i.title.replace(/ House$/, ''), source: { kind: 'library' as const },
   ...(i.storeys ? { storeys: i.storeys } : {}), arrangement: i.parti,
@@ -122,7 +119,6 @@ export function recipeFromKey(key: string): RemixRecipe | null {
   return { arrangement, kitchen: decode(KCODE, m[2]), bedrooms: decode(BCODE, m[3]), upper: decode(UCODE, m[4]), ...(m[5] ? { knobs: m[5] } : {}) };
 }
 
-/** Every recipe a house of this many storeys can have. */
 export function allRecipeKeys(storeys: 1 | 2): string[] {
   const out: string[] = [];
   for (const arrangement of ARRANGEMENTS) for (const kitchen of ['wing', 'row', 'any'] as const) for (const bedrooms of storeys === 1 ? (['gallery', 'lobby'] as const) : (['lobby'] as const)) {
@@ -190,7 +186,7 @@ const SOURCE_WEIGHT: Record<PatternSourceKind, number> = { upload: 4, marketplac
 
 export interface PatternPrefs { taste?: Taste | null; priorities?: Priority[]; purpose?: Purpose | null; gardenSide?: GardenSide | null }
 
-/** How well a pattern suits the person: its look, its mood tags, and how it came to us (their own upload counts most). */
+/** How well a pattern suits the person; their own upload counts most. */
 export function patternWeight(p: PlanPattern, prefs: PatternPrefs = {}, storeys: 1 | 2 = 1): number {
   if (p.storeys && p.storeys !== storeys) return 0;
   let w = 1;

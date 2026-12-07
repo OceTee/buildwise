@@ -21,7 +21,7 @@ const GENERIC = new Set(('what whats how why when where which who whom tell know
 const STOP = new Set(('a an the and or but if of to in on at for with from by as is are was were be been am i me my we our you your it its this that these those '
   + 'there here so do does did can could would should will shall just very really please want wants need needs like would also some any about into than then').split(' '));
 
-/** Lower-cased words; numbers become <num>; a few spelling variants are folded together. */
+/** Lower-cased words, numbers as <num>, spelling variants folded. */
 export function words(text: string): string[] {
   // Accents are folded first, so "Kọ́léNest" and other Yoruba words are one word, not pieces.
   return text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[‘’']/g, '').replace(/(\d)\s*(ft|feet|foot|m|metres?|meters?)\b/g, '$1 $2')
@@ -29,7 +29,6 @@ export function words(text: string): string[] {
     .map((w) => (/^\d+(\.\d+)?$/.test(w) ? '<num>' : w.replace(/^stor(y|ies)$/, 'storey').replace(/^(bed|bath)rooms$/, '$1room')));
 }
 
-/** Content words and adjacent word pairs: the classifier's features. */
 export function features(text: string): string[] {
   const w = words(text);
   const pairs: string[] = [];
@@ -90,7 +89,6 @@ export const LEXICON_RULES = { minSessions: 3, minPrecision: 0.75, maxEntries: 5
 export function applyLexicon(text: string, lexicon: LexiconEntry[]): Partial<DesignBrief> {
   const f = new Set(features(text));
   const out: Record<string, unknown> = {};
-  // Most specific (pairs) and best-supported first.
   for (const e of [...lexicon].sort((a, b) => Number(b.term.includes('_')) - Number(a.term.includes('_')) || b.sessions - a.sessions)) {
     if (f.has(e.term) && out[e.field] === undefined) out[e.field] = e.value;
   }
@@ -180,7 +178,6 @@ export interface Brain {
   expert?: { find: (text: string, limit?: number) => { doc: KnowledgeDoc; prob: number; sure: number }[]; answerAt: number; methods?: (text: string, limit?: number) => { title: string; text: string; prob: number }[] };
 }
 
-/** The knowledge that answers a question, or nothing when no answer is likely enough. */
 export function answerFor(brain: Brain, text: string): KnowledgeDoc | null {
   const hit = searchKnowledge(brain.index, text, 1)[0];
   if (brain.expert) {
@@ -200,18 +197,15 @@ export interface AssistantReply {
   brief: Partial<DesignBrief>;
   reply: string;
   knowledgeId: string | null;
-  /** A question the assistant could not answer: logged so staff can add an answer. */
+  /** Logged so staff can add an answer. */
   unanswered: boolean;
-  /** Who it is for, how it should feel and what matters most (preferences.ts). */
   preferences: PreferenceReading;
-  /** A change that shrinks the plot, budget or house while protecting something, when the message is one. */
   revision: BriefRevision | null;
   route: Route;
 }
 
 const IN_DOMAIN: AssistantIntent[] = ['build_home', 'shopping', 'other_project', 'question'];
 
-/** Not stop words, not generic, not numbers. */
 const specific = (ws: string[]) => ws.filter((w) => !STOP.has(w) && !GENERIC.has(w) && w !== '<num>');
 
 export function buildBrain(model: IntentModel, lexicon: LexiconEntry[], knowledge: KnowledgeDoc[], extraDomainWords: string[] = []): Brain {
@@ -271,7 +265,7 @@ export function respond(brain: Brain, text: string, state: AssistantState): Assi
   const asks = clean.endsWith('?') || QUESTION_START.test(lower);
   const greets = GREETING.test(lower);
   const hasBrief = Object.keys(brief).length > 0 || !!plot;
-  // Who it is for, what matters and an unknown plot are part of a brief when the message is about a building.
+  // Purpose, priorities and an unknown plot are a brief when the message is about a building.
   const aboutBuilding = /\b(home|house|bungalow|duplex|flats?|apartments?|building|plot|land|build|design|mansion|villa|residence|property)\b/.test(lower);
   const hasChoices = !!preferences.purpose || preferences.priorities.length > 0 || preferences.plotUnknown || preferences.chooseForMe;
   const revision = asks ? null : readRevision(clean);
@@ -292,14 +286,12 @@ export function respond(brain: Brain, text: string, state: AssistantState): Assi
   const aboutHome = /\b(home|house|mansion|villa|bungalow|duplex|residence)\b/.test(lower);
   if (preferences.taste && aboutHome && !asks && ['other_project', 'out_of_scope', 'question'].includes(intent)) promote('build_home', 0.85);
   if (hasChoices && aboutBuilding && !asks && intent !== 'shopping') promote('build_home', 0.85);
-  // Shrinking the plot, the budget or the house is a change to the build, whatever the classifier leans towards.
+  // A revision is a change to the build, whatever the classifier says.
   if (revision && intent !== 'shopping') promote('build_home', 0.85);
   if (asks && !hasBrief && intent === 'build_home' && inDomain > 0) intent = 'question';
-  // A question with no word about buying, selling, hiring or finding someone is a question, not shopping.
   if (intent === 'shopping' && asks && !/\b(buy|sells?|sellers?|price[sd]?|order|hire|rent|find|get|suppl\w+|need|where|who|cheap\w*|market)\b/.test(lower)) intent = 'question';
-  // A longer message that asks something is a question (or out of scope), never a greeting.
   if (small() && asks && ws.length > 5 && !greets) intent = inDomain > 0 ? 'question' : 'out_of_scope';
-  // The scope guard: not a single building word (generic words do not count) and not small talk.
+  // The scope guard: not one building word, and not small talk.
   if (inDomain === 0 && !hasBrief && !revision && !(hasChoices && aboutBuilding) && !small() && (content.length || asks)) intent = 'out_of_scope';
   if (intent === 'out_of_scope' && inDomain > 0 && asks) intent = 'question';
   // The expert search knows its subject better than the message-type model: a question it can answer, or a described
@@ -321,7 +313,7 @@ export function respond(brain: Brain, text: string, state: AssistantState): Assi
     case 'out_of_scope':
       return { ...base, reply: 'I can only help with building: your land, designs, materials, quantities and prices. What would you like to build?' };
     case 'other_project':
-      // A problem or a job BuildWise does not design: what is known about it, then who can do it.
+      // Work BuildWise does not design: what is known about it, then who can do it.
       if (sure(NEAR) && !JOB.test(lower)) return { ...base, knowledgeId: expert!.doc.id, reply: `${sure(1) ? '' : 'The closest thing I know: '}${expert!.doc.answer} The marketplace lists tradespeople near you for the work.` };
       return { ...base, reply: 'I design new buildings: homes, flats, shops, offices, hotels, schools, clinics, halls and more. For repairs, renovations, fences, boreholes and finishing work, the marketplace lists materials, tradespeople and professionals near you.' };
     case 'shopping': {
@@ -332,12 +324,12 @@ export function respond(brain: Brain, text: string, state: AssistantState): Assi
     case 'question': {
       const doc = answerFor(brain, clean);
       if (doc) {
-        // A long question often has two parts: the next answer is given too when it is nearly as likely.
+        // A long question often has two parts: a nearly as likely second answer is added.
         const second = brain.expert && ws.length >= 12 ? brain.expert.find(clean, 2)[1] : undefined;
         const also = second && expert && expert.doc.id === doc.id && second.prob >= expert.prob * 0.5 && second.prob >= 0.08 ? `\n\nAlso: ${second.doc.answer}` : '';
         return { ...base, knowledgeId: doc.id, reply: `${doc.answer}${also}` };
       }
-      // Not sure enough to call it the answer, close enough to help: said as such, and still noted for the team.
+      // Close enough to help: said as such, and still noted for the team.
       if (sure(NEAR)) return { ...base, knowledgeId: expert!.doc.id, unanswered: true, reply: `The closest thing I know: ${expert!.doc.answer}` };
       return { ...base, unanswered: true, reply: 'I do not know that one yet. I have noted your question so our team can add an answer. Meanwhile, I can design your home and count the materials.' };
     }

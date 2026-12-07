@@ -43,7 +43,6 @@ export function neutraliseFormula(v: string): string {
   return /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
 }
 
-/** Control characters out, whitespace collapsed, length capped, formulas neutralised. */
 export function cleanWaitlistText(v: unknown, max = WAITLIST_TEXT_MAX): { text: string; formula: boolean } {
   // eslint-disable-next-line no-control-regex
   const base = String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -85,7 +84,6 @@ export function waitlistPagePath(url: unknown): string | null {
   return q ? `${path}?${q}` : path;
 }
 
-/** Only the host of the referring page. */
 export function referrerHost(url: unknown): string | null {
   const u = urlOf(url);
   return u && /^https?:$/.test(u.protocol) ? u.hostname.slice(0, 120) : null;
@@ -115,7 +113,7 @@ export interface WaitlistEntry {
 }
 export type WaitlistRead = { kind: 'bot' } | { kind: 'invalid'; errors: { path: string; message: string }[] } | { kind: 'ok'; entry: WaitlistEntry };
 
-/** "a; b; c" from a list of ticked boxes, keeping only the allowed ones (as the page joins them). */
+/** Ticked boxes as the page joins them ("a; b; c"), allowed ones only. */
 function picks(v: unknown, allowed: readonly string[]): string {
   const list = Array.isArray(v) ? v.map(String) : typeof v === 'string' ? v.split(';') : [];
   return unique(list.map((x) => x.trim()).filter((x) => allowed.includes(x))).join('; ');
@@ -231,7 +229,7 @@ export function runningCost(i: { usage: { kind: string; calls: number }[]; unitC
   return { days: i.days, lines, aiCost, hosting, total, designsStarted: i.designsStarted, perDesign: i.designsStarted > 0 ? r2(total / i.designsStarted) : null, missing: lines.filter((l) => l.unitCost == null).map((l) => l.kind) };
 }
 
-/** CSV with every cell quoted when needed and formulas neutralised, so opening it in a spreadsheet runs nothing. */
+/** CSV with formulas neutralised, so opening it in a spreadsheet runs nothing. */
 export function toCsv(header: readonly string[], rows: readonly (readonly unknown[])[]): string {
   const cell = (v: unknown) => {
     const s = neutraliseFormula(v == null ? '' : v instanceof Date ? v.toISOString() : String(v));

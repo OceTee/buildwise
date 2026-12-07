@@ -41,7 +41,7 @@ export const PURPOSES: Record<Purpose, { label: string; short: string }> = {
 
 const option = (key: Purpose, label: string, blurb: string) => ({ key, label, blurb });
 
-/** The one purpose question for a building type: who it is for, in that type's words. */
+/** Who it is for, asked in the building type's words. */
 export function purposeQuestion(type: BuildingType): { question: string; options: { key: Purpose; label: string; blurb: string }[] } {
   const family = BUILDING_TYPES[type].family;
   const exploring = option('exploring', 'Still exploring', 'Not decided yet');
@@ -63,11 +63,9 @@ export function purposeQuestion(type: BuildingType): { question: string; options
 export interface TasteInfo {
   label: string;
   blurb: string;
-  /** The engine style this taste is drawn in. */
   style: DesignBrief['style'];
   /** The roof it starts with when the person has not picked one. */
   roof: DesignBrief['roof'];
-  /** Three materials, as colours with names (shown as swatches). */
   swatches: { name: string; hex: string }[];
   /** What the taste is spent on in the design, in the person's words. */
   means: string;
@@ -108,7 +106,7 @@ export function normalisePreferences(x: Partial<Preferences> | null | undefined)
   };
 }
 
-/** "Choose for me": the taste that suits the purpose and the building (the person can change it afterwards). */
+/** "Choose for me": the taste that suits the purpose and the building. */
 export function chooseTaste(type: BuildingType, purpose: Purpose | null): Taste {
   return !isHouse(type) && BUILDING_TYPES[type].family !== 'home' ? 'modern' : purpose === 'tenants' ? 'simple' : 'tropical';
 }
@@ -119,7 +117,6 @@ export function tasteBrief(taste: Taste, roofChosen = false): Partial<DesignBrie
   return { style: t.style, roofColour: 'auto', ...(roofChosen ? {} : { roof: t.roof }) };
 }
 
-/** A one-line recap of the choices, for the summary beside the plot. */
 export function describePreferences(p: Preferences): string {
   return [p.purpose ? PURPOSES[p.purpose].short : null, p.taste ? TASTES[p.taste].label : null, ...p.priorities.map((k) => PRIORITIES[k].label)].filter(Boolean).join(' · ');
 }
@@ -131,11 +128,10 @@ export interface PreferenceReading {
   /** "You choose", "surprise me": the person asked BuildWise to pick the look. */
   chooseForMe: boolean;
   grandFocus?: GrandFocus;
-  /** The plot size is explicitly not known. */
   plotUnknown: boolean;
-  /** They want to plan for later upgrades or extensions. */
+  /** Plan for later upgrades or extensions. */
   future: boolean;
-  /** A town or state named in the message (first one; alternatives after it). */
+  /** The first town or state named; later ones are alternatives. */
   place?: string;
   alternatives?: string[];
   /** Separate evidence of spend: an overall budget, a finish level, or a budget for one system. */
@@ -209,7 +205,6 @@ export function readPreferences(text: string): PreferenceReading {
   out.plotUnknown = /\b(?:don'?t|do not|didn'?t) know (?:the |my |our )?(?:exact )?(?:plot|land|site)(?: size| dimensions?| measurements?)?|(?:plot|land|site)(?: size| dimensions?)? (?:is )?(?:not known|unknown|not sure|not measured)|not sure (?:of|about) (?:the |my )?(?:plot|land)(?: size)?|haven'?t (?:measured|surveyed|bought)|no survey(?: plan)? yet|size not known\b/.test(t);
   out.future = /\b(future (?:upgrades?|expansion|extension|provision|proof\w*)|upgrade (?:it )?later|expand later|add (?:more |it |them )?later|room to (?:grow|upgrade|expand)|phase(?:d|s)?|in stages|later on)\b/.test(t);
 
-  // Places: the first named is where they are building; later ones are alternatives.
   const places = PLACES.map((p) => ({ p, i: t.search(new RegExp(`\\b${p.toLowerCase().replace(/-/g, '[- ]')}\\b`)) })).filter((x) => x.i >= 0).sort((a, b) => a.i - b.i).map((x) => x.p);
   if (places.length) { out.place = places[0]!; if (places.length > 1) out.alternatives = places.slice(1); }
 
@@ -229,7 +224,6 @@ export function readPreferences(text: string): PreferenceReading {
 }
 
 export interface BriefRevision {
-  /** What has to get smaller. */
   smaller: ('plot' | 'budget' | 'house')[];
   /** What must survive the change: feature keys, 'study', 'bq', 'parking', 'bedrooms', 'garden', 'privacy', 'host', 'pool'. */
   keep: string[];
@@ -242,7 +236,7 @@ const SHRINKS: [BriefRevision['smaller'][number], RegExp][] = [
   ['house', new RegExp(`\\b${LESS}\\b[^.]{0,20}\\b(?:house|home|building|footprint|floor area)\\b|\\b(?:house|home|building|footprint)\\b[^.]{0,20}\\b${LESS}\\b`)],
 ];
 
-/** A change that shrinks something while protecting something else, or null when the message is not one. */
+/** A change that shrinks something while protecting something else, or null. */
 export function readRevision(text: string): BriefRevision | null {
   const t = ` ${text.toLowerCase().replace(/[’`]/g, "'")} `;
   const smaller = SHRINKS.filter(([, re]) => re.test(t)).map(([k]) => k);
@@ -253,7 +247,7 @@ export function readRevision(text: string): BriefRevision | null {
 
 export type Route = 'design' | 'revise' | 'calculate:budget' | 'calculate:energy' | 'calculate:water' | 'calculate:cooling' | 'calculate:hvac' | 'calculate:electrical' | 'calculate:plumbing' | 'calculate:drainage' | 'calculate:fire' | 'calculate:structure' | 'marketplace' | 'knowledge' | 'none';
 
-/** The engineering of this building, in the order a message is checked for it. */
+/** Engineering questions about this building, checked in order. */
 const ENGINEERING: [Route, RegExp][] = [
   ['calculate:electrical', /\b(circuits?|breakers?|cables?|wiring|distribution board|db|sockets?|light fittings?|three.?phase|single.?phase|earthing)\b/],
   ['calculate:hvac', /\b(ducts?|vrf|heat load|cooling load|ventilation|extract|fresh air|hvac|mechanical)\b/],
