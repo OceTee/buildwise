@@ -1,9 +1,8 @@
 import data from './config/buildability.json' with { type: 'json' };
 
 /**
- * The buildability and MEP numbers (brief 5.6, 5.9, 5.10) in one reviewable file, `config/buildability.json`. Every
- * value starts unverified; an engineer signs a value off by setting `verified`, `reviewedBy` and `reviewedAt` there.
- * The checkers read values through `bval`; the launch-gate page lists what is still unverified (`configRegister`).
+ * The buildability and MEP numbers (brief 5.6, 5.9, 5.10), read through `bval`. Every value starts unverified; an
+ * engineer signs one off by setting `verified`, `reviewedBy` and `reviewedAt` in `config/buildability.json`.
  */
 export interface ConfigValue { value: number | boolean | string; unit?: string; verified: boolean; source: string; reviewedBy?: string; reviewedAt?: string }
 export type BuildabilitySection = keyof typeof data.sections;
@@ -21,7 +20,7 @@ export function bval<T extends number | boolean = number>(section: BuildabilityS
   return v.value as T;
 }
 
-/** Every config value, flat, with whether an engineer has signed it off. */
+/** Every value, flat, with whether an engineer signed it off (the launch-gate page lists what is still unverified). */
 export function configRegister(): { path: string; section: BuildabilitySection; reviewer: 'structural' | 'mep'; value: ConfigValue['value']; unit: string | null; verified: boolean; source: string; reviewedBy: string | null; reviewedAt: string | null }[] {
   return (Object.keys(SECTIONS) as BuildabilitySection[]).flatMap((section) => Object.entries(SECTIONS[section]).map(([key, v]) => ({
     path: `${section}.${key}`, section, reviewer: SECTION_REVIEWER[section], value: v.value, unit: v.unit ?? null,

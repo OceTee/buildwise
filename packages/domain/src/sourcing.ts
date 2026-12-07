@@ -1,11 +1,7 @@
 import type { CandidateScreen, ProviderCandidate, Screen, SourcingMode } from './procurement';
 import { failing, unique } from './num';
 
-/**
- * Sourcing modes and the client's own supplier lists, last slice of Release 3 (spec §10.4 step 2, §13.1.5, §10.5
- * step 4). Pure rules: which list entries are in force, conflict-of-interest findings beyond "your own
- * organization", and the screen `matchProviders` applies for each mode. Values come from `SourcingConfig`.
- */
+/** Sourcing modes and the client's own supplier lists, R3 slice 4 (spec §10.4 step 2, §13.1.5, §10.5 step 4). */
 
 export type SupplierListKind = 'preferred' | 'blocked' | 'approved' | 'conflict';
 export const SUPPLIER_LIST_KINDS: readonly SupplierListKind[] = ['preferred', 'blocked', 'approved', 'conflict'];
@@ -26,17 +22,15 @@ export const SOURCING_MODE_LABELS: Record<SourcingMode, { label: string; help: s
 
 export type ConflictRule = 'block' | 'warn';
 export interface SourcingConfig {
-  /** Most entries one client organization may keep across its lists. */
   maxListEntries: number;
-  /** Months an approval lasts when the client does not set an end date. */
+  /** An approval without an end date lasts this long. */
   approvedDefaultMonths: number;
-  /** A project team member who is also a member of the provider. */
+  /** A project team member is also a member of the provider. */
   sharedMember: ConflictRule;
-  /** The provider employs someone who reviewed the estimate the request is priced from. */
+  /** A provider member reviewed the estimate the request is priced from. */
   estimateReviewer: ConflictRule;
   /** Two invited providers share a member (possible related bids). */
   relatedBidders: ConflictRule;
-  /** Most suppliers a client can name on one request. */
   maxNominated: number;
 }
 
@@ -53,14 +47,14 @@ export interface SupplierListEntry {
   id: string;
   providerOrgId: string;
   kind: SupplierListKind;
-  /** Empty means every category. */
+  /** Empty: every category. */
   categorySlugs: string[];
   validFrom: string | null;
   validUntil: string | null;
   reason: string | null;
 }
 
-/** Problems that stop a list entry being saved. Blocks and conflicts always carry a reason (they are audited). */
+/** Blocks and conflicts always carry a reason (they are audited). */
 export function listEntryProblems(e: Pick<SupplierListEntry, 'kind' | 'reason' | 'validFrom' | 'validUntil' | 'categorySlugs'>, today: string): string[] {
   const restrictive = e.kind === 'blocked' || e.kind === 'conflict';
   return failing([
@@ -73,25 +67,24 @@ export function listEntryProblems(e: Pick<SupplierListEntry, 'kind' | 'reason' |
 
 const covers = (e: SupplierListEntry, orgId: string, categorySlug: string) => e.providerOrgId === orgId && (!e.categorySlugs.length || e.categorySlugs.includes(categorySlug));
 
-/** The entries for a provider that are in force at `at` (a date or ISO time) for a category. */
+/** `at` is a date or ISO time. */
 export function entriesInForce(entries: SupplierListEntry[], orgId: string, categorySlug: string, at: string): SupplierListEntry[] {
   const day = at.slice(0, 10);
   return entries.filter((e) => covers(e, orgId, categorySlug) && (!e.validFrom || e.validFrom <= day) && (!e.validUntil || e.validUntil >= day));
 }
 
-/** Facts gathered by the API for each candidate (no names of people leave the client side). */
+/** Gathered by the API per candidate (no names of people leave the client side). */
 export interface ConflictFacts {
-  /** Project team members (display names) who are also members of the provider. */
+  /** Display names of project team members who are also members of the provider. */
   sharedMembers: string[];
-  /** A member of the provider reviewed the estimate this request is priced from. */
   reviewedSourceEstimate: boolean;
-  /** Other candidates (names) that share a member with this one. */
+  /** Names of other candidates sharing a member with this one. */
   relatedTo: string[];
 }
 
 export interface Conflict { code: 'own_organization' | 'shared_member' | 'estimate_reviewer' | 'declared' | 'related_bidders'; rule: ConflictRule; message: string }
 
-/** Conflicts of interest beyond "your own organization" (§13.1.5, §10.5 step 4), each with the rule that applies. */
+/** Conflicts of interest beyond "your own organization" (§13.1.5, §10.5 step 4). */
 export function conflictsOf(facts: ConflictFacts | undefined, declared: SupplierListEntry[], cfg: SourcingConfig): Conflict[] {
   const out: Conflict[] = [];
   for (const d of declared.filter((e) => e.kind === 'conflict')) out.push({ code: 'declared', rule: 'block', message: `Declared conflict of interest: ${d.reason ?? 'recorded on your list'}.` });
@@ -106,41 +99,39 @@ export interface SourcingPolicy {
   categorySlug: string;
   deadline: string;
   lists: SupplierListEntry[];
-  /** Suppliers the client named (nominated mode). */
+  /** Nominated mode. */
   nominated: string[];
   conflicts: Record<string, ConflictFacts>;
 }
 
 /**
- * The screen for one sourcing mode. Hard reasons: blocked, a conflict whose rule is `block`, and, in the
- * approved-supplier mode, no approval in force for the category at the deadline. In the nominated mode only the
- * named suppliers are considered and category/area coverage becomes a warning (the client knows them); required
- * checks and the client's blocks and conflicts still apply. Preferred suppliers are labelled and lead the list.
+ * The screen for one sourcing mode. Hard reasons: blocked, a `block` conflict, and in framework mode no approval in force
+ * at the deadline. Nominated mode considers only the named suppliers and turns coverage into a warning; required checks,
+ * blocks and conflicts still apply. Preferred suppliers are labelled and lead the list.
  */
 export function sourcingScreen(policy: SourcingPolicy, cfg: SourcingConfig): Screen {
   return (c: ProviderCandidate): CandidateScreen => {
-    const at = policy.deadline;
-    const inForce = entriesInForce(policy.lists, c.orgId, policy.categorySlug, at);
-    const reasons: string[] = []; const labels: string[] = []; const warnings: string[] = [];
-    const blocked = inForce.find((e) => e.kind === 'blocked');
+    const { mode, categorySlug, deadline: at } = policy;
+    const inForce = entriesInForce(policy.lists, c.orgId, categorySlug, at);
+    const kind = (k: SupplierListKind) => inForce.find((e) => e.kind === k);
+    const blocked = kind('blocked'), approved = kind('approved'), preferred = !!kind('preferred');
+    const named = mode === 'nominated' && policy.nominated.includes(c.orgId);
+    const reasons: string[] = [], labels: string[] = [], warnings: string[] = [];
     if (blocked) reasons.push(`On your blocked list: ${blocked.reason ?? 'no reason given'}.`);
     for (const k of conflictsOf(policy.conflicts[c.orgId], inForce, cfg)) (k.rule === 'block' ? reasons : warnings).push(k.message);
-    const approved = inForce.find((e) => e.kind === 'approved');
-    if (policy.mode === 'framework' && !approved) {
-      const lapsing = policy.lists.some((e) => covers(e, c.orgId, policy.categorySlug) && e.kind === 'approved' && e.validUntil && e.validUntil < at.slice(0, 10));
+    if (mode === 'framework' && !approved) {
+      const lapsing = policy.lists.some((e) => covers(e, c.orgId, categorySlug) && e.kind === 'approved' && e.validUntil && e.validUntil < at.slice(0, 10));
       reasons.push(lapsing ? 'Your approval of this supplier ends before the deadline.' : 'Not on your approved supplier list for this category.');
     }
-    const named = policy.mode === 'nominated' && policy.nominated.includes(c.orgId);
     if (named) labels.push('Named by you');
-    else if (policy.mode === 'nominated') reasons.push('Not one of the suppliers you named.');
+    else if (mode === 'nominated') reasons.push('Not one of the suppliers you named.');
     if (approved) labels.push(approved.validUntil ? `Approved supplier until ${approved.validUntil}` : 'Approved supplier');
-    const preferred = inForce.some((e) => e.kind === 'preferred');
     if (preferred) labels.push('Preferred supplier');
     return { reasons, waiveCoverage: named, labels, warnings, preferred };
   };
 }
 
-/** Groups of candidate organizations that share at least one member (for the related-bidders check). */
+/** For each organization, the candidates sharing at least one member with it (related bidders). */
 export function relatedGroups(members: { orgId: string; userId: string }[]): Map<string, string[]> {
   const byUser = new Map<string, Set<string>>();
   for (const m of members) byUser.set(m.userId, (byUser.get(m.userId) ?? new Set()).add(m.orgId));

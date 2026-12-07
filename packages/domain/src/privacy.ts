@@ -1,22 +1,17 @@
-/**
- * Privacy scrubbing for anything that leaves BuildWise for an outside operations service (error tracking, spec
- * §21.4): phone numbers, emails, bearer and signed file tokens, authenticating headers and cookies, and the bodies
- * of routes that carry sign-in codes or what people typed. Pure, so the API and the website share one copy.
- */
-
+/** Privacy scrubbing for anything sent to an outside operations service (error tracking, §21.4); API and web share it. */
 const REDACTED = '[redacted]';
 /** Request bodies of these routes are never sent: they hold phone numbers, codes, or what people typed to the AI. */
 export const SENSITIVE_BODY_ROUTES = [
   /^\/v1\/auth\//, /^\/v1\/build\/(chat|interpret|feedback)/, /^\/v1\/threads/, /^\/v1\/messages/, /^\/v1\/account/, /^\/v1\/me/,
-  // Staff MFA codes and recovery codes, staff grants, what people write as feedback (incl. staff triage notes).
+  // Staff codes and grants, feedback and its triage notes.
   /^\/v1\/staff\//, /^\/v1\/moderation\/staff/, /^\/v1\/feedback/, /^\/v1\/moderation\/feedback/,
-  // Waitlist sign-ups (names, WhatsApp numbers, emails) and the owner's removal requests.
+  // Waitlist sign-ups and the owner's removal requests.
   /^\/v1\/waitlist/, /^\/v1\/moderation\/launch/,
 ];
 const SENSITIVE_HEADERS = /^(authorization|cookie|set-cookie|x-internal-secret|x-client-ip|x-forwarded-for|x-real-ip|x-device-id|idempotency-key|proxy-authorization)$/i;
 const SENSITIVE_KEYS = /^(phone|phone_e164|phoneE164|email|code|otp|devCode|token|password|secret|authorization|cookie|displayName|display_name|message|text|body|ip|deviceId)$/i;
 
-/** Strips the things that identify a person or open a door: phone numbers, emails, bearer/JWT and signed file tokens. */
+/** Strips phone numbers, emails, bearer/JWT and signed file tokens. */
 export function scrubText(s: string): string {
   return s
     .replace(/\/v1\/(files|uploads)\/[^/?#\s"']+/g, '/v1/$1/[token]')
@@ -54,11 +49,7 @@ export interface TrackedEvent {
   [k: string]: unknown;
 }
 
-/**
- * Runs before anything leaves for the error tracker. Headers and cookies that authenticate go, bodies of auth,
- * chat and message routes go, the user becomes the hashed id only, and every string is scrubbed of phone numbers,
- * emails and tokens.
- */
+/** Runs before anything leaves for the error tracker: secrets and sensitive bodies go, the user keeps only the hashed id. */
 export function scrubEvent<E extends object>(event: E): E {
   const e = event as unknown as TrackedEvent;
   if (e.request) {
@@ -86,11 +77,7 @@ export function scrubBreadcrumb<B extends object>(b: B): B {
   return { ...b, ...(x.message ? { message: scrubText(x.message) } : {}), ...(x.data ? { data: scrubValue(x.data) } : {}) };
 }
 
-/**
- * What the error tracker's SDK may collect by itself (Sentry 11 `dataCollection`; its defaults collect cookies, all
- * headers, bodies, query strings and local variables). Off except a few harmless request headers; `scrubEvent`
- * still runs over everything that is sent.
- */
+/** What Sentry 11 may collect by itself (`dataCollection`, whose defaults take cookies, headers and bodies): almost nothing. */
 export const ERROR_TRACKING_DATA_COLLECTION = {
   userInfo: false,
   cookies: false,

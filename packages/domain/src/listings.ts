@@ -1,16 +1,14 @@
 import { defineMachine } from './core';
 import type { CategoryAttribute, CategoryDef, MarketPack } from './market';
 import { UNITS, comparablePrice, type PackSize } from './units';
-import { failing, unique } from './num';
+import { failing, sumOf, unique } from './num';
 
-/**
- * Listings (spec §3.4, §3.8). A listing is publicly visible only when `live`.
- */
+/** Listings (spec §3.4, §3.8): publicly visible only when `live`. */
 export const LISTING_STATES = ['draft', 'in_review', 'live', 'rejected', 'expired', 'closed', 'blocked'] as const;
 export type ListingState = (typeof LISTING_STATES)[number];
 export type ListingCommand = 'submit' | 'approve' | 'reject' | 'resubmit' | 'material_edit' | 'flag' | 'expire' | 'renew' | 'close' | 'reopen' | 'block' | 'overturn';
 
-/** `submit`, `resubmit`, `renew`, `reopen` and `material_edit` land in `in_review`; the API may publish straight away when checks pass (§3.8). */
+/** Commands into `in_review` may publish straight away when checks pass (§3.8). */
 export const listingMachine = defineMachine<ListingState, ListingCommand>('Listing', LISTING_STATES, [
   ['submit', 'draft', 'in_review'],
   ['approve', 'in_review', 'live'],
@@ -28,7 +26,7 @@ export const listingMachine = defineMachine<ListingState, ListingCommand>('Listi
 
 export const CLOSE_REASONS = ['sold', 'no_longer_available', 'other'] as const;
 
-// ---------- Moderation reason codes (versioned catalog, §3.9) ----------
+// Moderation reason codes (versioned catalog, §3.9).
 export const REASON_CODES = {
   missing_required_photos: 'Add the photos this category needs.',
   missing_required_attributes: 'Fill in the required details for this category.',
@@ -46,22 +44,17 @@ export const REASON_CODES = {
 } as const;
 export type ReasonCode = keyof typeof REASON_CODES;
 
-// ---------- Attributes ----------
 export type AttributeValues = Record<string, unknown>;
 
 export function validateAttributes(cat: CategoryDef, values: AttributeValues): { ok: true; clean: AttributeValues } | { ok: false; errors: { key: string; message: string }[] } {
   const errors: { key: string; message: string }[] = [];
   const clean: AttributeValues = {};
   for (const a of cat.attributes) {
-    const v = values[a.key];
-    const empty = v == null || v === '';
-    if (empty) {
-      if (a.required) errors.push({ key: a.key, message: `${a.label} is required.` });
-      continue;
-    }
-    const err = checkAttr(a, v);
-    if (err) errors.push({ key: a.key, message: err });
-    else clean[a.key] = normalizeAttr(a, v);
+    const v = values[a.key], empty = v == null || v === '';
+    const message = empty ? (a.required ? `${a.label} is required.` : null) : checkAttr(a, v);
+    if (message) errors.push({ key: a.key, message });
+    else if (!empty) clean[a.key] = a.type === 'text' ? (v as string).trim() : a.type === 'number' ? Number(v)
+      : a.type === 'pack_size' ? { value: Number((v as PackSize).value), unit: (v as PackSize).unit } : v;
   }
   return errors.length ? { ok: false, errors } : { ok: true, clean };
 }
@@ -82,20 +75,13 @@ function checkAttr(a: CategoryAttribute, v: unknown): string | null {
   }
 }
 
-function normalizeAttr(a: CategoryAttribute, v: unknown): unknown {
-  if (a.type === 'text') return (v as string).trim();
-  if (a.type === 'number') return Number(v);
-  if (a.type === 'pack_size') return { value: Number((v as PackSize).value), unit: (v as PackSize).unit };
-  return v;
-}
-
 export function packSizeOf(cat: CategoryDef, attrs: AttributeValues): PackSize | null {
   const key = cat.attributes.find((a) => a.type === 'pack_size')?.key;
   const v = key ? (attrs[key] as PackSize | undefined) : undefined;
   return v && v.value > 0 ? v : null;
 }
 
-// ---------- Material vs minor edits (§3.8) ----------
+/** Material vs minor edits (§3.8). */
 export interface ListingSnapshot {
   title: string; description: string; categorySlug: string; priceMinor: bigint | null; unit: string; photoHashes: string[];
 }
@@ -107,12 +93,12 @@ export function isMaterialEdit(before: ListingSnapshot, after: ListingSnapshot, 
     [before.title.trim() !== after.title.trim(), 'title'],
     [before.unit !== after.unit, 'unit'],
     [[...before.photoHashes].sort().join() !== [...after.photoHashes].sort().join(), 'photos'],
-    [(was == null) !== (now == null) || (was != null && now != null && was > 0n && Math.abs(Number(now - was)) / Number(was) * 100 > priceChangePct), 'price'],
+    [(was == null) !== (now == null) || ((was ?? 0n) > 0n && Math.abs(Number(now! - was!)) / Number(was) * 100 > priceChangePct), 'price'],
   ]);
   return { material: reasons.length > 0, reasons };
 }
 
-// ---------- Automated checks (§3.8) ----------
+// Automated checks (§3.8).
 const PHONE_RE = /(?:\+?\d[\s().-]*){8,}/;
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 const LINK_RE = /\b(?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+\.(?:com|ng|net|org|io|co|me|shop|store|link|ly)\b/i;
@@ -123,13 +109,12 @@ export interface TextFinding { code: ReasonCode; detail: string }
 
 /** Contact details, links, payment instructions and scam phrases in free text (titles, descriptions, chat). */
 export function scanText(text: string, pack: Pick<MarketPack, 'scamPhrases' | 'prohibitedTerms' | 'restrictedTerms' | 'paymentTerms'>): TextFinding[] {
-  const out: TextFinding[] = [];
   const lower = text.toLowerCase();
   // Digits that are prices, sizes or quantities are fine; only phone-like runs count.
   const phone = PHONE_RE.exec(text.replace(/\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b/g, ' '));
-  if (phone && phone[0].replace(/\D/g, '').length >= 9) out.push({ code: 'contact_details_in_text', detail: 'phone number' });
-  if (EMAIL_RE.test(text)) out.push({ code: 'contact_details_in_text', detail: 'email address' });
-  if (LINK_RE.test(text)) out.push({ code: 'contact_details_in_text', detail: 'link' });
+  const out: TextFinding[] = failing([
+    [!!phone && phone[0].replace(/\D/g, '').length >= 9, 'phone number'], [EMAIL_RE.test(text), 'email address'], [LINK_RE.test(text), 'link'],
+  ]).map((detail) => ({ code: 'contact_details_in_text', detail }));
   const words = ` ${lower.replace(/[^a-z0-9.]+/g, ' ')} `;
   const wallet = pack.paymentTerms.find((t) => words.includes(` ${t.toLowerCase()} `));
   if (PAYMENT_RE.test(text) || wallet) out.push({ code: 'payment_instructions', detail: wallet ? `payment provider: ${wallet}` : 'payment instruction' });
@@ -138,7 +123,7 @@ export function scanText(text: string, pack: Pick<MarketPack, 'scamPhrases' | 'p
   return out;
 }
 
-/** What a free-text form (feedback, waitlist) flags for staff without refusing it: links, payment instructions, scam phrases. */
+/** What a free-text form (feedback, waitlist) flags for staff without refusing it. */
 export const textFlags = (findings: TextFinding[]): string[] => findings.flatMap((f) =>
   f.code === 'contact_details_in_text' ? (f.detail === 'link' ? ['link'] : []) : f.code === 'payment_instructions' || f.code === 'scam_signals' ? [f.code] : []);
 
@@ -180,30 +165,29 @@ const TEXT_WEIGHT: Partial<Record<ReasonCode, number>> = { prohibited_item: 100,
 /** Combines the checks into a risk score that orders the queue; blocking failures stop submission outright. */
 export function runChecks(i: CheckInput): CheckResult {
   const signals: CheckResult['signals'] = [];
+  const signal = (code: CheckResult['signals'][number]['code'], detail: string, weight: number) => signals.push({ code, detail, weight });
   const blocking: ReasonCode[] = [];
+  const { account: acc } = i;
   if (i.photoCount < i.category.minPhotos) blocking.push('missing_required_photos');
   if (!validateAttributes(i.category, i.attributes).ok) blocking.push('missing_required_attributes');
   for (const f of i.textFindings) {
-    signals.push({ code: f.code, detail: f.detail, weight: TEXT_WEIGHT[f.code] ?? 30 });
+    signal(f.code, f.detail, TEXT_WEIGHT[f.code] ?? 30);
     if (f.code === 'contact_details_in_text' || f.code === 'payment_instructions') blocking.push(f.code);
   }
-  if (i.reusedPhotoMatches > 0) signals.push({ code: 'reused_photos', detail: `${i.reusedPhotoMatches} photo(s) match another seller's listing`, weight: 50 });
-  if (i.outlier.outlier) signals.push({ code: 'price_outlier_unverified', detail: 'price far from similar listings', weight: 40 });
-  if (!i.outlier.checked) signals.push({ code: 'outlier_unchecked', detail: 'not enough price data yet', weight: 5 });
-  if (i.account.ageDays < 7) signals.push({ code: 'new_account', detail: `account is ${i.account.ageDays} day(s) old`, weight: 20 });
-  if (i.account.priorRejections > 0) signals.push({ code: 'prior_rejections', detail: `${i.account.priorRejections} prior rejection(s)`, weight: 10 * Math.min(i.account.priorRejections, 5) });
-  if (i.account.openReports > 0) signals.push({ code: 'open_reports', detail: `${i.account.openReports} open report(s)`, weight: 15 * Math.min(i.account.openReports, 4) });
-  const riskScore = Math.min(100, signals.reduce((s, x) => s + x.weight, 0));
+  if (i.reusedPhotoMatches > 0) signal('reused_photos', `${i.reusedPhotoMatches} photo(s) match another seller's listing`, 50);
+  if (i.outlier.outlier) signal('price_outlier_unverified', 'price far from similar listings', 40);
+  if (!i.outlier.checked) signal('outlier_unchecked', 'not enough price data yet', 5);
+  if (acc.ageDays < 7) signal('new_account', `account is ${acc.ageDays} day(s) old`, 20);
+  if (acc.priorRejections > 0) signal('prior_rejections', `${acc.priorRejections} prior rejection(s)`, 10 * Math.min(acc.priorRejections, 5));
+  if (acc.openReports > 0) signal('open_reports', `${acc.openReports} open report(s)`, 15 * Math.min(acc.openReports, 4));
+  const riskScore = Math.min(100, sumOf(signals, (x) => x.weight));
   const pass = blocking.length === 0;
   // Auto-publish only when nothing at all was flagged, the category allows it and the seller is established (§3.8).
   const flagged = signals.some((s) => s.code !== 'outlier_unchecked');
-  const autoPublish = pass && !flagged && i.category.autoPublish && i.account.established && !i.account.restricted;
+  const autoPublish = pass && !flagged && i.category.autoPublish && acc.established && !acc.restricted;
   return { pass, autoPublish, riskScore, signals, blocking: unique(blocking) };
 }
 
-/** Price unit must be one the category allows, and known to the unit catalog. */
-export function validatePriceUnit(cat: CategoryDef, unit: string): string | null {
-  if (!UNITS[unit]) return `Unknown unit “${unit}”.`;
-  if (!cat.priceUnits.includes(unit)) return `Choose one of: ${cat.priceUnits.join(', ')}.`;
-  return null;
-}
+/** A known unit the category allows, or why not. */
+export const validatePriceUnit = (cat: CategoryDef, unit: string) =>
+  (!UNITS[unit] ? `Unknown unit “${unit}”.` : !cat.priceUnits.includes(unit) ? `Choose one of: ${cat.priceUnits.join(', ')}.` : null);

@@ -1,13 +1,10 @@
-/**
- * Everything after the rooms are placed: outbuildings, parking, walls, openings, metrics, roof, architecture, checks
- * and the review. Every plan, the editor and AI layouts all end here.
- */
+/** Everything after the rooms are placed: every plan, the editor and AI layouts all end here. */
 
 import { bval } from '../buildability';
 import { isHouse } from '../building';
 import { courtsOf } from '../courts';
 import { gardenRooms, roomCount } from '../home-rooms';
-import { plural, round } from '../num';
+import { areaOf, plural, r1, r2, r3, sumOf } from '../num';
 import { layoutParking, type ParkingLayout } from '../parking';
 import { bends, groundBox, groundRects, trueArea, type Shape } from '../shape';
 import { architecturePlan, defaultArchitecture, defaultFinishes } from './architecture';
@@ -25,28 +22,25 @@ import {
 import { wallsFor } from './walls';
 
 type Outbuilding = { block: Block; rooms: Placed[] };
+const room = (kind: RoomKind, name: string, block: string, x: number, y: number, w: number, d: number): Placed => ({ kind, name, storey: 0, block, x, y, w, d });
 
 /** A boys' quarters at a back corner of the buildable area, kept clear of the house; null when it does not fit. */
 function outbuildingFor(plot: Plot, cfg: DesignConfig, envelope: Rect, house: Block[]): Outbuilding | null {
   const o = cfg.outbuilding;
-  const W = round(o.roomW + o.showerW, 3); const D = o.roomD;
-  const houseM2 = house.reduce((s, b) => s + b.w * b.d, 0);
-  if (((houseM2 + W * D) / (plot.widthM * plot.depthM)) * 100 > cfg.maxCoveragePct) return null;
-  const y = round(envelope.y + envelope.d - D, 3);
-  for (const x of [round(envelope.x + envelope.w - W, 3), envelope.x]) {
+  const W = r3(o.roomW + o.showerW); const D = o.roomD;
+  if (((sumOf(house, areaOf) + W * D) / (plot.widthM * plot.depthM)) * 100 > cfg.maxCoveragePct) return null;
+  const y = r3(envelope.y + envelope.d - D);
+  for (const x of [r3(envelope.x + envelope.w - W), envelope.x]) {
     const r: Rect = { x, y, w: W, d: D };
-    if (r.y < envelope.y - 1e-6 || r.x < envelope.x - 1e-6) continue;
-    if (!house.every((b) => clearance(b, r) >= o.gapM - 1e-6)) continue;
+    if (y < envelope.y - 1e-6 || x < envelope.x - 1e-6 || !house.every((b) => clearance(b, r) >= o.gapM - 1e-6)) continue;
     const block: Block = { id: 'bq', name: "Boys' quarters", kind: 'outbuilding', storeys: 1, ...r, ridge: 'x' };
     // The shower sits on the outer side, so the room's door and window face into the plot.
     const showerFirst = x === envelope.x;
-    const roomX = showerFirst ? round(x + o.showerW, 3) : x;
-    const showerX = showerFirst ? x : round(x + o.roomW, 3);
     return {
       block,
       rooms: [
-        { kind: 'bedroom', name: "Boys' quarters room", storey: 0, block: block.id, x: roomX, y, w: o.roomW, d: D },
-        { kind: 'bathroom', name: "Boys' quarters shower and WC", storey: 0, block: block.id, x: showerX, y, w: o.showerW, d: D },
+        room('bedroom', "Boys' quarters room", block.id, showerFirst ? r3(x + o.showerW) : x, y, o.roomW, D),
+        room('bathroom', "Boys' quarters shower and WC", block.id, showerFirst ? x : r3(x + o.roomW), y, o.showerW, D),
       ],
     };
   }
@@ -57,21 +51,20 @@ function outbuildingFor(plot: Plot, cfg: DesignConfig, envelope: Rect, house: Bl
 function gardenBuilding(plot: Plot, brief: DesignBrief, cfg: DesignConfig, envelope: Rect, others: Block[]): Outbuilding | null {
   const xs = gardenRooms(brief).slice(0, brief.garden).map((x) => homeItem(cfg, x.key, x.name));
   if (!xs.length) return null;
-  const D = 4.2; const wide = xs.map((i) => round(Math.max(i.minDim, i.target / D), 2)); const wet = xs.length > 1 ? 1.5 : 0;
-  const W = round(wide.reduce((s, w) => s + w, 0) + wet, 3); const y = round(envelope.y + envelope.d - D, 3);
-  const covered = ((others.reduce((s, b) => s + b.w * b.d, 0) + W * D) / (plot.widthM * plot.depthM)) * 100;
-  if (W > envelope.w + 1e-6 || covered > cfg.maxCoveragePct) return null;
-  for (const x0 of [envelope.x, round(envelope.x + envelope.w - W, 3), round(envelope.x + (envelope.w - W) / 2, 3)]) {
+  const D = 4.2; const wide = xs.map((i) => r2(Math.max(i.minDim, i.target / D))); const wet = xs.length > 1 ? 1.5 : 0;
+  const W = r3(sumOf(wide, (w) => w) + wet); const y = r3(envelope.y + envelope.d - D);
+  if (W > envelope.w + 1e-6 || ((sumOf(others, areaOf) + W * D) / (plot.widthM * plot.depthM)) * 100 > cfg.maxCoveragePct) return null;
+  for (const x0 of [envelope.x, r3(envelope.x + envelope.w - W), r3(envelope.x + (envelope.w - W) / 2)]) {
     const r: Rect = { x: x0, y, w: W, d: D };
     if (!others.every((b) => clearance(b, r) >= (b.kind === 'outbuilding' ? 1 : cfg.outbuilding.gapM) - 1e-6)) continue;
     const block: Block = { id: 'garden', name: 'Garden building', kind: 'outbuilding', storeys: 1, ...r, ridge: 'x' };
     let x = x0;
-    const rooms: Placed[] = xs.map((i, k) => {
-      const p: Placed = { kind: i.kind, name: i.name, storey: 0, block: block.id, x, y, w: wide[k]!, d: D };
-      x = round(x + wide[k]!, 3);
+    const rooms = xs.map((i, k) => {
+      const p = room(i.kind, i.name, block.id, x, y, wide[k]!, D);
+      x = r3(x + wide[k]!);
       return p;
     });
-    if (wet) rooms.push({ kind: 'bathroom', name: 'Garden shower and WC', storey: 0, block: block.id, x, y, w: round(x0 + W - x, 3), d: D });
+    if (wet) rooms.push(room('bathroom', 'Garden shower and WC', block.id, x, y, r3(x0 + W - x), D));
     return { block, rooms };
   }
   return null;
@@ -87,52 +80,44 @@ function nameStudies<T extends { kind: RoomKind; name: string }>(rooms: T[], bri
   });
 }
 
-/** Everything after the rooms are placed: outbuilding, parking, walls, openings, metrics, checks and the review. */
+/** Adds the outbuildings, centres the house on a chosen site, names the rooms, then `assemble`. */
 export function finish(
   plot: Plot, brief: DesignBrief, cfg: DesignConfig, envelopeIn: Rect,
   meta: { key: string; name: string; blurb: string; typology: Design['typology']; shape?: Shape }, houseBlocksIn: Block[], placedIn: Placed[],
 ): Design {
   let envelope = envelopeIn, houseBlocks = houseBlocksIn, placed = placedIn;
   if (brief.site) {
-    // Centred on the ground the person chose.
+    // Centred on the ground the person chose (a bent house was placed there by its own maker).
     const box = bbox(houseBlocks); const z = siteFrame(plot, brief, cfg).envelope;
-    const bent = bends(meta.shape); // a bent house was placed on the chosen ground by its own maker
-    // How far to move a box starting at `at`, `len` long, to the middle of the ground from `lo`, `size` long (kept on it).
-    const centre = (lo: number, size: number, at: number, len: number) =>
-      round(Math.max(lo - at, Math.min(lo + size - at - len, lo + size / 2 - at - len / 2)), 2);
+    const bent = bends(meta.shape);
+    // How far to move a box at `at`, `len` long, to the middle of the ground from `lo`, `size` long (kept on it).
+    const centre = (lo: number, size: number, at: number, len: number) => r2(Math.max(lo - at, Math.min(lo + size - at - len, lo + size / 2 - at - len / 2)));
     const dx = bent ? 0 : centre(z.x, z.w, box.x, box.w), dy = bent ? 0 : centre(z.y, z.d, box.y, box.d);
     if (dx || dy) {
-      const move = <T extends Rect>(r: T): T => ({ ...r, x: round(r.x + dx, 3), y: round(r.y + dy, 3) });
+      const move = <T extends Rect>(r: T): T => ({ ...r, x: r3(r.x + dx), y: r3(r.y + dy) });
       houseBlocks = houseBlocks.map(move); placed = placed.map(move);
+      if (meta.shape?.kind === 'split') {
+        const steps = meta.shape.steps;
+        meta = { ...meta, shape: { ...meta.shape, steps: { ...steps, x: r3(steps.x + dx), y: r3(steps.y + dy) } } };
+      }
     }
     envelope = buildingLines(plot, cfg);
-    if (meta.shape?.kind === 'split' && (dx || dy)) {
-      const steps = meta.shape.steps;
-      meta = { ...meta, shape: { ...meta.shape, steps: { ...steps, x: round(steps.x + dx, 3), y: round(steps.y + dy, 3) } } };
-    }
   }
   const blocks = [...houseBlocks];
   const all = [...placed];
   // What the house stands on: its blocks, or for a bent house the rectangles it covers on the ground.
-  const standing = () => (bends(meta.shape)
-    ? groundRects({ blocks: houseBlocks, shape: meta.shape }).map((r) => ({ ...houseBlocks[0]!, ...r }))
-    : houseBlocks);
-  if (brief.bq) {
-    const bq = outbuildingFor(plot, cfg, envelope, standing());
-    if (bq) { blocks.push(bq.block); all.push(...bq.rooms); }
-  }
-  if (brief.garden) {
-    const g = gardenBuilding(plot, brief, cfg, envelope, [...blocks.filter((b) => b.kind === 'outbuilding'), ...standing()]);
-    if (g) { blocks.push(g.block); all.push(...g.rooms); }
-  }
+  const standing = () => (bends(meta.shape) ? groundRects({ blocks: houseBlocks, shape: meta.shape }).map((r) => ({ ...houseBlocks[0]!, ...r })) : houseBlocks);
+  const bq = brief.bq && outbuildingFor(plot, cfg, envelope, standing());
+  if (bq) { blocks.push(bq.block); all.push(...bq.rooms); }
+  const g = brief.garden && gardenBuilding(plot, brief, cfg, envelope, [...blocks.filter((b) => b.kind === 'outbuilding'), ...standing()]);
+  if (g) { blocks.push(g.block); all.push(...g.rooms); }
   const rooms: Room[] = (isHouse(brief.type) ? nameStudies(all, brief) : all).map((r, i) => ({ id: `r${i + 1}`, ...r }));
   const storeys = Math.max(...houseBlocks.map((b) => b.storeys));
-  const bq = blocks.some((b) => b.id === 'bq');
   const id = isHouse(brief.type)
-    ? `${meta.key}-${storeys}s-${brief.bedrooms}b${bq ? '-bq' : ''}${brief.garden ? `-gp${brief.garden}` : ''}`
+    ? `${meta.key}-${storeys}s-${brief.bedrooms}b${blocks.some((b) => b.id === 'bq') ? '-bq' : ''}${brief.garden ? `-gp${brief.garden}` : ''}`
     : `${brief.type}-${meta.key}-${storeys}s-${brief.units}u`;
   return assemble(plot, brief, cfg, envelope, blocks, rooms,
-    { id, name: meta.name, blurb: meta.blurb, typology: meta.typology, edits: 0, ...(meta.shape ? { shape: meta.shape } : {}) });
+    { id, name: meta.name, blurb: meta.blurb, typology: meta.typology, edits: 0, ...(meta.shape && { shape: meta.shape }) });
 }
 
 /** A car space on the open ground nearest the street, clear of every building and of the other cars. */
@@ -140,9 +125,9 @@ function parkingSpot(plot: Plot, cfg: DesignConfig, blocks: Block[], taken: Rect
   const { widthM: w, depthM: d } = cfg.parking; const main = bbox(blocks.filter((b) => b.kind === 'house'));
   let best: { r: Rect; s: number } | null = null;
   for (let y = 0.3; y + d <= plot.depthM - 0.3; y += 0.25) for (let x = 0.3; x + w <= plot.widthM - 0.3; x += 0.25) {
-    const r = { x: round(x, 2), y: round(y, 2), w, d };
+    const r = { x: r2(x), y: r2(y), w, d };
     if (blocks.some((b) => clearance(r, b) < 0.3) || taken.some((t) => clearance(r, t) < 0.29)) continue;
-    // Near the street, to one side of the house rather than across its front door; a car must be able to drive straight in.
+    // Near the street, beside the house rather than across its front door, and a car drives straight in.
     if (blocks.some((b) => x < b.x + b.w + 0.2 && x + w > b.x - 0.2 && b.y < y)) continue;
     const s = -y * 2 - Math.abs(x - main.x) * 0.2 - (taken.length ? Math.abs(x - taken[0]!.x) * 0.3 : 0);
     if (!best || s > best.s + 1e-9) best = { r, s };
@@ -150,13 +135,12 @@ function parkingSpot(plot: Plot, cfg: DesignConfig, blocks: Block[], taken: Rect
   return best?.r ?? null;
 }
 
-/** Rebuilds everything that follows from the rooms: parking, walls, openings, metrics, roof, checks and the review. */
+/** Everything that follows from the rooms: parking, walls, openings, metrics, roof, architecture, checks, review. */
 export function assemble(plot: Plot, brief: DesignBrief, cfg: DesignConfig, envelope: Rect, blocks: Block[], roomsIn: Room[], meta: {
   id: string; name: string; blurb: string; typology: Design['typology']; edits: number; grown?: number; shape?: Shape;
   elements?: ArchElement[]; finishes?: BlockFinish[];
 }): Design {
-  // Designs without their own architecture (BuildWise's engine) get it from the style: glazing first, so the
-  // windows follow; porches, balconies and the rest after the openings are known.
+  // Engine designs get architecture from the style: glazing before the windows, porches and the rest after.
   const own = meta.elements !== undefined;
   const plan = own ? null : architecturePlan(roomsIn, brief, blocks);
   const rooms = plan ? roomsIn.map((r) => (plan.glazing.has(r.id) && !r.glazing ? { ...r, glazing: plan.glazing.get(r.id)! } : r)) : roomsIn;
@@ -167,37 +151,32 @@ export function assemble(plot: Plot, brief: DesignBrief, cfg: DesignConfig, enve
 
   const house = isHouse(brief.type);
   const parking: Rect[] = [];
-  let parkingAisles: Rect[] = []; let parkingAccessible = 0;
-  // Houses park in front of the house; larger buildings use one row across the whole frontage. More cars, or another
-  // position, go to the parking generator (parking.ts).
-  const startX = house ? footprint.x : 0.3;
+  let lot: ParkingLayout | null = null;
+  // Houses park in front; larger buildings in one row across the frontage. More cars, or another position, go to parking.ts.
   const pos = brief.parkingPosition ?? 'auto';
   const generated = brief.parking > 2 || (pos !== 'auto' && pos !== 'front');
   if (generated) {
     const avoid = onGround.map((r) => ({ x: r.x, y: r.y, w: r.w, d: r.d }));
     const back = Math.max(...onGround.map((r) => r.y + r.d));
-    const areas: Record<'front' | 'left' | 'right' | 'back', Rect> = {
-      front: { x: 0.3, y: 0.3, w: plot.widthM - 0.6, d: round(footprint.y - 0.5, 2) },
-      left: { x: 0.3, y: 0.3, w: round(footprint.x - 0.6, 2), d: plot.depthM - 0.6 },
-      right: {
-        x: round(footprint.x + footprint.w + 0.3, 2), y: 0.3, w: round(plot.widthM - 0.3 - (footprint.x + footprint.w + 0.3), 2), d: plot.depthM - 0.6,
-      },
-      back: { x: 0.3, y: round(back + 0.3, 2), w: plot.widthM - 0.6, d: round(plot.depthM - 0.3 - (back + 0.3), 2) },
+    const right = footprint.x + footprint.w + 0.3;
+    const areas = {
+      front: { x: 0.3, y: 0.3, w: plot.widthM - 0.6, d: r2(footprint.y - 0.5) },
+      left: { x: 0.3, y: 0.3, w: r2(footprint.x - 0.6), d: plot.depthM - 0.6 },
+      right: { x: r2(right), y: 0.3, w: r2(plot.widthM - 0.3 - right), d: plot.depthM - 0.6 },
+      back: { x: 0.3, y: r2(back + 0.3), w: plot.widthM - 0.6, d: r2(plot.depthM - 0.3 - (back + 0.3)) },
     };
     // Behind the building only with a driveway past it.
-    const drive = bval('parking', 'drivewayWidthM') + 0.3;
-    const canBack = Math.max(areas.left.w, areas.right.w) >= drive;
+    const canBack = Math.max(areas.left.w, areas.right.w) >= bval('parking', 'drivewayWidthM') + 0.3;
     const order: (keyof typeof areas)[] = pos === 'front' || pos === 'under' ? ['front']
       : pos === 'side' ? (areas.left.w >= areas.right.w ? ['left', 'right'] : ['right', 'left'])
         : pos === 'back' ? (canBack ? ['back'] : []) : ['front', 'left', 'right', ...(canBack ? ['back' as const] : [])];
-    let best: ParkingLayout | null = null;
     for (const k of order) {
       const a = areas[k]; if (a.w < 2.5 || a.d < 5) continue;
       const lay = layoutParking(a, brief.parking, avoid, cfg.parking);
-      if (!best || lay.bays.length > best.bays.length) best = lay;
-      if (best.bays.length >= brief.parking && (pos !== 'court' || k !== 'front')) break;
+      if (!lot || lay.bays.length > lot.bays.length) lot = lay;
+      if (lot.bays.length >= brief.parking && (pos !== 'court' || k !== 'front')) break;
     }
-    if (best) { parking.push(...best.bays); parkingAisles = best.aisles; parkingAccessible = best.accessible; }
+    if (lot) parking.push(...lot.bays);
   }
   for (let i = 0; i < (generated ? 0 : brief.parking); i++) {
     if (brief.site && house) {
@@ -206,20 +185,18 @@ export function assemble(plot: Plot, brief: DesignBrief, cfg: DesignConfig, enve
       continue;
     }
     const { widthM, depthM } = cfg.parking;
-    const px = startX + i * (widthM + 0.3);
-    if (px + widthM <= plot.widthM - 0.3) parking.push({ x: round(px, 2), y: round(Math.max(0.3, footprint.y - depthM - 0.3), 2), w: widthM, d: depthM });
+    const px = (house ? footprint.x : 0.3) + i * (widthM + 0.3);
+    if (px + widthM <= plot.widthM - 0.3) parking.push({ x: r2(px), y: r2(Math.max(0.3, footprint.y - depthM - 0.3)), w: widthM, d: depthM });
   }
 
   const walls = wallsFor(rooms, storeys, cfg, brief);
   const openings = trueOpenings(openingsFor(rooms, cfg, walls, brief), meta.shape, walls);
   const blockM2 = (b: Block) => (b.kind === 'house' ? trueArea(meta.shape, b) : b.w * b.d);
-  const area = (bs: Block[]) => bs.reduce((s, b) => s + blockM2(b), 0);
-  const footprintM2 = round(area(houseBlocks), 1);
   const metrics = {
-    footprintM2,
-    grossFloorM2: round(blocks.reduce((s, b) => s + blockM2(b) * b.storeys, 0), 1),
-    coveragePct: round((area(blocks) / (plot.widthM * plot.depthM)) * 100, 1),
-    plotM2: round(plot.widthM * plot.depthM, 1),
+    footprintM2: r1(sumOf(houseBlocks, blockM2)),
+    grossFloorM2: r1(sumOf(blocks, (b) => blockM2(b) * b.storeys)),
+    coveragePct: r1((sumOf(blocks, blockM2) / (plot.widthM * plot.depthM)) * 100),
+    plotM2: r1(plot.widthM * plot.depthM),
   };
   const main = [...houseBlocks].sort((p, q) => q.w * q.d - p.w * p.d)[0]!;
   const roof: Roof = {
@@ -230,18 +207,17 @@ export function assemble(plot: Plot, brief: DesignBrief, cfg: DesignConfig, enve
   const houseIds = new Set(houseBlocks.map((b) => b.id));
   const beds = rooms.filter((r) => houseIds.has(r.block) && (r.kind === 'bedroom' || r.kind === 'master')).length;
   const extra = blocks.some((b) => b.kind === 'outbuilding') ? " Boys' quarters at the back." : '';
-  const form = storeys === 1 ? 'bungalow' : storeys === 2 ? 'two-storey house' : `${storeyWord(storeys)}-storey house`;
-  const what = house ? `${beds}-bedroom ${form}` : describeBuilding(brief, rooms, storeys);
-  const adjusted = meta.edits ? ` Adjusted by you (${meta.edits} change${meta.edits > 1 ? 's' : ''}).` : '';
+  const what = house ? `${beds}-bedroom ${storeys === 1 ? 'bungalow' : `${storeyWord(storeys)}-storey house`}` : describeBuilding(brief, rooms, storeys);
+  const adjusted = meta.edits ? ` Adjusted by you (${plural(meta.edits, 'change')}).` : '';
   const design: Design = {
     id: meta.id,
     name: meta.name,
     summary: `${what}, ${metrics.grossFloorM2} m². ${meta.blurb}${extra}${adjusted}`,
-    typology: meta.typology, blurb: meta.blurb, edits: meta.edits, ...(meta.grown ? { grown: meta.grown } : {}), ...(meta.shape ? { shape: meta.shape } : {}),
+    typology: meta.typology, blurb: meta.blurb, edits: meta.edits, ...(meta.grown && { grown: meta.grown }), ...(meta.shape && { shape: meta.shape }),
     plot, brief, envelope, footprint, blocks, parking, storeys, storeyHeightM: house ? cfg.storeyHeightM : typeOf(brief).storeyHeightM, slabM: cfg.slabM,
     rooms, walls, openings, roof, metrics, checks: [], review: { score: 0, highlights: [], considerations: [], source: 'engine' },
     elements: [], finishes: [],
-    ...(parkingAisles.length ? { parkingAisles } : {}), ...(parkingAccessible ? { parkingAccessible } : {}),
+    ...(lot?.aisles.length && { parkingAisles: lot.aisles }), ...(lot?.accessible && { parkingAccessible: lot.accessible }),
   };
   if (own) {
     design.elements = meta.elements!; design.finishes = meta.finishes ?? defaultFinishes(blocks, brief);
@@ -256,8 +232,7 @@ export function assemble(plot: Plot, brief: DesignBrief, cfg: DesignConfig, enve
   if (pos === 'under' && parking.length) {
     const b = bbox(parking);
     design.elements = [...design.elements, {
-      id: 'carport', kind: 'canopy', storey: 0, x: round(b.x - 0.2, 2), y: round(b.y - 0.2, 2), w: round(b.w + 0.4, 2), d: round(b.d + 0.4, 2),
-      label: 'Carport', heightM: 2.6,
+      id: 'carport', kind: 'canopy', storey: 0, x: r2(b.x - 0.2), y: r2(b.y - 0.2), w: r2(b.w + 0.4), d: r2(b.d + 0.4), label: 'Carport', heightM: 2.6,
     }];
   }
   design.checks = checkDesign(design, cfg);
@@ -265,15 +240,13 @@ export function assemble(plot: Plot, brief: DesignBrief, cfg: DesignConfig, enve
   return design;
 }
 
-/** Builds a design from blocks and rooms composed elsewhere (an AI architect): walls, doors, windows, checks, review. */
+/** A design from blocks and rooms composed elsewhere (an AI architect). */
 export function assembleFromRooms(
   plot: Plot, briefIn: Partial<DesignBrief>, blocks: Block[], rooms: Room[],
   meta: { id: string; name: string; blurb: string; elements?: ArchElement[]; finishes?: BlockFinish[] }, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG,
 ): Design {
-  const brief = normaliseBrief(briefIn);
-  const envelope = buildingLines(plot, cfg);
-  return assemble(plot, brief, cfg, envelope, blocks.map((b) => ({ ...b, ...roundRect(b) })), rooms.map((r) => ({ ...r, ...roundRect(r) })),
-    { ...meta, typology: 'ai', edits: 0, elements: meta.elements ?? [], finishes: meta.finishes });
+  return assemble(plot, normaliseBrief(briefIn), cfg, buildingLines(plot, cfg), blocks.map((b) => ({ ...b, ...roundRect(b) })),
+    rooms.map((r) => ({ ...r, ...roundRect(r) })), { ...meta, typology: 'ai', edits: 0, elements: meta.elements ?? [], finishes: meta.finishes });
 }
 
 const WORDS = ['', 'single', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
@@ -283,39 +256,37 @@ export const storeyWord = (n: number) => WORDS[n] ?? String(n);
 /** One line on what a non-house building holds: "4-storey block of 16 flats (2-bed)". */
 export function describeBuilding(brief: DesignBrief, rooms: Pick<Room, 'kind'>[], storeys: number): string {
   const info = typeOf(brief);
-  const count = (k: RoomKind) => rooms.filter((r) => r.kind === k).length;
+  const count = (k: RoomKind, one: string) => plural(rooms.filter((r) => r.kind === k).length, one);
   const tall = storeys === 1 ? 'single-storey' : `${storeyWord(storeys)}-storey`;
   const Tall = tall[0]!.toUpperCase() + tall.slice(1);
   switch (brief.type) {
-    case 'terrace': return `Terrace of ${plural(count('living-kitchen'), 'house')}, ${tall}, ${brief.bedrooms} bedrooms each`;
-    case 'apartments': return `${Tall} block of ${plural(count('flat'), 'flat')} (${brief.bedrooms}-bed)`;
-    case 'shops': return `${Tall} plaza with ${plural(count('shop'), 'shop')}`;
-    case 'office': return `${Tall} office building with ${plural(count('open-office'), 'office suite')}`;
+    case 'terrace': return `Terrace of ${count('living-kitchen', 'house')}, ${tall}, ${brief.bedrooms} bedrooms each`;
+    case 'apartments': return `${Tall} block of ${count('flat', 'flat')} (${brief.bedrooms}-bed)`;
+    case 'shops': return `${Tall} plaza with ${count('shop', 'shop')}`;
+    case 'office': return `${Tall} office building with ${count('open-office', 'office suite')}`;
     case 'mixed-use': {
-      const above = count('flat') ? plural(count('flat'), 'flat') : plural(count('open-office'), 'office suite');
-      return `${Tall} mixed-use building: ${plural(count('shop'), 'shop')} below, ${above} above`;
+      const above = rooms.some((r) => r.kind === 'flat') ? count('flat', 'flat') : count('open-office', 'office suite');
+      return `${Tall} mixed-use building: ${count('shop', 'shop')} below, ${above} above`;
     }
     case 'warehouse': return `${Tall} warehouse with about ${brief.units} m² of storage`;
-    case 'hotel': return `${Tall} hotel with ${plural(count('guest-room'), 'guest room')}`;
+    case 'hotel': return `${Tall} hotel with ${count('guest-room', 'guest room')}`;
     case 'event-hall': return `Event centre seating ${brief.units}`;
-    case 'school': return `${Tall} school with ${plural(count('classroom'), 'classroom')}`;
-    case 'clinic': return `${Tall} clinic with ${plural(count('consult'), 'consulting room')}${count('ward') ? ` and ${plural(count('ward'), 'ward')}` : ''}`;
+    case 'school': return `${Tall} school with ${count('classroom', 'classroom')}`;
+    case 'clinic':
+      return `${Tall} clinic with ${count('consult', 'consulting room')}${rooms.some((r) => r.kind === 'ward') ? ` and ${count('ward', 'ward')}` : ''}`;
     case 'worship': return `${info.label} seating ${brief.units}`;
     default: return info.label;
   }
 }
 
-/**
- * Recomputes a design after its blocks or rooms changed (the editor): walls, doors, windows, parking, metrics,
- * roof, checks and review all follow from the rooms. `edits` is how many of the person's changes it carries.
- */
+/** Recomputes a design after its blocks or rooms changed (the editor); `edits` is how many of the person's changes it carries. */
 export function rebuildDesign(
   d: Design, blocks: Block[], rooms: Room[], edits: number, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG, grown = 1, shape?: Shape,
 ): Design {
   const fixed = blocks.map((b) => ({ ...b, ...roundRect(b), ridge: (b.w >= b.d ? 'x' : 'y') as Block['ridge'] }));
-  const keep = d.typology === 'ai' ? { elements: d.elements, finishes: d.finishes } : {};
   const bent = shape ?? d.shape;
   return assemble(d.plot, d.brief, cfg, d.envelope, fixed, rooms.map((r) => ({ ...r, ...roundRect(r) })), {
-    id: d.id, name: d.name, blurb: d.blurb, typology: d.typology, edits, ...(grown > 1 ? { grown } : {}), ...(bent ? { shape: bent } : {}), ...keep,
+    id: d.id, name: d.name, blurb: d.blurb, typology: d.typology, edits, ...(grown > 1 && { grown }), ...(bent && { shape: bent }),
+    ...(d.typology === 'ai' && { elements: d.elements, finishes: d.finishes }),
   });
 }

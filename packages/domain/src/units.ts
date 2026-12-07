@@ -1,8 +1,4 @@
-/**
- * Unit catalog and price comparison (spec §3.7, §8.5). Price sorting compares only comparable units; a declared
- * pack size (e.g. a 50 kg bag) lets a price be normalized to the category's base unit. Item-specific conversions
- * come from the listing itself, never from a global rule.
- */
+/** Units and price comparison (spec §3.7, §8.5): a declared pack size (a 50 kg bag) is the only way a package unit converts. */
 export type Dimension = 'mass' | 'length' | 'area' | 'volume' | 'count' | 'time' | 'trip' | 'package' | 'job';
 
 export interface UnitDef { code: string; label: string; plural: string; dimension: Dimension; toBase?: number }
@@ -37,18 +33,20 @@ export interface PackSize { value: number; unit: string }
 const measurable = (u: UnitDef | undefined) => (u?.toBase && u.dimension !== 'time' ? (u as UnitDef & { toBase: number }) : undefined);
 const baseUnitOf = (d: Dimension) => Object.values(UNITS).find((x) => x.dimension === d && x.toBase === 1)!.code;
 
-/**
- * The comparison key and per-base-unit price for a listing price.
- * - Same-dimension units with a base factor normalize directly (tonne → kg).
- * - Package units (bag, bundle…) normalize only through a declared pack size in a measurable unit.
- * - Otherwise the price is comparable only with listings in exactly the same unit.
- */
+/** The measurable unit a unit converts through: itself, else its declared pack (`n` of them per unit). */
+function through(unit: string, pack: PackSize | null | undefined, code = (x: string) => x) {
+  const u = measurable(UNITS[code(unit)]);
+  if (u) return { u, n: 1 };
+  const pu = pack && pack.value > 0 ? measurable(UNITS[code(pack.unit)]) : undefined;
+  return pu && { u: pu, n: pack!.value };
+}
+
+/** The comparison key and per-base-unit price; a unit that converts through nothing compares only with itself. */
 export function comparablePrice(priceMinor: bigint, unit: string, pack?: PackSize | null): { key: string; perBaseMinor: number | null; baseUnit: string } {
-  const u = measurable(UNITS[unit]);
-  if (u) return { key: `dim:${u.dimension}`, perBaseMinor: Number(priceMinor) / u.toBase, baseUnit: baseUnitOf(u.dimension) };
-  const pu = pack && pack.value > 0 ? measurable(UNITS[pack.unit]) : undefined;
-  if (pu) return { key: `dim:${pu.dimension}`, perBaseMinor: Number(priceMinor) / (pack!.value * pu.toBase), baseUnit: baseUnitOf(pu.dimension) };
-  return { key: `unit:${unit}`, perBaseMinor: null, baseUnit: unit };
+  const t = through(unit, pack);
+  return t
+    ? { key: `dim:${t.u.dimension}`, perBaseMinor: Number(priceMinor) / (t.n * t.u.toBase), baseUnit: baseUnitOf(t.u.dimension) }
+    : { key: `unit:${unit}`, perBaseMinor: null, baseUnit: unit };
 }
 
 /** Groups listings for price sorting so no "cheapest" claim is ever made across incomparable units. */
@@ -77,37 +75,29 @@ export function unitCode(u: string): string {
 
 /** How much of one dimension a quantity is, in that dimension's base unit; a pack gives packaged units a size. */
 function measure(unit: string, amount: number, pack?: PackSize | null): { key: string; base: number } {
-  const u = measurable(UNITS[unitCode(unit)]);
-  if (u) return { key: `dim:${u.dimension}`, base: amount * u.toBase };
-  const pu = pack && pack.value > 0 ? measurable(UNITS[unitCode(pack.unit)]) : undefined;
-  if (pu) return { key: `dim:${pu.dimension}`, base: amount * pack!.value * pu.toBase };
-  return { key: `unit:${unitCode(unit)}`, base: amount };
+  const t = through(unit, pack, unitCode);
+  return t ? { key: `dim:${t.u.dimension}`, base: amount * t.n * t.u.toBase } : { key: `unit:${unitCode(unit)}`, base: amount };
 }
 
 /**
- * How many of a listing's units a bill-of-materials line needs, or null when the two cannot be compared. Units are
- * compared by what they hold, not by name: 607 bags of 50 kg cement need 1,214 bags of 25 kg (never 607), 68.5 tonnes
- * of sand need 4 trips of a 20 tonne tipper, and a line in tonnes priced per kilogram converts. Packaged offers (bags,
- * trips, pieces) are bought whole; a listing priced per kg, tonne, m² or m³ can be bought in parts.
+ * How many of a listing's units a bill-of-materials line needs (null when incomparable), by what the units hold:
+ * 607 bags of 50 kg need 1,214 bags of 25 kg. Packaged offers are bought whole; per kg, tonne, m² or m³ in parts.
  */
 export function unitsNeeded(line: { unit: string; quantity: number; pack?: PackSize | null }, offer: { unit: string; pack?: PackSize | null }): { count: number; unit: string } | null {
   if (!(line.quantity > 0)) return null;
+  const unit = unitCode(offer.unit);
   // A line that does not say what its unit holds buys the same unit by name, as it always did.
-  if (!line.pack && unitCode(line.unit) === unitCode(offer.unit)) return { count: Math.ceil(line.quantity - 1e-9), unit: unitCode(offer.unit) };
+  if (!line.pack && unitCode(line.unit) === unit) return { count: Math.ceil(line.quantity - 1e-9), unit };
   const need = measure(line.unit, line.quantity, line.pack);
   const each = measure(offer.unit, 1, offer.pack);
   if (need.key !== each.key || !(each.base > 0)) return null;
   const raw = need.base / each.base;
-  const ou = UNITS[unitCode(offer.unit)];
+  const ou = UNITS[unit];
   const divisible = !!ou?.toBase && ou.dimension !== 'count' && ou.dimension !== 'time';
-  return { count: divisible ? Math.ceil(raw * 100 - 1e-9) / 100 : Math.ceil(raw - 1e-9), unit: unitCode(offer.unit) };
+  return { count: divisible ? Math.ceil(raw * 100 - 1e-9) / 100 : Math.ceil(raw - 1e-9), unit };
 }
 
-/**
- * What one of the line's units costs at an offer's price, exactly (no whole-pack rounding), or null when the two
- * cannot be compared: a 25 kg bag at 4,800 is 9,600 per 50 kg bag, a 20 tonne trip at 300,000 is 15,000 per tonne.
- * The price book compares every listing and price check this way.
- */
+/** One line unit's cost at an offer's price, exactly (no whole-pack rounding), or null when incomparable; the price book's comparison. */
 export function pricePerLineUnit(line: { unit: string; pack?: PackSize | null }, offer: { unit: string; pack?: PackSize | null }, priceMinor: number): number | null {
   if (!(priceMinor >= 0) || !Number.isFinite(priceMinor)) return null;
   if (!line.pack && unitCode(line.unit) === unitCode(offer.unit)) return priceMinor;
