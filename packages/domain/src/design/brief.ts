@@ -51,7 +51,7 @@ export function normaliseBrief(b: Partial<DesignBrief>): DesignBrief {
     .filter((f): f is FeatureKey => Object.hasOwn(FEATURES, f) && offered.has(f as FeatureKey));
   const house = isHouse(type);
   const storeys = clampInt(x.storeys, info.storeys.min, info.storeys.max);
-  const bedrooms = info.bedrooms ? clampInt(x.bedrooms, info.bedrooms.min, info.bedrooms.max) : clampInt(x.bedrooms, 1, 6);
+  const bedrooms = clampInt(x.bedrooms, info.bedrooms?.min ?? 1, info.bedrooms?.max ?? 6);
   // A flat may have several studies; its other rooms come with its size.
   const counts = house ? cleanCounts(x.counts)
     : info.bedrooms && Number(x.counts?.study) > 1 ? { study: Math.min(2, Math.round(Number(x.counts!.study))) } : {};

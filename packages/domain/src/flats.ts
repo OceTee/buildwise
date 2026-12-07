@@ -29,6 +29,7 @@ export function flatPlan(briefIn: DesignBrief, L: number, D: number, cfg: Design
   if (over > 0) { const m = Math.min(over, wm - p.master.w); wm = r2(wm - m); over -= m; }
   if (over > 0) wl = r2(wl - Math.min(over, wl - p.living.w));
   const rooms: Omit<Room, 'id' | 'block' | 'storey'>[] = []; const put = (kind: RoomKind, name: string, x: number, y: number, w: number, d: number) => rooms.push({ kind, name, x: r2(x), y: r2(y), w: r2(w), d: r2(d) });
+  const back = (kind: RoomKind, name: string, x: number, w: number) => put(kind, name, x, Do + HALL, w, Di); // the corridor-side row
   const lit = (q: Piece, x: number, w: number) => {
     if (!p.own || q.kind === 'study') { put(q.kind, q.name, x, 0, w, Do); return; }
     const recess = Math.max(SUITE.recess, w - 2.4), y = Do - SUITE.depth;
@@ -39,8 +40,8 @@ export function flatPlan(briefIn: DesignBrief, L: number, D: number, cfg: Design
   if (p.left.length) {
     const k = x0 / widthOf(p.left); let at = 0; p.left.forEach((q, i) => { const w = i === p.left.length - 1 ? r2(x0 - at) : r2(q.w * k); lit(q, at, w); at = r2(at + w); });
     put('corridor', 'Bedroom hall', 0, Do, x0, HALL);
-      const bath = p.own ? 0 : x0 < 3.5 ? x0 : Math.min(2.2, x0 - 1.8); if (bath) put('bathroom', `Bathroom ${p.baths}`, r2(x0 - bath), Do + HALL, bath, Di);
-    const rest = r2(x0 - bath); if (rest > 4.2) { put('store', 'Box room', 0, Do + HALL, r2(rest - 2.4), Di); put('laundry', 'Laundry', r2(rest - 2.4), Do + HALL, 2.4, Di); } else if (rest > 0.1) put('laundry', 'Laundry', 0, Do + HALL, rest, Di);
+      const bath = p.own ? 0 : x0 < 3.5 ? x0 : Math.min(2.2, x0 - 1.8); if (bath) back('bathroom', `Bathroom ${p.baths}`, r2(x0 - bath), bath);
+    const rest = r2(x0 - bath); if (rest > 4.2) { back('store', 'Box room', 0, r2(rest - 2.4)); back('laundry', 'Laundry', r2(rest - 2.4), 2.4); } else if (rest > 0.1) back('laundry', 'Laundry', 0, rest);
   }
   if (p.open) put('living-kitchen', p.living.name, x0, 0, wl, D);
   else {
@@ -57,13 +58,13 @@ export function flatPlan(briefIn: DesignBrief, L: number, D: number, cfg: Design
   if (cut) put('store', 'Box room', end, Do, L - end, HALL + Di);
   put('corridor', 'Hall', xh, Do, end - xh, HALL);
   if (p.past) put('ensuite', 'Ensuite', end, Do, L - end, HALL + Di);
-  put('corridor', 'Entrance', xh, Do + HALL, ENTRY, Di);
+  back('corridor', 'Entrance', xh, ENTRY);
   let ix = r2(xh + ENTRY); const room = end - ix; if (room < widthOf(p.wet) - 0.02) return null;
   const f = p.wet.length ? Math.min(1.45, room / widthOf(p.wet)) : 1; const left = room - widthOf(p.wet) * f;
-  p.wet.forEach((q, i) => { const w = r2(q.w * f); put(q.kind, q.name, ix, Do + HALL, i === p.wet.length - 1 && left < 1.8 ? end - ix : w, Di); ix = r2(ix + w); });
+  p.wet.forEach((q, i) => { const w = r2(q.w * f); back(q.kind, q.name, ix, i === p.wet.length - 1 && left < 1.8 ? end - ix : w); ix = r2(ix + w); });
   if (left >= 1.8) {
-    const lw = left > 4.4 ? 2.4 : end - ix; put(p.left.length ? 'store' : 'laundry', p.left.length ? 'Linen store' : 'Laundry', ix, Do + HALL, lw, Di);
-    if (left > 4.4) put('store', 'Box room', r2(ix + lw), Do + HALL, end - ix - lw, Di);
+    const lw = left > 4.4 ? 2.4 : end - ix; back(p.left.length ? 'store' : 'laundry', p.left.length ? 'Linen store' : 'Laundry', ix, lw);
+    if (left > 4.4) back('store', 'Box room', r2(ix + lw), end - ix - lw);
   }
   const M = 3; const block: Block = { id: 'flat', name: 'Flat', kind: 'house', storeys: 1, x: M, y: M, w: L, d: D, ridge: 'x' };
   const placed: Room[] = rooms.map((q, i) => ({ ...q, id: `f${i + 1}`, block: 'flat', storey: 0, x: r2(q.x + M), y: r2(q.y + M) }));
