@@ -155,8 +155,8 @@ export function layBand(
     spare = 0;
   }
   if (spare > 0.01) {
-    const roomy = widths.findIndex((_, i) => !items[i]!.fixedW && HABITABLE.has(items[i]!.kind) && items[i]!.kind !== 'kitchen');
-    const k = roomy >= 0 ? roomy : widths.findIndex((_, i) => !items[i]!.fixedW);
+    const roomy = items.findIndex((i) => !i.fixedW && HABITABLE.has(i.kind) && i.kind !== 'kitchen');
+    const k = roomy >= 0 ? roomy : items.findIndex((i) => !i.fixedW);
     if (k >= 0) widths[k] = widths[k]! + spare;
   }
   const out: { item: Item; r: Local; ensuite?: Local }[] = [];
@@ -198,6 +198,18 @@ export function layBand(
 const annexItem = (name: string): Item => ({ kind: 'store', name, target: 0, min: 0, minDim: 1 });
 
 export const ensuiteName = (i: { kind: RoomKind; name: string }) => (i.kind === 'master' ? 'Ensuite' : `${i.name} ensuite`);
+
+type Laid = ReturnType<typeof layBand>;
+/** The longest stretch of hall from `start` to `end` between the lounges named `pause` of a laid band. */
+export function longestRun(laid: Laid, pause: string, start: number, end: number) {
+  const stops = laid.filter((x) => x.item.name === pause);
+  return [start, ...stops.map((x) => x.r.a + x.r.la)].map((from, k) => [from, stops[k]?.r.a ?? end] as const)
+    .sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]))[0]!;
+}
+/** Where a new lounge goes in `items` (index `first` on): before the room nearest the middle of [from, to], never beside a lounge. */
+export const breakAt = (items: Item[], laid: Laid, pause: string, from: number, to: number, first: number) =>
+  laid.map((x) => ({ k: items.indexOf(x.item), off: Math.abs(x.r.a - (from + to) / 2) }))
+    .filter((x) => x.k >= first && items[x.k]!.name !== pause && items[x.k - 1]?.name !== pause).sort((p, q) => p.off - q.off)[0];
 
 /** Moves movable rooms from the longer band to the shorter while that shortens the house. */
 export function balance(f: { front: Item[]; rear: Item[] }, Df: number, Dr: number) {

@@ -4,7 +4,7 @@
  */
 import { BUILDING_TYPES, isHouse } from './building';
 import { finish } from './design/assemble';
-import { bandLength, layBand } from './design/bands';
+import { bandLength, breakAt, layBand, longestRun } from './design/bands';
 import { roundRect } from './design/geometry';
 import { breakRow, pauseItem, programmeFor } from './design/programme';
 import { siteFrame } from './design/site';
@@ -32,10 +32,9 @@ export function courtPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, for
   const pause = P.pause;
   /** One more lounge across the hall in the middle of a stretch that would run too long as laid out (`lead`: hall before the band). */
   const breakHall = (xs: Item[], length: number, lead: number, across: Item[]): Item[] | null => {
-    const laid = layBand(xs, { a: 0, b: 0, la: r2(length), lb: D }, 'start', cfg, P.filler); const stops = laid.filter((x) => x.item.name === pause);
-    const runs = [-lead, ...stops.map((x) => x.r.a + x.r.la)].map((from, k) => [from, stops[k]?.r.a ?? length] as const).sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]));
-    const [from, to] = runs[0]!; if (!prisonHall(to - from, [...xs, ...across].map((i) => i.kind))) return null;
-    const at = laid.map((x) => ({ k: xs.indexOf(x.item), off: Math.abs(x.r.a - (from + to) / 2) })).filter((x) => x.k >= (lead ? 0 : 1) && xs[x.k]!.name !== pause && xs[x.k - 1]?.name !== pause).sort((p, q) => p.off - q.off)[0];
+    const laid = layBand(xs, { a: 0, b: 0, la: r2(length), lb: D }, 'start', cfg, P.filler);
+    const [from, to] = longestRun(laid, pause, -lead, length); if (!prisonHall(to - from, [...xs, ...across].map((i) => i.kind))) return null;
+    const at = breakAt(xs, laid, pause, from, to, lead ? 0 : 1);
     return at ? [...xs.slice(0, at.k), pauseItem(cfg, pause, true), ...xs.slice(at.k)] : null;
   };
   const fill = (from: Item[], max: number) => { const out: Item[] = []; for (const x of [...from]) if (len([...out, x]) <= max + 0.01) { out.push(x); from.splice(from.indexOf(x), 1); } return out; };

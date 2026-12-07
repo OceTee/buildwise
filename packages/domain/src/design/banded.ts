@@ -6,7 +6,7 @@ import { INSTITUTIONAL, prisonHall } from '../institutional';
 import { r2, r3 } from '../num';
 import { houseBlocks } from '../geom';
 import { assemble, finish } from './assemble';
-import { arrange, balance, bandLength, ensuiteName, layBand, type Local } from './bands';
+import { arrange, balance, bandLength, breakAt, ensuiteName, layBand, longestRun, type Local } from './bands';
 import { normaliseBrief, typeOf } from './brief';
 import { roundRect } from './geometry';
 import { breakRow, pauseItem, programme, programmeFor, type Item } from './programme';
@@ -123,17 +123,13 @@ export function layout(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Var
       const main = v.single || f.front.length < 2 ? f.rear : f.front;
       const lay = (xs: Item[]) => layBand(xs, { a: 0, b: 0, la: L, lb: xs === f.rear ? Dr : Df }, 'start', cfg, P.filler);
       const laid = lay(main);
-      const stops = laid.filter((x) => x.item.name === pause).map((x) => [x.r.a, x.r.a + x.r.la] as const);
-      const runs = [0, ...stops.map((x) => x[1])].map((from, k) => [from, k < stops.length ? stops[k]![0] : L] as const)
-        .sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]));
-      const [from, to] = runs[0]!; const other = main === f.rear ? f.front : f.rear;
+      const [from, to] = longestRun(laid, pause, 0, L); const other = main === f.rear ? f.front : f.rear;
       const along = [
         ...laid.filter((x) => x.r.a >= from - 0.1 && x.r.a < to),
         ...(other.length ? lay(other) : []).filter((x) => x.r.a + x.r.la > from && x.r.a < to),
       ];
       if (!prisonHall(to - from, along.map((x) => x.item.kind))) return false;
-      const at = laid.map((x) => ({ k: main.indexOf(x.item), off: Math.abs(x.r.a - (from + to) / 2) }))
-        .filter((x) => x.k > 0 && main[x.k]!.name !== pause && main[x.k - 1]!.name !== pause).sort((p, q) => p.off - q.off)[0];
+      const at = breakAt(main, laid, pause, from, to, 1);
       if (!at) return false;
       main.splice(at.k, 0, pauseItem(cfg, pause, true)); return true;
     });
