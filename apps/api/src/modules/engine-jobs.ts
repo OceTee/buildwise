@@ -5,7 +5,7 @@ import {
   type BuildingType, type PlanPattern, type Plot,
 } from '@bw/domain';
 import { many, one, type Sql } from '../db/database.js';
-import { router, type Services } from '../http/route.js';
+import { inSystem, router, type Services } from '../http/route.js';
 import { notify } from '../platform/platform.js';
 import { heartbeat } from './ops.js';
 
@@ -29,16 +29,16 @@ export const catalogueKey = (b: { type: string; storeys: number; bedrooms: numbe
 
 /** Whether the job `name` has not run (by its heartbeat) for `everyHours`. */
 async function due(s: Services, name: string, everyHours: number) {
-  const r = await s.db.tx({ kind: 'system' }, (sql) => one<{ at: unknown }>(sql, `select at from ops_heartbeats where name = $1`, [name]));
+  const r = await inSystem(s, (sql) => one<{ at: unknown }>(sql, `select at from ops_heartbeats where name = $1`, [name]));
   return !r?.at || Date.now() - new Date(String(r.at)).getTime() >= everyHours * HOUR;
 }
 
 /** Pre-solves the ready pack, then yesterday's and today's asked-for briefs. */
 export async function runCatalogue(s: Services, opts: { force?: boolean; budgetMs?: number } = {}) {
   if (!opts.force && !(await due(s, 'catalogue', 20))) return { skipped: true as const };
-  const started = Date.now(), budget = opts.budgetMs ?? 90_000, fresh = new Set((await s.db.tx({ kind: 'system' }, (sql) => many<{ key: string }>(sql,
+  const started = Date.now(), budget = opts.budgetMs ?? 90_000, fresh = new Set((await inSystem(s, (sql) => many<{ key: string }>(sql,
     `select key from engine_catalogue where engine_version = $1 and made_at > now() - interval '7 days'`, [DESIGN_ENGINE_VERSION]))).map((r) => r.key));
-  const asked = await s.db.tx({ kind: 'system' }, (sql) => many<{ type: string; storeys: number; bedrooms: number; plot_w: string; plot_d: string; n: number }>(sql,
+  const asked = await inSystem(s, (sql) => many<{ type: string; storeys: number; bedrooms: number; plot_w: string; plot_d: string; n: number }>(sql,
     `select type, storeys, bedrooms, plot_w, plot_d, sum(n)::int as n from brief_demand where day >= current_date - 1 group by type, storeys, bedrooms, plot_w, plot_d order by n desc limit 40`));
   const todo = [
     ...READY_PLOTS.flatMap((p) => READY.map((b) => ({ ...b, plotW: p.widthM, plotD: p.depthM }))),
@@ -50,26 +50,26 @@ export async function runCatalogue(s: Services, opts: { force?: boolean; budgetM
     const plot = { widthM: b.plotW, depthM: b.plotD }, brief = normaliseBrief({ ...STARTING_BRIEF, type: b.type, storeys: b.storeys, bedrooms: b.bedrooms });
     const page = designPage(plot, brief, {}, { patterns: LIBRARY_PATTERNS, seed: 1, count: 6, ladder: false }), ids = page.options.map((o) => o.design.id);
     const key = catalogueKey(b);
-    await s.db.tx({ kind: 'system' }, (sql) => sql.query(`insert into engine_catalogue (key, ids, options, engine_version) values ($1, $2, $3, $4)
+    await inSystem(s, (sql) => sql.query(`insert into engine_catalogue (key, ids, options, engine_version) values ($1, $2, $3, $4)
       on conflict (key) do update set ids = excluded.ids, options = excluded.options, engine_version = excluded.engine_version, made_at = now()`, [key, ids, ids.length, DESIGN_ENGINE_VERSION]));
     solved++; if (ids.length < 3) thin.push({ key, options: ids.length });
   }
-  const released = await releaseHeldPatterns(s), gaps = await s.db.tx({ kind: 'system' }, (sql) => many<{ key: string; options: number }>(sql,
+  const released = await releaseHeldPatterns(s), gaps = await inSystem(s, (sql) => many<{ key: string; options: number }>(sql,
     `select key, options from engine_catalogue where engine_version = $1 and options < 3 order by options, key limit 5`, [DESIGN_ENGINE_VERSION]));
-  await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'catalogue', { ok: true, solved, left: Math.max(0, todo.length - solved), thin: thin.length, gaps, released, engine: DESIGN_ENGINE_VERSION, ms: Date.now() - started }));
+  await inSystem(s, (sql) => heartbeat(sql, 'catalogue', { ok: true, solved, left: Math.max(0, todo.length - solved), thin: thin.length, gaps, released, engine: DESIGN_ENGINE_VERSION, ms: Date.now() - started }));
   return { solved, left: Math.max(0, todo.length - solved), gaps, released };
 }
 
 /** New plan ideas wait until their arrangement draws at least one checked house on a common plot. */
 export async function releaseHeldPatterns(s: Services): Promise<number> {
-  const held = await s.db.tx({ kind: 'system' }, (sql) => many<{ id: string; pattern: unknown }>(sql, `select id, pattern from plan_patterns where held limit 30`));
+  const held = await inSystem(s, (sql) => many<{ id: string; pattern: unknown }>(sql, `select id, pattern from plan_patterns where held limit 30`));
   let released = 0;
   for (const h of held) {
     const raw = typeof h.pattern === 'string' ? JSON.parse(h.pattern) : h.pattern;
     const p: PlanPattern | null = normalisePattern(raw, (raw as PlanPattern)?.source ?? { kind: 'web' }), key = p && `mix.${p.arrangement}.a.l.none`;
     const good = !!key && !!recipeFromKey(key) && ([{ type: 'bungalow', storeys: 1, bedrooms: 3 }, { type: 'duplex', storeys: 2, bedrooms: 4 }] as const)
       .some((b) => freeDesigns({ widthM: 30.48, depthM: 30.48 }, { ...STARTING_BRIEF, ...b }, { seed: 3, tries: 30, count: 1, idea: key }).length > 0);
-    await s.db.tx({ kind: 'system' }, (sql) => (good ? sql.query(`update plan_patterns set held = false where id = $1`, [h.id]) : sql.query(`delete from plan_patterns where id = $1`, [h.id])));
+    await inSystem(s, (sql) => (good ? sql.query(`update plan_patterns set held = false where id = $1`, [h.id]) : sql.query(`delete from plan_patterns where id = $1`, [h.id])));
     if (good) released++;
   }
   return released;
@@ -78,7 +78,7 @@ export async function releaseHeldPatterns(s: Services): Promise<number> {
 /** Live listings with a stale price, or far from the typical price for its unit. */
 export async function runPriceCheck(s: Services, opts: { force?: boolean } = {}) {
   if (!opts.force && !(await due(s, 'price_check', 20))) return { skipped: true as const };
-  const rows = await s.db.tx({ kind: 'system' }, (sql) => many<{ id: string; category_slug: string; compare_key: string | null; per_base_minor: string | null; at: unknown }>(sql,
+  const rows = await inSystem(s, (sql) => many<{ id: string; category_slug: string; compare_key: string | null; per_base_minor: string | null; at: unknown }>(sql,
     `select id, category_slug, compare_key, per_base_minor, coalesce(price_confirmed_at, published_at) as at from listings
       where status = 'live' and expires_at > now() and not is_test and price_minor is not null`));
   const staleDays = 14, stale = rows.filter((r) => r.at && Date.now() - new Date(String(r.at)).getTime() > staleDays * 24 * HOUR).length;
@@ -90,14 +90,14 @@ export async function runPriceCheck(s: Services, opts: { force?: boolean } = {})
     const sorted = [...vs].sort((a, b) => a - b), med = sorted[Math.floor(sorted.length / 2)]!;
     outliers += vs.filter((v) => v > med * 3 || v < med / 3).length;
   }
-  await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'price_check', { ok: true, live: rows.length, stale, staleDays, outliers }));
+  await inSystem(s, (sql) => heartbeat(sql, 'price_check', { ok: true, live: rows.length, stale, staleDays, outliers }));
   return { live: rows.length, stale, outliers };
 }
 
 /** Weekly: each seller hears how many materials lists in their area needed what they sell. */
 export async function runSellerDemand(s: Services, opts: { force?: boolean } = {}) {
   if (!opts.force && !(await due(s, 'seller_demand', 24 * 7 - 2))) return { skipped: true as const };
-  const sent = await s.db.tx({ kind: 'system' }, async (sql) => {
+  const sent = await inSystem(s, async (sql) => {
     const demand = await many<{ area_code: string; category: string; n: number }>(sql,
       `select area_code, category, sum(n)::int as n from sourcing_demand where week >= current_date - 7 group by area_code, category having sum(n) > 0`);
     let count = 0;
@@ -121,7 +121,7 @@ export async function runSellerDemand(s: Services, opts: { force?: boolean } = {
 export async function runMorningSummary(s: Services, opts: { force?: boolean; now?: Date } = {}) {
   const now = opts.now ?? new Date(), local = new Date(now.toLocaleString('en-US', { timeZone: s.pack.timeZone }));
   if (!opts.force && (local.getHours() < 6 || !(await due(s, 'morning_summary', 20)))) return { skipped: true as const };
-  const body = await s.db.tx({ kind: 'system' }, async (sql) => {
+  const body = await inSystem(s, async (sql) => {
     const journey = await many<{ name: string; n: number }>(sql, `select name, count(*)::int as n from journey_events where day = current_date - 1 group by name`);
     const of = (k: string) => journey.find((j) => j.name === k)?.n ?? 0;
     const waitlist = (await one<{ n: number }>(sql, `select count(*)::int as n from waitlist where created_at >= current_date - 1 and created_at < current_date`))?.n ?? 0;
@@ -138,7 +138,7 @@ export async function runMorningSummary(s: Services, opts: { force?: boolean; no
       'Engine scores (difference score, gaps from 300 avatar briefs) are in the nightly GitHub run.',
     ].join('\n');
   });
-  const sent = await s.db.tx({ kind: 'system' }, async (sql) => {
+  const sent = await inSystem(s, async (sql) => {
     const staffWhere = async (extra: string) => (await many<{ id: string }>(sql, `select id from users where is_staff${extra} and status = 'active'`)).map((u) => u.id);
     let staff = await staffWhere(` and staff_role = 'ops_admin'`);
     if (!staff.length) staff = await staffWhere('');

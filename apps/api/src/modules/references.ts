@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { PATTERN_TAGS, normalisePattern, type PlanPattern, ARRANGEMENTS } from '@bw/domain';
 import { PERSONA } from '../ai/persona.js';
 import { many } from '../db/database.js';
-import { type Services } from '../http/route.js';
+import { inSystem, type Services } from '../http/route.js';
 import { interactionText } from '../platform/designer.js';
 import { interact, type GeminiSettings, jsonOf } from '../platform/gemini.js';
 import { badRequest, loadSharp, sha256 } from '../platform/platform.js';
@@ -252,7 +252,7 @@ const uploadBody = z.object({ image: z.string().max(MAX_DATA_URL) });
 export async function storedPatterns(s: Services, b: ReferenceBrief): Promise<PlanPattern[]> {
   const keys = [queryKeyOf(b), `${b.type}|${b.storeys}|${b.bedrooms}|%`, `${b.type}|${b.storeys}|%`];
   for (const k of keys) {
-    const rows = await s.db.tx({ kind: 'system' }, (sql) => many<{ pattern: PlanPattern }>(sql,
+    const rows = await inSystem(s, (sql) => many<{ pattern: PlanPattern }>(sql,
       `select pattern from plan_patterns where query_key like $1 and not held and created_at > now() - make_interval(days => $2) order by created_at desc limit 60`, [k, CACHE_DAYS]));
     const found = [...new Map(rows.map((r) => [r.pattern.id, r.pattern])).values()];
     if (found.length) return found.slice(0, MAX_RETURNED);
@@ -281,7 +281,7 @@ export async function learnReferences(s: Services, b: ReferenceBrief): Promise<{
   await recordAiOutcome(s, 'references', !!answer, answer ? undefined : seen.busy ? 'busy' : 'no answer');
   if (!answer) return { reason: seen.busy ? 'busy' : 'unavailable' };
   const patterns = patternsFromAnswer(answer, refs), queryKey = queryKeyOf(b);
-  await s.db.tx({ kind: 'system' }, async (sql) => {
+  await inSystem(s, async (sql) => {
     for (const p of patterns) {
       await sql.query(
         // New ideas wait in a holding area until the engine jobs see them draw a checked house (engine-jobs.ts).

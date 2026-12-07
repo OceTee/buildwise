@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DESIGN_ENGINE_VERSION, choiceKey, designDigest, generateDesigns, learnLeanings, normaliseBrief, redact, respond, uuidv7, validPlot, type AiArchitectReview, type DesignBrief, type GalleryChoice, type LearnedLeanings } from '@bw/domain';
 import { many, one } from '../db/database.js';
-import { clientOf, router, type Services } from '../http/route.js';
+import { inSystem, clientOf, router, type Services } from '../http/route.js';
 import { badRequest, sha256, tooMany } from '../platform/platform.js';
 import { brainInfo, getBrain, registerAssistantAdmin, sessionOf } from './assistant.js';
 import { registerBuilderAi } from './builder-ai.js';
@@ -72,7 +72,7 @@ export function registerBuild(app: FastifyInstance, s: Services) {
     const state = { plot: body.plot && validPlot(body.plot) ? body.plot : null, brief: (body.brief ?? {}) as Partial<DesignBrief> }, id = uuidv7();
     const message = redact(body.message);
     // Stored redacted, against an anonymous session, so the assistant can learn from it (kept 180 days).
-    const r = await s.db.tx({ kind: 'system' }, async (sql) => {
+    const r = await inSystem(s, async (sql) => {
       const brain = await getBrain(s, sql), local = respond(brain, body.message, state);
       await sql.query(
         `insert into assistant_messages (id, session, text, intent, confidence, knowledge_id, unanswered) values ($1, $2, $3, $4, $5, $6, $7)`,
@@ -86,7 +86,7 @@ export function registerBuild(app: FastifyInstance, s: Services) {
     if (!read) return local;
     // The teacher label: the brain's intent, and the brief fields it read differently from the local rules.
     const changes = Object.fromEntries(Object.entries(read.brief).filter(([k, v]) => JSON.stringify((r.brief as Record<string, unknown>)[k]) !== JSON.stringify(v)));
-    await s.db.tx({ kind: 'system' }, (sql) => sql.query(
+    await inSystem(s, (sql) => sql.query(
       `update assistant_messages set teacher_intent = $2, teacher_changes = $3::jsonb, teacher_model = $4 where id = $1`,
       [id, read.intent, Object.keys(changes).length ? JSON.stringify(changes) : null, read.model]));
     const home = read.intent === 'build_home';
@@ -210,12 +210,12 @@ function registerArchitect(app: FastifyInstance, s: Services) {
 
     const location = input.location || undefined;
     const cacheKey = sha256(JSON.stringify({ v: DESIGN_ENGINE_VERSION, model: s.architect.model, market: s.pack.id, plot: { w: Math.round(plot.widthM * 100), d: Math.round(plot.depthM * 100) }, brief, ids, location }));
-    const hit = await s.db.tx({ kind: 'system' }, (sql) => one<{ review: AiArchitectReview }>(sql,
+    const hit = await inSystem(s, (sql) => one<{ review: AiArchitectReview }>(sql,
       `select review from architect_reviews where cache_key = $1 and created_at > now() - make_interval(days => $2)`, [cacheKey, ARCHITECT_CACHE_DAYS]));
     if (hit) return { source: 'ai' as const, model: s.architect.model, cached: true, ...hit.review };
 
     if (await s.limiter.hit(`architect:${client.ip}`, s.config.architectLimits.perMinute)) return engine('busy');
-    const today = await s.db.tx({ kind: 'system' }, (sql) => one<{ n: number }>(sql, `select count(*)::int as n from architect_reviews where created_at > now() - interval '1 day'`));
+    const today = await inSystem(s, (sql) => one<{ n: number }>(sql, `select count(*)::int as n from architect_reviews where created_at > now() - interval '1 day'`));
     if ((today?.n ?? 0) >= s.config.architectLimits.perDay) return engine('busy');
 
     const ai = await askModel(s, req.log, 'architect', 'AI architect failed; using the engine review',
@@ -228,7 +228,7 @@ function registerArchitect(app: FastifyInstance, s: Services) {
       reviews: Object.fromEntries(Object.entries(ai.reviews).filter(([id]) => known.has(id))),
       ...(ai.concept && known.has(ai.concept.designId) ? { concept: ai.concept } : {}),
     };
-    await s.db.tx({ kind: 'system' }, (sql) => sql.query(
+    await inSystem(s, (sql) => sql.query(
       `insert into architect_reviews (cache_key, model, review) values ($1, $2, $3::jsonb)
        on conflict (cache_key) do update set review = excluded.review, model = excluded.model, created_at = now()`,
       [cacheKey, s.architect.model, JSON.stringify(review)]));

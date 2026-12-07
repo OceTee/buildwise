@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DELETION_EFFECTS, maskPhone, normalizePhone, RETAINED_AFTER_DELETION, slugify, uuidv7 } from '@bw/domain';
 import { count, iso, many, one, type Sql } from '../db/database.js';
-import { issueSession, PUBLIC_PACK_CACHE, router, staffSessionVerified, type Actor, type Client, type Services } from '../http/route.js';
+import { inSystem, issueSession, PUBLIC_PACK_CACHE, router, staffSessionVerified, type Actor, type Client, type Services } from '../http/route.js';
 import { ApiError, auditAs, badRequest, conflict, forbidden, found, newOtp, publish, sha256, tooMany, unauthorized, unprocessable } from '../platform/platform.js';
 import { inBackground } from '../platform/background.js';
 import { recordRefusal, reserveSms, sendSms } from '../platform/sms.js';
@@ -94,7 +94,7 @@ async function issueOtp(sql: Sql, s: Services, phone: string, client: Client, pu
   const reserved = await reserveSms(sql, s.pack, phone);
   if (!reserved.sent) {
     // This transaction is refused, so the refusal (and the first one's ops alert) is recorded in its own.
-    inBackground(() => s.db.tx({ kind: 'system' }, (x) => recordRefusal(x, s.pack, reserved.scope, reserved.cap)));
+    inBackground(() => inSystem(s, (x) => recordRefusal(x, s.pack, reserved.scope, reserved.cap)));
     throw new ApiError(503, 'SMS_UNAVAILABLE', 'We can’t send codes right now because of high demand. Please try again later.', { retryAfter: 3600 });
   }
   const code = newOtp();

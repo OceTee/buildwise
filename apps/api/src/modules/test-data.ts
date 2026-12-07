@@ -1,6 +1,6 @@
 import type { Sql } from '../db/database.js';
 import { auditAs, PHOTO_SIZES } from '../platform/platform.js';
-import type { Services } from '../http/route.js';
+import { inSystem, type Services } from '../http/route.js';
 
 /**
  * The only reset: removes rows marked `is_test` and everything hanging off them (by walking the foreign keys) plus
@@ -41,7 +41,7 @@ const count = async (sql: Sql, q: string, p: unknown[] = []) => Number(((await s
 
 export async function resetTestData(s: Pick<Services, 'db' | 'storage'>, opts: { dryRun?: boolean; approvedBy?: string } = {}): Promise<ResetReport> {
   let photoIds: string[] = [];
-  const report = await s.db.tx({ kind: 'system' }, async (sql): Promise<ResetReport> => {
+  const report = await inSystem(s, async (sql): Promise<ResetReport> => {
     const fks = await foreignKeys(sql);
     await sql.query(`create temp table if not exists reset_doom (tbl text not null, rid tid not null, primary key (tbl, rid))`);
     await sql.query(`delete from reset_doom`);

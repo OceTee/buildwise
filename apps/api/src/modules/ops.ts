@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { paidAiJobs } from '../config.js';
 import { iso, many, type Sql } from '../db/database.js';
 import { MIGRATIONS } from '../db/migrations.generated.js';
-import { errorEnvelope, platformIp, secretEquals, type Services } from '../http/route.js';
+import { inSystem, errorEnvelope, platformIp, secretEquals, type Services } from '../http/route.js';
 import { ApiError } from '../platform/platform.js';
 import { currentCorrelationId, scrubText } from '../platform/observability.js';
 
@@ -26,7 +26,7 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 export async function readiness(s: Services, timeoutMs = READY_TIMEOUT_MS) {
   const started = Date.now();
   try {
-    const rows = await withTimeout(s.db.tx({ kind: 'system' }, async (sql) => {
+    const rows = await withTimeout(inSystem(s, async (sql) => {
       if (s.db.driver === 'pg') await sql.query(`set local statement_timeout = ${Math.max(100, timeoutMs)}`);
       return many<{ name: string }>(sql, `select name from schema_migrations`);
     }), timeoutMs);
@@ -59,7 +59,7 @@ export async function heartbeat(sql: Sql, name: string, detail: Record<string, u
 /** Records whether an AI provider answered, for `/v1/status`. Never throws. */
 export async function recordAiOutcome(s: Services, kind: keyof typeof AI_JOBS, ok: boolean, reason?: string) {
   try {
-    await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, `ai:${kind}:${ok ? 'ok' : 'fail'}`, ok ? {} : { reason: scrubText(String(reason ?? 'error')).slice(0, 200), correlationId: currentCorrelationId() }));
+    await inSystem(s, (sql) => heartbeat(sql, `ai:${kind}:${ok ? 'ok' : 'fail'}`, ok ? {} : { reason: scrubText(String(reason ?? 'error')).slice(0, 200), correlationId: currentCorrelationId() }));
   } catch { /* the health record must never break the AI fallback */ }
 }
 
@@ -89,7 +89,7 @@ async function aiState(s: Services, sql: Sql) {
 }
 
 export async function serviceStatus(s: Services) {
-  const ai = await s.db.tx({ kind: 'system' }, (sql) => aiState(s, sql)).catch(() => []), down = ai.filter((a) => a.degraded);
+  const ai = await inSystem(s, (sql) => aiState(s, sql)).catch(() => []), down = ai.filter((a) => a.degraded);
   const message = s.config.degradedMessage
     ?? (down.length ? 'Some AI features are busy or unavailable, so Kọ́léNest is using its own design engine and assistant. Designs may be simpler and replies shorter until they are back.' : null);
   return {
@@ -124,7 +124,7 @@ export function registerOps(app: FastifyInstance, s: Services) {
   app.get('/health/details', async (req, reply) => {
     reply.header('cache-control', 'no-store');
     if (!hasCronSecret(req, s)) return reply.code(401).send({ error: { code: 'UNAUTHENTICATED', message: 'Not allowed.', correlationId: req.id } });
-    const ready = await readiness(s), body = await s.db.tx({ kind: 'system' }, async (sql) => {
+    const ready = await readiness(s), body = await inSystem(s, async (sql) => {
       const [pending] = await many<{ n: number; oldest: unknown; failing: number; stuck: number }>(sql,
         `select count(*)::int as n, min(occurred_at) as oldest, count(*) filter (where attempts > 0)::int as failing, count(*) filter (where attempts >= 10)::int as stuck
            from outbox where dispatched_at is null`);

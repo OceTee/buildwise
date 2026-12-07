@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ENGINEERING_KEYS, EDITABLE_KINDS, PRIORITIES, PURPOSES, TASTES, walkThrough, applyEdits, conceptSet, engineeringPlans, engineeringSummary, designDigest, designFromLayout, formatMoney, findDesign, generateDesigns, normaliseBrief, normaliseProject, planProject, projectChecks, projectFacts, redact, respond, reviseBrief, uuidv7, validPlot, type AiLayout, type BriefRevision, type Design, type DesignBrief, type DesignEdit, type EngineeringKey, type Plot, type ProjectRecord, type RevisedBrief, architectReading } from '@bw/domain';
 import { BUILDER_PROMPT_VERSION, BUILDER_SYSTEM_PROMPT } from '../ai/builder-prompt.js';
-import { type Services } from '../http/route.js';
+import { inSystem, type Services } from '../http/route.js';
 import type { BuilderTool } from '../platform/providers.js';
 import { getBrain, sessionOf } from './assistant.js';
 import { aiBody, aiClient, askModel, overLimits, plotField } from './ai-route.js';
@@ -156,7 +156,7 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
     const ctx: Ctx = { plot, brief, design, project, edits: b.edits ?? [] };
 
     // BuildWise's own reading of the message: a hint for the model, the fallback reply, and a learning signal.
-    const message = redact(b.message), messageId = uuidv7(), { local, brain } = await s.db.tx({ kind: 'system' }, async (sql) => {
+    const message = redact(b.message), messageId = uuidv7(), { local, brain } = await inSystem(s, async (sql) => {
       const brain = await getBrain(s, sql), r = respond(brain, b.message, { plot, brief });
       await sql.query(`insert into assistant_messages (id, session, text, intent, confidence, knowledge_id, unanswered) values ($1, $2, $3, $4, $5, $6, $7)`,
         [messageId, sessionOf(s, client), message, r.intent, r.confidence, r.knowledgeId, r.unanswered]);

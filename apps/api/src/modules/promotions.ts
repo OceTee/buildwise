@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { PRICE_PENDING_LABEL, experimentArm, formatMoney, listingPath, taxOn, uuidv7, type PromotionProductDef } from '@bw/domain';
 import { count, iso, many, one, type Sql } from '../db/database.js';
-import { idParams, router, type Services } from '../http/route.js';
+import { inSystem, idParams, router, type Services } from '../http/route.js';
 import { InvalidSignature, type CheckoutEvent } from '../platform/providers.js';
 import { ApiError, auditAs, conflict, forbidden, found, notFound, notify, publish, signWebhook, unprocessable, verifyWebhook } from '../platform/platform.js';
 import { memberRole } from './identity.js';
@@ -269,7 +269,7 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
         throw e;
       }
       if (!evt) return reply.code(200).send({ received: true, outcome: 'ignored' });
-      const outcome = await s.db.tx({ kind: 'system' }, (sql) => applyCheckoutEvent(sql, s, evt));
+      const outcome = await inSystem(s, (sql) => applyCheckoutEvent(sql, s, evt));
       return reply.code(200).send({ received: true, outcome });
     });
     return;
@@ -282,7 +282,7 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
     if (!verifyWebhook(s.config.checkoutWebhookSecret, typeof sig === 'string' ? sig : undefined, raw)) throw badSignature();
     const parsed = z.object({ id: z.string().min(6).max(100), type: z.enum(['checkout.completed', 'checkout.failed']), data: z.object({ ref: z.string().max(100), amountMinor: z.string().regex(/^\d+$/), currency: z.string().length(3) }) }).safeParse(req.body);
     if (!parsed.success) throw new ApiError(400, 'VALIDATION_FAILED', 'Unrecognised event.');
-    const outcome = await s.db.tx({ kind: 'system' }, (sql) => applyCheckoutEvent(sql, s, parsed.data));
+    const outcome = await inSystem(s, (sql) => applyCheckoutEvent(sql, s, parsed.data));
     return reply.code(200).send({ received: true, outcome });
   });
 
@@ -291,7 +291,7 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
   if (devCheckout(s)) {
     app.post('/v1/dev/checkout/:ref/:result', async (req, reply) => {
       const { ref, result } = req.params as { ref: string; result: string };
-      const p = await s.db.tx({ kind: 'system' }, async (sql) => (await one<{ gross_minor: string; currency: string }>(sql, `select gross_minor, currency from promotion_purchases where checkout_ref = $1`, [ref])) ?? checkoutByRef(sql, s, ref));
+      const p = await inSystem(s, async (sql) => (await one<{ gross_minor: string; currency: string }>(sql, `select gross_minor, currency from promotion_purchases where checkout_ref = $1`, [ref])) ?? checkoutByRef(sql, s, ref));
       if (!p) throw notFound('Checkout');
       const payload = JSON.stringify({ id: `evt_${randomBytes(10).toString('hex')}`, type: result === 'fail' ? 'checkout.failed' : 'checkout.completed', data: { ref, amountMinor: String(p.gross_minor), currency: p.currency } });
       const res = await app.inject({ method: 'POST', url: '/v1/webhooks/checkout', payload, headers: { 'content-type': 'application/json', 'x-checkout-signature': signWebhook(s.config.checkoutWebhookSecret, payload) } });

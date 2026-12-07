@@ -3,7 +3,7 @@ import { runEngineJobs } from './modules/engine-jobs.js';
 import { runLibraryJob } from './modules/library-job.js';
 import { mirrorChannel, notificationPrefs, uuidv7, type NotificationTopic } from '@bw/domain';
 import { many, one, type Sql } from './db/database.js';
-import type { Services } from './http/route.js';
+import { inSystem, type Services } from './http/route.js';
 import { applyListingStatus } from './modules/effects.js';
 import { searchListings, type SearchQuery } from './modules/listings.js';
 import { processRevision } from './modules/documents.js';
@@ -49,7 +49,7 @@ const LEASE = `interval '5 minutes'`;
 
 /** Claims pending events (all, or the given ids): `skip locked` passes over other dispatchers' rows; a claim is a 5-minute lease. */
 async function claim(s: Services, batch: number, ids?: string[]): Promise<OutboxRow[]> {
-  return s.db.tx({ kind: 'system' }, (sql) => many<OutboxRow>(sql,
+  return inSystem(s, (sql) => many<OutboxRow>(sql,
     `update outbox set claimed_at = now(), attempts = attempts + 1
       where event_id in (select event_id from outbox
                           where dispatched_at is null and attempts < 10 and (claimed_at is null or claimed_at < now() - ${LEASE})
@@ -60,7 +60,7 @@ async function claim(s: Services, batch: number, ids?: string[]): Promise<Outbox
 
 /** Sends one claimed event's copies, then marks it dispatched. Throws only when nothing could be delivered. */
 async function deliver(s: Services, e: OutboxRow) {
-  await s.db.tx({ kind: 'system' }, async (sql) => {
+  await inSystem(s, async (sql) => {
     const payload = json<Record<string, any>>(e.payload), m = MIRRORED[e.event_type], text = m?.text(payload), errors: string[] = [];
     let delivered = 0;
     // One copy: counted when it goes; a failure (or an SMS over its daily cap) is noted instead.
@@ -91,7 +91,7 @@ async function deliver(s: Services, e: OutboxRow) {
 async function dispatch(s: Services, events: OutboxRow[]) {
   for (const e of events) {
     try { await deliver(s, e); } catch (err) {
-      await s.db.tx({ kind: 'system' }, (sql) => sql.query(`update outbox set claimed_at = null, last_error = $2 where event_id = $1`, [e.event_id, String(err).slice(0, 500)]));
+      await inSystem(s, (sql) => sql.query(`update outbox set claimed_at = null, last_error = $2 where event_id = $1`, [e.event_id, String(err).slice(0, 500)]));
     }
   }
   return events.length;
@@ -106,7 +106,7 @@ export const dispatchEvents = async (s: Services, ids: string[]) => (ids.length 
 const count = async (sql: Sql, q: string, params: unknown[] = []) => (await sql.query(q, params)).rows.length;
 
 export async function runExpiries(s: Services): Promise<Record<string, number>> {
-  return s.db.tx({ kind: 'system' }, async (sql) => {
+  return inSystem(s, async (sql) => {
     const out: Record<string, number> = {};
     // One runner at a time across instances (the daily cron and the catch-up after requests); the other skips.
     if (!(await one<{ got: boolean }>(sql, `select pg_try_advisory_xact_lock(727275) as got`))?.got) return { skipped: 1 };
@@ -133,12 +133,12 @@ export async function runExpiries(s: Services): Promise<Record<string, number>> 
 
 /** Instant searches run every cycle; daily ones once a day. Alerts carry only new matches since the last run. */
 export async function runSavedSearches(s: Services): Promise<number> {
-  const due = await s.db.tx({ kind: 'system' }, (sql) => many<{ id: string; user_id: string; label: string; query: any; last_checked_at: unknown }>(sql,
+  const due = await inSystem(s, (sql) => many<{ id: string; user_id: string; label: string; query: any; last_checked_at: unknown }>(sql,
     `select id, user_id, label, query, last_checked_at from saved_searches
       where (frequency = 'instant') or (frequency = 'daily' and last_checked_at < now() - interval '1 day') order by last_checked_at limit 200`));
   let sent = 0;
   for (const ss of due) {
-    await s.db.tx({ kind: 'system' }, async (sql: Sql) => {
+    await inSystem(s, async (sql: Sql) => {
       // Claim the search and read when it was last checked under the lock, so two runners never alert twice.
       const row = await one<{ last_checked_at: unknown }>(sql, `select last_checked_at from saved_searches where id = $1 and frequency <> 'off' for update skip locked`, [ss.id]);
       if (!row) return;
@@ -164,14 +164,14 @@ export async function runSavedSearches(s: Services): Promise<number> {
  */
 export async function runRetention(s: Services): Promise<Record<string, number>> {
   const r = s.pack.privacy.retention, out: Record<string, number> = {};
-  const archives = await s.db.tx({ kind: 'system' }, (sql) => many<{ id: string; storage_key: string }>(sql,
+  const archives = await inSystem(s, (sql) => many<{ id: string; storage_key: string }>(sql,
     `select id, storage_key from data_exports where purged_at is null and created_at < now() - make_interval(days => $1) order by created_at limit 200`, [s.pack.privacy.export.keepDays]));
   for (const a of archives) {
     await s.storage.remove(a.storage_key);
-    await s.db.tx({ kind: 'system' }, (sql) => sql.query(`update data_exports set purged_at = now() where id = $1`, [a.id]));
+    await inSystem(s, (sql) => sql.query(`update data_exports set purged_at = now() where id = $1`, [a.id]));
   }
   out.exportsPurged = archives.length;
-  return s.db.tx({ kind: 'system' }, async (sql) => {
+  return inSystem(s, async (sql) => {
     // Like the expiries, one instance at a time: two would each audit the same pseudonymisation.
     if (!(await one<{ got: boolean }>(sql, `select pg_try_advisory_xact_lock(727276) as got`))?.got) return { ...out, skipped: 1 };
     // A session ends when revoked or when its 30-day token lapses; its record is kept for the sign-in window.
@@ -211,7 +211,7 @@ export async function runRetention(s: Services): Promise<Record<string, number>>
 
 /** Picks up document revisions whose processing was interrupted, with a bounded number of attempts. */
 export async function runDocumentJobs(s: Services): Promise<number> {
-  const due = await s.db.tx({ kind: 'system' }, (sql) => many<{ id: string }>(sql,
+  const due = await inSystem(s, (sql) => many<{ id: string }>(sql,
     `select id from document_revisions where (state in ('quarantined', 'scanning', 'processing') and created_at < now() - interval '2 minutes') or (state = 'failed' and attempts < 3) order by created_at limit 20`));
   for (const r of due) await processRevision(s, r.id);
   return due.length;
@@ -230,7 +230,7 @@ function recorded<T extends { dispatched: number; alerts: number }>(s: Services,
   const cycleId = `${prefix}-${uuidv7()}`;
   return runWithContext({ correlationId: cycleId, route }, async () => {
     const started = Date.now();
-    const record = (detail: Record<string, unknown>) => s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, beat, { cycleId, ...detail }));
+    const record = (detail: Record<string, unknown>) => inSystem(s, (sql) => heartbeat(sql, beat, { cycleId, ...detail }));
     try {
       const r = await work(cycleId), durationMs = Date.now() - started;
       await record({ ok: true, durationMs, dispatched: r.dispatched, alerts: r.alerts });

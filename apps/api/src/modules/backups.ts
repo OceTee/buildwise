@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { uuidv7 } from '@bw/domain';
 import { many, one, type Database, type Sql } from '../db/database.js';
-import type { Services } from '../http/route.js';
+import { inSystem, type Services } from '../http/route.js';
 import { PHOTO_SIZES, type Storage } from '../platform/platform.js';
 import { heartbeat } from './ops.js';
 import { foreignKeys, ident, type Fk } from './test-data.js';
@@ -73,7 +73,7 @@ const photoKeys = (id: string) => Object.keys(PHOTO_SIZES).map((size) => `photos
 
 /** Copies listing photos not yet copied (a few hundred a run), and removes copies of photos gone for keepDays. */
 export async function copyPhotos(s: Pick<Services, 'db' | 'storage' | 'config'>, opts: { maxPhotos?: number; maxMs?: number } = {}) {
-  const started = Date.now(), todo = await s.db.tx({ kind: 'system' }, (sql) => many<{ id: string }>(sql,
+  const started = Date.now(), todo = await inSystem(s, (sql) => many<{ id: string }>(sql,
     `select p.id from listing_photos p where p.status = 'ready' and not exists (select 1 from backup_files b where b.key = 'photos/' || p.id || '/full.webp') order by p.created_at limit $1`, [opts.maxPhotos ?? 300]));
   let copied = 0;
   for (const { id } of todo) {
@@ -85,10 +85,10 @@ export async function copyPhotos(s: Pick<Services, 'db' | 'storage' | 'config'>,
       await s.storage.put(`backups/files/${key}`, data, 'image/webp');
       done.push(key);
     }
-    if (done.length) await s.db.tx({ kind: 'system' }, (sql) => sql.query(`insert into backup_files (key) select unnest($1::text[]) on conflict (key) do update set gone_at = null`, [done]));
+    if (done.length) await inSystem(s, (sql) => sql.query(`insert into backup_files (key) select unnest($1::text[]) on conflict (key) do update set gone_at = null`, [done]));
     copied++;
   }
-  const expired = await s.db.tx({ kind: 'system' }, async (sql) => {
+  const expired = await inSystem(s, async (sql) => {
     await sql.query(`update backup_files b set gone_at = now() where gone_at is null
       and not exists (select 1 from listing_photos p where p.status = 'ready' and b.key like 'photos/' || p.id || '/%')`);
     return many<{ key: string }>(sql, `delete from backup_files where gone_at < now() - make_interval(days => $1) returning key`, [s.config.backups.keepDays]);
@@ -102,44 +102,44 @@ export async function runBackup(s: Pick<Services, 'db' | 'storage' | 'config'>, 
   const cfg = s.config.backups;
   if (!cfg.on && !opts.force) return { skipped: 'off' as const };
   if (!cfg.secret) {
-    await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'backup', { ok: false, error: 'BACKUP_KEY is not set, so nothing is backed up' }));
+    await inSystem(s, (sql) => heartbeat(sql, 'backup', { ok: false, error: 'BACKUP_KEY is not set, so nothing is backed up' }));
     return { skipped: 'no-key' as const };
   }
-  const recent = await s.db.tx({ kind: 'system' }, (sql) => one<{ id: string }>(sql,
+  const recent = await inSystem(s, (sql) => one<{ id: string }>(sql,
     `select id from backups where ok and started_at > now() - make_interval(hours => $1) limit 1`, [DUMP_EVERY_HOURS]));
   // Photos first, so the database copy lists every photo copy it can bring back.
   const photos = await copyPhotos(s);
   let dump: { key: string; bytes: number; tables: number; rows: number } | null = null;
   if (!recent || opts.force) {
     const id = uuidv7();
-    await s.db.tx({ kind: 'system' }, (sql) => sql.query(`insert into backups (id) values ($1)`, [id]));
+    await inSystem(s, (sql) => sql.query(`insert into backups (id) values ($1)`, [id]));
     try {
       const doc = await dumpDatabase(s.db), sealed = sealBackup(Buffer.from(JSON.stringify(doc)), cfg.secret);
       const key = `backups/db/${doc.createdAt.slice(0, 10)}-${id}.knbk`;
       await s.storage.put(key, sealed, 'application/octet-stream');
       const rows = Object.values(doc.tables).reduce((n, t) => n + t.rows.length, 0);
       dump = { key, bytes: sealed.length, tables: Object.keys(doc.tables).length, rows };
-      await s.db.tx({ kind: 'system' }, (sql) => sql.query(`update backups set finished_at = now(), ok = true, storage_key = $2, bytes = $3, tables = $4, row_count = $5 where id = $1`,
+      await inSystem(s, (sql) => sql.query(`update backups set finished_at = now(), ok = true, storage_key = $2, bytes = $3, tables = $4, row_count = $5 where id = $1`,
         [id, key, dump!.bytes, dump!.tables, dump!.rows]));
     } catch (e) {
       const error = String(e).slice(0, 300);
-      await s.db.tx({ kind: 'system' }, async (sql) => {
+      await inSystem(s, async (sql) => {
         await sql.query(`update backups set finished_at = now(), ok = false, error = $2 where id = $1`, [id, error]);
         await heartbeat(sql, 'backup', { ok: false, error });
       });
       throw e;
     }
     // Old copies go, but the newest few good ones always stay.
-    const old = await s.db.tx({ kind: 'system' }, (sql) => many<{ id: string; storage_key: string | null }>(sql,
+    const old = await inSystem(s, (sql) => many<{ id: string; storage_key: string | null }>(sql,
       `select id, storage_key from backups where removed_at is null and started_at < now() - make_interval(days => $1)
          and id not in (select id from backups where ok order by started_at desc limit $2)`, [cfg.keepDays, KEEP_AT_LEAST]));
     for (const b of old) {
       if (b.storage_key) await s.storage.remove(b.storage_key);
-      await s.db.tx({ kind: 'system' }, (sql) => sql.query(`update backups set removed_at = now() where id = $1`, [b.id]));
+      await inSystem(s, (sql) => sql.query(`update backups set removed_at = now() where id = $1`, [b.id]));
     }
   }
-  const last = await s.db.tx({ kind: 'system' }, (sql) => one<{ storage_key: string; finished_at: unknown }>(sql, `select storage_key, finished_at from backups where ok order by started_at desc limit 1`));
-  await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'backup', { ok: true, lastKey: last?.storage_key ?? null, lastAt: last?.finished_at ?? null, ...(dump ?? {}), photosCopied: photos.copied, photoCopiesRemoved: photos.removed }));
+  const last = await inSystem(s, (sql) => one<{ storage_key: string; finished_at: unknown }>(sql, `select storage_key, finished_at from backups where ok order by started_at desc limit 1`));
+  await inSystem(s, (sql) => heartbeat(sql, 'backup', { ok: true, lastKey: last?.storage_key ?? null, lastAt: last?.finished_at ?? null, ...(dump ?? {}), photosCopied: photos.copied, photoCopiesRemoved: photos.removed }));
   return { dump, photos };
 }
 

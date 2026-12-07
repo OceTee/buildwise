@@ -6,7 +6,7 @@ import {
   ASSISTANT_EVAL_BLIND, evaluateAssistant, evaluateConversations, SEED_EXAMPLES, SEED_KNOWLEDGE, SEED_TESTS, buildBrain, evaluateIntentModel, formatMoney, learnLexicon, trainIntentModel, unitLabel, words,
   ASSISTANT_INTENTS, type AssistantIntent, type Brain, type BriefField, type IntentModel, type KnowledgeDoc, type LexiconEntry, type TrainingExample, STAFF_ACCESS } from '@bw/domain';
 import { many, one, type Sql } from '../db/database.js';
-import { router, type Services } from '../http/route.js';
+import { inSystem, router, type Services } from '../http/route.js';
 import { auditAs, notFound } from '../platform/platform.js';
 
 /**
@@ -37,7 +37,7 @@ let cache: { brain: Brain; modelId: number; model: IntentModel; at: number; lexi
 const CACHE_MS = 5 * 60_000;
 
 /** Runs `fn` in the caller's transaction when there is one (a second transaction could wait on it), else a new one. */
-const within = <T>(s: Services, sql: Sql | undefined, fn: (sql: Sql) => Promise<T>) => (sql ? fn(sql) : s.db.tx({ kind: 'system' }, fn));
+const within = <T>(s: Services, sql: Sql | undefined, fn: (sql: Sql) => Promise<T>) => (sql ? fn(sql) : inSystem(s, fn));
 /** A jsonb value, as the driver gives it. */
 const json = (v: unknown) => (typeof v === 'string' ? JSON.parse(v) : v);
 

@@ -74,6 +74,9 @@ export interface RouteSpec<B extends Z, Q extends Z, P extends Z, A extends Auth
   handler: (ctx: Ctx<Infer<B>, Infer<Q>, Infer<P>> & { user: A extends 'public' ? Actor | null : Actor }) => Promise<unknown>;
 }
 
+/** A transaction in system context (no row-level security). */
+export const inSystem = <T>(s: Pick<Services, 'db'>, fn: (sql: Sql) => Promise<T>) => s.db.tx({ kind: 'system' }, fn);
+
 /** Public answers from the market pack, cached 5 minutes. */
 export const PUBLIC_PACK_CACHE = 'public, max-age=300, s-maxage=300, stale-while-revalidate=600';
 
@@ -101,7 +104,7 @@ async function authenticate(req: FastifyRequest, s: Services): Promise<Actor | n
   } catch {
     throw unauthorized();
   }
-  const row = await s.db.tx({ kind: 'system' }, async (sql) => {
+  const row = await inSystem(s, async (sql) => {
     const r = await one<{ status: string; is_staff: boolean; staff_role: string | null; revoked_at: unknown; mfa_at: unknown; idle: boolean; stale: boolean }>(sql,
       `select u.status, u.is_staff, u.staff_role, se.revoked_at, se.mfa_at,
               se.last_seen_at < now() - make_interval(days => $3) as idle, se.last_seen_at < now() - interval '1 hour' as stale

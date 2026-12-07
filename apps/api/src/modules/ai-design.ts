@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { DESIGN_ENGINE_VERSION, FRAME_INSTRUCTIONS, fillFrame, frameAnswerProblems, frameSchema, framesFor, framesPrompt, planDistance, accessProblems, institutionalProblems, aiLayoutSchema, designFromLayout, designerBrief, distinctDesigns, flatProblems, generateDesigns, isHouse, layoutFromDesign, normaliseBrief, planningAnalysis, requiredRooms, underlitRooms, validPlot, walkThrough, type AiLayout, type Design, type DesignBrief, type RuledKind } from '@bw/domain';
 import { CRITIQUE_INSTRUCTIONS, DESIGNER_PROMPT_VERSION, DESIGNER_SYSTEM_PROMPT } from '../ai/designer-prompt.js';
 import { one } from '../db/database.js';
-import { type Services } from '../http/route.js';
+import { inSystem, type Services } from '../http/route.js';
 import { badRequest, sha256 } from '../platform/platform.js';
 import { reviewPlanningSources } from './build-sources.js';
 import { DIRECTION_PROMPT, DIRECTION_PROMPT_VERSION, DIRECTION_SCHEMA, prepareDirections, prepareIdeas, realiseDirections } from '../ai/concept-directions.js';
@@ -84,7 +84,7 @@ export function registerAiDesign(app: FastifyInstance, s: Services) {
     // A light model draws other buildings well but not homes: there it chooses among the engine's ideas and tells their story.
     const guided = s.designer.engineGeometry && isHouse(brief.type), composition = guided ? 'engine-guided' : 'model-geometry', seed = input.seed ?? 0;
     const cacheKey = sha256(JSON.stringify({ p: guided ? DIRECTION_PROMPT_VERSION : DESIGNER_PROMPT_VERSION, v: DESIGN_ENGINE_VERSION, model: s.designer.model, market: s.pack.id, plot: { w: Math.round(plot.widthM * 100), d: Math.round(plot.depthM * 100) }, brief, preferences, planningSources, ...(guided || explore ? { seed } : {}), ...(explore ? { explore, shown: input.shown } : {}) }));
-    const hit = await s.db.tx({ kind: 'system' }, (sql) => one<{ layouts: AiLayout[] }>(sql,
+    const hit = await inSystem(s, (sql) => one<{ layouts: AiLayout[] }>(sql,
       `select layouts from ai_designs where cache_key = $1 and created_at > now() - make_interval(days => $2)`, [cacheKey, CACHE_DAYS]));
     const ai = (layouts: AiLayout[], cached = false, how: string = composition) =>
       ({ source: 'ai' as const, composition: how, model: s.designer.model, cached, layouts, conceptSite, planningSources });
@@ -231,7 +231,7 @@ async function framedDesigns(s: Services, log: { warn: (o: object, m: string) =>
 }
 
 async function saveLayouts(s: Services, cacheKey: string, layouts: AiLayout[]) {
-  await s.db.tx({ kind: 'system' }, (sql) => sql.query(
+  await inSystem(s, (sql) => sql.query(
       `insert into ai_designs (cache_key, model, layouts) values ($1, $2, $3::jsonb)
        on conflict (cache_key) do update set layouts = excluded.layouts, model = excluded.model, created_at = now()`,
       [cacheKey, s.designer.model, JSON.stringify(layouts)]));

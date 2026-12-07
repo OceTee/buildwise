@@ -1,6 +1,6 @@
 import { BUILDING_TYPE_KEYS, type BuildingType } from '@bw/domain';
 import { many, one } from '../db/database.js';
-import type { Services } from '../http/route.js';
+import { inSystem, type Services } from '../http/route.js';
 import { TASTE_KEYS } from './ai-route.js';
 import { discoverPlanningSources, referenceRegion } from './build-sources.js';
 import { heartbeat } from './ops.js';
@@ -45,11 +45,11 @@ export const plansKey = (type: string, taste: string, bedrooms: number | null) =
 /** One run: the keys most overdue, a few at a time. Returns what it did. */
 export async function runLibraryJob(s: Services, opts: { force?: boolean; perRun?: number; fetch?: typeof fetch } = {}): Promise<Record<string, number>> {
   if (!process.env.EXA_API_KEY?.trim() && !opts.force) return { skipped: 1 };
-  const last = await s.db.tx({ kind: 'system' }, (sql) => one<{ at: Date }>(sql, `select at from ops_heartbeats where name = 'library_job'`));
+  const last = await inSystem(s, (sql) => one<{ at: Date }>(sql, `select at from ops_heartbeats where name = 'library_job'`));
   if (!opts.force && last && Date.now() - new Date(last.at).getTime() < LIBRARY.everyHours * 3600_000) return { skipped: 1 };
-  await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'library_job', { started: true }));
+  await inSystem(s, (sql) => heartbeat(sql, 'library_job', { started: true }));
   const grid = libraryGrid(s, opts.fetch);
-  const tried = new Map((await s.db.tx({ kind: 'system' }, (sql) => many<{ kind: string; key: string; attempted_at: Date }>(sql,
+  const tried = new Map((await inSystem(s, (sql) => many<{ kind: string; key: string; attempted_at: Date }>(sql,
     `select 'patterns' as kind, query_key as key, max(created_at) as attempted_at from plan_patterns group by query_key
      union all select kind, key, attempted_at from library_cache`))).map((r) => [`${r.kind}:${r.key}`, new Date(r.attempted_at).getTime()]));
   const due = grid.filter((g) => (tried.get(`${g.kind}:${g.key}`) ?? 0) < Date.now() - LIBRARY.refreshDays * 86_400_000)
@@ -62,19 +62,19 @@ export async function runLibraryJob(s: Services, opts: { force?: boolean; perRun
     const ok = g.kind === 'patterns' ? !!payload && 'stored' in (payload as object) : Array.isArray(payload);
     out[ok ? 'stored' : 'failed']!++;
     if (g.kind === 'patterns') continue; // stored by learnReferences itself
-    await s.db.tx({ kind: 'system' }, (sql) => sql.query(
+    await inSystem(s, (sql) => sql.query(
       `insert into library_cache (kind, key, payload, attempted_at, refreshed_at) values ($1, $2, $3::jsonb, now(), case when $4 then now() end)
        on conflict (kind, key) do update set attempted_at = now(), payload = coalesce(excluded.payload, library_cache.payload), refreshed_at = coalesce(excluded.refreshed_at, library_cache.refreshed_at)`,
       [g.kind, g.key, ok ? JSON.stringify(payload) : null, ok]));
   }
-  await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'library_job', out));
+  await inSystem(s, (sql) => heartbeat(sql, 'library_job', out));
   return out;
 }
 
 /** What a request reads: a stored payload, or null when the library has none yet. */
 export async function stored<T>(s: Services, kind: 'sources' | 'plans', keys: string[]): Promise<T | null> {
   for (const key of keys) {
-    const row = await s.db.tx({ kind: 'system' }, (sql) => one<{ payload: T | null }>(sql, `select payload from library_cache where kind = $1 and key = $2 and payload is not null`, [kind, key]));
+    const row = await inSystem(s, (sql) => one<{ payload: T | null }>(sql, `select payload from library_cache where kind = $1 and key = $2 and payload is not null`, [kind, key]));
     if (row?.payload) return row.payload;
   }
   return null;
