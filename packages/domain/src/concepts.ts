@@ -11,7 +11,7 @@ import { DEFAULT_DESIGN_CONFIG, candidateDesigns, conceptFor, generateDesigns, n
 import { PRIORITIES, TASTES, type BriefRevision, type Preferences, type Priority } from './preferences';
 import { findDesign, freeDesigns } from './solver';
 import { bends, blockArea, groundRects, roomArea, trueArea } from './shape';
-import { areaOf, plural, r1, sumOf } from './num';
+import { areaOf, plural, r1, r2, sumOf } from './num';
 import { boundsOf, frontDoor, houseBlocks } from './geom';
 
 
@@ -52,9 +52,8 @@ export function massingForm(d: Design): MassingForm {
   // A wing that stands wholly behind the rest: past both sides of what is in front is a T, past one an L.
   const back = house.find((b) => house.every((o) => o === b || o.y + o.d <= b.y + 1e-3));
   if (back) {
-    const front = house.filter((b) => b !== back);
-    const { x0, x1 } = boundsOf(front);
-      const left = x0 - back.x >= 0.6, right = back.x + back.w - x1 >= 0.6;
+    const { x0, x1 } = boundsOf(house.filter((b) => b !== back));
+    const left = x0 - back.x >= 0.6, right = back.x + back.w - x1 >= 0.6;
     if (left || right) return left && right ? 'T' : 'L';
   }
   const frontY = Math.min(...house.map((b) => b.y));
@@ -63,7 +62,7 @@ export function massingForm(d: Design): MassingForm {
 
 export function conceptMetrics(d: Design): ConceptMetrics {
   const plotM2 = d.plot.widthM * d.plot.depthM;
-  const built = sumOf(d.blocks, (b) => blockArea(d, b));
+  const open = plotM2 - sumOf(d.blocks, (b) => blockArea(d, b));
   const house = houseBlocks(d);
   const { y0: frontY, y1: rear } = boundsOf(house);
   const depth = Math.max(1, rear - frontY);
@@ -72,25 +71,23 @@ export function conceptMetrics(d: Design): ConceptMetrics {
   const beds = mainBedrooms(d); const bedsAway = beds.filter((r) => r.y >= frontY + 3).length;
   const outdoor = d.elements.filter((e) => ['veranda', 'pergola', 'porch', 'balcony'].includes(e.kind));
   const has = (k: string) => d.elements.some((e) => e.kind === k);
-  // Privacy: bedrooms set back from the street front, far down the plot, in a wing of their own.
-  const away = beds.length ? bedsAway / beds.length : 0;
-  const deep = beds.length ? sumOf(beds, (r) => (r.y + r.d / 2 - frontY) / depth) / beds.length : 0;
-  const wing = house.some((b) => /bedroom wing/i.test(b.name)) ? 1 : 0;
-  const rearRoom = outdoor.some((e) => e.storey === 0 && e.y + e.d / 2 > frontY + depth * 0.6) ? 1 : 0;
-  const privacy = Math.round(100 * Math.min(1, 0.45 * away + 0.3 * deep + 0.15 * wing + 0.1 * rearRoom));
-  // Arrival: where the front door sits against the building's front, and what frames it.
+  // Privacy: bedrooms set back from the street front, far down the plot, in a wing of their own, the outdoor room behind.
+  const privacy = Math.round(100 * Math.min(1, 0.45 * (beds.length ? bedsAway / beds.length : 0)
+    + 0.3 * (beds.length ? sumOf(beds, (r) => (r.y + r.d / 2 - frontY) / depth) / beds.length : 0)
+    + 0.15 * (house.some((b) => /bedroom wing/i.test(b.name)) ? 1 : 0)
+    + 0.1 * (outdoor.some((e) => e.storey === 0 && e.y + e.d / 2 > frontY + depth * 0.6) ? 1 : 0)));
+  // Arrival: where the front door sits against the building's front (recessed, beside a wing), and what frames it.
   const door = frontDoor(d);
-  const recess = door?.dir === 'h' ? door.at - frontY : 0;
   const hall = door && d.rooms.find((r) => r.id === door.roomId); const hallM2 = hall ? roomArea(d, hall) : 0;
   const forward = house.length > 1 && house.some((b) => Math.abs(b.y - frontY) < 1e-6) && house.some((b) => b.y - frontY >= 1);
-  const arrival = Math.min(100, Math.round((recess >= 1 ? 30 : 0) + (forward ? 25 : 0) + (has('porch') ? 20 : has('canopy') ? 12 : 0)
+  const arrival = Math.min(100, Math.round((door?.dir === 'h' && door.at - frontY >= 1 ? 30 : 0) + (forward ? 25 : 0) + (has('porch') ? 20 : has('canopy') ? 12 : 0)
     + (has('feature-wall') ? 10 : 0) + (hallM2 >= 8 ? 15 : hallM2 >= 4 ? 8 : 0)));
   const rel = planningAnalysis(d.rooms);
-  const back = bends(d.shape) ? Math.max(...groundRects(d).filter((r) => r.kind === 'house').map((r) => r.y + r.d)) : rear;
   return {
     footprintM2: r1(d.metrics.footprintM2), grossFloorM2: r1(d.metrics.grossFloorM2), coveragePct: d.metrics.coveragePct,
-    openM2: r1(plotM2 - built), openPct: Math.round(((plotM2 - built) / plotM2) * 100),
-    gardenM2: r1(Math.max(0, (d.plot.depthM - back) * d.plot.widthM - sumOf(d.blocks.filter((b) => b.kind === 'outbuilding'), areaOf))),
+    openM2: r1(open), openPct: Math.round((open / plotM2) * 100),
+    gardenM2: r1(Math.max(0, (d.plot.depthM - (bends(d.shape) ? Math.max(...groundRects(d).filter((r) => r.kind === 'house').map((r) => r.y + r.d)) : rear))
+      * d.plot.widthM - sumOf(d.blocks.filter((b) => b.kind === 'outbuilding'), areaOf))),
     outdoorRoomM2: r1(sumOf(outdoor, (e) => trueArea(d.shape, e))),
     circulationPct: floor ? Math.round((area(d.rooms.filter((r) => CIRC.has(r.kind))) / floor) * 100) : 0,
     livingM2: r1(area(d.rooms.filter((r) => r.storey === 0 && house.some((b) => b.id === r.block) && PUBLIC.has(r.kind)))),
@@ -188,28 +185,29 @@ export function designConcept(d: Design): DesignConcept {
 
 const sizeOf = (p: Plot) => `${r1(p.widthM)} × ${r1(p.depthM)} m`;
 type Measure = { key: string; tag: string; value: (m: ConceptMetrics) => number; win: (m: ConceptMetrics, others: ConceptMetrics[]) => string; lose: (m: ConceptMetrics, best: ConceptMetrics) => string };
-const MEASURES: Measure[] = [
-  { key: 'outdoor', tag: 'More outdoor living', value: (m) => m.outdoorRoomM2,
-    win: (m) => `${m.outdoorRoomM2} m² of covered outdoor room: terraces, verandas and balconies you can sit out on in the rain.`,
-    lose: (m, b) => `Less covered outdoor room (${m.outdoorRoomM2} m² against ${b.outdoorRoomM2} m²).` },
-  { key: 'privacy', tag: 'More privacy', value: (m) => m.privacy,
-    win: (m) => `${m.bedsAway} of the ${m.beds} bedrooms sit behind the front rooms, away from the street${m.form === 'L' || m.form === 'T' ? ', in a wing of their own' : ''}.`,
-    lose: () => 'Bedrooms are closer to the street than in the other options.' },
-  { key: 'open', tag: 'More room on the plot', value: (m) => m.openM2,
-    win: (m, o) => { const more = o.length ? Math.round(m.openM2 - Math.max(...o.map((x) => x.openM2))) : 0; return `The smallest footprint: ${m.openPct}% of the plot (${Math.round(m.openM2)} m²) stays open${more >= 1 ? `, about ${more} m² more than the next` : ''}, for a garden, a pool or a later extension.`; },
-    lose: (m, b) => `Covers more of the plot (${m.coveragePct}% against ${b.coveragePct}%).` },
-  { key: 'arrival', tag: 'A stronger arrival', value: (m) => m.arrival,
-    win: () => 'The strongest entrance of the options: set in a recess or beside a projecting wing, under a porch or canopy, not at a flat wall.',
-    lose: () => 'A plainer front than the other options.' },
-  { key: 'cost', tag: 'Lower cost', value: (m) => -m.grossFloorM2,
-    win: (m, o) => { const less = o.length ? Math.round(Math.min(...o.map((x) => x.grossFloorM2)) - m.grossFloorM2) : 0; return `The least floor to build: ${Math.round(m.grossFloorM2)} m²${less >= 1 ? `, ${less} m² less than the next` : ''}.`; },
-    lose: (m, b) => `More floor to build (${Math.round(m.grossFloorM2)} m² against ${Math.round(b.grossFloorM2)} m²), so it costs more.` },
-  { key: 'host', tag: 'More room to host', value: (m) => m.livingM2,
-    win: (m) => `${Math.round(m.livingM2)} m² of living and dining on the ground floor.`,
-    lose: (m, b) => `Smaller living and dining rooms (${Math.round(m.livingM2)} m² against ${Math.round(b.livingM2)} m²).` },
-  { key: 'hall', tag: 'Less hallway', value: (m) => -m.circulationPct,
-    win: (m) => `Only ${m.circulationPct}% of the floor is hall, landing and stair.`,
-    lose: (m, b) => `More of the floor goes to halls and stairs (${m.circulationPct}% against ${b.circulationPct}%).` },
+const measure = (key: string, tag: string, value: Measure['value'], win: Measure['win'], lose: Measure['lose']): Measure => ({ key, tag, value, win, lose });
+const MEASURES = [
+  measure('outdoor', 'More outdoor living', (m) => m.outdoorRoomM2,
+    (m) => `${m.outdoorRoomM2} m² of covered outdoor room: terraces, verandas and balconies you can sit out on in the rain.`,
+    (m, b) => `Less covered outdoor room (${m.outdoorRoomM2} m² against ${b.outdoorRoomM2} m²).`),
+  measure('privacy', 'More privacy', (m) => m.privacy,
+    (m) => `${m.bedsAway} of the ${m.beds} bedrooms sit behind the front rooms, away from the street${m.form === 'L' || m.form === 'T' ? ', in a wing of their own' : ''}.`,
+    () => 'Bedrooms are closer to the street than in the other options.'),
+  measure('open', 'More room on the plot', (m) => m.openM2,
+    (m, o) => { const more = o.length ? Math.round(m.openM2 - Math.max(...o.map((x) => x.openM2))) : 0; return `The smallest footprint: ${m.openPct}% of the plot (${Math.round(m.openM2)} m²) stays open${more >= 1 ? `, about ${more} m² more than the next` : ''}, for a garden, a pool or a later extension.`; },
+    (m, b) => `Covers more of the plot (${m.coveragePct}% against ${b.coveragePct}%).`),
+  measure('arrival', 'A stronger arrival', (m) => m.arrival,
+    () => 'The strongest entrance of the options: set in a recess or beside a projecting wing, under a porch or canopy, not at a flat wall.',
+    () => 'A plainer front than the other options.'),
+  measure('cost', 'Lower cost', (m) => -m.grossFloorM2,
+    (m, o) => { const less = o.length ? Math.round(Math.min(...o.map((x) => x.grossFloorM2)) - m.grossFloorM2) : 0; return `The least floor to build: ${Math.round(m.grossFloorM2)} m²${less >= 1 ? `, ${less} m² less than the next` : ''}.`; },
+    (m, b) => `More floor to build (${Math.round(m.grossFloorM2)} m² against ${Math.round(b.grossFloorM2)} m²), so it costs more.`),
+  measure('host', 'More room to host', (m) => m.livingM2,
+    (m) => `${Math.round(m.livingM2)} m² of living and dining on the ground floor.`,
+    (m, b) => `Smaller living and dining rooms (${Math.round(m.livingM2)} m² against ${Math.round(b.livingM2)} m²).`),
+  measure('hall', 'Less hallway', (m) => -m.circulationPct,
+    (m) => `Only ${m.circulationPct}% of the floor is hall, landing and stair.`,
+    (m, b) => `More of the floor goes to halls and stairs (${m.circulationPct}% against ${b.circulationPct}%).`),
 ];
 
 /** Fit to the person's taste and priorities, on top of the engine's review score. */
@@ -278,8 +276,7 @@ export function conceptSet(plot: Plot, briefIn: Partial<DesignBrief>, prefs: Pic
   const designs = (unseen.length ? unseen : passing).filter((d) => !seen.has(d.id) && !!seen.add(d.id));
   if (!designs.length) return { options: [], note: generateDesigns(plot, briefIn, cfg).notes[0] ?? 'Nothing fits this plot with this brief.', considered: 0 };
   const metrics = new Map(designs.map((d) => [d.id, conceptMetrics(d)]));
-  const all = [...metrics.values()];
-  const prefScore = new Map(designs.map((d) => [d.id, preferenceFit(metrics.get(d.id)!, all, prefs)]));
+  const prefScore = new Map(designs.map((d) => [d.id, preferenceFit(metrics.get(d.id)!, [...metrics.values()], prefs)]));
   // An AI designer's designs lead, then (asked for new ideas) the solver's, then review score plus fit.
   const fit = (d: Design) => d.review.score + 2 * prefScore.get(d.id)! + (fresh.includes(d) ? 6 : 0) + (opts.extra?.includes(d) ? 1000 : 0);
   const courtWanted = prefs.taste === 'tropical' || wants('privacy') || wants('garden');
@@ -365,7 +362,7 @@ export interface Shaped { choice: string; effect: string }
 
 /** Two or three of the person's choices and what each really did in this design. */
 export function shapedBy(d: Design, prefs: Preferences, m: ConceptMetrics = conceptMetrics(d)): Shaped[] {
-  const out: Shaped[] = [];
+  const out: Shaped[] = []; const say = (choice: string, effect: string) => out.push({ choice, effect });
   const count = (kind: string) => d.elements.filter((e) => e.kind === kind).length;
   if (prefs.taste) {
     const verandas = count('veranda'), screens = count('screen'), tall = d.rooms.filter((r) => r.glazing === 'full-height').length;
@@ -376,37 +373,31 @@ export function shapedBy(d: Design, prefs: Preferences, m: ConceptMetrics = conc
     if (count('porch')) bits.push('an entrance porch on columns'); else if (count('canopy')) bits.push('a crisp entrance canopy');
     if (count('feature-wall')) bits.push('a stone feature wall by the door');
     if (tall) bits.push(`floor-to-ceiling glass in ${plural(tall, 'room')}`);
-    out.push({ choice: `${prefs.tasteChosenForMe ? 'Kọ́léNest chose' : 'You chose'} ${TASTES[prefs.taste].label}`, effect: `${bits.slice(0, 4).join(', ')}.`.replace(/^./, (c) => c.toUpperCase()) });
+    say(`${prefs.tasteChosenForMe ? 'Kọ́léNest chose' : 'You chose'} ${TASTES[prefs.taste].label}`, `${bits.slice(0, 4).join(', ')}.`.replace(/^./, (c) => c.toUpperCase()));
   }
   for (const p of prefs.priorities) {
-    if (p === 'garden') out.push({ choice: `You asked for a ${PRIORITIES.garden.label.toLowerCase()}`, effect: `${m.openPct}% of your plot (${Math.round(m.openM2)} m²) stays open, ${Math.round(m.gardenM2)} m² of it behind the house.` });
+    if (p === 'garden') say(`You asked for a ${PRIORITIES.garden.label.toLowerCase()}`, `${m.openPct}% of your plot (${Math.round(m.openM2)} m²) stays open, ${Math.round(m.gardenM2)} m² of it behind the house.`);
     if (p === 'privacy') {
       const beds = mainBedrooms(d); const front = boundsOf(houseBlocks(d)).y0;
-      out.push({ choice: 'You asked for more privacy', effect: `${beds.filter((r) => r.y >= front + 3).length} of ${beds.length} bedrooms sit behind the front rooms, away from the street${m.form === 'L' || m.form === 'T' ? ', in their own wing' : ''}.` });
+      say('You asked for more privacy', `${beds.filter((r) => r.y >= front + 3).length} of ${beds.length} bedrooms sit behind the front rooms, away from the street${m.form === 'L' || m.form === 'T' ? ', in their own wing' : ''}.`);
     }
-    if (p === 'host') out.push({ choice: 'You wanted room to host', effect: `Living and dining together are ${Math.round(m.livingM2)} m²${m.outdoorRoomM2 ? `, opening to ${m.outdoorRoomM2} m² of covered terrace` : ''}.` });
+    if (p === 'host') say('You wanted room to host', `Living and dining together are ${Math.round(m.livingM2)} m²${m.outdoorRoomM2 ? `, opening to ${m.outdoorRoomM2} m² of covered terrace` : ''}.`);
   }
   if (prefs.purpose && out.length < 3) {
     const main = mainBedrooms(d); const beds = main.length;
     const suites = main.filter((r) => d.rooms.some((e) => e.kind === 'ensuite' && doorBetween(d.openings, e, r))).length;
-    if (prefs.purpose === 'family' && beds) out.push({ choice: 'A home for your family', effect: `${suites >= beds ? `Every one of the ${beds} bedrooms has its own bathroom` : `${beds} bedrooms, ${suites} ensuite`}${d.rooms.some((r) => r.kind === 'lounge' && r.storey > 0) ? ', with a family lounge upstairs' : ''}.` });
-    if (prefs.purpose === 'tenants' || prefs.purpose === 'both') out.push({ choice: prefs.purpose === 'both' ? 'For your family and tenants' : 'A building for tenants', effect: `${Math.round(m.grossFloorM2)} m² of floor with ${m.circulationPct}% in halls and stairs, so most of what you build is lettable.` });
-    if (prefs.purpose === 'own' || prefs.purpose === 'community') out.push({ choice: prefs.purpose === 'own' ? 'For your own use' : 'For a community', effect: `${BUILDING_TYPES[d.brief.type].label} on ${d.storeys} floor${d.storeys > 1 ? 's' : ''}, ${Math.round(m.grossFloorM2)} m², with ${m.openPct}% of the plot left open.` });
+    if (prefs.purpose === 'family' && beds) say('A home for your family', `${suites >= beds ? `Every one of the ${beds} bedrooms has its own bathroom` : `${beds} bedrooms, ${suites} ensuite`}${d.rooms.some((r) => r.kind === 'lounge' && r.storey > 0) ? ', with a family lounge upstairs' : ''}.`);
+    if (prefs.purpose === 'tenants' || prefs.purpose === 'both') say(prefs.purpose === 'both' ? 'For your family and tenants' : 'A building for tenants', `${Math.round(m.grossFloorM2)} m² of floor with ${m.circulationPct}% in halls and stairs, so most of what you build is lettable.`);
+    if (prefs.purpose === 'own' || prefs.purpose === 'community') say(prefs.purpose === 'own' ? 'For your own use' : 'For a community', `${BUILDING_TYPES[d.brief.type].label} on ${d.storeys} floor${d.storeys > 1 ? 's' : ''}, ${Math.round(m.grossFloorM2)} m², with ${m.openPct}% of the plot left open.`);
   }
-  if (out.length < 2) out.push({ choice: `Your ${sizeOf(d.plot)} plot`, effect: `The building covers ${m.coveragePct}% of it and sits ${r1(boundsOf(houseBlocks(d)).y0)} m back from the street${d.parking.length ? `, with parking for ${d.parking.length}` : ''}.` });
+  if (out.length < 2) say(`Your ${sizeOf(d.plot)} plot`, `The building covers ${m.coveragePct}% of it and sits ${r1(boundsOf(houseBlocks(d)).y0)} m back from the street${d.parking.length ? `, with parking for ${d.parking.length}` : ''}.`);
   return out.slice(0, 3);
 }
 
 
-/** Plot sizes people know, largest first (metres). */
-export const COMMON_PLOTS: { label: string; plot: Plot }[] = [
-  { label: '100 × 100 ft', plot: { widthM: 30.48, depthM: 30.48 } },
-  { label: '60 × 120 ft', plot: { widthM: 18.29, depthM: 36.58 } },
-  { label: '50 × 100 ft', plot: { widthM: 15.24, depthM: 30.48 } },
-  { label: '40 × 80 ft', plot: { widthM: 12.19, depthM: 24.38 } },
-  { label: '50 × 50 ft', plot: { widthM: 15.24, depthM: 15.24 } },
-  { label: '30 × 60 ft', plot: { widthM: 9.14, depthM: 18.29 } },
-];
+const ft = (w: number, d: number) => ({ label: `${w} × ${d} ft`, plot: { widthM: r2(w * 0.3048), depthM: r2(d * 0.3048) } });
+/** Plot sizes people know, largest first. */
+export const COMMON_PLOTS: { label: string; plot: Plot }[] = [ft(100, 100), ft(60, 120), ft(50, 100), ft(40, 80), ft(50, 50), ft(30, 60)];
 
 export interface RevisedBrief {
   fits: boolean;
@@ -419,6 +410,7 @@ export interface RevisedBrief {
 }
 
 type Step = { label: string; apply: (b: DesignBrief) => DesignBrief | null; protects: string };
+const without = (k: 'study' | 'bq', label: string): Step => ({ label, protects: k, apply: (b) => (b[k] ? { ...b, [k]: false } : null) });
 
 /**
  * Shrinks the plot (to the size given, or the next common sizes down) or the building, keeping what the person
@@ -433,15 +425,13 @@ export function reviseBrief(plot: Plot, briefIn: Partial<DesignBrief>, revision:
   const plots: Plot[] = opts.toPlot ? [opts.toPlot]
     : revision.smaller.includes('plot') ? COMMON_PLOTS.map((p) => p.plot).filter((p) => p.widthM * p.depthM < plot.widthM * plot.depthM - 1).slice(0, 3)
       : [plot];
-  const all: Step[] = [
+  const steps = ([
     ...brief.features.filter((f) => !keep.has(f)).map((f): Step => ({ label: `no ${FEATURES[f as FeatureKey].label.toLowerCase()}`, protects: f, apply: (b) => (b.features.includes(f) ? { ...b, features: b.features.filter((x) => x !== f) } : null) })),
-    { label: 'no study', protects: 'study', apply: (b) => (b.study ? { ...b, study: false } : null) },
-    { label: "no boys' quarters", protects: 'bq', apply: (b) => (b.bq ? { ...b, bq: false } : null) },
+    without('study', 'no study'), without('bq', "no boys' quarters"),
     { label: 'one parking space fewer', protects: 'parking', apply: (b) => (b.parking > 1 ? { ...b, parking: b.parking - 1 } : null) },
     { label: 'one more storey', protects: 'storeys', apply: (b) => (b.storeys < info.storeys.max && (isHouse(b.type) ? b.storeys < 3 : true) ? normaliseBrief({ ...b, storeys: b.storeys + 1, ...(b.type === 'bungalow' ? { type: 'duplex' as const } : {}) }) : null) },
     { label: 'one bedroom fewer', protects: 'bedrooms', apply: (b) => (info.bedrooms && b.bedrooms > Math.max(2, info.bedrooms.min) ? { ...b, bedrooms: b.bedrooms - 1 } : null) },
-  ];
-  const steps = all.filter((x) => !keep.has(x.protects));
+  ] satisfies Step[]).filter((x) => !keep.has(x.protects));
   const kept = [...keep].filter((k) => (k in FEATURES ? brief.features.includes(k as FeatureKey) : k === 'study' ? brief.study : k === 'bq' ? brief.bq : true));
   let last: RevisedBrief | null = null;
   for (const p of plots) {
