@@ -6,7 +6,7 @@ import { type Services } from '../http/route.js';
 import { conflict, forbidden, notify, publish, unprocessable } from '../platform/platform.js';
 import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { json, type Row } from './rows.js';
-import { act, insert, pick, routes, rowOr404 } from './shared.js';
+import { act, insert, pick, routes, rowOr404, staff } from './shared.js';
 
 /** Transaction reviews (spec §13.4): once per side, hidden until both reviewed or the window closes; one reply. */
 
@@ -98,7 +98,7 @@ export function registerTransactionReviews(app: FastifyInstance, s: Services) {
   });
 
   // moderation (held and reported reviews)
-  api('GET', '/v1/moderation/transaction-reviews', { auth: 'staff', staffRoles: STAFF_ACCESS.moderation, systemContext: true }, async ({ sql }) => {
+  api('GET', '/v1/moderation/transaction-reviews', { ...staff(STAFF_ACCESS.moderation) }, async ({ sql }) => {
     const rows = await many(sql, `select t.*, o.name as provider, u.display_name as author,
         (select count(*)::int from reports r where r.target_type = 'transaction_review' and r.target_id = t.id and r.status = 'open') as open_reports
       from transaction_reviews t join organizations o on o.id = t.provider_org_id join users u on u.id = t.author_user_id
@@ -114,9 +114,7 @@ export function registerTransactionReviews(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/moderation/transaction-reviews/:id/decide', {
-    auth: 'staff',
-    staffRoles: STAFF_ACCESS.moderation,
-    systemContext: true,
+    ...staff(STAFF_ACCESS.moderation),
     successStatus: 200,
     body: z.object({ publish: z.boolean(), reasonCode: removalReason.optional(), note: z.string().trim().min(3).max(500) }),
   }, async ({ sql, params, body, user }) => {

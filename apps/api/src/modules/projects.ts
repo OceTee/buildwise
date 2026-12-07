@@ -8,7 +8,7 @@ import { type Actor, type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notFound, notify, publish } from '../platform/platform.js';
 import { actingOrg } from './identity.js';
 import { json, type Row } from './rows.js';
-import { act, pick, routes, rowOr404 } from './shared.js';
+import { act, pick, routes, rowOr404, staff } from './shared.js';
 
 /** Projects, membership, invitations and staff access (spec §7, §10.1). */
 
@@ -223,9 +223,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
 
   // staff access sessions (§7.6)
   api('POST', '/v1/staff/access-sessions', {
-    auth: 'staff',
-    staffRoles: STAFF_ACCESS.projectAccess,
-    systemContext: true,
+    ...staff(STAFF_ACCESS.projectAccess),
     body: z.object({ projectId: z.uuid(), reasonCode: z.enum(['support_request', 'verification', 'case_investigation', 'review_assignment', 'security']), ticket: z.string().trim().min(3).max(80) }),
   }, async ({ sql, body, user }) => {
     const p = await projectRow(sql, body.projectId);

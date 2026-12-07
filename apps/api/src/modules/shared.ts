@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { ZodType } from 'zod';
-import { formatMoney, orderMachine, type OrderCommand } from '@bw/domain';
+import { formatMoney, orderMachine, type OrderCommand, type StaffRole } from '@bw/domain';
 import { count, iso, one, type Sql } from '../db/database.js';
 import { idParams, route, type RouteDef, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, notFound, publish } from '../platform/platform.js';
@@ -19,6 +19,9 @@ export const routes = (app: FastifyInstance, s: Services) =>
     method: RouteDef<B, Q, P, A>['method'], url: string, opts: Omit<RouteDef<B, Q, P, A>, 'method' | 'url' | 'auth' | 'handler'> & { auth?: A },
     handler: RouteDef<B, Q, P, A>['handler'],
   ) => route(app, s, { method, url, auth: 'user' as A, params: (url.includes(':id') ? idParams : undefined) as P, ...opts, handler });
+
+/** Options of a staff route: who may call it, in system context. */
+export const staff = (staffRoles: readonly StaffRole[]) => ({ auth: 'staff' as const, staffRoles, systemContext: true });
 
 /** An audit entry by `actor` on one target. */
 export const act = (sql: Sql, actor: string | null, action: string, targetType: string, targetId: string, more: { reason?: string | null; metadata?: Record<string, unknown> } = {}) =>

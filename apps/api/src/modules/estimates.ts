@@ -6,7 +6,7 @@ import { type Actor, type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notFound, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { projectAccess, projectRow } from './projects.js';
 import { dec, json, type Row } from './rows.js';
-import { act, insert, invalid, moneyOf, nextNumber, pick, routes, rowOr404 } from './shared.js';
+import { act, insert, invalid, moneyOf, nextNumber, pick, routes, rowOr404, staff } from './shared.js';
 
 /** Estimates, review, catalog and rates, record-only payments (spec §9.1, §10.3, §11, §14.1). */
 
@@ -501,7 +501,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   // reviewer queue and assignment (staff)
-  api('GET', '/v1/review/queue', { auth: 'staff', staffRoles: STAFF_ACCESS.estimateReview, systemContext: true }, async ({ sql, user }) => {
+  api('GET', '/v1/review/queue', { ...staff(STAFF_ACCESS.estimateReview) }, async ({ sql, user }) => {
     if (!reviewStaff(user.staffRole)) throw forbidden();
     const waiting = await many(sql,
       `select v.id, v.estimate_id, v.number, v.state, v.created_at, v.updated_at, e.title, p.id as project_id, p.name as project_name, p.building_use, p.area_code,
@@ -532,9 +532,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/review/assignments', {
-    auth: 'staff',
-    staffRoles: STAFF_ACCESS.estimateReview,
-    systemContext: true,
+    ...staff(STAFF_ACCESS.estimateReview),
     body: z.object({ versionId: z.uuid(), reviewerUserId: z.uuid(), kind: z.enum(['primary', 'second']) }),
   }, async ({ sql, body, user }) => {
     if (!reviewStaff(user.staffRole)) throw forbidden();
@@ -562,15 +560,13 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     return { assigned: true };
   });
 
-  api('GET', '/v1/review/reviewers', { auth: 'staff', staffRoles: STAFF_ACCESS.estimateReview, systemContext: true }, async ({ sql }) => ({
+  api('GET', '/v1/review/reviewers', { ...staff(STAFF_ACCESS.estimateReview) }, async ({ sql }) => ({
     items: (await many(sql, `select u.id, u.display_name, (select count(*)::int from review_assignments a where a.reviewer_user_id = u.id and a.status = 'active') as active from users u where u.is_staff and u.staff_role = 'qs_reviewer' and u.status = 'active' order by u.display_name`))
       .map((u) => ({ id: u.id, name: u.display_name, activeAssignments: u.active })),
   }));
 
   api('POST', '/v1/admin/reviewer-qualifications', {
-    auth: 'staff',
-    staffRoles: STAFF_ACCESS.admin,
-    systemContext: true,
+    ...staff(STAFF_ACCESS.admin),
     body: z.object({ userId: z.uuid(), classCode: z.string().max(40), credential: z.string().trim().min(3).max(200), validUntil: z.iso.date().optional() }),
   }, async ({ sql, body, user }) => {
     if (user.staffRole !== 'ops_admin') throw forbidden('Only operations admins record reviewer qualifications.');
@@ -615,9 +611,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/admin/catalog-items', {
-    auth: 'staff',
-    staffRoles: STAFF_ACCESS.admin,
-    systemContext: true,
+    ...staff(STAFF_ACCESS.admin),
     body: z.object({ code: z.string().trim().regex(/^[a-z0-9-]{2,40}$/), name: z.string().trim().min(2).max(160), section: z.string().max(30), unit: z.string().max(20), rateCategory: z.enum(['volatile', 'general', 'labour']), specification: z.string().max(300).optional() }),
   }, async ({ sql, body, user }) => {
     if (user.staffRole !== 'ops_admin') throw forbidden('Only operations admins manage the catalog.');
@@ -632,9 +626,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/admin/rate-observations', {
-    auth: 'staff',
-    staffRoles: STAFF_ACCESS.estimateReview,
-    systemContext: true,
+    ...staff(STAFF_ACCESS.estimateReview),
     body: z.object({
       catalogItemId: z.uuid(), regionCode: z.string().max(20), sourceClass: z.enum(SOURCE_CLASSES), rate: z.string().max(24),
       observedAt: z.iso.date(), validUntil: z.iso.date().optional(), includesDelivery: z.boolean().default(false), includesTax: z.boolean().default(false), reference: z.string().trim().min(3).max(300),
@@ -658,9 +650,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
 
   // Website prices become rate evidence: only live listings with a fresh price and a comparable unit (§3.17, §11.3).
   api('POST', '/v1/admin/rate-observations/from-listings', {
-    auth: 'staff',
-    staffRoles: STAFF_ACCESS.estimateReview,
-    systemContext: true,
+    ...staff(STAFF_ACCESS.estimateReview),
     body: z.object({ catalogItemId: z.uuid(), categorySlug: z.string().max(60) }),
   }, async ({ sql, body, user }) => {
     if (!reviewStaff(user.staffRole)) throw forbidden();

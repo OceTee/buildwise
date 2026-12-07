@@ -6,7 +6,7 @@ import { type Actor, type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notFound, notify, publish, unprocessable } from '../platform/platform.js';
 import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { type Row } from './rows.js';
-import { act, fresh, insert, pick, ref, required, routes, rowOr404 } from './shared.js';
+import { act, fresh, insert, pick, ref, required, routes, rowOr404, staff } from './shared.js';
 
 /** Supplier cases (spec §9.10, §13.3): one appeal, decided by someone else; safety cases (S1) skip triage and page on-call. */
 
@@ -245,9 +245,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
 
   // staff (moderation area, system context)
   api('GET', '/v1/moderation/cases', {
-    auth: 'staff',
-    staffRoles: STAFF_ACCESS.cases,
-    systemContext: true,
+    ...staff(STAFF_ACCESS.cases),
     query: z.object({ view: z.enum(['open', 'appeals', 'closed']).default('open') }),
   }, async ({ sql, query, user }) => {
     const states = query.view === 'open' ? OPEN : query.view === 'appeals' ? ['appealed', 'under_appeal_review'] : ['resolved', 'final'];
@@ -268,7 +266,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
     };
   });
 
-  api('GET', '/v1/moderation/cases/:id', { auth: 'staff', staffRoles: STAFF_ACCESS.cases, systemContext: true }, async ({ sql, params, user }) => {
+  api('GET', '/v1/moderation/cases/:id', { ...staff(STAFF_ACCESS.cases) }, async ({ sql, params, user }) => {
     const c = await rowOr404(sql, 'cases', params.id, 'Case');
     const o = (await one(sql, `select o.*, r.title as rfq_title, r.area_code from orders o join rfqs r on r.id = o.rfq_id where o.id = $1`, [c.order_id]))!;
     const org = await one(sql, `select name, handle from organizations where id = $1`, [c.provider_org_id]);
@@ -292,9 +290,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/moderation/cases/:id/messages', {
-    auth: 'staff',
-    staffRoles: STAFF_ACCESS.cases,
-    systemContext: true,
+    ...staff(STAFF_ACCESS.cases),
     body: z.object({ body: z.string().trim().min(2).max(4000), internal: z.boolean().default(false) }),
   }, async ({ sql, params, body, user }) => {
     const c = await rowOr404(sql, 'cases', params.id, 'Case');
@@ -319,9 +315,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/moderation/cases/:id/commands/:command', {
-    auth: 'staff',
-    staffRoles: STAFF_ACCESS.cases,
-    systemContext: true,
+    ...staff(STAFF_ACCESS.cases),
     successStatus: 200,
     params: z.object({ id: z.uuid(), command: z.enum(STAFF_CASE_COMMANDS as [CaseCommand, ...CaseCommand[]]) }),
     body: commandBody,

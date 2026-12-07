@@ -14,7 +14,7 @@ import { clientPolicy } from './supplier-lists.js';
 import { contractCloseCheck, createFirstRevision } from './contracts.js';
 import { createPackage, packageOf, packageInput, openTender, tenderClientExtras, tenderComparisonExtras, tenderProviderExtras, type PackageBody } from './tenders.js';
 import { day, dec, json, today, type Row } from './rows.js';
-import { act, fresh, insert, invalid, manages, moneyOf, nextNumber, orderRef, pick, ref, required, routes, rowOr404, totalDisplays, totalStrings } from './shared.js';
+import { act, fresh, insert, invalid, manages, moneyOf, nextNumber, orderRef, pick, ref, required, routes, rowOr404, staff, totalDisplays, totalStrings } from './shared.js';
 import { toLine } from './estimates.js';
 
 /** Structured procurement (spec §3.17, §9.2–§9.4, §10.4 steps 1–7, §13.1, §13.5, §14.1). */
@@ -583,7 +583,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
   });
 
   // Assisted sourcing queue (§13.1.6): staff see the request, not the project's documents.
-  api('GET', '/v1/admin/assisted-sourcing', { auth: 'staff', staffRoles: STAFF_ACCESS.marketplace, systemContext: true }, async ({ sql }) => ({
+  api('GET', '/v1/admin/assisted-sourcing', { ...staff(STAFF_ACCESS.marketplace) }, async ({ sql }) => ({
     items: (await many(sql, `select r.id, r.title, r.category_slug, r.area_code, r.deadline, r.state, r.assisted_sourcing_requested_at, r.assisted_sourcing_note,
         (select count(*)::int from rfq_invitations i where i.rfq_id = r.id and i.state <> 'revoked') as invited
       from rfqs r where r.assisted_sourcing_requested_at is not null and r.state in ('draft', 'published') order by r.assisted_sourcing_requested_at`))

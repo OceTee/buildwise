@@ -5,7 +5,7 @@ import { iso, many, type Sql } from '../db/database.js';
 import { type Services } from '../http/route.js';
 import { lineFromRow, qvDomain } from './procurement.js';
 import { type Row } from './rows.js';
-import { pick, routes } from './shared.js';
+import { pick, routes, staff } from './shared.js';
 
 /** Liquidity for the R3 exit gate (§25): RFQs with three like-for-like (`compareQuotes`) responses within the window. */
 
@@ -48,9 +48,7 @@ export async function liquidityInputs(sql: Sql, s: Services, since: Date): Promi
 export function registerLiquidity(app: FastifyInstance, s: Services) {
   const api = routes(app, s);
   api('GET', '/v1/moderation/liquidity', {
-    auth: 'staff',
-    staffRoles: STAFF_ACCESS.marketplace,
-    systemContext: true,
+    ...staff(STAFF_ACCESS.marketplace),
     query: z.object({ weeks: z.coerce.number().int().min(1).max(104).optional() }),
   }, async ({ sql, query }) => {
     const cfg = s.pack.liquidity;
