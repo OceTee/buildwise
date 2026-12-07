@@ -6,7 +6,7 @@ import { type Actor, type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notFound, notify, publish, unprocessable } from '../platform/platform.js';
 import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { type Row } from './rows.js';
-import { act, fresh, insert, ref, required, routes, rowOr404 } from './shared.js';
+import { act, fresh, insert, pick, ref, required, routes, rowOr404 } from './shared.js';
 
 /**
  * Trust and safety cases, R3 third slice (spec §9.10, §13.3). A contested discrepancy or a disputed order becomes a
@@ -23,8 +23,7 @@ const caseOutcome = z.enum(CASE_OUTCOME_KEYS as [CaseOutcome, ...CaseOutcome[]])
 const OPEN = OPEN_CASE_STATES as readonly string[];
 
 const times = (c: Row) => ({
-  state: c.state as CaseState, severity: c.severity as Severity, openedAt: iso(c.created_at)!, responseDueAt: iso(c.response_due_at), firstResponseAt: iso(c.first_response_at),
-  decidedAt: iso(c.decided_at), appealedAt: iso(c.appealed_at),
+  state: c.state as CaseState, severity: c.severity as Severity, openedAt: iso(c.created_at)!, ...pick(c, 'response_due_at:iso first_response_at:iso decided_at:iso appealed_at:iso'),
 });
 
 // ---------------------------------------------------------------- people on each side
@@ -98,16 +97,16 @@ async function discrepancyOf(sql: Sql, c: Row) {
   const line = await one(sql, `select description, unit from delivery_lines where delivery_id = $1 and line_key = $2`, [x.delivery_id, x.line_key]);
   return {
     id: x.id, delivery: ref('DEL', x.delivery_number), kind: x.kind, kindLabel: DISCREPANCY_LABEL[x.kind as DiscrepancyKind], quantity: String(x.quantity).replace(/\.?0+$/, ''),
-    description: line?.description ?? '', unit: line?.unit ?? '', note: x.note, supplierResponse: x.supplier_response, state: x.state,
+    description: line?.description ?? '', unit: line?.unit ?? '', ...pick(x, 'note supplier_response state'),
   };
 }
 
 function base(s: Services, c: Row, o: Row) {
   const clock = caseClock(times(c), new Date(), s.pack.cases);
-  const standing = standingOutcome({ outcome: c.outcome, appealOutcome: c.appeal_outcome, appealNewOutcome: c.appeal_new_outcome });
+  const standing = standingOutcome(pick(c, 'outcome appeal_outcome appeal_new_outcome'));
   return {
     id: c.id, number: c.number, reference: caseRef(c.number), type: c.type, typeLabel: caseTypeLabel(c.type), severity: c.severity, severityLabel: SEVERITY_LABEL[c.severity as Severity],
-    state: c.state, stateLabel: CASE_STATE_LABEL[c.state as CaseState], source: c.source, summary: c.summary, raisedSide: c.raised_side, safety: c.safety,
+    state: c.state, stateLabel: CASE_STATE_LABEL[c.state as CaseState], ...pick(c, 'source summary raised_side safety'),
     emergencyMessage: c.safety ? s.pack.cases.emergencyMessage : null, version: c.version,
     order: { id: o.id, reference: ref('PO', o.number), state: o.state },
     openedAt: iso(c.created_at), responseDueAt: iso(c.response_due_at), firstResponseAt: iso(c.first_response_at), responseOverdue: clock.responseOverdue,

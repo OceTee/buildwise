@@ -8,8 +8,8 @@ import { openCase } from './cases.js';
 import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { milestonePaymentCheck } from './contracts.js';
 import { orderFilesOf } from './order-files.js';
-import { day, dec, json, q3, today, type Row } from './rows.js';
-import { act, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, orderRef, ref, required, routes, rowOr404, totalStrings } from './shared.js';
+import { dec, json, q3, today, type Row } from './rows.js';
+import { act, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, orderRef, pick, ref, required, routes, rowOr404, totalStrings } from './shared.js';
 
 /**
  * Fulfilment, R3 second slice (spec §9.4, §10.4 steps 7–9, §14.1, §22.6): deliveries booked into slots, consignments
@@ -37,13 +37,13 @@ export async function loadFulfilment(sql: Sql, o: Row) {
   const iRows = await rows('supplier_invoices', 'created_at, id');
   const ilRows = await rows('supplier_invoice_lines', 'position');
   const deliveries: DeliveryRecord[] = dRows.map((d) => ({
-    id: d.id, state: d.state, receivedAt: iso(d.received_at),
+    ...pick(d, 'id state received_at:iso'),
     lines: dlRows.filter((l) => l.delivery_id === d.id).map((l) => ({
       lineKey: l.line_key, scheduled: dec(l.scheduled_qty), dispatched: decOrNull(l.dispatched_qty), received: decOrNull(l.received_qty), accepted: decOrNull(l.accepted_qty), rejected: decOrNull(l.rejected_qty),
     })),
     discrepancies: ddRows.filter((x) => x.delivery_id === d.id).map((x) => ({ id: x.id, deliveryId: d.id, lineKey: x.line_key, kind: x.kind, quantity: dec(x.quantity), state: x.state, resolution: x.resolution })),
   }));
-  const returns: ReturnRecord[] = rRows.map((r) => ({ id: r.id, state: r.state, discrepancyId: r.discrepancy_id, lines: rlRows.filter((l) => l.return_id === r.id).map((l) => ({ lineKey: l.line_key, quantity: dec(l.quantity) })) }));
+  const returns: ReturnRecord[] = rRows.map((r) => ({ ...pick(r, 'id state discrepancy_id'), lines: rlRows.filter((l) => l.return_id === r.id).map((l) => ({ lineKey: l.line_key, quantity: dec(l.quantity) })) }));
   const progress = fulfilmentProgress(lines, deliveries, returns);
   return { terms, lines, deliveryTerms: orderDeliveryTerms(terms), dRows, dlRows, ddRows, rRows, rlRows, iRows, ilRows, deliveries, returns, progress };
 }
@@ -51,7 +51,7 @@ type Loaded = Awaited<ReturnType<typeof loadFulfilment>>;
 
 function invoiceInput(inv: Row, ilRows: Row[]): InvoiceInput {
   return {
-    lines: ilRows.filter((l) => l.invoice_id === inv.id).map((l) => ({ lineKey: l.line_key, description: l.description, unit: l.unit, quantity: dec(l.quantity), unitPriceMinor: BigInt(l.unit_price_minor), taxRatePct: Number(l.tax_rate_pct) })),
+    lines: ilRows.filter((l) => l.invoice_id === inv.id).map((l) => ({ ...pick(l, 'line_key description unit'), quantity: dec(l.quantity), unitPriceMinor: BigInt(l.unit_price_minor), taxRatePct: Number(l.tax_rate_pct) })),
     deliveryMinor: BigInt(inv.delivery_minor), deliveryTaxRatePct: Number(inv.delivery_tax_rate_pct), statedTotalMinor: BigInt(inv.stated_total_minor),
   };
 }
@@ -66,7 +66,7 @@ function matchJson(m: ThreeWayMatch) {
   return {
     status: m.status, notes: m.notes, expectedMinor: String(m.expectedMinor), statedTotalMinor: String(m.statedTotalMinor), totals: totalStrings(m.totals),
     lines: m.lines.map((l) => ({
-      lineKey: l.lineKey, description: l.description, unit: l.unit, ordered: q3(l.ordered), received: q3(l.received), accepted: q3(l.accepted), awaitingInspection: q3(l.awaitingInspection),
+      ...pick(l, 'lineKey description unit'), ordered: q3(l.ordered), received: q3(l.received), accepted: q3(l.accepted), awaitingInspection: q3(l.awaitingInspection),
       previouslyInvoiced: q3(l.previouslyInvoiced), invoiced: q3(l.invoiced), orderUnitPriceMinor: l.orderUnitPriceMinor == null ? null : String(l.orderUnitPriceMinor),
       invoiceUnitPriceMinor: String(l.invoiceUnitPriceMinor), amountMinor: String(l.amountMinor), variances: l.variances,
     })),
@@ -167,21 +167,19 @@ function fulfilmentView(s: Services, side: OrderSide, f: Loaded, payments: Row[]
   const deliveries = f.dRows.map((d) => {
     const overdue = d.state === 'received' && d.received_at && now - new Date(String(d.received_at)).getTime() > cfg.inspectionWindowHours * 3_600_000;
     return {
-      id: d.id, number: d.number, reference: ref('DEL', d.number), state: d.state, version: d.version,
-      scheduledDate: day(d.scheduled_date), slot: slot(d.slot_code), instructions: d.instructions, rescheduleCount: d.reschedule_count,
+      id: d.id, number: d.number, reference: ref('DEL', d.number), ...pick(d, 'state version scheduled_date:day'), slot: slot(d.slot_code), instructions: d.instructions, rescheduleCount: d.reschedule_count,
       consignment: d.dispatched_at ? { reference: d.consignment_ref, vehicle: d.vehicle, driverName: d.driver_name, notes: d.dispatch_notes, dispatchedAt: iso(d.dispatched_at) } : null,
       arrivedAt: iso(d.arrived_at),
       pod: d.received_at ? { receivedBy: d.received_by_name, receivedAt: iso(d.received_at), recordedAt: iso(d.pod_recorded_at), notes: d.pod_notes, proofRevisionId: d.pod_proof_revision_id, hash: d.pod_hash } : null,
       inspection: d.inspected_at ? { at: iso(d.inspected_at), notes: d.inspection_notes } : null,
       inspectionOverdue: !!overdue, cancelReason: d.cancel_reason,
       lines: f.dlRows.filter((l) => l.delivery_id === d.id).map((l) => ({
-        lineKey: l.line_key, description: l.description, unit: l.unit, unitLabel: unitLabel(l.unit),
+        ...pick(l, 'line_key description unit'), unitLabel: unitLabel(l.unit),
         scheduled: q3(dec(l.scheduled_qty)), dispatched: q3(decOrNull(l.dispatched_qty)), received: q3(decOrNull(l.received_qty)), accepted: q3(decOrNull(l.accepted_qty)), rejected: q3(decOrNull(l.rejected_qty)),
       })),
       discrepancies: f.ddRows.filter((x) => x.delivery_id === d.id).map((x) => ({
         id: x.id, lineKey: x.line_key, description: lineOf(f, x.line_key)?.description ?? '', unitLabel: unitLabel(lineOf(f, x.line_key)?.unit ?? ''), kind: x.kind, kindLabel: DISCREPANCY_LABEL[x.kind as DiscrepancyKind],
-        quantity: q3(dec(x.quantity)), note: x.note, state: x.state, supplierResponse: x.supplier_response, respondedAt: iso(x.responded_at),
-        resolution: x.resolution, resolutionLabel: x.resolution ? RESOLUTION_LABEL[x.resolution as keyof typeof RESOLUTION_LABEL] : null, resolutionNote: x.resolution_note, resolvedAt: iso(x.resolved_at),
+        quantity: q3(dec(x.quantity)), ...pick(x, 'note state supplier_response responded_at:iso resolution'), resolutionLabel: x.resolution ? RESOLUTION_LABEL[x.resolution as keyof typeof RESOLUTION_LABEL] : null, resolutionNote: x.resolution_note, resolvedAt: iso(x.resolved_at),
         commands: orderOpen ? discrepancyMachine.commandsFrom(x.state).filter((c) => allowed(DISCREPANCY_ACTOR[c], side)) : [],
         returnable: x.kind !== 'shortage' && !f.rRows.some((r) => r.discrepancy_id === x.id && !['rejected', 'cancelled'].includes(r.state)),
       })),
@@ -189,9 +187,8 @@ function fulfilmentView(s: Services, side: OrderSide, f: Loaded, payments: Row[]
     };
   });
   const returns = f.rRows.map((r) => ({
-    id: r.id, number: r.number, reference: ref('RET', r.number), state: r.state, version: r.version, reason: r.reason, supplierNote: r.supplier_note,
-    discrepancyId: r.discrepancy_id, delivery: r.delivery_id ? ref('DEL', f.dRows.find((d) => d.id === r.delivery_id)?.number ?? 0) : null,
-    createdAt: iso(r.created_at), decidedAt: iso(r.decided_at), collectedAt: iso(r.collected_at),
+    id: r.id, number: r.number, reference: ref('RET', r.number), ...pick(r, 'state version reason supplier_note discrepancy_id'), delivery: r.delivery_id ? ref('DEL', f.dRows.find((d) => d.id === r.delivery_id)?.number ?? 0) : null,
+    ...pick(r, 'created_at:iso decided_at:iso collected_at:iso'),
     lines: f.rlRows.filter((l) => l.return_id === r.id).map((l) => ({ lineKey: l.line_key, description: l.description, unitLabel: unitLabel(l.unit), quantity: q3(dec(l.quantity)) })),
     commands: orderOpen ? returnMachine.commandsFrom(r.state).filter((c) => allowed(RETURN_ACTOR[c], side)) : [],
   }));
@@ -199,8 +196,7 @@ function fulfilmentView(s: Services, side: OrderSide, f: Loaded, payments: Row[]
     const m = json<Row>(i.match);
     const show = (minor: string) => money(minor, i.currency).display;
     return {
-      id: i.id, invoiceNumber: i.invoice_number, issuedOn: day(i.issued_on), dueOn: day(i.due_on), state: i.state, version: i.version,
-      notes: i.notes, submittedAt: iso(i.created_at), decisionReason: i.decision_reason, decidedAt: iso(i.decided_at), snapshotHash: i.snapshot_hash,
+      ...pick(i, 'id invoice_number issued_on:day due_on:day state version notes'), submittedAt: iso(i.created_at), ...pick(i, 'decision_reason decided_at:iso snapshot_hash'),
       total: money(i.stated_total_minor, i.currency),
       match: {
         ...m, matchedAt: iso(i.matched_at),
@@ -224,21 +220,20 @@ function fulfilmentView(s: Services, side: OrderSide, f: Loaded, payments: Row[]
     inspectionWindowHours: cfg.inspectionWindowHours, returnWindowDays: cfg.returnWindowDays,
     progress: {
       lines: p.lines.map((l) => ({
-        lineKey: l.lineKey, description: l.description, unit: l.unit, unitLabel: unitLabel(l.unit), priced: l.priced,
+        ...pick(l, 'lineKey description unit'), unitLabel: unitLabel(l.unit), priced: l.priced,
         ordered: q3(l.ordered), inTransit: q3(l.inTransit), received: q3(l.received), awaitingInspection: q3(l.awaitingInspection), accepted: q3(l.accepted), rejected: q3(l.rejected),
         returned: q3(l.returned), returnPending: q3(l.returnPending), waived: q3(l.waived), netAccepted: q3(l.netAccepted), outstanding: q3(l.outstanding), complete: l.complete,
       })),
-      complete: p.complete, anyReceived: p.anyReceived,
-      openDeliveries: p.openDeliveries, awaitingInspection: p.awaitingInspection, openDiscrepancies: p.openDiscrepancies, openReturns: p.openReturns,
+      ...pick(p, 'complete anyReceived openDeliveries awaitingInspection openDiscrepancies openReturns'),
     },
-    orderLines: f.lines.filter((l) => l.priced).map((l) => ({ lineKey: l.lineKey, description: l.description, unit: l.unit, unitLabel: unitLabel(l.unit), quantity: q3(l.quantity), unitPriceMinor: String(l.unitPriceMinor), unitPrice: money(l.unitPriceMinor, o.currency).display, taxRatePct: l.taxRatePct })),
+    orderLines: f.lines.filter((l) => l.priced).map((l) => ({ ...pick(l, 'lineKey description unit'), unitLabel: unitLabel(l.unit), quantity: q3(l.quantity), unitPriceMinor: String(l.unitPriceMinor), unitPrice: money(l.unitPriceMinor, o.currency).display, taxRatePct: l.taxRatePct })),
     deliveryCharge: { minor: String(f.deliveryTerms.deliveryMinor), display: money(f.deliveryTerms.deliveryMinor, o.currency).display, taxRatePct: f.deliveryTerms.deliveryTaxRatePct },
     deliveries, returns, invoices,
     payments: {
       notice: RECORD_ONLY_PAYMENT_NOTICE, canRecord: side.side === 'client' && side.canManage && orderOpen,
       position: { payable: money(pos.payableMinor, o.currency), pendingApproval: money(pos.pendingApprovalMinor, o.currency), recordedPaid: money(pos.recordedPaidMinor, o.currency), balance: money(pos.balanceMinor, o.currency) },
       items: payments.map((x) => ({
-        id: x.id, amount: money(x.amount_minor, x.currency), paidOn: day(x.paid_on), method: x.method, reference: x.reference, invoiceId: x.supplier_invoice_id, milestoneId: x.milestone_id,
+        id: x.id, amount: money(x.amount_minor, x.currency), ...pick(x, 'paid_on:day method reference'), invoiceId: x.supplier_invoice_id, milestoneId: x.milestone_id,
         voided: !!x.voided_at, supplierAcknowledgedAt: iso(x.supplier_acknowledged_at),
         canAcknowledge: isProvider && !x.voided_at && !x.supplier_acknowledged_at,
       })),

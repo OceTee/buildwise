@@ -5,8 +5,8 @@ import { iso, many, one, type Sql } from '../db/database.js';
 import { type Actor, type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notFound, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { projectAccess, projectRow } from './projects.js';
-import { day, dec, json, type Row } from './rows.js';
-import { act, insert, invalid, moneyOf, nextNumber, routes, rowOr404 } from './shared.js';
+import { dec, json, type Row } from './rows.js';
+import { act, insert, invalid, moneyOf, nextNumber, pick, routes, rowOr404 } from './shared.js';
 
 /** Estimates, review workflow, catalog and rates, and record-only payments (spec §9.1, §10.3, §11, §14.1). */
 
@@ -24,10 +24,9 @@ async function loadVersion(sql: Sql, id: string) {
 export function toLine(r: Row): LineInput & { key: string; rateCategory: 'volatile' | 'general' | 'labour' } {
   const rates = json<Record<string, string>>(r.rates) ?? {};
   return {
-    id: r.id, key: r.line_key, section: r.section, description: r.description, specification: r.specification, unit: r.unit,
+    id: r.id, key: r.line_key, ...pick(r, 'section description specification unit'),
     gross: dec(r.gross), deductions: dec(r.deductions), wastePct: Number(r.waste_pct),
-    rates: Object.fromEntries(Object.entries(rates).map(([k, v]) => [k, dec(v)])), taxRatePct: Number(r.tax_rate_pct), status: r.status,
-    quantitySource: r.quantity_source, measurementIds: r.measurement_ids ?? [], rate: r.rate_source ? json(r.rate_source) : null, rateCategory: r.rate_category,
+    rates: Object.fromEntries(Object.entries(rates).map(([k, v]) => [k, dec(v)])), ...pick(r, 'tax_rate_pct:num status quantity_source'), measurementIds: r.measurement_ids ?? [], rate: r.rate_source ? json(r.rate_source) : null, rateCategory: r.rate_category,
   };
 }
 
@@ -47,7 +46,7 @@ async function qaFor(sql: Sql, s: Services, v: Row, rows: Row[]) {
   const prev = v.created_from_version_id ? await one(sql, `select totals from estimate_versions where id = $1`, [v.created_from_version_id]) : null;
   const prevGross = prev?.totals ? BigInt(json<Row>(prev.totals).grossMinor) : null;
   const findings = runQa({
-    lines, contingencyPct: Number(v.contingency_pct), assumptions: json(v.assumptions), exclusions: json(v.exclusions),
+    lines, ...pick(v, 'contingency_pct:num assumptions:json exclusions:json'),
     supersededMeasurementIds: await supersededMeasurements(sql, lines.flatMap((l) => l.measurementIds)),
     previousGrossMinor: prevGross, changeReason: v.change_reason, requiredSections: ['substructure', 'walls', 'roof', 'finishes'],
     secondReviewDone: v.second_review_done, now: new Date(), cfg: s.pack.projects,
@@ -64,12 +63,11 @@ function lineView(r: Row, s: Services) {
   const l = toLine(r);
   const c = calcLine(l);
   return {
-    id: r.id, key: r.line_key, position: r.position, section: r.section, description: r.description, specification: r.specification, unit: r.unit, originalUnit: r.original_unit,
+    id: r.id, key: r.line_key, ...pick(r, 'position section description specification unit original_unit'),
     gross: formatDec(l.gross), deductions: formatDec(l.deductions), wastePct: Number(r.waste_pct), net: formatDec(c.net, 3),
     rates: Object.fromEntries(RATE_COMPONENTS.map((k) => [k, l.rates[k] != null ? majorStr(l.rates[k]!, s.pack.currency) : null])),
-    unitRate: majorStr(c.unitRate, s.pack.currency), amount: money(c.amountMinor, s.pack.currency), tax: money(c.taxMinor, s.pack.currency), taxRatePct: Number(r.tax_rate_pct),
-    status: r.status, quantitySource: r.quantity_source, measurementIds: r.measurement_ids ?? [], rateSource: r.rate_source ? { ...json<Row>(r.rate_source), label: SOURCE_LABELS[json<Row>(r.rate_source).sourceClass as SourceClass] } : null,
-    rateCategory: r.rate_category, catalogItemId: r.catalog_item_id, notes: r.notes, rowVersion: r.row_version,
+    unitRate: majorStr(c.unitRate, s.pack.currency), amount: money(c.amountMinor, s.pack.currency), tax: money(c.taxMinor, s.pack.currency), ...pick(r, 'tax_rate_pct:num status quantity_source'), measurementIds: r.measurement_ids ?? [], rateSource: r.rate_source ? { ...json<Row>(r.rate_source), label: SOURCE_LABELS[json<Row>(r.rate_source).sourceClass as SourceClass] } : null,
+    ...pick(r, 'rate_category catalog_item_id notes row_version'),
   };
 }
 
@@ -93,10 +91,9 @@ async function versionView(sql: Sql, s: Services, v: Row, viewer: { role: string
   const editable = v.state === 'draft' && maturity === 'client_specified' && ['owner', 'manager', 'collaborator'].includes(viewer.role)
     || ['under_review'].includes(v.state) && maturity === 'reviewed_cost_plan' && assignment?.kind === 'primary';
   return {
-    id: v.id, estimateId: v.estimate_id, number: v.number, state: v.state, maturity, label: MATURITY[maturity].label, notice: MATURITY[maturity].notice,
-    title: v.title, currency: v.currency, contingencyPct: Number(v.contingency_pct), assumptions: json(v.assumptions), exclusions: json(v.exclusions), changeReason: v.change_reason,
-    validUntil: iso(v.valid_until), reviewedAt: iso(v.reviewed_at), issuedAt: iso(v.issued_at), acceptedAt: iso(v.accepted_at),
-    reviewer: reviewer ? { name: reviewer.display_name } : null, secondReviewDone: v.second_review_done, snapshotHash: v.snapshot_hash, version: v.version,
+    ...pick(v, 'id estimate_id number state'), maturity, label: MATURITY[maturity].label, notice: MATURITY[maturity].notice,
+    ...pick(v, 'title currency contingency_pct:num assumptions:json exclusions:json change_reason valid_until:iso reviewed_at:iso issued_at:iso accepted_at:iso'),
+    reviewer: reviewer ? { name: reviewer.display_name } : null, ...pick(v, 'second_review_done snapshot_hash version'),
     indicative: v.indicative ? json(v.indicative) : null, isCurrent: v.current_version_id === v.id,
     lines: (issuedSnapshot?.lines as Row[] | undefined) ?? rows.map((r) => lineView(r, s)),
     totals: issuedSnapshot?.totals ?? (rows.length ? totalsView(rows, v, s) : null),
@@ -171,7 +168,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       `select e.*, v.id as version_id, v.number, v.state, v.totals, v.indicative, v.valid_until, v.issued_at from estimates e left join estimate_versions v on v.id = e.current_version_id where e.project_id = $1 order by e.created_at desc`, [params.id]);
     return {
       items: rows.map((e) => ({
-        id: e.id, title: e.title, maturity: e.maturity, label: MATURITY[e.maturity as Maturity].label, versionId: e.version_id, number: e.number, state: e.state,
+        ...pick(e, 'id title maturity'), label: MATURITY[e.maturity as Maturity].label, ...pick(e, 'version_id number state'),
         gross: e.totals ? json<Row>(e.totals).gross : null, indicative: e.indicative ? json(e.indicative) : null, validUntil: iso(e.valid_until), issuedAt: iso(e.issued_at),
       })),
     };
@@ -181,7 +178,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   api('POST', '/v1/projects/:id/estimates/indicative', {}, async ({ sql, params, user }) => {
     await projectAccess(sql, user, params.id, 'estimate.edit_client');
     const p = await projectRow(sql, params.id);
-    const brief: Row = { ...json<Row>(p.brief), name: p.name, buildingUse: p.building_use, areaCode: p.area_code, regionCode: p.region_code };
+    const brief: Row = { ...json<Row>(p.brief), ...pick(p, 'name building_use area_code region_code') };
     const r = indicativeRange(brief, s.pack, new Date());
     if (!r.ok) throw unprocessable(r.reason.toUpperCase(), r.message, { missing: r.missing ?? [] });
     const old = await many(sql, `select v.id from estimates e join estimate_versions v on v.id = e.current_version_id where e.project_id = $1 and e.maturity = 'indicative' and v.state = 'generated'`, [params.id]);
@@ -190,8 +187,8 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     const indicative = {
       low: money(r.lowMinor, p.currency), high: money(r.highMinor, p.currency),
       perM2: { low: money(r.perM2.lowMinor, p.currency), high: money(r.perM2.highMinor, p.currency) },
-      areaM2: r.areaM2, classLabel: r.classLabel, contingencyPct: r.contingencyPct, benchmark: { source: r.benchmark.source, observedAt: r.benchmark.observedAt, includes: r.benchmark.includes, excludes: r.benchmark.excludes },
-      inputs: { floors: brief.floors, finishBand: brief.finishBand, areaCode: brief.areaCode },
+      ...pick(r, 'areaM2 classLabel contingencyPct'), benchmark: { source: r.benchmark.source, observedAt: r.benchmark.observedAt, includes: r.benchmark.includes, excludes: r.benchmark.excludes },
+      inputs: pick(brief, 'floors finishBand areaCode'),
     };
     await insert(sql, 'estimates', {
       id: eid, project_id: params.id, maturity: 'indicative', title: 'Indicative range', current_version_id: vid, created_by: user.id,
@@ -226,8 +223,8 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     const versions = await many(sql, `select id, number, state, totals, issued_at, created_at from estimate_versions where estimate_id = $1 order by number desc`, [e.id]);
     const current = await versionView(sql, s, await loadVersion(sql, e.current_version_id), { role: a.role, userId: user.id });
     return {
-      id: e.id, projectId: e.project_id, title: e.title, maturity: e.maturity, role: a.role, current,
-      versions: versions.map((v) => ({ id: v.id, number: v.number, state: v.state, gross: v.totals ? json<Row>(v.totals).gross : null, issuedAt: iso(v.issued_at), createdAt: iso(v.created_at) })),
+      ...pick(e, 'id project_id title maturity'), role: a.role, current,
+      versions: versions.map((v) => ({ ...pick(v, 'id number state'), gross: v.totals ? json<Row>(v.totals).gross : null, issuedAt: iso(v.issued_at), createdAt: iso(v.created_at) })),
       canNewVersion: SETTLED.includes(current.state) && managerRole(a.role) && !a.viaStaffSession,
     };
   });
@@ -317,7 +314,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       }
     }
     const rates = { ...json<Record<string, string>>(l.rates), [body.component]: formatDec(picked.rateMinor) };
-    const source = { sourceClass: picked.sourceClass, reference: picked.reference, observedAt: picked.observedAt, validUntil: picked.validUntil, observationId: picked.id, catalogItemId: item.id, component: body.component, reconfirmedAt: body.reconfirm ? new Date().toISOString() : null };
+    const source = { ...pick(picked, 'sourceClass reference observedAt validUntil'), observationId: picked.id, catalogItemId: item.id, component: body.component, reconfirmedAt: body.reconfirm ? new Date().toISOString() : null };
     await sql.query(`update estimate_lines set rates = $2::jsonb, rate_source = $3::jsonb, rate_category = $4, catalog_item_id = $5, row_version = row_version + 1, updated_by = $6, updated_at = now() where id = $1`,
       [l.id, JSON.stringify(rates), JSON.stringify(source), item.rate_category, item.id, user.id]);
     return lineAfter(sql, l.id);
@@ -335,7 +332,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       pos += 1;
       await insert(sql, 'estimate_lines', {
         id: uuidv7(), version_id: v.id, project_id: v.project_id, line_key: uuidv7(), position: pos, section: known.has(r.section) ? r.section : 'other',
-        description: r.description, specification: r.specification, unit: r.unit, original_unit: r.originalUnit, gross: formatDec(r.quantity),
+        ...pick(r, 'description specification unit'), original_unit: r.originalUnit, gross: formatDec(r.quantity),
         tax_rate_pct: s.pack.tax.ratePercent, status: 'provisional', quantity_source: 'imported', notes: r.notes, updated_by: user.id,
       });
     }
@@ -528,10 +525,10 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
         where a.reviewer_user_id = $1 and a.status = 'active' order by v.updated_at`, [user.id]);
     const quals = await many(sql, `select class_code, credential, valid_until from reviewer_qualifications where user_id = $1`, [user.id]);
     return {
-      needSecondReviewer: secondCandidates.map((w) => ({ versionId: w.id, estimateId: w.estimate_id, title: w.title, number: w.number, state: w.state, projectId: w.project_id, projectName: w.project_name, primaryReviewer: w.reviewer_name, updatedAt: iso(w.updated_at) })),
-      waiting: waiting.map((w) => ({ versionId: w.id, estimateId: w.estimate_id, title: w.title, number: w.number, projectId: w.project_id, projectName: w.project_name, buildingUse: w.building_use, areaCode: w.area_code, documents: w.documents, waitingSince: iso(w.updated_at) })),
-      mine: mine.map((m) => ({ versionId: m.id, estimateId: m.estimate_id, title: m.title, number: m.number, state: m.state, projectId: m.project_id, projectName: m.project_name, kind: m.kind, updatedAt: iso(m.updated_at) })),
-      qualifications: quals.map((q) => ({ classCode: q.class_code, credential: q.credential, validUntil: day(q.valid_until) })),
+      needSecondReviewer: secondCandidates.map((w) => ({ versionId: w.id, ...pick(w, 'estimate_id title number state project_id project_name'), primaryReviewer: w.reviewer_name, updatedAt: iso(w.updated_at) })),
+      waiting: waiting.map((w) => ({ versionId: w.id, ...pick(w, 'estimate_id title number project_id project_name building_use area_code documents'), waitingSince: iso(w.updated_at) })),
+      mine: mine.map((m) => ({ versionId: m.id, ...pick(m, 'estimate_id title number state project_id project_name kind updated_at:iso') })),
+      qualifications: quals.map((q) => pick(q, 'class_code credential valid_until:day')),
     };
   });
 
@@ -598,7 +595,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       items: items.map((i) => {
         const mine = obs.filter((o) => o.catalog_item_id === i.id).map(toObservation(i.rate_category));
         const best = query.region ? pickRate(mine, { catalogItemId: i.id, regionCode: query.region, unit: i.unit }, now, cfg).best : null;
-        return { id: i.id, code: i.code, name: i.name, section: i.section, unit: i.unit, rateCategory: i.rate_category, specification: i.specification,
+        return { ...pick(i, 'id code name section unit rate_category specification'),
           bestRate: best ? { observationId: best.id, rate: money(divMinor(best.rateMinor), s.pack.currency), sourceClass: best.sourceClass, sourceLabel: SOURCE_LABELS[best.sourceClass], observedAt: best.observedAt } : null,
           observations: mine.length };
       }),
@@ -610,10 +607,10 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     const obs = await many(sql, `select * from rate_observations where catalog_item_id = $1 order by observed_at desc limit 200`, [item.id]);
     const now = new Date();
     return {
-      item: { id: item.id, code: item.code, name: item.name, unit: item.unit, rateCategory: item.rate_category },
+      item: pick(item, 'id code name unit rate_category'),
       observations: obs.map(toObservation(item.rate_category)).map((o) => {
         const exp = new Date(new Date(o.observedAt).getTime() + cfg.rateFreshnessDays[o.rateCategory] * 86_400_000);
-        return { id: o.id, region: o.regionCode, unit: o.unit, sourceClass: o.sourceClass, sourceLabel: SOURCE_LABELS[o.sourceClass], rate: money(divMinor(o.rateMinor), s.pack.currency), observedAt: o.observedAt, validUntil: o.validUntil, fresh: exp > now && (!o.validUntil || new Date(o.validUntil) > now), includesDelivery: o.includesDelivery, includesTax: o.includesTax, reference: o.reference };
+        return { id: o.id, region: o.regionCode, unit: o.unit, sourceClass: o.sourceClass, sourceLabel: SOURCE_LABELS[o.sourceClass], rate: money(divMinor(o.rateMinor), s.pack.currency), observedAt: o.observedAt, validUntil: o.validUntil, fresh: exp > now && (!o.validUntil || new Date(o.validUntil) > now), ...pick(o, 'includesDelivery includesTax reference') };
       }),
     };
   });
@@ -628,7 +625,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     if (await one(sql, `select 1 from catalog_items where code = $1`, [body.code])) throw conflict('CODE_EXISTS', 'That code is already used.');
     const id = uuidv7();
     await insert(sql, 'catalog_items', {
-      id, code: body.code, name: body.name, section: body.section, unit: body.unit,
+      id, ...pick(body, 'code name section unit'),
       rate_category: body.rateCategory, specification: body.specification ?? null, created_by: user.id,
     });
     await act(sql, user.id, 'catalog.item_created', 'CatalogItem', id);
@@ -702,8 +699,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       notice: 'These are records of payments made outside Kọ́léNest. Kọ́léNest did not process or protect these payments.',
       total: money(total, s.pack.currency),
       items: rows.map((r) => ({
-        id: r.id, payee: r.payee, description: r.description, amount: money(r.amount_minor, r.currency), paidOn: day(r.paid_on), method: r.method, reference: r.reference,
-        proofRevisionId: r.proof_revision_id, recordedBy: r.recorder, acknowledgedBy: r.acknowledger, acknowledgedAt: iso(r.acknowledged_at), voided: r.voided_at ? { at: iso(r.voided_at), reason: r.void_reason } : null,
+        ...pick(r, 'id payee description'), amount: money(r.amount_minor, r.currency), ...pick(r, 'paid_on:day method reference proof_revision_id'), recordedBy: r.recorder, acknowledgedBy: r.acknowledger, acknowledgedAt: iso(r.acknowledged_at), voided: r.voided_at ? { at: iso(r.voided_at), reason: r.void_reason } : null,
         canAcknowledge: !r.voided_at && !r.acknowledged_at && r.recorded_by !== user.id && managerRole(a.role),
       })),
       canRecord: !a.viaStaffSession && managerRole(a.role),
@@ -755,8 +751,8 @@ const majorStr = (scaledMinor: bigint, currency: string) => formatDec(scaledMino
 
 function toObservation(rateCategory: 'volatile' | 'general' | 'labour') {
   return (o: Row): RateObservation => ({
-    id: o.id, catalogItemId: o.catalog_item_id, regionCode: o.region_code, unit: o.unit, sourceClass: o.source_class, rateMinor: dec(o.rate_minor),
-    observedAt: iso(o.observed_at)!, validUntil: iso(o.valid_until), rateCategory, includesDelivery: o.includes_delivery, includesTax: o.includes_tax, reference: o.reference,
+    ...pick(o, 'id catalog_item_id region_code unit source_class'), rateMinor: dec(o.rate_minor),
+    observedAt: iso(o.observed_at)!, validUntil: iso(o.valid_until), rateCategory, ...pick(o, 'includes_delivery includes_tax reference'),
   });
 }
 
@@ -772,8 +768,8 @@ async function freeze(sql: Sql, s: Services, v: Row, rows: Row[], state: 'issued
   const reviewer = v.reviewer_user_id ? await one(sql, `select display_name from users where id = $1`, [v.reviewer_user_id]) : null;
   const validUntil = new Date(Date.now() + s.pack.projects.estimateValidityDays * 86_400_000).toISOString();
   const snapshot = {
-    versionId: v.id, number: v.number, maturity: v.maturity, currency: v.currency, contingencyPct: Number(v.contingency_pct), assumptions: json(v.assumptions), exclusions: json(v.exclusions),
-    lines, totals: t, documents: docs.map((d) => ({ documentId: d.id, title: d.title, number: d.number, revisionId: d.revision_id, revision: d.revision_label, sha256: d.sha256 })),
+    versionId: v.id, ...pick(v, 'number maturity currency contingency_pct:num assumptions:json exclusions:json'),
+    lines, totals: t, documents: docs.map((d) => ({ documentId: d.id, ...pick(d, 'title number revision_id'), revision: d.revision_label, sha256: d.sha256 })),
     reviewer: reviewer?.display_name ?? null, jurisdictionPackVersion: v.jurisdiction_pack_version, calculationVersion: t.calculationVersion,
     validUntil: state === 'issued' ? validUntil : null, frozenAt: new Date().toISOString(), frozenBy: userId,
   };

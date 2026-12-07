@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { canonicalJson, evaluateBids, lateAnswerWarning, openingBlocker, openingRecord, packageProblems, questionBlocker, responseNotes, scoreProblems, TENDER_FIELD_KEYS, uuidv7, visibleClarifications, type BidAtOpening, type CheckType, type Clarification, type ComparisonColumn, type OpeningRecord, type QuoteState, type TenderDocument, type TenderField, type TenderPackage, type TenderResponse, TENDER_FIELDS } from '@bw/domain';
+import { canonicalJson, evaluateBids, lateAnswerWarning, openingBlocker, openingRecord, packageProblems, questionBlocker, responseNotes, scoreProblems, TENDER_FIELD_KEYS, uuidv7, visibleClarifications, type BidAtOpening, type CheckType, type Clarification, type ComparisonColumn, type QuoteState, type TenderDocument, type TenderField, type TenderPackage, type TenderResponse, TENDER_FIELDS } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { type Actor, type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notFound, publish, sha256, unprocessable } from '../platform/platform.js';
@@ -8,8 +8,8 @@ import { downloadLink } from './documents.js';
 import { projectAccess, type ProjectAccess } from './projects.js';
 import { myOrgIds, notifyOrg } from './parties.js';
 import { invite, invitedOrgs, notifyInvited, rfqRef, rfqRow, sealOf, sideOf, tellRfqOwner } from './procurement.js';
-import { day, json, today, type Row } from './rows.js';
-import { act, fresh, insert, invalid, manages, required, routes, rowOr404 } from './shared.js';
+import { json, today, type Row } from './rows.js';
+import { act, fresh, insert, invalid, manages, pick, required, routes, rowOr404 } from './shared.js';
 
 /**
  * Sealed tenders for trade packages (spec §10.5, §19.2): the package, clarifications shared with every bidder, the
@@ -68,7 +68,7 @@ export async function packageOf(sql: Sql, rfqId: string): Promise<TenderPackage 
   const p = await one(sql, `select * from tender_packages where rfq_id = $1`, [rfqId]);
   if (!p) return null;
   return {
-    scope: p.scope, siteVisitRequired: p.site_visit_required, siteVisitNote: p.site_visit_note, startDate: day(p.start_date), finishDate: day(p.finish_date), conditions: p.conditions,
+    ...pick(p, 'scope site_visit_required site_visit_note start_date:day finish_date:day conditions'),
     requiredChecks: p.required_checks ?? [], retentionPct: Number(p.retention_pct), responseFields: p.response_fields ?? [], documents: json<TenderDocument[]>(p.documents) ?? [],
   };
 }
@@ -80,7 +80,7 @@ function packageView(p: TenderPackage | null) {
 
 async function clarifications(sql: Sql, rfqId: string, viewer: { side: 'client' } | { side: 'provider'; orgId: string }) {
   const rows = await many(sql, `select c.*, a.org_id from tender_clarifications c left join tender_clarification_askers a on a.clarification_id = c.id where c.rfq_id = $1 order by c.created_at`, [rfqId]);
-  const list: Clarification[] = rows.map((r) => ({ id: r.id, askedByOrgId: r.asked_side === 'client' ? null : r.org_id ?? 'unknown', question: r.question, answer: r.answer, answeredAt: iso(r.answered_at), createdAt: iso(r.created_at)! }));
+  const list: Clarification[] = rows.map((r) => ({ id: r.id, askedByOrgId: r.asked_side === 'client' ? null : r.org_id ?? 'unknown', ...pick(r, 'question answer answered_at:iso'), createdAt: iso(r.created_at)! }));
   const out = visibleClarifications(list, viewer);
   if (viewer.side !== 'client') return out;
   const names = new Map((await many(sql, `select id, name from organizations where id = any($1::uuid[])`, [[...new Set(list.map((c) => c.askedByOrgId).filter((x): x is string => !!x && x !== 'unknown'))]])).map((o) => [o.id, o.name]));
@@ -89,7 +89,7 @@ async function clarifications(sql: Sql, rfqId: string, viewer: { side: 'client' 
 
 async function openingOf(sql: Sql, rfqId: string) {
   const o = await one(sql, `select * from tender_openings where rfq_id = $1`, [rfqId]);
-  return o ? { openedAt: iso(o.opened_at), openedBy: o.opened_by, record: json<OpeningRecord>(o.record), recordHash: o.record_hash } : null;
+  return o ? pick(o, 'opened_at:iso opened_by record:json record_hash') : null;
 }
 
 export async function tenderClientExtras(sql: Sql, s: Services, r: Row, access: ProjectAccess) {
@@ -122,18 +122,18 @@ export async function tenderComparisonExtras(sql: Sql, s: Services, r: Row, colu
   const versions = columns.length ? await many(sql, `select id, quote_id, tender_response from quote_versions where id = any($1::uuid[])`, [columns.map((c) => c.versionId)]) : [];
   const scores = await many(sql, `select evaluator_id, quote_id, criterion, score from tender_scores where rfq_id = $1`, [r.id]);
   const decl = await many(sql, `select d.user_id, d.conflict, d.details, d.created_at, u.display_name from tender_declarations d join users u on u.id = d.user_id where d.rfq_id = $1 order by d.created_at`, [r.id]);
-  const ev = evaluateBids(columns, scores.map((x) => ({ evaluatorId: x.evaluator_id, quoteId: x.quote_id, criterion: x.criterion, score: Number(x.score) })), decl.map((d) => ({ evaluatorId: d.user_id, conflict: d.conflict })), cfg);
+  const ev = evaluateBids(columns, scores.map((x) => pick(x, 'evaluator_id quote_id criterion score:num')), decl.map((d) => ({ evaluatorId: d.user_id, conflict: d.conflict })), cfg);
   const mine = decl.find((d) => d.user_id === user.id);
   return {
     package: packageView(pkg),
     responses: columns.map((c) => {
       const tr = json<TenderResponse | null>(versions.find((v) => v.id === c.versionId)?.tender_response);
-      return { quoteId: c.quoteId, versionId: c.versionId, providerName: c.providerName, response: tr, notes: tr ? responseNotes(pkg, tr) : [] };
+      return { ...pick(c, 'quoteId versionId providerName'), response: tr, notes: tr ? responseNotes(pkg, tr) : [] };
     }),
-    evaluation: { ...ev, priceWeight: cfg.priceWeight, criteria: cfg.criteria, scoreScale: cfg.scoreScale },
+    evaluation: { ...ev, ...pick(cfg, 'priceWeight criteria scoreScale') },
     declarations: decl.map((d) => ({ name: d.display_name, conflict: d.conflict, details: d.details, at: iso(d.created_at), mine: d.user_id === user.id })),
     myDeclaration: mine ? { conflict: mine.conflict } : null,
-    myScores: scores.filter((x) => x.evaluator_id === user.id).map((x) => ({ quoteId: x.quote_id, criterion: x.criterion, score: Number(x.score) })),
+    myScores: scores.filter((x) => x.evaluator_id === user.id).map((x) => pick(x, 'quote_id criterion score:num')),
     canEvaluate: manages(access) && r.state === 'closed',
     opening: await openingOf(sql, r.id),
   };

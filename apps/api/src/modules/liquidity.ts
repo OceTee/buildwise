@@ -5,7 +5,7 @@ import { iso, many, type Sql } from '../db/database.js';
 import { type Services } from '../http/route.js';
 import { lineFromRow, qvDomain } from './procurement.js';
 import { type Row } from './rows.js';
-import { routes } from './shared.js';
+import { pick, routes } from './shared.js';
 
 /**
  * Liquidity dashboard for the Release 3 exit gate (spec §25): the share of published requests for quotes that got at
@@ -45,7 +45,7 @@ export async function liquidityInputs(sql: Sql, s: Services, since: Date): Promi
       const c = compareQuotes(linesOf.get(v.rfq_version_id) ?? [], [{ quoteId: v.quote_id, versionId: v.id, versionNumber: v.number, providerOrgId: v.provider_org_id, providerName: '', state: 'submitted', terms: d.terms, lines: d.lines }]);
       responses.push({ providerOrgId: v.provider_org_id, submittedAt: iso(v.submitted_at)!, likeForLike: !!c.columns[0]?.likeForLike });
     }
-    out.push({ id: r.id, categorySlug: r.category_slug, categoryName: r.category_name, areaCode: r.area_code, areaLabel: findArea(s.pack, r.area_code)?.label ?? r.area_code, publishedAt, responses });
+    out.push({ ...pick(r, 'id category_slug category_name area_code'), areaLabel: findArea(s.pack, r.area_code)?.label ?? r.area_code, publishedAt, responses });
   }
   return out;
 }

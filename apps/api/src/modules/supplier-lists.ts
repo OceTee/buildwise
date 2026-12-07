@@ -5,8 +5,8 @@ import { iso, many, one, type Sql } from '../db/database.js';
 import { type Services } from '../http/route.js';
 import { conflict, forbidden, notFound, unprocessable } from '../platform/platform.js';
 import { projectAccess } from './projects.js';
-import { day, today, type Row } from './rows.js';
-import { act, insert, invalid, manages, routes } from './shared.js';
+import { today, type Row } from './rows.js';
+import { act, insert, invalid, manages, pick, routes } from './shared.js';
 
 /**
  * Client supplier lists (spec §13.1.5): preferred, blocked, approved (framework) and declared conflicts of interest,
@@ -16,7 +16,7 @@ import { act, insert, invalid, manages, routes } from './shared.js';
 
 export async function listEntries(sql: Sql, ownerOrgId: string): Promise<SupplierListEntry[]> {
   return (await many(sql, `select * from supplier_lists where owner_org_id = $1 and removed_at is null`, [ownerOrgId])).map((r) => ({
-    id: r.id, providerOrgId: r.provider_org_id, kind: r.kind, categorySlugs: r.category_slugs ?? [], validFrom: day(r.valid_from), validUntil: day(r.valid_until), reason: r.reason,
+    ...pick(r, 'id provider_org_id kind'), categorySlugs: r.category_slugs ?? [], ...pick(r, 'valid_from:day valid_until:day reason'),
   }));
 }
 
@@ -64,7 +64,7 @@ export function registerSupplierLists(app: FastifyInstance, s: Services) {
       sourcingModes: Object.entries(SOURCING_MODE_LABELS).map(([code, v]) => ({ code, ...v })),
       items: rows.map((r) => ({
         id: r.id, kind: r.kind as SupplierListKind, kindLabel: SUPPLIER_LIST_LABELS[r.kind as SupplierListKind].label, provider: { orgId: r.provider_org_id, name: r.provider_name, handle: r.handle },
-        categorySlugs: r.category_slugs ?? [], validFrom: day(r.valid_from), validUntil: day(r.valid_until), reason: r.reason, addedBy: r.created_by_name, addedAt: iso(r.created_at),
+        categorySlugs: r.category_slugs ?? [], ...pick(r, 'valid_from:day valid_until:day reason'), addedBy: r.created_by_name, addedAt: iso(r.created_at),
       })),
     };
   });

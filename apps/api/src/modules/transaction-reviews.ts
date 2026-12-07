@@ -6,7 +6,7 @@ import { type Services } from '../http/route.js';
 import { conflict, forbidden, notify, publish, unprocessable } from '../platform/platform.js';
 import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { json, type Row } from './rows.js';
-import { act, insert, routes, rowOr404 } from './shared.js';
+import { act, insert, pick, routes, rowOr404 } from './shared.js';
 
 /**
  * Transaction reviews, R3 third slice (spec §13.4). After a completed or terminated order each side reviews the other
@@ -18,12 +18,12 @@ import { act, insert, routes, rowOr404 } from './shared.js';
 
 const removalReason = z.enum(REVIEW_REMOVAL_KEYS as [ReviewRemovalReason, ...ReviewRemovalReason[]]);
 
-const orderFacts = (o: Row) => ({ state: o.state as OrderState, confirmedAt: iso(o.confirmed_at), fulfilledAt: iso(o.fulfilled_at), closedAt: iso(o.closed_at), updatedAt: iso(o.updated_at)! });
+const orderFacts = (o: Row) => ({ state: o.state as OrderState, ...pick(o, 'confirmed_at:iso fulfilled_at:iso closed_at:iso'), updatedAt: iso(o.updated_at)! });
 
 function reviewView(r: Row) {
   const ratings = json<Record<string, number>>(r.ratings);
   return {
-    id: r.id, side: r.author_side, status: r.status, overall: Number(r.overall), body: r.body, at: iso(r.created_at),
+    id: r.id, side: r.author_side, ...pick(r, 'status overall:num body'), at: iso(r.created_at),
     ratings: REVIEW_DIMENSIONS[r.author_side as ReviewSide].map((d) => ({ key: d.key, label: d.label, value: ratings[d.key] ?? null })),
     held: r.status === 'pending', removed: r.status === 'removed' ? { reason: REVIEW_REMOVAL_REASONS[r.removed_reason as ReviewRemovalReason] } : null,
     reply: r.reply_body ? { body: r.reply_body, at: iso(r.reply_at) } : null,
@@ -51,7 +51,7 @@ export function registerTransactionReviews(app: FastifyInstance, s: Services) {
       side: side.side, notice: TRANSACTION_REVIEW_NOTICE,
       canReview: canWrite(side) && elig.ok, reason: elig.ok ? null : elig.reason, closesAt: elig.closesAt,
       reviewsSubject: side.side === 'client' ? 'the supplier' : 'the client',
-      dimensions: REVIEW_DIMENSIONS[side.side], minBodyChars: cfg.minBodyChars, maxBodyChars: cfg.maxBodyChars, maxReplyChars: cfg.maxReplyChars,
+      dimensions: REVIEW_DIMENSIONS[side.side], ...pick(cfg, 'minBodyChars maxBodyChars maxReplyChars'),
       mine: mine ? reviewView(mine) : null,
       theirs: visible ? { ...reviewView(theirs!), canReply: canWrite(side) && !theirs!.reply_body && theirs!.status === 'published' } : null,
       theirsWaiting: !!theirs && !visible,

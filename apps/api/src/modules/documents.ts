@@ -6,7 +6,7 @@ import { clientOf, type Actor, type Services } from '../http/route.js';
 import { ApiError, badRequest, conflict, forbidden, loadSharp, notFound, notify, publish, sha256, signFileToken, sniffType, unprocessable, verifyFileToken } from '../platform/platform.js';
 import { projectAccess, type ProjectAccess } from './projects.js';
 import { day, json, type Row } from './rows.js';
-import { act, insert, invalid, nextNumber, routes, rowOr404 } from './shared.js';
+import { act, insert, invalid, nextNumber, pick, routes, rowOr404 } from './shared.js';
 import { inBackground } from '../platform/background.js';
 // Background work lives in platform/background.ts; re-exported for existing callers.
 export { drainBackground } from '../platform/background.js';
@@ -33,8 +33,7 @@ function revisionView(r: Row) {
     status: r.status_label ? { code: r.status_label, setBy: r.status_by_name ?? null, basis: r.status_basis } : null,
     fileName: r.original_name, type: r.detected_type, typeLabel: r.detected_type ? ALLOWED_TYPES[r.detected_type]?.label ?? r.detected_type : null,
     preview: r.detected_type ? ALLOWED_TYPES[r.detected_type]?.preview ?? 'none' : 'none',
-    bytes: r.bytes == null ? null : Number(r.bytes), pages: r.pages, pageSizes: r.page_sizes, sha256: r.sha256,
-    state: r.state, stateDetail: r.state_detail, superseded: !!r.superseded_by_revision_id, supersedesRevisionId: r.supersedes_revision_id,
+    bytes: r.bytes == null ? null : Number(r.bytes), ...pick(r, 'pages page_sizes sha256 state state_detail'), superseded: !!r.superseded_by_revision_id, supersedesRevisionId: r.supersedes_revision_id,
     uploadedBy: r.uploader_name ?? null, createdAt: iso(r.created_at), availableAt: iso(r.available_at),
   };
 }
@@ -210,7 +209,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     const visible = rows.filter((d) => !d.restricted || ['owner', 'manager'].includes(a.role));
     return {
       items: visible.map((d) => ({
-        id: d.id, title: d.title, number: d.number, type: d.doc_type, discipline: d.discipline, restricted: d.restricted,
+        ...pick(d, 'id title number'), type: d.doc_type, discipline: d.discipline, restricted: d.restricted,
         current: d.rev_id ? { id: d.rev_id, revision: d.revision_label, state: d.state, stateDetail: d.state_detail, status: d.status_label, pages: d.pages, type: d.detected_type, at: iso(d.rev_at) } : null,
         revisionCount: d.revision_count, pendingRevisionId: d.pending_revision_id,
       })),
@@ -283,7 +282,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
       `select r.*, u.display_name as uploader_name, sb.display_name as status_by_name from document_revisions r join users u on u.id = r.uploaded_by left join users sb on sb.id = r.status_set_by where r.document_id = $1 order by r.created_at desc`, [d.id]);
     const affected = await one<{ n: number }>(sql, `select count(*)::int as n from measurements m join document_revisions r on r.id = m.revision_id where r.document_id = $1 and m.potentially_affected and m.deleted_at is null`, [d.id]);
     return {
-      id: d.id, projectId: d.project_id, title: d.title, number: d.number, type: d.doc_type, discipline: d.discipline, restricted: d.restricted, currentRevisionId: d.current_revision_id,
+      ...pick(d, 'id project_id title number'), type: d.doc_type, ...pick(d, 'discipline restricted current_revision_id'),
       revisions: revs.map(revisionView), affectedMeasurements: affected?.n ?? 0,
       can: { upload: can(a.role, 'documents.upload') && !a.viaStaffSession, setStatus: can(a.role, 'documents.set_status') && !a.viaStaffSession, measure: canMeasure(a) },
     };
@@ -388,7 +387,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     try { res = measure(body, c ? json(c.data) : null); } catch (e) { if (e instanceof TakeoffError) throw unprocessable(e.code, e.message); throw e; }
     const id = uuidv7();
     await insert(sql, 'measurements', {
-      id, project_id: r.project_id, revision_id: r.id, page: body.page, kind: body.kind, label: body.label, layer: body.layer,
+      id, project_id: r.project_id, revision_id: r.id, ...pick(body, 'page kind label layer'),
       'geometry::jsonb': JSON.stringify({ points: body.points, count: body.count ?? null, depth: body.depth ?? null }),
       value: formatDec(res.value), unit: res.unit, derivation: res.derivation, calibration_id: c?.id ?? null, author: user.id,
     });
@@ -459,7 +458,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     if (!r) throw notFound('RFI');
     const a = await projectAccess(sql, user, r.project_id, 'rfi.read');
     const entries = await many(sql, `select e.*, u.display_name from rfi_entries e join users u on u.id = e.author where e.rfi_id = $1 order by e.created_at`, [r.id]);
-    return { ...rfiView(r), documentId: r.doc_id, entries: entries.map((e) => ({ id: e.id, kind: e.kind, body: e.body, author: e.display_name, at: iso(e.created_at) })), canRespond: can(a.role, 'rfi.respond') && !a.viaStaffSession };
+    return { ...rfiView(r), documentId: r.doc_id, entries: entries.map((e) => ({ ...pick(e, 'id kind body'), author: e.display_name, at: iso(e.created_at) })), canRespond: can(a.role, 'rfi.respond') && !a.viaStaffSession };
   });
 
   api('POST', '/v1/rfis/:id/entries', {
@@ -493,8 +492,8 @@ async function measurable(sql: Sql, user: Actor, revisionId: string) {
 function measurementView(m: Row) {
   const g = json<Row>(m.geometry);
   return {
-    id: m.id, revisionId: m.revision_id, page: m.page, kind: m.kind, label: m.label, layer: m.layer, points: g.points ?? [], count: g.count, depth: g.depth,
-    value: formatDecString(m.value), unit: m.unit, derivation: m.derivation, potentiallyAffected: m.potentially_affected, confirmed: m.confirmed,
+    ...pick(m, 'id revision_id page kind label layer'), points: g.points ?? [], count: g.count, depth: g.depth,
+    value: formatDecString(m.value), ...pick(m, 'unit derivation potentially_affected confirmed'),
     author: m.display_name ?? null, at: iso(m.created_at),
   };
 }
@@ -502,9 +501,9 @@ const formatDecString = (v: unknown) => { const s = String(v); return s.includes
 
 function rfiView(r: Row) {
   return {
-    id: r.id, number: r.number, subject: r.subject, status: r.status, author: r.author_name, assignee: r.assignee_name ?? null,
+    ...pick(r, 'id number subject status'), author: r.author_name, assignee: r.assignee_name ?? null,
     dueDate: day(r.due_date), overdue: !!r.due_date && r.status === 'open' && new Date(r.due_date) < new Date(),
     reference: r.revision_id ? { revisionId: r.revision_id, document: r.doc_title, revision: r.revision_label, page: r.page } : null,
-    measurementId: r.measurement_id, estimateLineId: r.estimate_line_id, entries: r.entries, createdAt: iso(r.created_at),
+    ...pick(r, 'measurement_id estimate_line_id entries created_at:iso'),
   };
 }

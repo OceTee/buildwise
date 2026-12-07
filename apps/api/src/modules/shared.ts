@@ -1,10 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import type { ZodType } from 'zod';
 import { formatMoney, orderMachine, type OrderCommand } from '@bw/domain';
-import { one, type Sql } from '../db/database.js';
+import { iso, one, type Sql } from '../db/database.js';
 import { idParams, route, type RouteDef, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, notFound, publish } from '../platform/platform.js';
-import { type Row } from './rows.js';
+import { day, json, type Row } from './rows.js';
 
 /** Small helpers shared by the project, estimate, procurement, fulfilment and trust modules. */
 
@@ -23,6 +23,13 @@ export const routes = (app: FastifyInstance, s: Services) =>
 /** An audit entry by `actor` on one target. */
 export const act = (sql: Sql, actor: string | null, action: string, targetType: string, targetId: string, more: { reason?: string | null; metadata?: Record<string, unknown> } = {}) =>
   audit(sql, { actorUserId: actor, action, targetType, targetId, ...more });
+
+const AS: Record<string, (v: unknown) => unknown> = { iso, day, json, num: Number };
+/** Row columns under camelCase keys, in order: `pick(r, 'id created_at:iso')` is `{ id: r.id, createdAt: iso(r.created_at) }`. */
+export const pick = (r: Row, cols: string): any => Object.fromEntries(cols.split(' ').map((c) => {
+  const [col, as] = c.split(':') as [string, string?];
+  return [col.replace(/_(\w)/g, (_, x: string) => x.toUpperCase()), as ? AS[as]!(r[col]) : r[col]];
+}));
 
 /** `insert into table (…) values (…)` from a column → value map; a `::type` suffix on a column casts its parameter. */
 export async function insert(sql: Sql, table: string, row: Record<string, unknown>) {

@@ -6,7 +6,7 @@ import { type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { notifyOrg, orderSide, type OrderSide } from './parties.js';
 import { day, json, type Row } from './rows.js';
-import { act, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, orderRef, ref, required, routes, rowOr404 } from './shared.js';
+import { act, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, orderRef, pick, ref, required, routes, rowOr404 } from './shared.js';
 
 /**
  * Milestones, variations and award revisions (spec §9.5, §9.6, §10.5 steps 6–7, §14.1). Every award (supply order
@@ -30,7 +30,7 @@ async function milestonesOf(sql: Sql, orderId: string): Promise<(MilestoneRow & 
 
 async function currentRevision(sql: Sql, orderId: string): Promise<AwardRevision & { id: string; snapshotHash: string }> {
   const r = (await one(sql, `select * from award_revisions where order_id = $1 order by number desc limit 1`, [orderId]))!;
-  return { id: r.id, number: r.number, valueMinor: BigInt(r.value_minor), timeDays: r.time_days, completionDate: day(r.completion_date), variationId: r.variation_id, reason: r.reason, snapshotHash: r.snapshot_hash };
+  return { id: r.id, number: r.number, valueMinor: BigInt(r.value_minor), ...pick(r, 'time_days completion_date:day variation_id reason snapshot_hash') };
 }
 
 export async function contractCloseCheck(sql: Sql, o: Row) {
@@ -86,15 +86,14 @@ export function registerContracts(app: FastifyInstance, s: Services) {
     const active = !['cancelled', 'closed'].includes(o.state);
     const cost = (minor: unknown) => (minor != null ? money(minor as string, o.currency) : null);
     return {
-      orderId: o.id, reference: orderRef(o), kind: o.kind, state: o.state, currency: o.currency, side: side.side, retentionPct: retention,
+      orderId: o.id, reference: orderRef(o), ...pick(o, 'kind state currency'), side: side.side, retentionPct: retention,
       contractValue: money(value, o.currency), originalValue: money(o.total_minor, o.currency),
       summary: Object.fromEntries(Object.entries(sum).map(([k, v]) => [k, typeof v === 'string' ? money(v, o.currency) : v])),
       scheduleProblems: milestoneScheduleProblems(ms, value, cfg),
       canAddMilestones: side.side === 'client' && side.canManage && active,
       canPropose: active && o.state !== 'placed' && (side.side === 'provider' || side.canManage),
       milestones: ms.map((m) => ({
-        id: m.id, position: m.position, title: m.title, description: m.description, amount: money(m.amountMinor, o.currency), dueDate: m.dueDate, state: m.state, version: m.version,
-        evidenceNote: m.evidence_note, completedAt: iso(m.completed_at), paid: money(m.paidMinor, o.currency),
+        ...pick(m, 'id position title description'), amount: money(m.amountMinor, o.currency), ...pick(m, 'dueDate state version evidence_note completed_at:iso'), paid: money(m.paidMinor, o.currency),
         retention: money(m.state === 'complete' ? retentionOf(m.amountMinor, retention) : 0n, o.currency), payable: money(milestonePayable(m, retention), o.currency),
         commands: active ? milestoneMachine.commandsFrom(m.state).filter((c) => allowed(MILESTONE_ACTOR[c], side)) : [],
         history: ev.filter((e) => e.milestone_id === m.id).map((e) => ({ command: e.command, from: e.from_state, to: e.to_state, reason: e.reason, by: e.display_name ?? 'Kọ́léNest', side: e.actor_side, at: iso(e.at) })),
@@ -102,7 +101,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
       variations: vars.map((v) => {
         const st = v.state as VariationState;
         return {
-          id: v.id, number: v.number, reference: ref('VO', v.number, 2), title: v.title, description: v.description, reason: v.reason, state: st, version: v.version,
+          id: v.id, number: v.number, reference: ref('VO', v.number, 2), ...pick(v, 'title description reason'), state: st, version: v.version,
           proposedSide: v.proposed_side, proposedBy: v.proposer_name, cost: cost(v.cost_impact_minor), timeImpactDays: v.time_impact_days,
           lines: json<Row[]>(v.lines).map((l) => ({ ...l, rate: money(l.rateMinor, o.currency) })), decisionNote: v.decision_note, decidedAt: iso(v.decided_at),
           commands: active ? variationMachine.commandsFrom(st).filter((c) => (c === 'approve' || c === 'reject' ? canApprove : allowed(VARIATION_ACTOR[c], side, v.proposed_side))) : [],
@@ -111,7 +110,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
           })),
         };
       }),
-      revisions: revs.map((r) => ({ number: r.number, value: money(r.value_minor, o.currency), timeDays: r.time_days, completionDate: day(r.completion_date), reason: r.reason, variationId: r.variation_id, hash: r.snapshot_hash, at: iso(r.created_at) })),
+      revisions: revs.map((r) => ({ number: r.number, value: money(r.value_minor, o.currency), ...pick(r, 'time_days completion_date:day reason variation_id'), hash: r.snapshot_hash, at: iso(r.created_at) })),
       paymentNotice: RECORD_ONLY_PAYMENT_NOTICE,
     };
   }
@@ -191,7 +190,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
     return lines.map((l, i) => {
       const rate = parseMajor(l.rate, currency);
       if (rate == null) throw invalid('Check the line rates.', `lines.${i}.rate`, 'Enter a rate.');
-      return { description: l.description, quantity: l.quantity, unit: l.unit, rateMinor: rate };
+      return { ...pick(l, 'description quantity unit'), rateMinor: rate };
     });
   }
   const signed = (v: string | undefined | null, currency: string): bigint | null => {
@@ -219,7 +218,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
     const lines = parseLines(body.lines, o.currency);
     const cost = body.lines.length && body.costImpact == null ? variationLinesTotal(lines) : signed(body.costImpact, o.currency);
     const time = body.timeImpactDays ?? null;
-    const problems = variationProblems({ title: body.title, description: body.description, reason: body.reason, costImpactMinor: cost, timeImpactDays: time, lines }, side.side === 'provider', cfg);
+    const problems = variationProblems({ ...pick(body, 'title description reason'), costImpactMinor: cost, timeImpactDays: time, lines }, side.side === 'provider', cfg);
     if (problems.length) throw unprocessable('VARIATION_INVALID', problems[0]!, { problems });
     const id = uuidv7();
     const n = await nextNumber(sql, 'variations', 'order_id', o.id);
@@ -230,7 +229,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
     if (cost != null && time != null && side.side === 'provider') { events.push({ command: 'assess', from: 'proposed', to: 'impact_assessed' }); state = 'impact_assessed'; }
     if (state === 'impact_assessed' && body.submit) { events.push({ command: 'submit', from: 'impact_assessed', to: 'under_review' }); state = 'under_review'; }
     await insert(sql, 'variations', {
-      id, ...owner(o), number: n, title: body.title, description: body.description, reason: body.reason, proposed_side: side.side, proposed_by: user.id,
+      id, ...owner(o), number: n, ...pick(body, 'title description reason'), proposed_side: side.side, proposed_by: user.id,
       cost_impact_minor: minorOrNull(cost), time_impact_days: time, 'lines::jsonb': linesJson(lines), state,
     });
     for (const e of events) await variationEvent(sql, id, o, { ...e, cost, time, note: e.command === 'propose' ? body.reason : null, userId: user.id, side: side.side });
@@ -261,7 +260,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
       if (body.lines) lines = parseLines(body.lines, o.currency);
       cost = body.costImpact != null ? signed(body.costImpact, o.currency) : body.lines ? variationLinesTotal(lines) : cost;
       time = body.timeImpactDays ?? time;
-      const problems = variationProblems({ title: v.title, description: v.description, reason: v.reason, costImpactMinor: cost, timeImpactDays: time, lines }, true, cfg);
+      const problems = variationProblems({ ...pick(v, 'title description reason'), costImpactMinor: cost, timeImpactDays: time, lines }, true, cfg);
       if (problems.length) throw unprocessable('VARIATION_INVALID', problems[0]!, { problems });
     }
     if (cmd === 'submit' && (cost == null || time == null)) throw unprocessable('NOT_PRICED', 'Price the variation (cost and time) before sending it for a decision.');
@@ -274,7 +273,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
       const next = nextRevision(rev, { id: v.id, title: v.title, costImpactMinor: cost!, timeImpactDays: time! });
       const snapshot = {
         kind: 'AwardRevision', orderId: o.id, number: next.number, valueMinor: String(next.valueMinor), timeDays: next.timeDays, completionDate: next.completionDate,
-        variation: { id: v.id, number: v.number, title: v.title, costImpactMinor: String(cost), timeImpactDays: time }, previousHash: rev.snapshotHash, reason: next.reason,
+        variation: { ...pick(v, 'id number title'), costImpactMinor: String(cost), timeImpactDays: time }, previousHash: rev.snapshotHash, reason: next.reason,
       };
       revisionId = uuidv7();
       await insert(sql, 'award_revisions', {

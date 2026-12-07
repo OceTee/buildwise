@@ -8,7 +8,7 @@ import { type Actor, type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notFound, notify, publish } from '../platform/platform.js';
 import { actingOrg } from './identity.js';
 import { json, type Row } from './rows.js';
-import { act, routes, rowOr404 } from './shared.js';
+import { act, pick, routes, rowOr404 } from './shared.js';
 
 /** Projects, membership, invitations and staff access (spec §7, §10.1). */
 
@@ -62,7 +62,7 @@ function validateBrief(s: Services, b: z.infer<typeof briefSchema>) {
   if (errs.length) throw badRequest('VALIDATION_FAILED', 'Check the form.', errs);
 }
 
-const briefOf = (p: Row): Brief => ({ ...(json<Row>(p.brief) ?? {}), name: p.name, buildingUse: p.building_use, areaCode: p.area_code, regionCode: p.region_code });
+const briefOf = (p: Row): Brief => ({ ...(json<Row>(p.brief) ?? {}), ...pick(p, 'name building_use area_code region_code') });
 
 /** A member's project role, or a 404. */
 async function memberRole(sql: Sql, projectId: string, userId: string) {
@@ -84,7 +84,7 @@ export async function projectSummary(sql: Sql, s: Services, p: Row, access: Proj
       (select count(*)::int from project_members where project_id = $1) as members`, [p.id]);
   const area = p.area_code ? findArea(s.pack, p.area_code) : null;
   return {
-    id: p.id, name: p.name, status: p.status, currency: p.currency, version: p.version, createdAt: iso(p.created_at), updatedAt: iso(p.updated_at),
+    ...pick(p, 'id name status currency version created_at:iso updated_at:iso'),
     brief, area: area ? { code: area.code, label: area.label, region: area.region.label } : null,
     role: access.role, viaStaffSession: access.viaStaffSession, allowed: roleActions(access.role).filter((a) => !access.viaStaffSession || a.endsWith('.read')),
     missing: intakeMissing(brief), readiness: ready,
@@ -97,7 +97,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
   const api = routes(app, s);
   api('GET', '/v1/project-config', {}, async () => {
     const c = s.pack.projects;
-    return { classes: c.classes.filter((x) => x.enabled).map((x) => ({ code: x.code, label: x.label })), buildingUses: c.buildingUses, finishBands: c.finishBands, designStages: c.designStages, siteStatuses: c.siteStatuses, disciplines: c.disciplines, documentTypes: c.documentTypes, documentStatuses: c.documentStatuses, workSections: c.workSections, maxUploadBytes: c.maxUploadBytes, maxPdfPages: c.maxPdfPages, currency: s.pack.currency, illustrative: s.pack.illustrative };
+    return { classes: c.classes.filter((x) => x.enabled).map((x) => ({ code: x.code, label: x.label })), ...pick(c, 'buildingUses finishBands designStages siteStatuses disciplines documentTypes documentStatuses workSections maxUploadBytes maxPdfPages'), currency: s.pack.currency, illustrative: s.pack.illustrative };
   });
 
   api('POST', '/v1/projects', { body: briefSchema.extend({ name: z.string().trim().min(2).max(120), orgId: z.uuid().optional() }) }, async ({ sql, body, user }) => {
@@ -118,7 +118,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
     const rows = await many(sql,
       `select p.*, m.role, (select count(*)::int from rfis r where r.project_id = p.id and r.status = 'open') as open_rfis
          from projects p join project_members m on m.project_id = p.id and m.user_id = $1 where p.status = 'active' order by p.updated_at desc`, [user.id]);
-    return { items: rows.map((p) => ({ id: p.id, name: p.name, role: p.role, areaCode: p.area_code, buildingUse: p.building_use, openRfis: p.open_rfis, updatedAt: iso(p.updated_at) })) };
+    return { items: rows.map((p) => pick(p, 'id name role area_code building_use open_rfis updated_at:iso')) };
   });
 
   api('GET', '/v1/projects/:id', {}, async ({ sql, params, user }) => {
@@ -189,7 +189,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
   // Invitations are addressed to a phone number, so they are looked up in system context and matched to the caller.
   api('GET', '/v1/me/project-invitations', {}, async ({ sql }) => {
     const rows = await many(sql, `select * from my_project_invitations()`);
-    return { items: rows.map((i) => ({ id: i.id, projectName: i.project_name, role: i.role, invitedBy: i.invited_by_name, expiresAt: iso(i.expires_at) })) };
+    return { items: rows.map((i) => ({ ...pick(i, 'id project_name role'), invitedBy: i.invited_by_name, expiresAt: iso(i.expires_at) })) };
   });
 
   api('POST', '/v1/project-invitations/:id/respond', { successStatus: 200, body: z.object({ accept: z.boolean() }) }, async ({ sql, params, body, user }) => {
