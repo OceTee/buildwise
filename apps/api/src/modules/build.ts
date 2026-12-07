@@ -12,15 +12,7 @@ import { registerPriceBook } from './price-book.js';
 import { cardsFor } from './listings.js';
 import { PRIORITY_KEYS, PURPOSE_KEYS, TASTE_KEYS, aiBody, aiClient, askModel, overCeiling, placeField, plotField } from './ai-route.js';
 
-/**
- * The AI-first build flow's server side (the design engine is pure and runs in the browser):
- *  - /v1/build/config      the market's design rules, so the browser designs with the same values;
- *  - /v1/build/interpret   the BuildWise assistant: reads the plot and brief, answers building questions, stays in scope;
- *  - /v1/build/feedback    what happened next (continued, shopped, corrected the brief, helpful or not): learning signals;
- *  - /v1/build/sourcing    the typical price of each material line (price book) and the sellers who stock it (price-book.ts);
- *  - /v1/build/architect   an AI architect's review and ranking of the generated designs, when one is connected;
- *  - /v1/build/plans       ready-made plans that architects list in the marketplace, that fit the plot.
- */
+/** The build flow's server side (the design engine itself runs in the browser): config, assistant, feedback, architect, plans. */
 
 const BRIEF_KEYS = ['type', 'storeys', 'units', 'bedrooms', 'bathrooms', 'ensuite', 'allEnsuite', 'kitchen', 'kitchenWalls', 'study', 'guestWc', 'store', 'parking', 'style', 'roof', 'roofFinish', 'roofColour', 'roofPitch', 'bq'] as const;
 const briefPatch = z.object({
@@ -63,10 +55,8 @@ export function registerBuild(app: FastifyInstance, s: Services) {
     },
   });
 
-  // The assistant: BuildWise's own small model reads every message at once (it is also the fallback); when the live
-  // brain (Gemini) is connected it reads the message too and its answer is the one shown, and its reading is kept as a
-  // teacher label for the small model. Registered without route(): the brain can take seconds, and that must not hold
-  // a database transaction open (PGlite runs transactions one at a time).
+  // The assistant: the local model answers at once; a connected live brain's answer is shown instead and kept as a
+  // teacher label. Registered with app.post: the brain must not hold a transaction open.
   const interpretBody = z.object({
     message: z.string().trim().min(1).max(2000),
     plot: plotField.nullable().optional(),
@@ -107,8 +97,7 @@ export function registerBuild(app: FastifyInstance, s: Services) {
       brief: home ? { ...r.brief, ...read.brief } : {},
       reply: curated ? r.reply : read.reply,
       knowledgeId: curated ? r.knowledgeId : null,
-      // The brain's reading of purpose, taste and priorities fills in what the local rules missed; places, budgets,
-      // revisions and the tool route stay BuildWise's own (they are checked, not generated).
+      // The brain fills in purpose, taste and priorities; places, budgets, revisions and the route stay BuildWise's own.
       preferences: { ...r.preferences, ...(read.purpose ? { purpose: read.purpose } : {}), ...(read.taste ? { taste: read.taste } : {}), priorities: [...new Set([...r.preferences.priorities, ...(read.priorities ?? [])])] },
       revision: r.revision, route: r.route,
     };
@@ -193,7 +182,6 @@ export function registerBuild(app: FastifyInstance, s: Services) {
     },
   });
 
-  // /v1/build/sourcing (price book, seller matcher) and /v1/build/quotes ("Get quotes"): modules/price-book.ts.
   registerPriceBook(app, s);
 }
 
@@ -205,12 +193,8 @@ const ARCHITECT_CACHE_DAYS = 30, PLANS = 'house-plans', architectBody = z.object
 });
 
 /**
- * The AI architect. The server regenerates the designs itself from the plot and brief (the engine is the same code
- * the browser runs), so the model only ever sees numbers we produced. Reviews are cached per plot, brief, engine
- * version and model; fresh ones are limited per IP and per day. Whenever the AI is not connected, busy, over its
- * limits or fails, the answer is the engine's own ranking (`source: 'engine'`) and the page keeps its notes.
- *
- * Registered without route(): the model can take a minute, and that must not hold a database transaction open.
+ * The AI architect. The server regenerates the designs, so the model only sees numbers we produced. Reviews are
+ * cached; otherwise the answer is the engine's own ranking (`source: 'engine'`).
  */
 function registerArchitect(app: FastifyInstance, s: Services) {
   app.post('/v1/build/architect', async (req, reply) => {

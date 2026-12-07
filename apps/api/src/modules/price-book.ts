@@ -14,13 +14,9 @@ import { searchMany } from './listings.js';
 import { hasEntitlement, productOpen, productStateOf } from './monetisation.js';
 
 /**
- * The price book and the seller matcher behind `/v1/build/sourcing` (Phase 5), and "Get quotes" from the materials list.
- *
- * Rule 1: estimates use typical market prices. The book for each line is built from EVERY live listing that matches
- * it (a price-ordered search across the whole market, which places no promoted slots) and every price check; nothing
- * about promotions is read before the book is made, and promotions only add a separate, labelled "Sponsored" slot.
- * Rule 2: a customer's phone number goes to sellers only through "Get quotes", to the 3 to 5 sellers they pick.
- * Nothing here returns a customer's details.
+ * The price book and seller matcher (`/v1/build/sourcing`) and "Get quotes". Rule 1: each line's book comes from
+ * every matching live listing and price check; promotions are read only afterwards, as a labelled "Sponsored" slot.
+ * Rule 2: a customer's phone number reaches only the 3 to 5 sellers they pick through "Get quotes".
  */
 
 export const sourcingItem = z.object({
@@ -57,8 +53,7 @@ export async function sourcing(sql: Sql, s: Services, body: z.infer<typeof sourc
   const entitled = listState !== 'open' || (!!user && !!body.projectKey && await hasEntitlement(sql, { product: 'materials_list', subject: body.projectKey, userId: user.id }));
   const previewLines = entitled ? Infinity : s.pack.monetisation.previewLines;
 
-  // Searches, all in one statement: per distinct (query, category), the buyer's area by relevance (the "offers", as
-  // before), and the whole market by price (the price book and the seller matcher: every live listing, no paid slots).
+  // One statement: per (query, category), the buyer's area by relevance and the whole market by price (no paid slots).
   const categoryOf = (it: Item) => (it.shop.category && known.has(it.shop.category) ? it.shop.category : undefined);
   const searchKey = (it: Item) => JSON.stringify([it.shop.q, categoryOf(it) ?? null]), keys = [...new Set(body.items.map(searchKey))];
   const parsed = keys.map((k) => JSON.parse(k) as [string, string | null]), searched = await searchMany(sql, s, [
@@ -67,8 +62,7 @@ export async function sourcing(sql: Sql, s: Services, body: z.infer<typeof sourc
   ]);
   const local = new Map(keys.map((k, i) => [k, searched[i]!])), market = new Map(keys.map((k, i) => [k, searched[keys.length + i]!]));
 
-  // Price checks for the lines they stand for (cement by the bag, …), from the last `checksLookbackDays`. Checks copied
-  // from listings (`advertised_listing_price`) are left out: the live listings themselves are already in the book.
+  // Recent price checks, except those copied from listings (the listings are already in the book).
   const checkFor = (it: Item) => cfg.checkItems.find((c) => c.q === it.shop.q && (!c.category || c.category === categoryOf(it)));
   const codes = [...new Set(body.items.map(checkFor).filter(Boolean).map((c) => c!.catalogCode))];
   const checks = codes.length ? await many<{ code: string; rate_minor: string; unit: string; region_code: string; observed_at: unknown }>(sql,
@@ -224,8 +218,7 @@ export function registerPriceBook(app: FastifyInstance, s: Services) {
     },
   });
 
-  // "Get quotes" from the materials list: one quote request to each of 3 to 5 sellers the customer picked, with their
-  // phone number shared with those sellers only.
+  // "Get quotes": one quote request to each of the 3 to 5 sellers picked, sharing the phone number with them only.
   route(app, s, {
     method: 'POST', url: '/v1/build/quotes', auth: 'user',
     body: quotesBody,

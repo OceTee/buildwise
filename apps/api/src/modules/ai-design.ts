@@ -10,12 +10,8 @@ import { DIRECTION_PROMPT, DIRECTION_PROMPT_VERSION, DIRECTION_SCHEMA, prepareDi
 import { PRIORITY_KEYS, PURPOSE_KEYS, TASTE_KEYS, aiBody, aiClient, askModel, noModel, overLimits, placeField, plotField } from './ai-route.js';
 
 /**
- * The AI designer (POST /v1/build/design). The model composes the massing and room layout; BuildWise turns each
- * option into a full design with its own pipeline and checks it (setbacks, coverage, tiling, room sizes, stairs,
- * lifts, light). Options that fail go back to the model once with the list of problems. Only layouts that pass are
- * returned (and cached); otherwise the answer is `source: 'engine'` and the browser uses BuildWise's own designs.
- *
- * Registered without route(): the model can take minutes, and that must not hold a database transaction open.
+ * The AI designer: the model composes massing and rooms; BuildWise builds and checks each option, and failing ones
+ * go back with their problems. Only passing layouts are returned (and cached); otherwise `source: 'engine'`.
  */
 const body = z.object({
   plot: plotField.optional(),
@@ -29,15 +25,15 @@ const body = z.object({
     budgetMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable().optional(),
     finish: z.enum(['basic', 'standard', 'premium']).optional(),
   }).optional(),
-  /** The set of concepts asked for: a new seed draws new houses from the same ideas. */
+  /** A new seed draws new houses from the same ideas. */
   seed: z.number().int().min(0).max(999_999_999).optional(),
-  /** More designs for any building, drawn by the model itself, beyond what the engine offers. */
+  /** More designs drawn by the model itself. */
   explore: z.boolean().optional(),
-  /** Names of the designs already shown, so the next ones are something else. */
+  /** Names of the designs already shown. */
   shown: z.array(z.string().max(80).regex(/^[\p{L}\p{M}\p{N} ,.:;&'’()²-]*$/u)).max(20).optional(),
 });
 const CACHE_DAYS = 30, MAX_REPAIRS = 1;
-/** Exploring: quick rounds, each correcting the last, inside one request that a serverless function can hold. */
+/** Exploring: quick rounds, each correcting the last, within what a serverless function can hold. */
 const EXPLORE = { rounds: 8, want: 2, ms: 150_000 };
 
 function promptFor(s: Services, plot: { widthM: number; depthM: number }, brief: DesignBrief,
@@ -57,16 +53,14 @@ function promptFor(s: Services, plot: { widthM: number; depthM: number }, brief:
   });
 }
 
-/** The options in a model's answer (none when it is not the expected shape). */
 const optionsOf = (answer: unknown): unknown[] => (Array.isArray((answer as { options?: unknown })?.options) ? (answer as { options: unknown[] }).options : []);
 /** The failing attempt with the fewest problems. */
 const closest = <T extends { problems: string[] }>(tried: T[]) =>
   tried.filter((t) => t.problems.length).sort((a, b) => a.problems.length - b.problems.length)[0] ?? null;
 
-/** Problems first, as a short numbered list the model can act on. */
 const problemList = (ps: string[]) => ps.slice(0, 14).map((p, i) => `${i + 1}. ${p}`).join('\n');
 
-/** A layout's problems with what the walk-through found that would stop someone living there. */
+/** A layout's problems, with the walk-through's stops. */
 function lived<T extends { design: Design | null; problems: string[] }>(r: T): T {
   if (!r.design) return r;
   const stops = walkThrough(r.design).findings.filter((f) => f.level === 'stop').slice(0, 8).map((f) => `Walk-through: ${f.room}: ${f.text}`);
@@ -100,7 +94,6 @@ export function registerAiDesign(app: FastifyInstance, s: Services) {
     if (await overLimits(s, `designer:${client.ip}`, 'designer', s.config.designerLimits)) return engine('busy');
 
     // A building of two or more storeys other than a home: the engine's halls and stairs, the model's rooms (frames.ts).
-    // Light models lose the stair and leave rooms with no hall when they draw such buildings from scratch.
     if (!isHouse(brief.type) && brief.storeys >= 2) {
       const framed = await framedDesigns(s, req.log, { plot, brief, cacheKey, explore, started, shown: input.shown, preferences });
       if (framed.length) return fresh(framed, 'engine-frame');
@@ -145,8 +138,7 @@ export function registerAiDesign(app: FastifyInstance, s: Services) {
       for (const o of options) if (o.design && !o.problems.length && [...drawn, ...good.map((g) => g.design!)].every((d) => distinctDesigns(d, o.design!))) good.push(o);
     };
     keep();
-    // Rounds of corrections: the model gets its best attempt back with the engine's list of problems. Exploring goes on
-    // until there are enough designs, the rounds run out or the time does; an attempt that stops improving starts again.
+    // Rounds of corrections: the best attempt goes back with its problems; one that stops improving starts again.
     const more = (round: number) => (explore ? good.length < EXPLORE.want && round < EXPLORE.rounds && Date.now() - started < EXPLORE.ms : !good.length && round < MAX_REPAIRS);
     let best: (typeof options)[number] | null = null, stuck = 0;
     for (let round = 0; more(round); round++) {
@@ -184,10 +176,7 @@ const turnStrips = (choice: unknown) => {
 /** A frame filled differently enough from the engine's designs, and from each other, to be worth showing. */
 const FRAME_NEW = 0.1;
 
-/**
- * Rounds of frame filling: the model says what goes in each strip of the engine's frames, the code lays the rooms out
- * and checks them; options with problems go back once (or, exploring, until the rounds or the time run out).
- */
+/** Rounds of frame filling: the model says what goes in each strip of the engine's frames; failing options go back. */
 async function framedDesigns(s: Services, log: { warn: (o: object, m: string) => void }, a: {
   plot: { widthM: number; depthM: number }; brief: DesignBrief; cacheKey: string; explore: boolean; started: number; shown?: string[];
   preferences?: z.infer<typeof body>['preferences'];
@@ -264,10 +253,7 @@ function critiqueSchema() {
   };
 }
 
-/**
- * The designer looks at a 3D snapshot of its own design and refines it (POST /v1/build/critique). Only designers
- * that can see images do this (Claude). The revised layout is checked like any other; if it fails, the original stands.
- */
+/** The designer refines its design from a 3D snapshot; a revised layout that fails the checks leaves the original standing. */
 export function registerCritique(app: FastifyInstance, s: Services) {
   app.post('/v1/build/critique', { bodyLimit: 7 * 1024 * 1024 }, async (req, reply) => {
     const client = await aiClient(req, reply, s), input = aiBody(req, critiqueBody), { plot, image } = input;

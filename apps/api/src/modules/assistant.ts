@@ -10,16 +10,9 @@ import { route, type Services } from '../http/route.js';
 import { auditAs, notFound } from '../platform/platform.js';
 
 /**
- * Server side of the BuildWise assistant (the model itself lives in @bw/domain).
- *
- * How it learns from the platform, safely:
- *  - Messages are stored redacted, kept 180 days, and tied only to an anonymous session hash.
- *  - What people do next labels their message: continuing to the designs confirms a home brief; going to the
- *    marketplace confirms shopping; brief values they then change by hand teach the phrase list. Staff can label
- *    messages and write answers for questions it could not answer.
- *  - Live listings and rate observations become knowledge ("cement is typically ₦… per bag right now").
- *  - Each retrain is checked against held-out seed tests and only replaces the current model if it does as well.
- *    One session's examples are capped, and phrases need several different sessions, so no single user can steer it.
+ * Server side of the assistant. It learns safely: messages are stored redacted against an anonymous session; what
+ * people do next, hand corrections and staff labels train it; live prices become knowledge; a retrain replaces the
+ * model only if it does as well on held-out tests, and per-session caps stop any one user steering it.
  */
 
 export const LEARNING = {
@@ -37,7 +30,7 @@ export const LEARNING = {
 
 // ---------------------------------------------------------------- the brain, cached per server instance
 
-/** Every answer that ships with the code, and the other ways people ask each one (they train and steer the search). */
+/** Every answer that ships with the code, and the other ways people ask each one. */
 const LIBRARY: SearchDoc[] = [...SEED_KNOWLEDGE, ...EXPERT_KNOWLEDGE], ASKS = new Map(EXPERT_KNOWLEDGE.map((d) => [d.id, d]));
 
 let cache: { brain: Brain; modelId: number; model: IntentModel; at: number; lexicon: LexiconEntry[] } | null = null;
@@ -53,8 +46,7 @@ export function sessionOf(s: Services, client: { ip: string; deviceId: string | 
 }
 
 async function ensureSeeded(sql: Sql) {
-  // The library in the code is the seed: new answers are added and reworded ones refreshed, in one statement and only
-  // when something differs. An answer staff have edited (source 'staff') is theirs and is left alone.
+  // The code's library seeds the table in one statement; answers staff have edited are left alone.
   const have = new Map((await many<{ id: string; question: string; answer: string; tags: string[]; source: string }>(sql, `select id, question, answer, tags, source from assistant_knowledge`)).map((r) => [r.id, r]));
   const changed = LIBRARY.filter((d) => { const h = have.get(d.id); return !h || (h.source === 'seed' && (h.question !== d.question || h.answer !== d.answer || h.tags.join('|') !== d.tags.join('|'))); });
   if (changed.length) {
@@ -98,7 +90,7 @@ export function brainInfo() {
 
 // ---------------------------------------------------------------- learning from the platform
 
-/** Facts from the platform's own data: typical live prices per material and unit, and reference rates. */
+/** Typical live prices per material and unit, and reference rates. */
 async function platformKnowledge(sql: Sql, s: Services): Promise<KnowledgeDoc[]> {
   const docs: KnowledgeDoc[] = [], names = new Map(s.pack.categories.map((c) => [c.slug, c.name]));
   const rows = await many<{ category_slug: string; unit: string; n: number; p50: string; lo: string; hi: string; currency: string }>(sql,
