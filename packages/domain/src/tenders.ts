@@ -100,14 +100,14 @@ export interface TenderResponse {
   defectsTerms: string | null;
   exceptions: string[];
   siteVisitConfirmed: boolean;
-  /** The bidder's conflict-of-interest declaration (§10.5 step 4), required. */
+  /** Required (§10.5 step 4). */
   conflict: { declared: boolean; details: string | null } | null;
 }
 export const EMPTY_TENDER_RESPONSE: TenderResponse = { startDate: null, programmeWeeks: null, staffing: null, method: null, inclusions: [], qualifications: null, defectsTerms: null, exceptions: [], siteVisitConfirmed: false, conflict: null };
 
 const filled = (s: string | null | undefined, min = 10) => !!s && s.trim().length >= min;
 
-/** What stops a bid being submitted, beyond `quoteProblems`. */
+/** Beyond `quoteProblems`. */
 export function responseProblems(pkg: Pick<TenderPackage, 'responseFields' | 'siteVisitRequired' | 'finishDate' | 'startDate'>, r: TenderResponse): string[] {
   const need = (f: TenderField) => pkg.responseFields.includes(f);
   return failing([
@@ -123,7 +123,7 @@ export function responseProblems(pkg: Pick<TenderPackage, 'responseFields' | 'si
   ]);
 }
 
-/** Notes (not blockers) the client sees about a response against the package. */
+/** Notes, not blockers. */
 export function responseNotes(pkg: Pick<TenderPackage, 'startDate' | 'finishDate'>, r: TenderResponse): string[] {
   const weeks = packageWeeks(pkg);
   return failing([
@@ -211,7 +211,6 @@ export function questionBlocker(deadline: string, cfg: TenderConfig, now: number
   return Date.parse(deadline) - now < cfg.questionCutoffHours * HOUR_MS ? `Questions closed ${cfg.questionCutoffHours} hours before the deadline.` : null;
 }
 
-/** An answer close to the deadline gives bidders little time: the client is told to consider an extension. */
 export function lateAnswerWarning(deadline: string, cfg: TenderConfig, now: number = Date.now()): string | null {
   return Date.parse(deadline) - now < cfg.lateAnswerHours * HOUR_MS ? `This answer goes out less than ${cfg.lateAnswerHours} hours before the deadline. Consider extending the deadline so every bidder can take it into account.` : null;
 }

@@ -53,7 +53,7 @@ export function milestoneProblems(m: MilestoneInput): string[] {
   return failing([[m.title.trim().length < 3, 'Name the milestone.'], [m.amountMinor <= 0n, 'Give the milestone an amount.']]);
 }
 
-/** Milestones never add up to more than the contract value (award plus approved variations). */
+/** Contract value: award plus approved variations. */
 export function milestoneScheduleProblems(milestones: Pick<MilestoneRow, 'amountMinor' | 'state'>[], contractValueMinor: bigint, cfg: ContractsConfig): string[] {
   const live = liveOnes(milestones);
   return failing([
@@ -94,7 +94,6 @@ export function contractFulfilmentCommand(order: OrderState, milestones: Pick<Mi
     : amounts(live) >= contractValueMinor && done.length === live.length ? 'fulfil' : order === 'confirmed' ? 'fulfil_part' : null;
 }
 
-/** Why a contract cannot be closed yet. */
 export function contractCloseBlockers(order: OrderState, milestones: Pick<MilestoneRow, 'state'>[], openVariations: number): string[] {
   return failing([
     [order !== 'fulfilled', 'Every milestone must be complete first.'],
@@ -157,7 +156,6 @@ export interface AwardRevision { number: number; valueMinor: bigint; timeDays: n
 
 const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * DAY_MS).toISOString().slice(0, 10);
 
-/** The revision an approved variation creates (§9.6). */
 export function nextRevision(prev: AwardRevision, v: { id: string; title: string; costImpactMinor: bigint; timeImpactDays: number }): AwardRevision {
   return {
     number: prev.number + 1, valueMinor: prev.valueMinor + v.costImpactMinor, timeDays: prev.timeDays + v.timeImpactDays,
@@ -165,7 +163,6 @@ export function nextRevision(prev: AwardRevision, v: { id: string; title: string
   };
 }
 
-/** Why the client cannot approve a variation now. */
 export function approvalBlockers(order: OrderState, current: AwardRevision, original: bigint, v: { costImpactMinor: bigint | null; timeImpactDays: number | null }, cfg: ContractsConfig): string[] {
   const unpriced = v.costImpactMinor == null || v.timeImpactDays == null;
   return failing([
