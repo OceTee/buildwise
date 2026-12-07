@@ -43,6 +43,9 @@ export async function audit(sql: Sql, e: { actorUserId: string | null; action: s
     [id, e.actorUserId, e.action, e.targetType, e.targetId, e.reason ?? null, JSON.stringify(e.metadata ?? {}), prevHash, sha256(prevHash + body)],
   );
 }
+/** `audit` with its fields in their usual order (an absent metadata or reason is left out, as before). */
+export const auditAs = (sql: Sql, actorUserId: string | null, action: string, targetType: string, targetId: string, metadata?: Record<string, unknown>, reason?: string | null) =>
+  audit(sql, { actorUserId, action, targetType, targetId, reason, metadata });
 
 // ---------------------------------------------------------------- outbox (facts, written in the business transaction)
 export type EventType =
