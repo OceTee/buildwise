@@ -293,7 +293,9 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   for (const code of [...cfg.paidProducts, ...cfg.testApprovedPrices]) if (!isPaidProductCode(code)) throw new Error(`Unknown paid product "${code}" (PAID_PRODUCTS / TEST_APPROVED_PRICES): ${PAID_PRODUCT_CODES.join(', ')}`);
   const refuse = (bad: unknown, message: string) => { if (bad) throw new Error(message); };
   if (deployed) {
-    for (const [k, v] of Object.entries({ AUTH_SECRET: cfg.authSecret, INTERNAL_API_SECRET: cfg.internalSecret, CHECKOUT_WEBHOOK_SECRET: cfg.checkoutWebhookSecret })) refuse(v.includes('dev-only'), `Set ${k} in production`);
+    for (const [k, v] of Object.entries({ AUTH_SECRET: cfg.authSecret, INTERNAL_API_SECRET: cfg.internalSecret, CHECKOUT_WEBHOOK_SECRET: cfg.checkoutWebhookSecret })) {
+      refuse(v.includes('dev-only'), `Set ${k} in production`);
+    }
     refuse(!cfg.databaseUrl, 'DATABASE_URL is required in production');
     refuse(cfg.backups.secret?.includes('dev-only'), 'Set BACKUP_KEY (or AUTH_SECRET) to a real secret for backups when deployed');
     refuse(cfg.env === 'production' && cfg.exposeOtp, 'EXPOSE_OTP must be false in production');

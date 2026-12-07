@@ -208,7 +208,8 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
       if (body.target === 0) await sql.query(`delete from launch_targets where metric = $1 and place = $2`, [body.metric, place]);
       else await sql.query(`insert into launch_targets (metric, place, target, updated_by) values ($1, $2, $3, $4)
           on conflict (metric, place) do update set target = excluded.target, updated_by = excluded.updated_by, updated_at = now()`, [body.metric, place, body.target, user.id]);
-      await auditAs(sql, user.id, body.target === 0 ? 'launch.target_removed' : 'launch.target_set', 'launch_target', `${body.metric}:${place || '(total)'}`, { metric: body.metric, place, target: body.target, previous: before?.target ?? null });
+      await auditAs(sql, user.id, body.target === 0 ? 'launch.target_removed' : 'launch.target_set', 'launch_target', `${body.metric}:${place || '(total)'}`,
+        { metric: body.metric, place, target: body.target, previous: before?.target ?? null });
       return { metric: body.metric, place, target: body.target || null };
     },
   });

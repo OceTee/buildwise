@@ -40,7 +40,8 @@ export async function applyRoleChange(sql: Sql, c: { id: string; targetUserId: s
     await sql.query(`update users set is_staff = false, staff_role = null where id = $1`, [c.targetUserId]);
     await endMfa(sql, c.targetUserId);
   }
-  await auditAs(sql, c.approvedBy ?? c.requestedBy, c.action === 'grant' ? 'staff.role_granted' : 'staff.role_revoked', 'User', c.targetUserId, { changeId: c.id, role: c.role, previousRole: t?.is_staff ? t.staff_role : null, requestedBy: c.requestedBy, approvedBy: c.approvedBy, via: c.via }, c.reason);
+  await auditAs(sql, c.approvedBy ?? c.requestedBy, c.action === 'grant' ? 'staff.role_granted' : 'staff.role_revoked', 'User', c.targetUserId,
+    { changeId: c.id, role: c.role, previousRole: t?.is_staff ? t.staff_role : null, requestedBy: c.requestedBy, approvedBy: c.approvedBy, via: c.via }, c.reason);
   await notify(sql, [c.targetUserId], c.action === 'grant'
     ? { kind: 'staff_role', title: `You are now ${STAFF_ROLE_LABELS[c.role!]} on Kọ́léNest`, body: 'Set up two-step verification the first time you open the staff tools.', link: '/moderation' }
     : { kind: 'staff_role', title: 'Your Kọ́léNest staff access has ended', body: c.reason, link: null });

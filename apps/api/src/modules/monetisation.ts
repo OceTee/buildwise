@@ -160,7 +160,10 @@ export function registerMonetisation(app: FastifyInstance, s: Services) {
                        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
         [id, code, priceKey, user.id, orgId, body.subject, s.pack.monetisation.experimentId, at.level, net, tax, net + tax, s.pack.currency, ref]);
       await auditAs(sql, user.id, 'product.checkout_started', 'ProductPurchase', id, { product: code, priceKey, level: at.level });
-      return { id, checkoutRef: ref, checkoutUrl: await startCheckout(sql, s, user.id, ref, net + tax, `${def.name}: ${at.price.label}`), priceLevel: at.level, gross: { amountMinor: String(net + tax), currency: s.pack.currency, display: formatted(s, net + tax) } };
+      return {
+        id, checkoutRef: ref, checkoutUrl: await startCheckout(sql, s, user.id, ref, net + tax, `${def.name}: ${at.price.label}`), priceLevel: at.level,
+        gross: { amountMinor: String(net + tax), currency: s.pack.currency, display: formatted(s, net + tax) },
+      };
     },
   });
 }
