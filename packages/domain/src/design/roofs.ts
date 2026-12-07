@@ -1,5 +1,6 @@
 /** Roofs: each block's roof planes in 3D, joined into L- and T-shaped roofs where wings meet. */
 
+import { lap } from '../geom';
 import type { Block, Design, Rect, Roof } from './types';
 
 type Ends = { x0: boolean; x1: boolean; y0: boolean; y1: boolean };
@@ -67,7 +68,7 @@ export function roofParts(d: Design): { blockId: string; planes: RoofPlane[] }[]
 /** Every roof plane, all blocks together. */
 export function roofPlanes(d: Design): RoofPlane[] { return roofParts(d).flatMap((p) => p.planes); }
 
-const overlaps = (a: number, la: number, b: number, lb: number) => Math.min(a + la, b + lb) - Math.max(a, b) > 0.3;
+const overlaps = (a: number, la: number, b: number, lb: number) => lap(a, a + la, b, b + lb) > 0.3;
 
 /**
  * One block's roof, built in a local frame (u along the ridge, v across it). `fp` is the roofed rectangle (it may run on

@@ -10,6 +10,7 @@ import { shared } from './design/geometry';
 import { DEFAULT_DESIGN_CONFIG } from './design/types';
 import { sharedEdge } from './links';
 import { ENTRY, HALL, PAST, SUITE, flatFrontM, piecesOf, widthOf, type Piece } from './flat-front';
+import { lap } from './geom';
 import { r2 } from './num';
 
 export { flatFrontM } from './flat-front';
@@ -73,7 +74,7 @@ export function flatPlan(briefIn: DesignBrief, L: number, D: number, cfg: Design
   // Its neighbours are behind the other walls: windows on the outside wall only, and one door, from the corridor.
   const entrance = placed.find((q) => q.name === 'Entrance')!; const onFront = (o: Opening) => o.dir === 'h' && Math.abs(o.at - M) < 1e-3;
   // The living room opens to the halls beside it, never to a bedroom.
-  const living = placed.find((q) => q.kind === 'living' || q.kind === 'living-kitchen')!; const onto = (o: Opening, q: Room) => { const e = sharedEdge(living, q); return !!e && o.kind === 'door' && o.dir === e.dir && Math.abs(o.at - e.at) < 0.02 && Math.min(o.to, e.to) - Math.max(o.from, e.from) > 0.35; };
+  const living = placed.find((q) => q.kind === 'living' || q.kind === 'living-kitchen')!; const onto = (o: Opening, q: Room) => { const e = sharedEdge(living, q); return !!e && o.kind === 'door' && o.dir === e.dir && Math.abs(o.at - e.at) < 0.02 && lap(o.from, o.to, e.from, e.to) > 0.35; };
   const openings = d.openings.filter((o) => (!o.external || (o.kind === 'window' && onFront(o))) && !placed.some((q) => (q.kind === 'bedroom' || q.kind === 'master') && onto(o, q)));
   for (const q of placed.filter((r) => r.kind === 'corridor')) {
     const e = sharedEdge(living, q); if (!e || e.to - e.from < 0.9 || q.name === 'Entrance' || openings.some((o) => onto(o, q))) continue;

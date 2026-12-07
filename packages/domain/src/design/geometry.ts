@@ -1,5 +1,6 @@
 /** Plan geometry shared by the engine: rectangles, their edges, the walls they share and the open air beyond them. */
 
+import { lap } from '../geom';
 import { r2, r3 } from '../num';
 import type { Opening, Rect, Room, Wall } from './types';
 
@@ -58,12 +59,10 @@ export const PROBE = 0.05;
 export type Side = 'front' | 'rear' | 'left' | 'right';
 export type Edge = { side: Side; dir: 'h' | 'v'; at: number; from: number; to: number };
 
-export function edges(r: Rect): Edge[] {
+export function edges({ x, y, w, d }: Rect): Edge[] {
   return [
-    { side: 'front', dir: 'h', at: r.y, from: r.x, to: r.x + r.w },
-    { side: 'rear', dir: 'h', at: r.y + r.d, from: r.x, to: r.x + r.w },
-    { side: 'left', dir: 'v', at: r.x, from: r.y, to: r.y + r.d },
-    { side: 'right', dir: 'v', at: r.x + r.w, from: r.y, to: r.y + r.d },
+    { side: 'front', dir: 'h', at: y, from: x, to: x + w }, { side: 'rear', dir: 'h', at: y + d, from: x, to: x + w },
+    { side: 'left', dir: 'v', at: x, from: y, to: y + d }, { side: 'right', dir: 'v', at: x + w, from: y, to: y + d },
   ];
 }
 
@@ -133,7 +132,7 @@ const onEdge = (r: Rect, w: Wall) => {
 /** True when a wall lies along one of the room's edges. */
 export function touches(r: Rect, w: Wall): boolean {
   const { on, from, to } = onEdge(r, w);
-  return on && Math.min(w.to, to) - Math.max(w.from, from) > 0.05;
+  return on && lap(w.from, w.to, from, to) > 0.05;
 }
 
 /** True when a wall lies on the boundary of a block. */
