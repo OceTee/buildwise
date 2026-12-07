@@ -63,14 +63,12 @@ export function interactionImage(body: unknown): DreamImage | null {
   }
   if (!data && typeof b?.output_image?.data === 'string') data = b.output_image.data;
   if (!data) return null;
-  const buf = Buffer.from(data, 'base64');
-  const mimeType = imageMime(buf);
+  const buf = Buffer.from(data, 'base64'), mimeType = imageMime(buf);
   return mimeType ? { data: buf, mimeType } : null;
 }
 
 export function createGeminiDream(cfg: ModelSettings): DreamProvider {
-  const api = apiOf(cfg, GEMINI_BASE);
-  const models = modelChain(cfg.model || DEFAULT_GEMINI_DREAM_MODELS);
+  const api = apiOf(cfg, GEMINI_BASE), models = modelChain(cfg.model || DEFAULT_GEMINI_DREAM_MODELS);
   const once = async (model: string, { prompt, image }: DreamInput): Promise<DreamImage | 'next' | null> => {
     const input = [
       ...(image ? [{ type: 'image', mime_type: image.mimeType, data: image.data.toString('base64') }] : []),
@@ -96,8 +94,7 @@ export function createGeminiDream(cfg: ModelSettings): DreamProvider {
  * POST /v1/images/generations (JSON; GPT image models answer with base64 in `data[0].b64_json`).
  */
 export function createOpenAiDream(cfg: OpenAiSettings): DreamProvider {
-  const model = cfg.model || 'gpt-image-1.5';
-  const api = apiOf(cfg, OPENAI_BASE);
+  const model = cfg.model || 'gpt-image-1.5', api = apiOf(cfg, OPENAI_BASE);
   const edits = createOpenAiRender({ ...cfg, model, warn: (m) => api.warn(m.replace('openai render', 'openai dream')) });
   return {
     kind: 'openai',
@@ -112,8 +109,7 @@ export function createOpenAiDream(cfg: OpenAiSettings): DreamProvider {
         ...api, name: 'openai dream:', url: `${api.base}/images/generations`, headers: { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json' },
         body: JSON.stringify({ model, prompt, n: 1, size: RENDER_SIZE, quality: 'medium', output_format: 'png' }), timeoutMs: cfg.timeoutMs ?? 150_000,
       });
-      const data = b64Image(body, api.warn, 'openai dream');
-      const mimeType = data && imageMime(data);
+      const data = b64Image(body, api.warn, 'openai dream'), mimeType = data && imageMime(data);
       if (data && !mimeType) api.warn('openai dream: the response is not a PNG or JPEG');
       return data && mimeType ? { data, mimeType } : null;
     },
@@ -146,8 +142,7 @@ Be strict about storeys, roof form and wings; be lenient about everything else. 
 
 /** Anthropic's Claude comparing the painting with the 3D model. Structured output: a valid verdict or nothing. */
 export async function createClaudeChecker(cfg: { apiKey: string; model: string }): Promise<CheckerProvider> {
-  const { betaZodOutputFormat } = await import('@anthropic-ai/sdk/helpers/beta/zod');
-  const client = await anthropicClient(cfg.apiKey, 90_000);
+  const { betaZodOutputFormat } = await import('@anthropic-ai/sdk/helpers/beta/zod'), client = await anthropicClient(cfg.apiKey, 90_000);
   return {
     live: true,
     model: cfg.model,

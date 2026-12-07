@@ -17,8 +17,7 @@ import { aiBody, aiClient, askModel, overLimits, plotField } from './ai-route.js
  * Registered without route(): the model can take a while, and that must not hold a database transaction open.
  */
 
-const side = z.enum(['front', 'rear', 'left', 'right']);
-const editSchema: z.ZodType<DesignEdit> = z.union([
+const side = z.enum(['front', 'rear', 'left', 'right']), editSchema: z.ZodType<DesignEdit> = z.union([
   z.object({ op: z.literal('move'), room: z.string().max(20), side, by: z.number().min(-50).max(50) }),
   z.object({ op: z.literal('split'), room: z.string().max(20), dir: z.enum(['v', 'h']), at: z.number().optional() }),
   z.object({ op: z.literal('merge'), room: z.string().max(20), with: z.string().max(20) }),
@@ -115,9 +114,7 @@ const trim = (x: unknown): unknown => (Array.isArray(x) ? (x.length > 40 ? [...x
 
 /** The compact context the model sees with every message. */
 function contextFor(s: Services, c: Ctx, step: string | undefined) {
-  const plans = plansFor(s, c);
-  const eng = engineeringFor(s, c);
-  const d = c.design;
+  const plans = plansFor(s, c), eng = engineeringFor(s, c), d = c.design;
   return {
     step: step ?? 'land',
     currency: s.pack.currency,
@@ -151,12 +148,10 @@ const compact = (x: unknown) => JSON.parse(JSON.stringify(x, (_k, v) => (typeof 
 
 export function registerBuilderAi(app: FastifyInstance, s: Services) {
   app.post('/v1/build/chat', async (req, reply) => {
-    const client = await aiClient(req, reply, s);
-    const b = aiBody(req, chatBody, 'Check the message.');
+    const client = await aiClient(req, reply, s), b = aiBody(req, chatBody, 'Check the message.');
     reply.header('cache-control', 'private, no-store');
 
-    const plot = b.plot && validPlot(b.plot) ? b.plot : null;
-    const brief = normaliseBrief((b.brief ?? {}) as Partial<DesignBrief>);
+    const plot = b.plot && validPlot(b.plot) ? b.plot : null, brief = normaliseBrief((b.brief ?? {}) as Partial<DesignBrief>);
     const project = normaliseProject(b.project as Partial<ProjectRecord>);
     let design: Design | null = null;
     if (plot) {
@@ -168,11 +163,8 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
     const ctx: Ctx = { plot, brief, design, project, edits: b.edits ?? [] };
 
     // BuildWise's own reading of the message: a hint for the model, the fallback reply, and a learning signal.
-    const message = redact(b.message);
-    const messageId = uuidv7();
-    const { local, brain } = await s.db.tx({ kind: 'system' }, async (sql) => {
-      const brain = await getBrain(s, sql);
-      const r = respond(brain, b.message, { plot, brief });
+    const message = redact(b.message), messageId = uuidv7(), { local, brain } = await s.db.tx({ kind: 'system' }, async (sql) => {
+      const brain = await getBrain(s, sql), r = respond(brain, b.message, { plot, brief });
       await sql.query(`insert into assistant_messages (id, session, text, intent, confidence, knowledge_id, unanswered) values ($1, $2, $3, $4, $5, $6, $7)`,
         [messageId, sessionOf(s, client), message, r.intent, r.confidence, r.knowledgeId, r.unanswered]);
       return { local: r, brain };
@@ -196,8 +188,7 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
     const revise = (rev: BriefRevision, toPlot: Plot | null, budgetMajor: number | null): RevisedBrief | { error: string } => {
       if (!plot) return { error: 'No plot size yet.' };
       const cost = (ds: Design[]) => Math.min(...ds.map((d) => planProject(d, project, s.pack.planning).budget.result.totalMinor));
-      let accept: ((ds: Design[]) => boolean) | undefined; let goal: string | undefined;
-      let budgetMinor: number | undefined;
+      let accept: ((ds: Design[]) => boolean) | undefined, goal: string | undefined, budgetMinor: number | undefined;
       if (rev.smaller.includes('budget')) {
         const now = design ? planProject(design, project, s.pack.planning).budget.result.totalMinor : null;
         const target = budgetMajor ? budgetMajor * 100 : now ? Math.round(now * 0.9) : null;
@@ -214,8 +205,7 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
     /** With no model: BuildWise's own tools answer what the local assistant routed (numbers from the calculators). */
     const localReply = (): string => {
       const money = (minor: number) => formatMoney({ amountMinor: String(Math.round(minor)), currency: s.pack.currency }, s.pack.locale);
-      const plans = plansFor(s, ctx);
-      const route = local.route;
+      const plans = plansFor(s, ctx), route = local.route;
       if (route === 'revise' && local.revision && plot) {
         const r = revise(local.revision, local.plot, local.preferences.budgetMinor ? local.preferences.budgetMinor / 100 : null);
         if ('error' in r) return local.reply;
@@ -275,8 +265,7 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
           applyButtonShown: !!proposal });
       }
       if (name === 'search_knowledge') {
-        const q = String(args.query ?? '').slice(0, 300);
-        const hits = brain.expert?.find(q, Math.min(6, Math.max(1, Number(args.limit) || 4))) ?? [];
+        const q = String(args.query ?? '').slice(0, 300), hits = brain.expert?.find(q, Math.min(6, Math.max(1, Number(args.limit) || 4))) ?? [];
         return compact({ results: hits.filter((h) => h.prob >= 0.04).map((h) => ({ question: h.doc.question, answer: h.doc.answer, sure: h.prob, source: h.doc.source })), method: (brain.expert?.methods?.(q, 1) ?? []).filter((m) => m.prob >= 0.12).map((m) => ({ title: m.title, steps: m.text, sure: m.prob }))[0] ?? null });
       }
       if (name === 'review_design') {

@@ -48,8 +48,7 @@ async function due(s: Services, name: string, everyHours: number) {
 /** Pre-solves catalogue pages: the ready pack first, then yesterday's and today's asked-for briefs. */
 export async function runCatalogue(s: Services, opts: { force?: boolean; budgetMs?: number } = {}) {
   if (!opts.force && !(await due(s, 'catalogue', 20))) return { skipped: true as const };
-  const started = Date.now(); const budget = opts.budgetMs ?? 90_000;
-  const fresh = new Set((await s.db.tx({ kind: 'system' }, (sql) => many<{ key: string }>(sql,
+  const started = Date.now(), budget = opts.budgetMs ?? 90_000, fresh = new Set((await s.db.tx({ kind: 'system' }, (sql) => many<{ key: string }>(sql,
     `select key from engine_catalogue where engine_version = $1 and made_at > now() - interval '7 days'`, [DESIGN_ENGINE_VERSION]))).map((r) => r.key));
   const asked = await s.db.tx({ kind: 'system' }, (sql) => many<{ type: string; storeys: number; bedrooms: number; plot_w: string; plot_d: string; n: number }>(sql,
     `select type, storeys, bedrooms, plot_w, plot_d, sum(n)::int as n from brief_demand where day >= current_date - 1 group by type, storeys, bedrooms, plot_w, plot_d order by n desc limit 40`));
@@ -60,17 +59,14 @@ export async function runCatalogue(s: Services, opts: { force?: boolean; budgetM
   let solved = 0; const thin: { key: string; options: number }[] = [];
   for (const b of todo) {
     if (solved > 0 && Date.now() - started > budget) break;
-    const plot = { widthM: b.plotW, depthM: b.plotD };
-    const brief = normaliseBrief({ ...STARTING_BRIEF, type: b.type, storeys: b.storeys, bedrooms: b.bedrooms });
-    const page = designPage(plot, brief, {}, { patterns: LIBRARY_PATTERNS, seed: 1, count: 6, ladder: false });
-    const ids = page.options.map((o) => o.design.id);
+    const plot = { widthM: b.plotW, depthM: b.plotD }, brief = normaliseBrief({ ...STARTING_BRIEF, type: b.type, storeys: b.storeys, bedrooms: b.bedrooms });
+    const page = designPage(plot, brief, {}, { patterns: LIBRARY_PATTERNS, seed: 1, count: 6, ladder: false }), ids = page.options.map((o) => o.design.id);
     const key = catalogueKey(b);
     await s.db.tx({ kind: 'system' }, (sql) => sql.query(`insert into engine_catalogue (key, ids, options, engine_version) values ($1, $2, $3, $4)
       on conflict (key) do update set ids = excluded.ids, options = excluded.options, engine_version = excluded.engine_version, made_at = now()`, [key, ids, ids.length, DESIGN_ENGINE_VERSION]));
     solved++; if (ids.length < 3) thin.push({ key, options: ids.length });
   }
-  const released = await releaseHeldPatterns(s);
-  const gaps = await s.db.tx({ kind: 'system' }, (sql) => many<{ key: string; options: number }>(sql,
+  const released = await releaseHeldPatterns(s), gaps = await s.db.tx({ kind: 'system' }, (sql) => many<{ key: string; options: number }>(sql,
     `select key, options from engine_catalogue where engine_version = $1 and options < 3 order by options, key limit 5`, [DESIGN_ENGINE_VERSION]));
   await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'catalogue', { ok: true, solved, left: Math.max(0, todo.length - solved), thin: thin.length, gaps, released, engine: DESIGN_ENGINE_VERSION, ms: Date.now() - started }));
   return { solved, left: Math.max(0, todo.length - solved), gaps, released };
@@ -82,8 +78,7 @@ export async function releaseHeldPatterns(s: Services): Promise<number> {
   let released = 0;
   for (const h of held) {
     const raw = typeof h.pattern === 'string' ? JSON.parse(h.pattern) : h.pattern;
-    const p: PlanPattern | null = normalisePattern(raw, (raw as PlanPattern)?.source ?? { kind: 'web' });
-    const key = p && `mix.${p.arrangement}.a.l.none`;
+    const p: PlanPattern | null = normalisePattern(raw, (raw as PlanPattern)?.source ?? { kind: 'web' }), key = p && `mix.${p.arrangement}.a.l.none`;
     const good = !!key && !!recipeFromKey(key) && ([{ type: 'bungalow', storeys: 1, bedrooms: 3 }, { type: 'duplex', storeys: 2, bedrooms: 4 }] as const)
       .some((b) => freeDesigns({ widthM: 30.48, depthM: 30.48 }, { ...STARTING_BRIEF, ...b }, { seed: 3, tries: 30, count: 1, idea: key }).length > 0);
     await s.db.tx({ kind: 'system' }, (sql) => (good ? sql.query(`update plan_patterns set held = false where id = $1`, [h.id]) : sql.query(`delete from plan_patterns where id = $1`, [h.id])));
@@ -98,14 +93,13 @@ export async function runPriceCheck(s: Services, opts: { force?: boolean } = {})
   const rows = await s.db.tx({ kind: 'system' }, (sql) => many<{ id: string; category_slug: string; compare_key: string | null; per_base_minor: string | null; at: unknown }>(sql,
     `select id, category_slug, compare_key, per_base_minor, coalesce(price_confirmed_at, published_at) as at from listings
       where status = 'live' and expires_at > now() and not is_test and price_minor is not null`));
-  const staleDays = 14;
-  const stale = rows.filter((r) => r.at && Date.now() - new Date(String(r.at)).getTime() > staleDays * 24 * HOUR).length;
+  const staleDays = 14, stale = rows.filter((r) => r.at && Date.now() - new Date(String(r.at)).getTime() > staleDays * 24 * HOUR).length;
   const groups = new Map<string, number[]>();
   for (const r of rows) if (r.compare_key && r.per_base_minor) { const k = `${r.category_slug}|${r.compare_key}`; groups.set(k, [...(groups.get(k) ?? []), Number(r.per_base_minor)]); }
   let outliers = 0;
   for (const vs of groups.values()) {
     if (vs.length < 5) continue;
-    const sorted = [...vs].sort((a, b) => a - b); const med = sorted[Math.floor(sorted.length / 2)]!;
+    const sorted = [...vs].sort((a, b) => a - b), med = sorted[Math.floor(sorted.length / 2)]!;
     outliers += vs.filter((v) => v > med * 3 || v < med / 3).length;
   }
   await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'price_check', { ok: true, live: rows.length, stale, staleDays, outliers }));
@@ -137,8 +131,7 @@ export async function runSellerDemand(s: Services, opts: { force?: boolean } = {
 
 /** Daily, from 06:00 in the market's time zone: yesterday at a glance, to the operations admins. */
 export async function runMorningSummary(s: Services, opts: { force?: boolean; now?: Date } = {}) {
-  const now = opts.now ?? new Date();
-  const local = new Date(now.toLocaleString('en-US', { timeZone: s.pack.timeZone }));
+  const now = opts.now ?? new Date(), local = new Date(now.toLocaleString('en-US', { timeZone: s.pack.timeZone }));
   if (!opts.force && (local.getHours() < 6 || !(await due(s, 'morning_summary', 20)))) return { skipped: true as const };
   const body = await s.db.tx({ kind: 'system' }, async (sql) => {
     const journey = await many<{ name: string; n: number }>(sql, `select name, count(*)::int as n from journey_events where day = current_date - 1 group by name`);
@@ -146,8 +139,7 @@ export async function runMorningSummary(s: Services, opts: { force?: boolean; no
     const waitlist = (await one<{ n: number }>(sql, `select count(*)::int as n from waitlist where created_at >= current_date - 1 and created_at < current_date`))?.n ?? 0;
     const ai = await many<{ kind: string; n: number }>(sql, `select kind, n from ai_usage where day = current_date - 1 order by n desc`);
     const beats = await many<{ name: string; detail: Record<string, any> }>(sql, `select name, detail from ops_heartbeats where name in ('catalogue', 'price_check')`);
-    const cat = beats.find((b) => b.name === 'catalogue');
-    const price = beats.find((b) => b.name === 'price_check');
+    const cat = beats.find((b) => b.name === 'catalogue'), price = beats.find((b) => b.name === 'price_check');
     const gaps = (cat?.detail?.gaps ?? []) as { key: string; options: number }[];
     return [
       `Yesterday: ${of('design_started')} designs started, ${of('options_seen')} saw options, ${of('design_kept')} chose a design, ${of('materials_list_reached')} reached the materials list, ${of('quote_requested')} asked for quotes; ${of('visit')} visits.`,

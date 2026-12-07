@@ -78,13 +78,11 @@ export function registerBuild(app: FastifyInstance, s: Services) {
     if (wait) { reply.header('retry-after', String(wait)); throw tooMany('You are sending messages very quickly. Try again in a moment.', wait); }
     const body = aiBody(req, interpretBody, 'Check the message.');
     reply.header('cache-control', 'private, no-store');
-    const state = { plot: body.plot && validPlot(body.plot) ? body.plot : null, brief: (body.brief ?? {}) as Partial<DesignBrief> };
-    const id = uuidv7();
+    const state = { plot: body.plot && validPlot(body.plot) ? body.plot : null, brief: (body.brief ?? {}) as Partial<DesignBrief> }, id = uuidv7();
     const message = redact(body.message);
     // Stored redacted, against an anonymous session, so the assistant can learn from it (kept 180 days).
     const r = await s.db.tx({ kind: 'system' }, async (sql) => {
-      const brain = await getBrain(s, sql);
-      const local = respond(brain, body.message, state);
+      const brain = await getBrain(s, sql), local = respond(brain, body.message, state);
       await sql.query(
         `insert into assistant_messages (id, session, text, intent, confidence, knowledge_id, unanswered) values ($1, $2, $3, $4, $5, $6, $7)`,
         [id, sessionOf(s, client), message, local.intent, local.confidence, local.knowledgeId, local.unanswered]);
@@ -150,8 +148,7 @@ export function registerBuild(app: FastifyInstance, s: Services) {
     handler: async ({ sql, body, client }) => {
       const session = sessionOf(s, client);
       // Only the session that sent the message can describe what happened next, and the outcome is set once.
-      const confirmed = body.outcome === 'proceeded' ? 'build_home' : body.outcome === 'shopped' ? 'shopping' : null;
-      const r = await sql.query(
+      const confirmed = body.outcome === 'proceeded' ? 'build_home' : body.outcome === 'shopped' ? 'shopping' : null, r = await sql.query(
         `update assistant_messages
             set outcome = coalesce(outcome, $3),
                 confirmed_intent = case when confirmed_intent is null and $4::text is not null and intent in ('build_home', 'shopping', 'question', 'other_project') then $4 else confirmed_intent end,
@@ -200,9 +197,7 @@ export function registerBuild(app: FastifyInstance, s: Services) {
   registerPriceBook(app, s);
 }
 
-const ARCHITECT_CACHE_DAYS = 30;
-const PLANS = 'house-plans';
-const architectBody = z.object({
+const ARCHITECT_CACHE_DAYS = 30, PLANS = 'house-plans', architectBody = z.object({
   plot: plotField,
   brief: briefPatch,
   /** Town or state for the concept. */
@@ -219,12 +214,9 @@ const architectBody = z.object({
  */
 function registerArchitect(app: FastifyInstance, s: Services) {
   app.post('/v1/build/architect', async (req, reply) => {
-    const client = await aiClient(req, reply, s);
-    const input = aiBody(req, architectBody);
-    const { plot } = input;
+    const client = await aiClient(req, reply, s), input = aiBody(req, architectBody), { plot } = input;
     if (!validPlot(plot)) throw badRequest('INVALID_PLOT', 'Enter a plot between 6 m and 200 m on each side.');
-    const brief = normaliseBrief(input.brief as Partial<DesignBrief>);
-    const result = generateDesigns(plot, brief, s.pack.design);
+    const brief = normaliseBrief(input.brief as Partial<DesignBrief>), result = generateDesigns(plot, brief, s.pack.design);
     const ids = result.designs.map((d) => d.id);
     const engine = (why: 'not_connected' | 'no_designs' | 'busy' | 'unavailable') => ({ source: 'engine' as const, reason: why, order: ids });
     reply.header('cache-control', 'private, no-store');
@@ -245,8 +237,7 @@ function registerArchitect(app: FastifyInstance, s: Services) {
       () => s.architect.review({ market: s.pack.name, climate: s.pack.design.climate, plot, brief: { ...brief }, designs: result.designs.map(designDigest), location }));
     if (!ai) return engine('unavailable');
     // Keep only what refers to designs we generated.
-    const known = new Set(ids);
-    const review: AiArchitectReview = {
+    const known = new Set(ids), review: AiArchitectReview = {
       overview: ai.overview,
       order: [...new Set(ai.order.filter((id) => known.has(id)))],
       reviews: Object.fromEntries(Object.entries(ai.reviews).filter(([id]) => known.has(id))),

@@ -61,12 +61,9 @@ export const toolSchema = (schema: unknown) => stripSchema(schema, [...LIMITS, '
  * is busy (429/5xx), times out or stops short hands over to the next one.
  */
 export function createGeminiDesigner(cfg: GeminiDesignerSettings): DesignerProvider {
-  const api = apiOf(cfg, GEMINI_BASE);
-  const { warn } = api;
-  const models = modelChain(cfg.model);
+  const api = apiOf(cfg, GEMINI_BASE), { warn } = api, models = modelChain(cfg.model);
   // Many quick attempts with corrections in between beat one slow one: the light models first, and no long waits.
-  const quick = [...models.filter((m) => /lite/.test(m)), ...models.filter((m) => !/lite/.test(m))].slice(0, 3);
-  const content = cfg.transport === 'generateContent';
+  const quick = [...models.filter((m) => /lite/.test(m)), ...models.filter((m) => !/lite/.test(m))].slice(0, 3), content = cfg.transport === 'generateContent';
   const once = async (model: string, { system, prompt, schema, maxOutputTokens, quick: fast }: DesignerInput, image?: CritiqueInput['image']): Promise<{ value: unknown } | 'next' | null> => {
     const { body, retry } = await askModel({
       ...api, name: `gemini designer: ${model}`, url: content ? `${api.base}/models/${encodeURIComponent(model)}:generateContent` : `${api.base}/interactions`,
@@ -87,8 +84,7 @@ export function createGeminiDesigner(cfg: GeminiDesignerSettings): DesignerProvi
     });
     if (!body) return retry ? 'next' : null;
     if (body?.status && body.status !== 'completed') { warn(`gemini designer: ${model} status ${String(body.status).slice(0, 30)}`); return 'next'; }
-    const candidate = body?.candidates?.[0];
-    const text = content
+    const candidate = body?.candidates?.[0], text = content
       ? candidate?.finishReason === 'STOP' ? candidate.content?.parts?.filter((part: { thought?: boolean }) => !part.thought).map((part: { text?: string }) => part.text ?? '').join('') : null
       : interactionText(body);
     if (!text) { warn(`gemini designer: ${model} gave no text`); return 'next'; }
@@ -129,8 +125,7 @@ function claudeJson(msg: { stop_reason: string | null; content: { type: string; 
 
 /** Claude (Opus) composes the building as structured JSON, and can look at a 3D snapshot of it and revise it. */
 export async function createClaudeDesigner(cfg: { apiKey: string; model: string; warn?: (m: string) => void }): Promise<DesignerProvider> {
-  const client = await anthropicClient(cfg.apiKey, 600_000);
-  const warn = cfg.warn ?? ((m: string) => console.warn(m));
+  const client = await anthropicClient(cfg.apiKey, 600_000), warn = cfg.warn ?? ((m: string) => console.warn(m));
   const run = async (system: string, content: unknown[], schema: Record<string, unknown>) => {
     // Long structured answers (a whole building): stream, and take the final message.
     const stream = client.beta.messages.stream({

@@ -11,12 +11,10 @@ import { decideTransactionReview } from './transaction-reviews.js';
 import { json, type Row } from './rows.js';
 
 /** Moderation, reports, restrictions, appeals and verification (spec §3.8–3.9, §3.11, §13.2). */
-const reasonCode = z.enum(Object.keys(REASON_CODES) as [ReasonCode, ...ReasonCode[]]);
-const MOD = { auth: 'staff', staffRoles: STAFF_ACCESS.moderation } as const;
+const reasonCode = z.enum(Object.keys(REASON_CODES) as [ReasonCode, ...ReasonCode[]]), MOD = { auth: 'staff', staffRoles: STAFF_ACCESS.moderation } as const;
 const ADMIN = { auth: 'staff', staffRoles: STAFF_ACCESS.admin } as const;
 /** A moderator's command on one row. */
-const ACT = { ...MOD, successStatus: 200, params: idParams } as const;
-const orgParams = z.object({ orgId: z.uuid() });
+const ACT = { ...MOD, successStatus: 200, params: idParams } as const, orgParams = z.object({ orgId: z.uuid() });
 const text = (min: number, max: number) => z.string().trim().min(min).max(max);
 
 async function hasPassedCheck(sql: Sql, orgId: string, type?: string) {
@@ -213,8 +211,7 @@ export function registerModeration(app: FastifyInstance, s: Services) {
     method: 'POST', url: '/v1/appeals', auth: 'user',
     body: z.object({ targetType: z.enum(['moderation_decision', 'restriction']), targetId: z.uuid(), statement: text(10, 2000) }),
     handler: async ({ sql, body, user }) => {
-      const decision = body.targetType === 'moderation_decision';
-      const t = found(await one<{ org_id: string; decider: string; decision: string }>(sql, decision
+      const decision = body.targetType === 'moderation_decision', t = found(await one<{ org_id: string; decider: string; decision: string }>(sql, decision
         ? `select l.seller_org_id as org_id, d.moderator_user_id as decider, d.decision from moderation_decisions d join listings l on l.id = d.listing_id where d.id = $1`
         : `select org_id, coalesce(approved_by, created_by) as decider, 'restrict' as decision from seller_restrictions where id = $1 and status = 'active'`, [body.targetId]), 'Decision');
       if (decision && !['reject', 'block'].includes(t.decision)) throw unprocessable('NOT_APPEALABLE', 'Only rejections and blocks can be appealed.');

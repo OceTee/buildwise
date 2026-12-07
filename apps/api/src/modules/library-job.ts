@@ -24,8 +24,7 @@ const HOUSES: { type: 'bungalow' | 'duplex'; storeys: number; beds: number[] }[]
 
 /** The keys the library keeps, each with the search that refreshes it. */
 export function libraryGrid(s: Services, web: typeof fetch = fetch): { kind: 'patterns' | 'sources' | 'plans'; key: string; run: () => Promise<unknown> }[] {
-  const exa = process.env.EXA_API_KEY?.trim() ?? '';
-  const out: ReturnType<typeof libraryGrid> = [];
+  const exa = process.env.EXA_API_KEY?.trim() ?? '', out: ReturnType<typeof libraryGrid> = [];
   for (const h of HOUSES) for (const bedrooms of h.beds) for (const taste of [null, ...TASTE_KEYS]) {
     const b: ReferenceBrief = { type: h.type, storeys: h.storeys, bedrooms, taste, priorities: [] };
     out.push({ kind: 'patterns', key: queryKeyOf(b), run: () => learnReferences(s, b) });
@@ -60,7 +59,7 @@ export async function runLibraryJob(s: Services, opts: { force?: boolean; perRun
      union all select kind, key, attempted_at from library_cache`))).map((r) => [`${r.kind}:${r.key}`, new Date(r.attempted_at).getTime()]));
   const due = grid.filter((g) => (tried.get(`${g.kind}:${g.key}`) ?? 0) < Date.now() - LIBRARY.refreshDays * 86_400_000)
     .sort((a, b) => (tried.get(`${a.kind}:${a.key}`) ?? 0) - (tried.get(`${b.kind}:${b.key}`) ?? 0)).slice(0, opts.perRun ?? LIBRARY.perRun);
-  const started = Date.now(); const out: Record<string, number> = { due: due.length, stored: 0, failed: 0 };
+  const started = Date.now(), out: Record<string, number> = { due: due.length, stored: 0, failed: 0 };
   for (const g of due) {
     if (Date.now() - started > LIBRARY.budgetMs) break;
     let payload: unknown = null;

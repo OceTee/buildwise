@@ -11,12 +11,10 @@ import { type Row } from './rows.js';
  * Staff access (spec §7.6, §19.1): TOTP as the second factor on every staff session, and staff roles granted and
  * revoked by operations admins with a reason, audited, with a second operations admin approving any ops_admin grant.
  */
-const MAX_FAILED = 5;
-const LOCK_MINUTES = 15;
+const MAX_FAILED = 5, LOCK_MINUTES = 15;
 /** The staff-management routes: operations admins, in system context (role changes span accounts). */
 const ADMIN = { auth: 'staff', staffRoles: STAFF_ACCESS.admin, systemContext: true } as const;
-const reasonBody = z.object({ reason: z.string().trim().min(5).max(500) });
-const noteBody = z.object({ note: z.string().trim().max(500).optional() });
+const reasonBody = z.object({ reason: z.string().trim().min(5).max(500) }), noteBody = z.object({ note: z.string().trim().max(500).optional() });
 
 /** Ends a person's second-factor enrolment: recovery codes, the secret and every session's verification. */
 async function endMfa(sql: Sql, userId: string) {
@@ -72,8 +70,7 @@ export function registerStaff(app: FastifyInstance, s: Services) {
     method: 'GET', url: '/v1/staff/mfa', auth: 'user',
     handler: async ({ sql, user }) => {
       await rawStaff(sql, user.id);
-      const m = await one<Row>(sql, `select * from staff_mfa where user_id = $1`, [user.id]);
-      const verified = s.config.staffMfa === 'off' || user.isStaff;
+      const m = await one<Row>(sql, `select * from staff_mfa where user_id = $1`, [user.id]), verified = s.config.staffMfa === 'off' || user.isStaff;
       return {
         required: s.config.staffMfa === 'required', enrolled: !!m?.confirmed_at, verified, sessionHours: cfg().mfaSessionHours, stepUpMinutes: cfg().stepUpMinutes,
         lockedUntil: m?.locked_until && new Date(String(m.locked_until)) > new Date() ? iso(m.locked_until) : null,
@@ -87,8 +84,7 @@ export function registerStaff(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'POST', url: '/v1/staff/mfa/enrol', auth: 'user',
     handler: async ({ sql, user }) => {
-      const u = await rawStaff(sql, user.id);
-      const m = await one<Row>(sql, `select confirmed_at from staff_mfa where user_id = $1`, [user.id]);
+      const u = await rawStaff(sql, user.id), m = await one<Row>(sql, `select confirmed_at from staff_mfa where user_id = $1`, [user.id]);
       if (m?.confirmed_at) throw conflict('ALREADY_ENROLLED', 'Two-step verification is already set up. Ask an operations admin to reset it if you lost your device.');
       const secret = newTotpSecret();
       await sql.query(
@@ -187,8 +183,7 @@ export function registerStaff(app: FastifyInstance, s: Services) {
       if (target.is_staff && target.staff_role === body.role) throw conflict('SAME_ROLE', `They are already ${STAFF_ROLE_LABELS[body.role]}.`);
       if (target.is_staff && target.staff_role === 'ops_admin' && (await activeOpsAdmins(sql, target.id)) === 0) throw conflict('LAST_OPS_ADMIN', 'They are the only operations admin.');
       if (await one(sql, `select 1 from staff_role_changes where target_user_id = $1 and status = 'pending'`, [target.id])) throw conflict('CHANGE_PENDING', 'A change for this person is waiting for approval.');
-      const id = uuidv7();
-      const dual = needsSecondApprover(body.role);
+      const id = uuidv7(), dual = needsSecondApprover(body.role);
       await sql.query(
         `insert into staff_role_changes (id, target_user_id, action, role, previous_role, reason, requested_by, status, decided_by, decided_at) values ($1, $2, 'grant', $3, $4, $5, $6, $7, $8, $9)`,
         [id, target.id, body.role, target.is_staff ? target.staff_role : null, body.reason, user.id, dual ? 'pending' : 'applied', dual ? null : user.id, dual ? null : new Date()]);
@@ -232,8 +227,7 @@ export function registerStaff(app: FastifyInstance, s: Services) {
     params: idParams,
     body: noteBody,
     handler: async ({ sql, params, body, user }) => {
-      const c = await pendingChange(sql, params.id);
-      const next = c.requested_by === user.id ? 'cancelled' : 'rejected';
+      const c = await pendingChange(sql, params.id), next = c.requested_by === user.id ? 'cancelled' : 'rejected';
       await sql.query(`update staff_role_changes set status = $2, decided_by = $3, decided_at = now(), decision_note = $4 where id = $1`, [c.id, next, user.id, body.note ?? null]);
       await auditAs(sql, user.id, next === 'cancelled' ? 'staff.grant_cancelled' : 'staff.grant_rejected', 'User', c.target_user_id, { changeId: c.id, role: c.role }, body.note ?? null);
       return { id: c.id, status: next };

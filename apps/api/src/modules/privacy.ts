@@ -48,8 +48,7 @@ export async function buildExport(sql: Sql, s: Services, userId: string) {
 
   const memberships = await many<Row>(sql,
     `select p.*, pm.role as member_role from projects p join project_members pm on pm.project_id = p.id where pm.user_id = $1 order by p.created_at`, [userId]);
-  const ownProjects = memberships.filter((p) => p.member_role === 'owner');
-  const docs = ownProjects.length ? await many<Row>(sql,
+  const ownProjects = memberships.filter((p) => p.member_role === 'owner'), docs = ownProjects.length ? await many<Row>(sql,
     `select d.project_id, d.id, d.title, d.doc_type, d.discipline, d.number, d.created_at,
             coalesce(json_agg(json_build_object('revision', r.revision_label, 'fileName', r.original_name, 'bytes', r.bytes, 'state', r.state, 'uploadedAt', r.created_at))
                      filter (where r.id is not null), '[]') as revisions
@@ -111,9 +110,7 @@ export function registerPrivacy(app: FastifyInstance, s: Services) {
       const cfg = s.pack.privacy.export;
       const recent = await count(sql, `select count(*)::int as n from data_exports where user_id = $1 and created_at > now() - interval '1 day'`, [user.id]);
       if (recent >= cfg.perDay) throw tooMany(`You can download your data ${cfg.perDay} times a day. Try again tomorrow.`, 86_400);
-      const archive = await buildExport(sql, s, user.id);
-      const body = Buffer.from(JSON.stringify(archive, null, 2));
-      const id = uuidv7();
+      const archive = await buildExport(sql, s, user.id), body = Buffer.from(JSON.stringify(archive, null, 2)), id = uuidv7();
       const key = `exports/${user.id}/${id}.json`;
       await s.storage.put(key, body, 'application/json');
       const hash = sha256(body);

@@ -175,8 +175,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: 
     if (e.statusCode === 413 || e.code === 'FST_ERR_CTP_BODY_TOO_LARGE') return send(new ApiError(413, 'TOO_LARGE', 'The upload is too large.'));
     if (e.statusCode === 415 || e.code === 'FST_ERR_CTP_INVALID_MEDIA_TYPE') return send(new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Unsupported content type.'));
     if (e.statusCode && e.statusCode >= 400 && e.statusCode < 500) return send(new ApiError(e.statusCode, 'BAD_REQUEST', 'The request could not be processed.'));
-    const u = (req as { bwUserId?: string }).bwUserId;
-    const userHash = u ? userHashOf(config.authSecret, u) : null;
+    const u = (req as { bwUserId?: string }).bwUserId, userHash = u ? userHashOf(config.authSecret, u) : null;
     req.log.error({ err, correlationId: req.id, route: req.routeOptions.url ?? null, userHash }, 'unhandled error');
     services.errors.capture(err, { correlationId: req.id, route: req.routeOptions.url ?? null, userHash, status: 500 });
     if (config.env === 'test') console.error(err);

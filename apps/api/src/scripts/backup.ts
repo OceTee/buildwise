@@ -19,8 +19,7 @@ async function main() {
   const { values } = parseArgs({ args: process.argv.slice(3), options: { key: { type: 'string' }, yes: { type: 'boolean', default: false } } });
   const config = loadConfig();
   if (!config.backups.secret) { console.error('Set BACKUP_KEY first.'); process.exit(2); }
-  const storage = await openStorage(config);
-  const db = await openDatabase(config);
+  const storage = await openStorage(config), db = await openDatabase(config);
   console.log(`Database: ${config.databaseUrl ? 'Postgres (DATABASE_URL)' : 'local development database'} (${config.env}); storage: ${storage.kind}`);
   try {
     if (command === 'run') {

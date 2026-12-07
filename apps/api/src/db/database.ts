@@ -168,9 +168,7 @@ export async function migrate(db: Database): Promise<string[]> {
 /** Splits on semicolons outside $$-quoted bodies and strings. */
 function splitSql(text: string): string[] {
   const out: string[] = [];
-  let cur = '';
-  let dollar = false;
-  let quote = false;
+  let cur = '', dollar = false, quote = false;
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!;
     if (!quote && text.startsWith('$$', i)) { dollar = !dollar; cur += '$$'; i++; continue; }

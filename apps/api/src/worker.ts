@@ -61,8 +61,7 @@ async function claim(s: Services, batch: number, ids?: string[]): Promise<Outbox
 /** Sends one claimed event's copies, then marks it dispatched. Throws only when nothing could be delivered. */
 async function deliver(s: Services, e: OutboxRow) {
   await s.db.tx({ kind: 'system' }, async (sql) => {
-    const payload = json<Record<string, any>>(e.payload), m = MIRRORED[e.event_type], text = m?.text(payload);
-    const errors: string[] = [];
+    const payload = json<Record<string, any>>(e.payload), m = MIRRORED[e.event_type], text = m?.text(payload), errors: string[] = [];
     let delivered = 0;
     // One copy: counted when it goes; a failure (or an SMS over its daily cap) is noted instead.
     const attempt = async (send: () => Promise<boolean>) => { try { if (await send()) delivered += 1; } catch (err) { errors.push(String(err).slice(0, 200)); } };
@@ -144,8 +143,7 @@ export async function runSavedSearches(s: Services): Promise<number> {
       const row = await one<{ last_checked_at: unknown }>(sql, `select last_checked_at from saved_searches where id = $1 and frequency <> 'off' for update skip locked`, [ss.id]);
       if (!row) return;
       ss.last_checked_at = row.last_checked_at;
-      const now = (await one<{ now: unknown }>(sql, `select now() as now`))!.now;
-      const q = { sort: 'newest', page: 1, ...json<object>(ss.query) } as SearchQuery;
+      const now = (await one<{ now: unknown }>(sql, `select now() as now`))!.now, q = { sort: 'newest', page: 1, ...json<object>(ss.query) } as SearchQuery;
       const total = await searchListings(sql, s, q, { since: date(ss.last_checked_at), limit: 50 }).then((r) => r.total, () => 0);
       await sql.query(`update saved_searches set last_checked_at = $2 where id = $1`, [ss.id, now]);
       if (total > 0) {
@@ -234,8 +232,7 @@ function recorded<T extends { dispatched: number; alerts: number }>(s: Services,
     const started = Date.now();
     const record = (detail: Record<string, unknown>) => s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, beat, { cycleId, ...detail }));
     try {
-      const r = await work(cycleId);
-      const durationMs = Date.now() - started;
+      const r = await work(cycleId), durationMs = Date.now() - started;
       await record({ ok: true, durationMs, dispatched: r.dispatched, alerts: r.alerts });
       done?.(r, durationMs);
       return r;
@@ -257,13 +254,9 @@ export async function runWorkerCycle(s: Services, log: WorkerLog = silent) {
     const logged = (message: string) => (err: unknown) => log.error({ err, correlationId: cycleId }, message);
     await runDocumentJobs(s);
     // Each job below gates itself (retraining every few hours, the library, engine jobs, the daily backup).
-    const assistant = await guarded(s, 'train-assistant', () => trainAssistant(s), null, logged('assistant training failed'));
-    const expiries = await runExpiries(s);
-    const retention = await runRetention(s);
-    const library = await guarded(s, 'library', () => runLibraryJob(s), { failed: 1 });
-    const engineJobs = await runEngineJobs(s);
-    const backup = await guarded(s, 'backup', () => runBackup(s), { failed: 1 }, logged('backup failed'));
-    const alerts = await runSavedSearches(s);
+    const assistant = await guarded(s, 'train-assistant', () => trainAssistant(s), null, logged('assistant training failed')), expiries = await runExpiries(s);
+    const retention = await runRetention(s), library = await guarded(s, 'library', () => runLibraryJob(s), { failed: 1 }), engineJobs = await runEngineJobs(s);
+    const backup = await guarded(s, 'backup', () => runBackup(s), { failed: 1 }, logged('backup failed')), alerts = await runSavedSearches(s);
     const dispatched = await dispatchOutbox(s);
     return { cycleId, expiries, retention, alerts, dispatched, assistant, library, backup, engineJobs };
   }, (r, durationMs) => {
@@ -276,9 +269,7 @@ export async function runWorkerCycle(s: Services, log: WorkerLog = silent) {
 /** The time-based part of the worker cycle, run by the cron and after ordinary requests (`catchUpAfterRequests`). */
 export async function runTimedWork(s: Services) {
   await runDocumentJobs(s);
-  const expiries = await runExpiries(s);
-  const alerts = await runSavedSearches(s);
-  const dispatched = await dispatchOutbox(s);
+  const expiries = await runExpiries(s), alerts = await runSavedSearches(s), dispatched = await dispatchOutbox(s);
   await guarded(s, 'library', () => runLibraryJob(s), undefined);
   await guarded(s, 'backup', () => runBackup(s), undefined);
   return { expiries, alerts, dispatched };

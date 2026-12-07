@@ -118,9 +118,7 @@ async function authenticate(req: FastifyRequest, s: Services): Promise<Actor | n
   });
   // Revoked sessions, deleted and suspended accounts stop working immediately (sign-out-everywhere, §3.11); idle ones expire.
   if (!row || row.revoked_at || row.idle || row.status !== 'active') throw unauthorized();
-  const mfaAt = row.mfa_at ? new Date(String(row.mfa_at)) : null;
-  const verified = staffSessionVerified(s, mfaAt);
-  const staff = row.is_staff && verified;
+  const mfaAt = row.mfa_at ? new Date(String(row.mfa_at)) : null, verified = staffSessionVerified(s, mfaAt), staff = row.is_staff && verified;
   return { id: payload.sub!, sessionId: String(payload.sid), isStaff: staff, staffRole: staff ? row.staff_role : null, staffPending: row.is_staff && !verified, mfaAt };
 }
 
@@ -144,9 +142,7 @@ export function secretEquals(given: unknown, expected: string): boolean {
  * `x-forwarded-for` is never trusted, so nobody can pick their own rate-limit bucket.
  */
 export function clientOf(req: FastifyRequest, s: Services): Client {
-  const trusted = secretEquals(req.headers['x-internal-secret'], s.config.internalSecret);
-  const fwdIp = req.headers['x-client-ip'];
-  const dev = req.headers['x-device-id'];
+  const trusted = secretEquals(req.headers['x-internal-secret'], s.config.internalSecret), fwdIp = req.headers['x-client-ip'], dev = req.headers['x-device-id'];
   return {
     ip: trusted && typeof fwdIp === 'string' && fwdIp.length <= 64 ? fwdIp : platformIp(req),
     deviceId: trusted && typeof dev === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(dev) ? dev : null,
@@ -156,8 +152,7 @@ export function clientOf(req: FastifyRequest, s: Services): Client {
 /** The client address as the hosting platform saw it (never a header the client wrote). */
 export function platformIp(req: FastifyRequest): string {
   if (process.env.VERCEL) {
-    const h = req.headers['x-vercel-forwarded-for'] ?? req.headers['x-real-ip'];
-    const v = (Array.isArray(h) ? h[0] : h)?.split(',')[0]?.trim();
+    const h = req.headers['x-vercel-forwarded-for'] ?? req.headers['x-real-ip'], v = (Array.isArray(h) ? h[0] : h)?.split(',')[0]?.trim();
     if (v) return v;
   }
   return req.ip;
@@ -184,8 +179,7 @@ export function route<B extends ZodType | undefined = undefined, Q extends ZodTy
     url: def.url,
     ...(def.bodyLimit ? { bodyLimit: def.bodyLimit } : {}),
     handler: async (req, reply) => {
-      const client = clientOf(req, s);
-      const retry = await s.limiter.hit(`ip:${client.ip}`, s.config.rateLimit.perMinute);
+      const client = clientOf(req, s), retry = await s.limiter.hit(`ip:${client.ip}`, s.config.rateLimit.perMinute);
       const tight = !retry && def.rateLimit ? await s.limiter.hit(`${def.rateLimit.bucket}:${client.ip}`, def.rateLimit.perMinute(s.config)) : 0;
       if (retry || tight) { reply.header('retry-after', String(retry || tight)); throw new ApiError(429, 'RATE_LIMITED', 'Too many requests. Try again shortly.'); }
       // On public routes an expired or revoked token just means "signed out"; elsewhere it is a 401.
@@ -202,13 +196,10 @@ export function route<B extends ZodType | undefined = undefined, Q extends ZodTy
         if (!user!.isStaff) throw forbidden();
         if (!def.staffRoles!.includes(user!.staffRole as StaffRole)) throw forbidden('Your staff role cannot do this.');
       }
-      const params = parse(def.params as P, req.params, 'params');
-      const query = parse(def.query as Q, req.query, 'query');
-      const body = parse(def.body as B, req.body, 'body');
-      const idem = req.headers['idempotency-key'];
+      const params = parse(def.params as P, req.params, 'params'), query = parse(def.query as Q, req.query, 'query');
+      const body = parse(def.body as B, req.body, 'body'), idem = req.headers['idempotency-key'];
       const idemKey = typeof idem === 'string' && idem.length >= 8 && idem.length <= 200 && user && def.method !== 'GET' ? idem : null;
-      const idemRoute = `${def.method} ${def.url}`;
-      const requestHash = () => sha256(JSON.stringify({ params, body }));
+      const idemRoute = `${def.method} ${def.url}`, requestHash = () => sha256(JSON.stringify({ params, body }));
       let status = def.successStatus ?? (def.method === 'POST' ? 201 : 200);
       if (def.systemContext && def.auth === 'user') throw new Error(`systemContext is not allowed on user routes (${def.url})`);
       const ctxKind = user && !def.systemContext ? ({ kind: 'user', userId: user.id, staff: user.isStaff } as const) : ({ kind: 'system' } as const);

@@ -38,8 +38,7 @@ export const LEARNING = {
 // ---------------------------------------------------------------- the brain, cached per server instance
 
 /** Every answer that ships with the code, and the other ways people ask each one (they train and steer the search). */
-const LIBRARY: SearchDoc[] = [...SEED_KNOWLEDGE, ...EXPERT_KNOWLEDGE];
-const ASKS = new Map(EXPERT_KNOWLEDGE.map((d) => [d.id, d]));
+const LIBRARY: SearchDoc[] = [...SEED_KNOWLEDGE, ...EXPERT_KNOWLEDGE], ASKS = new Map(EXPERT_KNOWLEDGE.map((d) => [d.id, d]));
 
 let cache: { brain: Brain; modelId: number; model: IntentModel; at: number; lexicon: LexiconEntry[] } | null = null;
 const CACHE_MS = 5 * 60_000;
@@ -81,12 +80,9 @@ export async function getBrain(s: Services, sqlIn?: Sql, force = false): Promise
       `select id, model, lexicon, domain_words from assistant_models where promoted order by id desc limit 1`))!;
     const docs = await many<{ id: string; question: string; answer: string; tags: string[]; source: KnowledgeDoc['source'] }>(sql,
       `select id, question, answer, tags, source from assistant_knowledge where active`);
-    const model = json(row.model);
-    const lexicon = json(row.lexicon);
-    const brain = buildBrain(model, lexicon, docs, json(row.domain_words));
-    const expert = expertModel();
+    const model = json(row.model), lexicon = json(row.lexicon), brain = buildBrain(model, lexicon, docs, json(row.domain_words)), expert = expertModel();
     const ix = expertIndex(docs.map((d): SearchDoc => { const e = ASKS.get(d.id); return e && d.source === 'seed' ? { ...d, asks: e.asks, discipline: e.discipline } : d; }), expert.net);
-    const mx = expertIndex(EXPERT_METHODS.map(methodDoc), expert.net); const byId = new Map(EXPERT_METHODS.map((m) => [m.id, m]));
+    const mx = expertIndex(EXPERT_METHODS.map(methodDoc), expert.net), byId = new Map(EXPERT_METHODS.map((m) => [m.id, m]));
     brain.expert = {
       answerAt: expert.answerAt, find: (text, limit = 3) => searchExpert(ix, expert, text, limit),
       methods: (text, limit = 1) => searchExpert(mx, expert, text, limit).map((h) => ({ title: h.doc.question, text: methodText(byId.get(h.doc.id)!), prob: h.prob })),
@@ -104,8 +100,7 @@ export function brainInfo() {
 
 /** Facts from the platform's own data: typical live prices per material and unit, and reference rates. */
 async function platformKnowledge(sql: Sql, s: Services): Promise<KnowledgeDoc[]> {
-  const docs: KnowledgeDoc[] = [];
-  const names = new Map(s.pack.categories.map((c) => [c.slug, c.name]));
+  const docs: KnowledgeDoc[] = [], names = new Map(s.pack.categories.map((c) => [c.slug, c.name]));
   const rows = await many<{ category_slug: string; unit: string; n: number; p50: string; lo: string; hi: string; currency: string }>(sql,
     `select category_slug, unit, count(*)::int as n, percentile_disc(0.5) within group (order by price_minor)::text as p50,
             min(price_minor)::text as lo, max(price_minor)::text as hi, min(currency) as currency
@@ -113,8 +108,7 @@ async function platformKnowledge(sql: Sql, s: Services): Promise<KnowledgeDoc[]>
       group by category_slug, unit having count(*) >= $1`, [LEARNING.priceMinListings]);
   const today = new Date().toISOString().slice(0, 10);
   for (const r of rows) {
-    const name = names.get(r.category_slug) ?? r.category_slug;
-    const per = unitLabel(r.unit);
+    const name = names.get(r.category_slug) ?? r.category_slug, per = unitLabel(r.unit);
     const m = (v: string) => formatMoney({ amountMinor: v, currency: r.currency }, s.pack.locale);
     docs.push({
       id: `price-${r.category_slug}-${r.unit}`,
@@ -129,8 +123,7 @@ async function platformKnowledge(sql: Sql, s: Services): Promise<KnowledgeDoc[]>
        from rate_observations o join catalog_items c on c.id = o.catalog_item_id
       where c.status = 'active' and (o.valid_until is null or o.valid_until > now()) and o.observed_at > now() - interval '120 days'
       group by c.code, c.name, o.unit, o.region_code`);
-  const regions = new Map(s.pack.regions.map((r) => [r.code, r.label]));
-  const byItem = new Map<string, typeof rates>();
+  const regions = new Map(s.pack.regions.map((r) => [r.code, r.label])), byItem = new Map<string, typeof rates>();
   for (const r of rates) byItem.set(r.code, [...(byItem.get(r.code) ?? []), r]);
   for (const [code, list] of byItem) {
     const first = list[0]!;
@@ -193,16 +186,13 @@ export async function trainAssistant(s: Services, opts: { force?: boolean; sql?:
     for (const t of titles) for (const w of new Set(words(t.title))) if (w.length > 2 && w !== '<num>') counts.set(w, (counts.get(w) ?? 0) + 1);
     const domainWords = [...counts.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 2000).map(([w]) => w);
 
-    const incumbent = last!.model;
-    const incumbentBrain = buildBrain(incumbent, last!.lexicon, SEED_KNOWLEDGE, last!.domain_words);
+    const incumbent = last!.model, incumbentBrain = buildBrain(incumbent, last!.lexicon, SEED_KNOWLEDGE, last!.domain_words);
     const candidateBrain = buildBrain(candidate, lexicon, SEED_KNOWLEDGE, domainWords);
     const baseline = { blind: evaluateAssistant(incumbentBrain, ASSISTANT_EVAL_BLIND).accuracy, conversations: evaluateConversations(incumbentBrain).accuracy };
     const evaluation = { blind: evaluateAssistant(candidateBrain, ASSISTANT_EVAL_BLIND).accuracy, conversations: evaluateConversations(candidateBrain).accuracy };
     const good = passesIntent && evaluation.blind >= baseline.blind - LEARNING.maxAccuracyDrop
       && evaluation.conversations >= baseline.conversations - LEARNING.maxAccuracyDrop;
-    const model = good ? candidate : incumbent;
-    const activeLexicon = good ? lexicon : last!.lexicon;
-    const activeWords = good ? domainWords : last!.domain_words;
+    const model = good ? candidate : incumbent, activeLexicon = good ? lexicon : last!.lexicon, activeWords = good ? domainWords : last!.domain_words;
     const note = good ? `retrained on ${learned.length} platform examples (${taught} labelled by the live brain)` : `candidate missed an evaluation gate (intent ${candidate.metrics.accuracy.toFixed(3)}, blind ${evaluation.blind}, conversations ${evaluation.conversations}); kept the previous model`;
     await sql.query(`insert into assistant_models (model, lexicon, domain_words, metrics, promoted, note) values ($1::jsonb, $2::jsonb, $3::jsonb, $4::jsonb, true, $5)`,
       [JSON.stringify(model), JSON.stringify(activeLexicon), JSON.stringify(activeWords), JSON.stringify({ ...candidate.metrics, previous, baseline, evaluation, learnedExamples: learned.length, taughtExamples: taught, phrases: lexicon.length, platformFacts: facts.length }), note]);

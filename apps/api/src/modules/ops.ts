@@ -38,8 +38,7 @@ export async function readiness(s: Services, timeoutMs = READY_TIMEOUT_MS) {
       if (s.db.driver === 'pg') await sql.query(`set local statement_timeout = ${Math.max(100, timeoutMs)}`);
       return many<{ name: string }>(sql, `select name from schema_migrations`);
     }), timeoutMs);
-    const applied = new Set(rows.map((r) => r.name));
-    const pending = MIGRATIONS.filter((m) => !applied.has(m.name)).length;
+    const applied = new Set(rows.map((r) => r.name)), pending = MIGRATIONS.filter((m) => !applied.has(m.name)).length;
     return { ok: pending === 0, db: 'ok' as const, migrations: pending === 0 ? 'current' as const : 'pending' as const, latencyMs: Date.now() - started };
   } catch (e) {
     return { ok: false, db: (e as Error).message === 'timeout' ? 'timeout' as const : 'down' as const, migrations: 'unknown' as const, latencyMs: Date.now() - started };
@@ -84,8 +83,7 @@ const ageSeconds = (at: unknown) => (at == null ? null : Math.round((Date.now() 
 /** Which live AI jobs are falling back right now: a recent failure with no success since, or today's ceiling reached. */
 async function aiState(s: Services, sql: Sql) {
   const beats = await many<Beat>(sql, `select name, at, detail from ops_heartbeats where name like 'ai:%'`);
-  const usage = await many<{ kind: string; n: number }>(sql, `select kind, n from ai_usage where day = current_date`);
-  const limits: Record<string, number> = {
+  const usage = await many<{ kind: string; n: number }>(sql, `select kind, n from ai_usage where day = current_date`), limits: Record<string, number> = {
     brain: s.config.assistantDailyLimit, builder: s.config.builderLimits.perDay, designer: s.config.designerLimits.perDay,
     critique: s.config.designerLimits.perDay, render: s.config.renderLimits.perDay, dream: s.config.dreamLimits.perDay,
   };
@@ -95,13 +93,9 @@ async function aiState(s: Services, sql: Sql) {
   };
   const at = (n: string) => beats.find((b) => b.name === n);
   return Object.keys(AI_JOBS).map((kind) => {
-    const ok = at(`ai:${kind}:ok`);
-    const fail = at(`ai:${kind}:fail`);
-    const failAge = ageSeconds(fail?.at);
+    const ok = at(`ai:${kind}:ok`), fail = at(`ai:${kind}:fail`), failAge = ageSeconds(fail?.at);
     const failing = !!fail && failAge != null && failAge <= AI_DEGRADED_WINDOW_SECONDS && (!ok || new Date(String(ok.at)) < new Date(String(fail.at)));
-    const used = Number(usage.find((u) => u.kind === kind)?.n ?? 0);
-    const limit = limits[kind];
-    const ceiling = limit != null && used >= limit;
+    const used = Number(usage.find((u) => u.kind === kind)?.n ?? 0), limit = limits[kind], ceiling = limit != null && used >= limit;
     return { kind, label: AI_JOBS[kind]!, live: live[kind] ?? false, used, limit: limit ?? null, ceilingReached: ceiling,
       lastOkAt: iso(ok?.at), lastFailAt: iso(fail?.at), lastFailReason: fail?.detail?.reason ?? null, failing,
       degraded: (live[kind] ?? false) && (failing || ceiling) };
@@ -109,8 +103,7 @@ async function aiState(s: Services, sql: Sql) {
 }
 
 export async function serviceStatus(s: Services) {
-  const ai = await s.db.tx({ kind: 'system' }, (sql) => aiState(s, sql)).catch(() => []);
-  const down = ai.filter((a) => a.degraded);
+  const ai = await s.db.tx({ kind: 'system' }, (sql) => aiState(s, sql)).catch(() => []), down = ai.filter((a) => a.degraded);
   const message = s.config.degradedMessage
     ?? (down.length ? 'Some AI features are busy or unavailable, so Kọ́léNest is using its own design engine and assistant. Designs may be simpler and replies shorter until they are back.' : null);
   return {
@@ -145,8 +138,7 @@ export function registerOps(app: FastifyInstance, s: Services) {
   app.get('/health/details', async (req, reply) => {
     reply.header('cache-control', 'no-store');
     if (!hasCronSecret(req, s)) return reply.code(401).send({ error: { code: 'UNAUTHENTICATED', message: 'Not allowed.', correlationId: req.id } });
-    const ready = await readiness(s);
-    const body = await s.db.tx({ kind: 'system' }, async (sql) => {
+    const ready = await readiness(s), body = await s.db.tx({ kind: 'system' }, async (sql) => {
       const [pending] = await many<{ n: number; oldest: unknown; failing: number; stuck: number }>(sql,
         `select count(*)::int as n, min(occurred_at) as oldest, count(*) filter (where attempts > 0)::int as failing, count(*) filter (where attempts >= 10)::int as stuck
            from outbox where dispatched_at is null`);
@@ -161,9 +153,7 @@ export function registerOps(app: FastifyInstance, s: Services) {
         lastBackupAt: lastBackup?.at ?? null, ai, architectToday: architectToday[0]?.n ?? 0 };
     }).catch(() => null);
     if (!body) return reply.code(503).send({ ok: false, ready });
-    const oldestAge = ageSeconds(body.pending.oldest);
-    const workerAge = ageSeconds(body.worker?.at);
-    const alerts: string[] = [];
+    const oldestAge = ageSeconds(body.pending.oldest), workerAge = ageSeconds(body.worker?.at), alerts: string[] = [];
     if (!ready.ok) alerts.push(`database ${ready.db}, migrations ${ready.migrations}`);
     // Alert thresholds (docs/ops/monitoring.md): OUTBOX_ALERT_MINUTES (10) and WORKER_ALERT_HOURS (26).
     if (oldestAge != null && oldestAge > config.alerts.outboxMinutes * 60) alerts.push(`outbox oldest pending event is ${Math.round(oldestAge / 60)} min old`);

@@ -26,9 +26,7 @@ import { PRIORITY_KEYS, TASTE_KEYS, aiBody, aiClient, noModel, overLimits, place
  * failure answers 200 with `source: 'none'` and a reason, so the browser keeps the ideas library.
  */
 
-const KITCHENS = ['wing', 'row'] as const;
-const BEDROOMS = ['gallery', 'lobby'] as const;
-const UPPERS = ['lounge', 'over-living', 'terrace'] as const;
+const KITCHENS = ['wing', 'row'] as const, BEDROOMS = ['gallery', 'lobby'] as const, UPPERS = ['lounge', 'over-living', 'terrace'] as const;
 
 export const referencesBody = z.object({
   type: z.enum(['bungalow', 'duplex']),
@@ -41,9 +39,7 @@ export const referencesBody = z.object({
 });
 export type ReferenceBrief = z.infer<typeof referencesBody>;
 
-const CACHE_DAYS = 30;
-const MAX_RETURNED = 16;
-const MAX_REFERENCES = 12;
+const CACHE_DAYS = 30, MAX_RETURNED = 16, MAX_REFERENCES = 12;
 
 /** What the module needs from outside; tests swap it with `useReferenceDeps`. */
 export interface ReferenceDeps {
@@ -70,8 +66,7 @@ const PRIORITY_WORDS: Record<(typeof PRIORITY_KEYS)[number], string> = { garden:
 /** The web search for a brief, e.g. "4 bedroom two-storey duplex floor plan modern open plan family lounge". */
 export function referenceQuery(b: ReferenceBrief): string {
   const kind = b.type === 'duplex' ? `${b.storeys >= 3 ? 'three' : 'two'}-storey duplex house` : 'bungalow';
-  const extras = (b.priorities ?? []).map((p) => PRIORITY_WORDS[p]);
-  const base = b.type === 'duplex' ? 'family lounge upstairs' : 'open plan';
+  const extras = (b.priorities ?? []).map((p) => PRIORITY_WORDS[p]), base = b.type === 'duplex' ? 'family lounge upstairs' : 'open plan';
   return [`${b.bedrooms} bedroom ${kind} floor plan`, b.taste ?? '', base, ...extras, b.location ? `${b.location} climate` : ''].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
 }
 
@@ -88,8 +83,7 @@ export async function findReferences(b: ReferenceBrief, token: string, fetchSour
     contents: { highlights: true },
     objective: 'Find published house floor plans and architects’ project pages that describe how the house is laid out: the living and sleeping zones, the kitchen, how the bedrooms are reached and what the upper floor does. Exclude image-only galleries and generic advice.',
   });
-  const data = exaResponse.parse(result);
-  const out = new Map<string, Reference>();
+  const data = exaResponse.parse(result), out = new Map<string, Reference>();
   for (const r of data.results) {
     const link = httpsLink(r.url);
     if (!link) continue;
@@ -191,8 +185,7 @@ export function referencesPrompt(b: ReferenceBrief, refs: Reference[]): string {
 
 /** Tags, markdown links and emphasis go before `normalisePattern` (which drops stray markup characters). */
 const stripMarkup = (v: unknown) => (typeof v === 'string' ? v.replace(/<[^>]*>/g, ' ').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/https?:\/\/\S+/g, ' ') : v);
-const compact = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
-const words = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const compact = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''), words = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const GENERIC_HOST = new Set(['www', 'com', 'net', 'org', 'info', 'blog', 'shop', 'store', 'house', 'home', 'homes', 'plan', 'plans', 'design', 'designs', 'gov', 'edu']);
 
 /** A name that carries the source's own name (its site or its title) or a trade mark reads as a brand: dropped. */
@@ -212,13 +205,11 @@ function cleanRaw(raw: Record<string, unknown>) {
 
 /** The model's answer as checked patterns: known references only, one each, BuildWise's vocabulary, no brands, nothing copied. */
 export function patternsFromAnswer(answer: unknown, refs: Reference[]): PlanPattern[] {
-  const items = Array.isArray((answer as { patterns?: unknown })?.patterns) ? (answer as { patterns: unknown[] }).patterns : [];
-  const used = new Set<number>();
+  const items = Array.isArray((answer as { patterns?: unknown })?.patterns) ? (answer as { patterns: unknown[] }).patterns : [], used = new Set<number>();
   const out: PlanPattern[] = [];
   for (const item of items) {
     if (!item || typeof item !== 'object') continue;
-    const raw = item as Record<string, unknown>;
-    const ref = refs.find((r) => r.index === raw.reference);
+    const raw = item as Record<string, unknown>, ref = refs.find((r) => r.index === raw.reference);
     if (!ref || used.has(ref.index)) continue;
     const p = normalisePattern(cleanRaw(raw), { kind: 'web', url: ref.url, title: ref.title });
     if (!p || brandish(p.name, ref)) continue;
@@ -292,8 +283,7 @@ export async function learnReferences(s: Services, b: ReferenceBrief): Promise<{
     return { reason: status === 429 ? 'busy' : 'unavailable' };
   }
   if (!refs.length) return { reason: 'unavailable' };
-  const { cfg, seen } = watched(deps.gemini);
-  const res = await interact(cfg, 'references', {
+  const { cfg, seen } = watched(deps.gemini), res = await interact(cfg, 'references', {
     system_instruction: `${PERSONA}\n\n${REFERENCES_SYSTEM}`,
     input: referencesPrompt(b, refs),
     generation_config: { thinking_level: 'low', max_output_tokens: 8000 },
@@ -302,8 +292,7 @@ export async function learnReferences(s: Services, b: ReferenceBrief): Promise<{
   const answer = res ? jsonOf(interactionText(res.body)) : null;
   await recordAiOutcome(s, 'references', !!answer, answer ? undefined : seen.busy ? 'busy' : 'no answer');
   if (!answer) return { reason: seen.busy ? 'busy' : 'unavailable' };
-  const patterns = patternsFromAnswer(answer, refs);
-  const queryKey = queryKeyOf(b);
+  const patterns = patternsFromAnswer(answer, refs), queryKey = queryKeyOf(b);
   await s.db.tx({ kind: 'system' }, async (sql) => {
     for (const p of patterns) {
       await sql.query(
@@ -322,8 +311,7 @@ type Reason = 'not_connected' | 'busy' | 'unavailable' | 'not_stored';
 
 /** Gemini settings that note whether a model said it was busy or over quota; warnings go on to `g.warn`, else `log`. */
 function watched(g: GeminiSettings, log?: (m: string) => void) {
-  const seen = { busy: false };
-  const warn = (m: string) => { if (/HTTP (429|503)\b/.test(m)) seen.busy = true; (g.warn ?? log)?.(m); };
+  const seen = { busy: false }, warn = (m: string) => { if (/HTTP (429|503)\b/.test(m)) seen.busy = true; (g.warn ?? log)?.(m); };
   return { cfg: { ...g, warn }, seen };
 }
 
@@ -338,8 +326,7 @@ export function registerReferences(app: FastifyInstance, s: Services) {
   });
 
   app.post('/v1/build/references/upload', { bodyLimit: MAX_DATA_URL + 64 * 1024 }, async (req, reply) => {
-    const client = await aiClient(req, reply, s);
-    const input = aiBody(req, uploadBody, 'Send a JPEG, PNG or WebP picture under 4 MB.');
+    const client = await aiClient(req, reply, s), input = aiBody(req, uploadBody, 'Send a JPEG, PNG or WebP picture under 4 MB.');
     const m = DATA_URL.exec(input.image);
     if (!m) throw badRequest('BAD_DATA_URL', 'Send the picture as a JPEG, PNG or WebP data URL.');
     const bytes = Buffer.from(m[2]!, 'base64');
@@ -354,8 +341,7 @@ export function registerReferences(app: FastifyInstance, s: Services) {
     const limits = { perMinute: s.config.referencesLimits.perMinute, perDay: s.config.referencesLimits.uploadsPerDay };
     if (await overLimits(s, `reference-upload:${client.ip}`, 'reference_upload', limits)) return noModel('busy');
 
-    const { cfg, seen } = watched(deps.gemini, (x) => req.log.warn(x));
-    const res = await interact(cfg, 'reference upload', {
+    const { cfg, seen } = watched(deps.gemini, (x) => req.log.warn(x)), res = await interact(cfg, 'reference upload', {
       system_instruction: `${PERSONA}\n\n${UPLOAD_SYSTEM}`,
       input: [
         { type: 'text', text: 'Describe the plan pattern in this picture, or answer {"notAPlan": true} if it is neither a floor plan nor a house.' },

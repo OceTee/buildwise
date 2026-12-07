@@ -112,8 +112,7 @@ export interface PaystackSettings { secretKey: string; baseUrl?: string }
  * derived from Paystack's transaction id, so a webhook and a direct lookup of the same payment are applied once.
  */
 export function createPaystack(cfg: PaystackSettings, fetchImpl: Fetch = fetch): PaymentProvider {
-  const base = (cfg.baseUrl ?? 'https://api.paystack.co').replace(/\/$/, '');
-  const auth = { authorization: `Bearer ${cfg.secretKey}` };
+  const base = (cfg.baseUrl ?? 'https://api.paystack.co').replace(/\/$/, ''), auth = { authorization: `Bearer ${cfg.secretKey}` };
   const toEvent = (d: any): CheckoutEvent | null => {
     if (!d?.reference || d.amount === undefined || !d.currency) return null;
     const data = { ref: String(d.reference), amountMinor: String(d.amount), currency: String(d.currency) };
@@ -224,8 +223,7 @@ export const SERVER_FALLBACK = { betas: ['server-side-fallback-2026-07-01'], fal
 
 /** Anthropic's Claude as the AI architect. Structured output, so the reply is always a valid review or nothing. */
 export async function createClaudeArchitect(cfg: { apiKey: string; model: string }): Promise<ArchitectProvider> {
-  const { betaZodOutputFormat } = await import('@anthropic-ai/sdk/helpers/beta/zod');
-  const client = await anthropicClient(cfg.apiKey, 90_000);
+  const { betaZodOutputFormat } = await import('@anthropic-ai/sdk/helpers/beta/zod'), client = await anthropicClient(cfg.apiKey, 90_000);
   return {
     live: true,
     model: cfg.model,

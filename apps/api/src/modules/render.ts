@@ -17,8 +17,7 @@ import { PNG_DATA_URL, aiBody, aiClient, noModel, overLimits, pngFrom } from './
 /** The data URL as sent (~3 MiB of PNG); keeps the request under the 4.5 MB serverless body limit. */
 export const MAX_RENDER_DATA_URL = 4 * 1024 * 1024;
 
-const label = z.string().trim().max(40).regex(/^[\p{L}\p{N} ,.'&()/-]*$/u, 'Use letters, numbers and simple punctuation.');
-const renderBody = z.object({
+const label = z.string().trim().max(40).regex(/^[\p{L}\p{N} ,.'&()/-]*$/u, 'Use letters, numbers and simple punctuation.'), renderBody = z.object({
   image: z.string().max(MAX_RENDER_DATA_URL).startsWith(PNG_DATA_URL, 'Send a PNG data URL.'),
   type: label.optional(),
   style: label.optional(),
@@ -31,10 +30,8 @@ const clean = (t: string) => t.replace(/[\p{Cc}\p{Cf}<>{}`]/gu, ' ').replace(/\s
 
 /** The prompt sent to the image model: built server-side from checked fields only. */
 export function renderPrompt(b: Pick<RenderBody, 'type' | 'style' | 'storeys' | 'summary'>): string {
-  const storeys = b.storeys ? `${b.storeys === 1 ? 'single-storey' : `${b.storeys}-storey`} ` : '';
-  const type = b.type ? clean(b.type) : 'house';
-  const style = b.style ? clean(b.style) : 'contemporary';
-  const summary = b.summary ? clean(redact(b.summary)).slice(0, 300) : '';
+  const storeys = b.storeys ? `${b.storeys === 1 ? 'single-storey' : `${b.storeys}-storey`} ` : '', type = b.type ? clean(b.type) : 'house';
+  const style = b.style ? clean(b.style) : 'contemporary', summary = b.summary ? clean(redact(b.summary)).slice(0, 300) : '';
   return [
     `Photorealistic exterior architectural visualisation of exactly the ${storeys}${type} shown in the input image, a 3D massing model of a planned building.`,
     'Keep the building exactly as modelled: the same massing, footprint and proportions, the same number of storeys, the same roof form and pitch, and every window and door in the same position and size. Do not add or remove wings, floors, balconies or openings, and keep the same camera angle.',
@@ -47,8 +44,7 @@ export function renderPrompt(b: Pick<RenderBody, 'type' | 'style' | 'storeys' | 
 
 export function registerRender(app: FastifyInstance, s: Services) {
   app.post('/v1/build/render', { bodyLimit: MAX_RENDER_DATA_URL + 64 * 1024 }, async (req, reply) => {
-    const client = await aiClient(req, reply, s);
-    const b = aiBody(req, renderBody, 'Check the snapshot.');
+    const client = await aiClient(req, reply, s), b = aiBody(req, renderBody, 'Check the snapshot.');
     const png = pngFrom(b.image, MAX_RENDER_DATA_URL, 'The snapshot must be a PNG image under 3 MB.');
     reply.header('cache-control', 'private, no-store');
 

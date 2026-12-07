@@ -42,15 +42,13 @@ export async function forwardWaitlistRow(s: Services, sql: Sql, id: string): Pro
   return true;
 }
 
-const str = (max: number) => z.string().max(max).optional();
-const list = z.union([z.array(z.string().max(80)).max(30), z.string().max(1000)]).optional();
+const str = (max: number) => z.string().max(max).optional(), list = z.union([z.array(z.string().max(80)).max(30), z.string().max(1000)]).optional();
 
 /** Waitlist rows grouped by city: the town as typed, or the state when only that was given (Nigeria). */
 function byCity(rows: { country: string; state: string | null; town: string | null; n: number }[]): LaunchCount[] {
   const out = new Map<string, LaunchCount>();
   for (const r of rows) {
-    const town = (r.town ?? '').replace(/^'/, '').trim();
-    const place = townKey(town) || townKey(r.state);
+    const town = (r.town ?? '').replace(/^'/, '').trim(), place = townKey(town) || townKey(r.state);
     if (!place) continue;
     const label = town ? `${town}${r.state ? `, ${r.state}` : ''}${r.country !== 'Nigeria' ? ` (${r.country})` : ''}` : `${r.state} (state only)`;
     const c = out.get(place);
@@ -67,8 +65,7 @@ async function launchView(s: Services, sql: Sql) {
   const countries = await many<{ country: string; n: number }>(sql, `select country, count(*)::int as n from waitlist where tab = 'builders' group by country`);
   const countryCounts = new Map<string, LaunchCount>();
   for (const c of countries) {
-    const place = targetPlace('builders_country', c.country);
-    const had = countryCounts.get(place);
+    const place = targetPlace('builders_country', c.country), had = countryCounts.get(place);
     if (had) had.n += c.n; else countryCounts.set(place, { place, label: c.country, n: c.n });
   }
   const cities = async (tab: WaitlistTab) => byCity(await many(sql, `select country, state, town, count(*)::int as n from waitlist where tab = $1 group by country, state, town`, [tab]));
@@ -81,9 +78,7 @@ async function launchView(s: Services, sql: Sql) {
        from listings l join organizations o on o.id = l.seller_org_id where l.status = 'live' and l.expires_at > now() and not l.is_test and not o.is_test`);
   const liveCounts = new Map<string, LaunchCount & { founding: number; listings: number }>();
   for (const a of live) {
-    const label = findArea(s.pack, a.area_code)?.label ?? a.area_code;
-    const place = townKey(label);
-    const had = liveCounts.get(place);
+    const label = findArea(s.pack, a.area_code)?.label ?? a.area_code, place = townKey(label), had = liveCounts.get(place);
     if (had) { had.n += a.sellers; had.founding += a.founding; had.listings += a.listings; } else liveCounts.set(place, { place, label, n: a.sellers, founding: a.founding, listings: a.listings });
   }
   const tabTotals = await many<{ tab: string; n: number; flagged: number; week: number }>(sql,
@@ -152,8 +147,7 @@ async function exportCsv(s: Services, sql: Sql, what: (typeof EXPORTS)[number]):
     const rows = await many<Row>(sql, `select to_char(date_trunc('week', created_at), 'YYYY-MM-DD') as week, source, tab, count(*)::int as n from waitlist group by 1, 2, 3 order by 1 desc, 2, 3`);
     return { rows: rows.length, csv: toCsv(['week_starting', 'source', 'tab', 'signups'], rows.map((r) => [r.week, r.source, r.tab, r.n])) };
   }
-  const c = await costs(s, sql, 30);
-  const lines: unknown[][] = c.lines.map((l) => [l.kind, l.calls, l.unitCost ?? 'not set', l.cost ?? 'not counted']);
+  const c = await costs(s, sql, 30), lines: unknown[][] = c.lines.map((l) => [l.kind, l.calls, l.unitCost ?? 'not set', l.cost ?? 'not counted']);
   lines.push(['hosting (prorated)', '', s.config.launchCosts.hostingMonthlyUsd ?? 'not set', c.hosting ?? 'not counted'], ['total', '', '', c.total], ['designs started', c.designsStarted, '', ''], ['per design', '', '', c.perDesign ?? 'no designs']);
   return { rows: lines.length, csv: toCsv([`estimate, last ${c.days} days, USD`, 'calls', 'unit_cost', 'cost'], lines) };
 }
@@ -173,9 +167,7 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
       const read = readWaitlistSignup(body, s.pack);
       // A filled hidden field is a bot: answer as if it worked and keep nothing.
       if (read.kind === 'bot') return { ok: true };
-      const lim = s.pack.limits;
-      const ipHash = hashOf(s, 'ip', client.ip);
-      const deviceHash = client.deviceId ? hashOf(s, 'device', client.deviceId) : null;
+      const lim = s.pack.limits, ipHash = hashOf(s, 'ip', client.ip), deviceHash = client.deviceId ? hashOf(s, 'device', client.deviceId) : null;
       const lastHour = async (column: 'ip_hash' | 'device_hash', hash: string) =>
         (await one<{ n: number }>(sql, `select count(*)::int as n from waitlist where ${column} = $1 and created_at > now() - interval '1 hour'`, [hash]))?.n ?? 0;
       if (await lastHour('ip_hash', ipHash) >= lim.waitlistPerIpPerHour) {
@@ -185,10 +177,7 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
         throw tooMany('Thank you. We have had a lot of sign-ups from this device; try again in an hour.', 3600);
       }
       if (read.kind === 'invalid') throw badRequest('VALIDATION_FAILED', read.errors[0]?.message ?? 'Check the form.', read.errors);
-      const e = read.entry;
-      const id = uuidv7();
-      const n = (v: string) => v || null;
-      const inserted = await one<{ id: string }>(sql,
+      const e = read.entry, id = uuidv7(), n = (v: string) => v || null, inserted = await one<{ id: string }>(sql,
         `insert into waitlist (id, tab, role, name, phone, phone_key, email, country, state, town, building, land, start, plan, business, offers, areas, channels, heard, source, page, referrer, flags, consent_at, ip_hash, device_hash)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, now(), $24, $25)
          on conflict (tab, phone_key) do nothing returning id`,

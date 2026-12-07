@@ -71,8 +71,7 @@ export async function resetTestData(s: Pick<Services, 'db' | 'storage'>, opts: {
       if (n) problems.push(`${n} real ${t} row${n === 1 ? '' : 's'} would go (they belong to test data)`);
     }
     for (const fk of fks.filter((f) => (TEST_ROOTS as readonly string[]).includes(f.parent) && f.child !== f.parent)) {
-      const { cc, pc } = joinCols(fk);
-      const realOwner = `not p.is_test${fk.parent === 'users' ? ' and not p.is_staff' : ''}`;
+      const { cc, pc } = joinCols(fk), realOwner = `not p.is_test${fk.parent === 'users' ? ' and not p.is_staff' : ''}`;
       const n = await count(sql, `select count(*) as n from ${ident(fk.child)} c
         where c.ctid in (select rid from reset_doom where tbl = '${fk.child}') and (${cc}) in (select ${pc} from ${ident(fk.parent)} p where ${realOwner})`);
       if (n) problems.push(`${n} ${fk.child} row${n === 1 ? '' : 's'} also belong${n === 1 ? 's' : ''} to a real ${fk.parent.replace(/s$/, '')} (${fk.childCols.join(', ')})`);

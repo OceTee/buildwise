@@ -84,8 +84,7 @@ export async function applyProductEvent(sql: Sql, s: Services, evt: CheckoutEven
     await auditAs(sql, null, 'payment.amount_mismatch', 'ProductPurchase', p.id, { expected: String(p.gross_minor), got: evt.data.amountMinor, currency: evt.data.currency });
     return 'amount_mismatch';
   }
-  const code = p.product_code as PaidProductCode;
-  const def = s.pack.monetisation.products[code];
+  const code = p.product_code as PaidProductCode, def = s.pack.monetisation.products[code];
   await sql.query(`update product_purchases set status = 'paid', paid_at = now() where id = $1`, [p.id]);
   const invoice = await nextInvoiceNumber(sql);
   await sql.query(`insert into platform_fees (id, product_purchase_id, org_id, invoice_number, net_minor, tax_minor, gross_minor, currency, tax_code, tax_rate_percent) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
@@ -104,8 +103,7 @@ export async function applyProductEvent(sql: Sql, s: Services, evt: CheckoutEven
 }
 
 function productView(s: Services, code: PaidProductCode, viewer: Actor | null) {
-  const def = s.pack.monetisation.products[code];
-  const arm: PriceLevel = viewer ? experimentArm(viewer.id, s.pack.monetisation.experimentId) : 'a';
+  const def = s.pack.monetisation.products[code], arm: PriceLevel = viewer ? experimentArm(viewer.id, s.pack.monetisation.experimentId) : 'a';
   return {
     code, name: def.name, buyer: def.buyer, summary: def.summary, state: productStateOf(s, code), approved: def.approved,
     prices: def.prices.map((p) => {
@@ -151,8 +149,7 @@ export function registerMonetisation(app: FastifyInstance, s: Services) {
       requireOpen(s, code);
       if (s.payments.kind === 'dev' && !devCheckout(s)) throw unprocessable('PAYMENTS_UNAVAILABLE', 'Payments are not open yet.');
       const def = s.pack.monetisation.products[code];
-      let orgId: string;
-      let priceKey = body.priceKey ?? def.prices[0]!.key;
+      let orgId: string, priceKey = body.priceKey ?? def.prices[0]!.key;
       if (code === 'materials_list') {
         orgId = await personalOrg(sql, user.id);
         if (await hasEntitlement(sql, { product: code, subject: body.subject, userId: user.id })) throw conflict('ALREADY_ENTITLED', 'You already have the full materials list for this project.');
@@ -170,18 +167,14 @@ export function registerMonetisation(app: FastifyInstance, s: Services) {
           throw conflict('ALREADY_ENTITLED', 'This is already running for that business.');
         }
       }
-      const arm = experimentArm(user.id, s.pack.monetisation.experimentId);
-      const at = priceFor(def, priceKey, arm);
+      const arm = experimentArm(user.id, s.pack.monetisation.experimentId), at = priceFor(def, priceKey, arm);
       if (!at) throw badRequest('VALIDATION_FAILED', 'Choose a price.');
-      const net = at.minor; const tax = taxOn(net, s.pack.tax.ratePercent);
-      const id = uuidv7();
-      const ref = `chk_${randomBytes(12).toString('hex')}`;
+      const net = at.minor, tax = taxOn(net, s.pack.tax.ratePercent), id = uuidv7(), ref = `chk_${randomBytes(12).toString('hex')}`;
       await sql.query(`insert into product_purchases (id, product_code, price_key, buyer_user_id, org_id, subject, experiment_id, price_level, net_minor, tax_minor, gross_minor, currency, checkout_ref)
                        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
         [id, code, priceKey, user.id, orgId, body.subject, s.pack.monetisation.experimentId, at.level, net, tax, net + tax, s.pack.currency, ref]);
       await auditAs(sql, user.id, 'product.checkout_started', 'ProductPurchase', id, { product: code, priceKey, level: at.level });
-      const buyer = await one<{ email: string | null }>(sql, `select email from users where id = $1`, [user.id]);
-      const { url } = await s.payments.start({
+      const buyer = await one<{ email: string | null }>(sql, `select email from users where id = $1`, [user.id]), { url } = await s.payments.start({
         ref, amountMinor: BigInt(net + tax), currency: s.pack.currency, returnUrl: `${s.config.publicWebUrl}/checkout/${ref}`,
         email: buyer?.email ?? `u-${user.id}@${s.config.providers.receiptEmailDomain}`, description: `${def.name}: ${at.price.label}`.slice(0, 200),
       });

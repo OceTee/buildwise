@@ -57,8 +57,7 @@ export async function applyListingStatus(sql: Sql, listingId: string, to: string
   }
 
   await sql.query(`update listings set status = $2, updated_at = now() where id = $1`, [listingId, to]);
-  const members = await orgMembers(sql, l.seller_org_id);
-  const evt = LISTING_EVENTS[to];
+  const members = await orgMembers(sql, l.seller_org_id), evt = LISTING_EVENTS[to];
   if (evt) await publish(sql, evt, { listingId, sellerOrgId: l.seller_org_id, reasonCode: reasonCode ?? null });
   if (to === 'live' && command !== 'renew') await notify(sql, members, { kind: 'listing_live', title: 'Your listing is live', body: l.title, link: `/my-ads` });
   if (to === 'in_review' && actorUserId === null) await notify(sql, members, { kind: 'listing_review', title: 'Your listing is being reviewed', body: `${l.title} will be checked by a moderator.`, link: '/my-ads' });

@@ -19,16 +19,11 @@ import { attachPhotos, createListing, listingInput, ownerView, recordVersion, re
  *
  * Certified = the organisation has a passed, unexpired `professional_credential` verification check.
  */
-const CATEGORY = 'house-plans';
-const PNG_PREFIX = 'data:image/png;base64,';
+const CATEGORY = 'house-plans', PNG_PREFIX = 'data:image/png;base64,';
 /** The snapshot as a data URL (~3 MiB of PNG), as for photoreal renders. */
-const MAX_PHOTO_DATA_URL = 4 * 1024 * 1024;
-const MAX_LAYOUT_JSON = 512 * 1024;
-const BODY_LIMIT = MAX_PHOTO_DATA_URL + MAX_LAYOUT_JSON + 64 * 1024;
-const MAX_STOREYS = 3; // the house-plans `storeys` attribute goes up to three
+const MAX_PHOTO_DATA_URL = 4 * 1024 * 1024, MAX_LAYOUT_JSON = 512 * 1024, BODY_LIMIT = MAX_PHOTO_DATA_URL + MAX_LAYOUT_JSON + 64 * 1024, MAX_STOREYS = 3; // the house-plans `storeys` attribute goes up to three
 
-const coord = z.number().min(-1000).max(1000);
-const layoutSchema = z.object({
+const coord = z.number().min(-1000).max(1000), layoutSchema = z.object({
   name: z.string().max(200),
   idea: z.string().max(2000),
   roof: z.string().max(30).optional(),
@@ -84,8 +79,7 @@ const notCertified = () => new ApiError(403, 'NOT_CERTIFIED',
 function checkDesign(s: Services, plot: Plot, briefIn: Record<string, unknown>, layoutIn: z.infer<typeof layoutSchema>) {
   if (JSON.stringify(layoutIn).length > MAX_LAYOUT_JSON) throw badRequest('LAYOUT_TOO_LARGE', 'The design file is too large.');
   if (!validPlot(plot)) throw badRequest('INVALID_PLOT', 'Enter a plot between 6 m and 200 m on each side.');
-  const brief = normaliseBrief(briefIn as Partial<DesignBrief>);
-  const r = designFromLayout(plot, brief, layoutIn as unknown as AiLayout, 'studio', s.pack.design);
+  const brief = normaliseBrief(briefIn as Partial<DesignBrief>), r = designFromLayout(plot, brief, layoutIn as unknown as AiLayout, 'studio', s.pack.design);
   if (!r.design || r.problems.length) throw new ApiError(400, 'DESIGN_PROBLEMS', 'Fix these in the design before publishing it.', { problems: r.problems.length ? r.problems : ['The design could not be built.'] });
   if (r.design.storeys > MAX_STOREYS) throw new ApiError(400, 'DESIGN_PROBLEMS', `House plans can be listed for buildings of up to ${MAX_STOREYS} storeys.`, { problems: [`The design has ${r.design.storeys} storeys.`] });
   return { design: r.design, layout: r.layout, brief };
@@ -103,8 +97,7 @@ function designAttributes(design: Design, plot: Plot) {
 }
 
 function pngOf(dataUrl: string) {
-  const png = Buffer.from(dataUrl.slice(PNG_PREFIX.length), 'base64');
-  const magic = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  const png = Buffer.from(dataUrl.slice(PNG_PREFIX.length), 'base64'), magic = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
   if (png.length < 64 || !magic.every((b, i) => png[i] === b)) throw badRequest('NOT_PNG', 'The snapshot must be a PNG image.');
   return png;
 }
@@ -143,8 +136,7 @@ export function registerStudio(app: FastifyInstance, s: Services) {
       const areaCode = body.areaCode ?? orgRow?.area_code ?? null;
       if (!areaCode || !findArea(s.pack, areaCode)) throw badRequest('INVALID_AREA', 'Choose the area where buyers will find this design.', [{ path: 'areaCode', message: 'Choose an area in this market.' }]);
 
-      const photo = await storePhoto(sql, s, org.id, user.id, pngOf(body.photo), `3D view of ${body.title}`.slice(0, 150));
-      const input = listingInput.parse({
+      const photo = await storePhoto(sql, s, org.id, user.id, pngOf(body.photo), `3D view of ${body.title}`.slice(0, 150)), input = listingInput.parse({
         orgId: org.id, categorySlug: CATEGORY, title: body.title, description: body.description, unit: 'set', price: String(body.priceNaira), areaCode,
         attributes: { ...designAttributes(design, body.plot), drawings_included: body.drawingsIncluded, architect_registration: body.architectRegistration, rights_confirmed: true },
         photoIds: [photo.id],
@@ -164,13 +156,11 @@ export function registerStudio(app: FastifyInstance, s: Services) {
     params: z.object({ listingId: z.uuid() }),
     body: updateBody,
     handler: async ({ sql, params, body, user }) => {
-      const before = await requireOwnListing(sql, user.id, params.listingId);
-      const file = await requireDesignFile(sql, before.id);
+      const before = await requireOwnListing(sql, user.id, params.listingId), file = await requireDesignFile(sql, before.id);
       if (before.status === 'blocked') throw conflict('BLOCKED', 'Blocked listings cannot be edited. You can appeal the decision.');
       if (body.expectedVersion && before.version !== body.expectedVersion) throw conflict('STALE_VERSION', 'This listing changed since you opened it. Reload and try again.', { currentVersion: before.version });
       if (!(await isCertified(sql, before.seller_org_id))) throw notCertified();
-      const plot = body.plot ?? file.plot;
-      const { design, layout, brief } = checkDesign(s, plot, body.brief ?? file.brief, body.layout);
+      const plot = body.plot ?? file.plot, { design, layout, brief } = checkDesign(s, plot, body.brief ?? file.brief, body.layout);
 
       await sql.query(`update design_files set layout = $2::jsonb, brief = $3::jsonb, plot = $4::jsonb, updated_at = now() where listing_id = $1`,
         [before.id, JSON.stringify(layout), JSON.stringify(brief), JSON.stringify({ widthM: plot.widthM, depthM: plot.depthM })]);
@@ -183,8 +173,7 @@ export function registerStudio(app: FastifyInstance, s: Services) {
         await attachPhotos(sql, before.id, before.seller_org_id, [photo.id, ...current.slice(1).map((p) => p.id)], {});
       }
       // A new design is a material change: a live listing goes back through checks and review (§3.8).
-      const live = before.status === 'live';
-      const current = async () => (await one<Record<string, any>>(sql, `select * from listings where id = $1`, [before.id]))!;
+      const live = before.status === 'live', current = async () => (await one<Record<string, any>>(sql, `select * from listings where id = $1`, [before.id]))!;
       if (live) await submitLike(sql, s, await current(), user, 'material_edit');
       await recordVersion(sql, before.id, user.id, live);
       await auditAs(sql, user.id, 'design_file.updated', 'Listing', before.id, { backToReview: live });

@@ -26,8 +26,7 @@ export function registerNotifications(app: FastifyInstance, s: Services) {
     method: 'PUT', url: '/v1/me/notification-preferences', auth: 'user', successStatus: 200,
     body: z.object(Object.fromEntries(NOTIFICATION_TOPICS.map((t) => [t.topic, channels.optional()])) as Record<NotificationTopic, z.ZodOptional<typeof channels>>),
     handler: async ({ sql, body, user }) => {
-      const u = await userRow(sql, user.id);
-      const next = notificationPrefs(u.notification_prefs);
+      const u = await userRow(sql, user.id), next = notificationPrefs(u.notification_prefs);
       for (const { topic } of NOTIFICATION_TOPICS) next[topic] = { ...next[topic], ...Object.fromEntries(Object.entries(body[topic] ?? {}).filter(([, v]) => typeof v === 'boolean')) };
       await sql.query(`update users set notification_prefs = $2::jsonb where id = $1`, [user.id, JSON.stringify(next)]);
       return view(next, u);

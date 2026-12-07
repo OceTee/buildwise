@@ -40,9 +40,7 @@ export function registerFeedback(app: FastifyInstance, s: Services) {
       contact: z.string().max(120).optional(),
     }),
     handler: async ({ sql, body, user, client }) => {
-      const lim = s.pack.limits;
-      const ipHash = hashOf(s, 'ip', client.ip);
-      const deviceHash = client.deviceId ? hashOf(s, 'device', client.deviceId) : null;
+      const lim = s.pack.limits, ipHash = hashOf(s, 'ip', client.ip), deviceHash = client.deviceId ? hashOf(s, 'device', client.deviceId) : null;
       const lastHour = async (column: 'ip_hash' | 'device_hash' | 'user_id', value: string) =>
         count(sql, `select count(*)::int as n from feedback where ${column} = $1 and created_at > now() - interval '1 hour'`, [value]);
       if ((await lastHour('ip_hash', ipHash)) >= lim.feedbackPerIpPerHour) {
@@ -97,8 +95,7 @@ export function registerFeedback(app: FastifyInstance, s: Services) {
       if (!f) throw notFound('Feedback');
       const command = params.command as FeedbackCommand;
       if (!feedbackMachine.can(f.status, command)) throw conflict('INVALID_TRANSITION', `Feedback that is ${f.status} cannot be moved with "${command}".`);
-      const next = feedbackMachine.next(f.status, command);
-      const note = body.note || null;
+      const next = feedbackMachine.next(f.status, command), note = body.note || null;
       await sql.query(`update feedback set status = $2, staff_note = coalesce($3, staff_note), updated_by = $4, updated_at = now() where id = $1`, [f.id, next, note, user.id]);
       await auditAs(sql, user.id, `feedback.${command}`, 'feedback', f.id, { from: f.status, to: next, category: f.category }, note);
       const r = await one<Row>(sql, `${WITH_NAMES} where f.id = $1`, [f.id]);

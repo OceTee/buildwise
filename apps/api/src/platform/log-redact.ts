@@ -8,15 +8,13 @@ const SECRET_PATHS: [RegExp, string][] = [
   [/^\/v1\/(dev\/)?checkout\/[^/?#]+/, '/v1/$1checkout/[ref]'],
   [/^\/checkout\/[^/?#]+/, '/checkout/[ref]'],
 ];
-const SECRET_PARAMS = /^(token|ref|reference|trxref|code|otp|phone|email|signature|key)$/i;
-const EMAIL = /[A-Za-z0-9._%+-]+(@|%40)[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const SECRET_PARAMS = /^(token|ref|reference|trxref|code|otp|phone|email|signature|key)$/i, EMAIL = /[A-Za-z0-9._%+-]+(@|%40)[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 // A standalone run of 7 to 15 digits, optionally after + or its encoding: a phone number (ids inside UUIDs are not standalone).
 const PHONE = /(?<![\w-])(\+|%2B)?\d{7,15}(?![\w-])/g;
 
 export function redactUrl(url: string | undefined): string {
   if (!url) return '';
-  const q = url.indexOf('?');
-  const query = q === -1 ? '' : url.slice(q + 1);
+  const q = url.indexOf('?'), query = q === -1 ? '' : url.slice(q + 1);
   const path = redactText(SECRET_PATHS.reduce((p, [re, to]) => p.replace(re, to), q === -1 ? url : url.slice(0, q)));
   if (!query) return path;
   const parts = query.split('&').map((pair) => {

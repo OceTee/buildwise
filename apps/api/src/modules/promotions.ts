@@ -14,8 +14,7 @@ import { applyProductEvent, checkoutByRef, productStateOf, requireOpen } from '.
  * signed provider webhook is the only thing that marks a purchase paid. In development a local hosted
  * checkout stands in for the provider and posts a correctly signed webhook.
  */
-const PENDING_TTL_HOURS = 24;
-const fmt = (minor: unknown, currency: string, locale: string) => formatMoney({ amountMinor: String(minor), currency }, locale);
+const PENDING_TTL_HOURS = 24, fmt = (minor: unknown, currency: string, locale: string) => formatMoney({ amountMinor: String(minor), currency }, locale);
 
 function priced(s: Services, p: PromotionProductDef) {
   const tax = taxOn(p.priceMinor, s.pack.tax.ratePercent);
@@ -125,10 +124,7 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
       if (!['live', 'in_review'].includes(l.status)) throw notPromotable();
       const dup = await one(sql, `select 1 from promotion_purchases where listing_id = $1 and product_code = $2 and status in ('pending_payment', 'paid', 'active', 'paused')`, [body.listingId, product.code]);
       if (dup) throw conflict('ALREADY_PROMOTED', 'This listing already has this promotion pending or running.');
-      const net = product.priceMinor;
-      const tax = taxOn(net, s.pack.tax.ratePercent);
-      const id = uuidv7();
-      const ref = `chk_${randomBytes(12).toString('hex')}`;
+      const net = product.priceMinor, tax = taxOn(net, s.pack.tax.ratePercent), id = uuidv7(), ref = `chk_${randomBytes(12).toString('hex')}`;
       // The price experiment's level is recorded with the purchase (boost has no second level yet, so it is always a).
       const level = s.pack.monetisation.products.seller_boost.prices.some((p) => p.levels.b !== null) ? experimentArm(user.id, s.pack.monetisation.experimentId) : 'a';
       await sql.query(`insert into promotion_purchases (id, org_id, listing_id, product_code, kind, net_minor, tax_minor, gross_minor, currency, status, remaining_seconds, slot_weight, checkout_ref, created_by, experiment_id, price_level)
@@ -136,8 +132,7 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
         [id, l.seller_org_id, body.listingId, product.code, product.kind, net, tax, net + tax, s.pack.currency, product.days * 86_400, product.slotWeight ?? 1, ref, user.id, s.pack.monetisation.experimentId, level]);
       await auditAs(sql, user.id, 'promotion.checkout_started', 'PromotionPurchase', id, { product: product.code });
       // The provider call happens inside the transaction: if it fails, no half-started purchase is left behind.
-      const buyer = await one<{ email: string | null }>(sql, `select email from users where id = $1`, [user.id]);
-      const { url } = await s.payments.start({
+      const buyer = await one<{ email: string | null }>(sql, `select email from users where id = $1`, [user.id]), { url } = await s.payments.start({
         ref, amountMinor: BigInt(net + tax), currency: s.pack.currency, returnUrl: `${s.config.publicWebUrl}/checkout/${ref}`,
         email: buyer?.email ?? `u-${user.id}@${s.config.providers.receiptEmailDomain}`, description: `${product.name}: ${l.title}`.slice(0, 200),
       });
@@ -247,8 +242,7 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
       if (p.status !== 'pending_payment' || s.payments.kind === 'dev') return { status: p.status, outcome: 'unchanged' };
       const evt = await s.payments.lookup(params.ref);
       if (!evt) return { status: p.status, outcome: 'pending' };
-      const outcome = await applyCheckoutEvent(sql, s, evt);
-      const after = await statusOf();
+      const outcome = await applyCheckoutEvent(sql, s, evt), after = await statusOf();
       return { status: after?.status ?? p.status, outcome };
     },
   });
@@ -272,8 +266,7 @@ export function registerPromotions(app: FastifyInstance, s: Services) {
   // Development provider webhook. Registered without route(): it is called by the provider, not a user, and the
   // signature covers the exact raw bytes.
   app.post('/v1/webhooks/checkout', async (req, reply) => {
-    const raw = (req as unknown as { rawBody?: string }).rawBody ?? '';
-    const sig = req.headers['x-checkout-signature'];
+    const raw = (req as unknown as { rawBody?: string }).rawBody ?? '', sig = req.headers['x-checkout-signature'];
     if (!verifyWebhook(s.config.checkoutWebhookSecret, typeof sig === 'string' ? sig : undefined, raw)) throw badSignature();
     const parsed = z.object({ id: z.string().min(6).max(100), type: z.enum(['checkout.completed', 'checkout.failed']), data: z.object({ ref: z.string().max(100), amountMinor: z.string().regex(/^\d+$/), currency: z.string().length(3) }) }).safeParse(req.body);
     if (!parsed.success) throw new ApiError(400, 'VALIDATION_FAILED', 'Unrecognised event.');

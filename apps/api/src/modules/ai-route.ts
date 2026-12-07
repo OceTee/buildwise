@@ -26,8 +26,7 @@ export function pngFrom(dataUrl: string, maxDataUrl: number, message: string) {
 
 /** The caller, within the ordinary request limit. */
 export async function aiClient(req: FastifyRequest, reply: FastifyReply, s: Services) {
-  const client = clientOf(req, s);
-  const wait = await s.limiter.hit(`ip:${client.ip}`, s.config.rateLimit.perMinute);
+  const client = clientOf(req, s), wait = await s.limiter.hit(`ip:${client.ip}`, s.config.rateLimit.perMinute);
   if (wait) { reply.header('retry-after', String(wait)); throw new ApiError(429, 'RATE_LIMITED', 'Too many requests. Try again shortly.'); }
   return client;
 }

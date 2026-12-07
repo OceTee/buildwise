@@ -23,8 +23,7 @@ const quoteGroup = (threadId: string) => `quotes:${threadId}`;
 
 /** A thread the person is in, as buyer or as a member of the selling organization; otherwise "not found". */
 async function myThread(sql: Sql, id: string, userId: string) {
-  const t = await one<Row>(sql, `select * from threads where id = $1`, [id]);
-  const asBuyer = t?.buyer_user_id === userId;
+  const t = await one<Row>(sql, `select * from threads where id = $1`, [id]), asBuyer = t?.buyer_user_id === userId;
   if (!t || (!asBuyer && !(await isMember(sql, t.seller_org_id, userId)))) throw notFound('Conversation');
   return { t, asBuyer };
 }
@@ -49,8 +48,7 @@ async function chatRestricted(sql: Sql, userId: string) {
 
 /** Safety flags on a chat message: banner for links/payment/off-platform; hold for known scam phrases (§3.10). */
 function screenMessage(s: Services, body: string) {
-  const findings = scanText(body, s.pack);
-  const offPlatform = /\b(whatsapp|telegram|call me on|text me on|outside (the )?(app|site))\b/i.test(body);
+  const findings = scanText(body, s.pack), offPlatform = /\b(whatsapp|telegram|call me on|text me on|outside (the )?(app|site))\b/i.test(body);
   const flags = [...new Set([
     ...findings.filter((f) => f.code === 'contact_details_in_text' && f.detail === 'link').map(() => 'link'),
     ...findings.filter((f) => f.code === 'payment_instructions').map(() => 'payment_instructions'),
@@ -74,8 +72,7 @@ async function ensureThread(sql: Sql, l: Record<string, any>, buyerId: string) {
 
 /** `quiet`: the message records a quote request or answer, whose own notification already tells the other side. */
 async function postMessage(sql: Sql, s: Services, threadId: string, senderId: string, body: string, opts: { quiet?: boolean } = {}) {
-  const { flags, held } = screenMessage(s, body);
-  const id = uuidv7();
+  const { flags, held } = screenMessage(s, body), id = uuidv7();
   await sql.query(`insert into messages (id, thread_id, sender_user_id, body, safety_flags, held) values ($1, $2, $3, $4, $5::jsonb, $6)`, [id, threadId, senderId, body, JSON.stringify(flags), held]);
   const t = await one<{ buyer_user_id: string; seller_org_id: string; first_seller_reply_at: unknown; listing_id: string }>(sql, `select buyer_user_id, seller_org_id, first_seller_reply_at, listing_id from threads where id = $1`, [threadId]);
   const fromSeller = senderId !== t!.buyer_user_id;
@@ -142,8 +139,7 @@ export async function createQuoteRequest(sql: Sql, s: Services, user: Actor, lis
   if (!isKnownUnit(body.unit)) throw badRequest('VALIDATION_FAILED', 'Choose a unit.');
   const area = findArea(s.pack, body.deliveryArea);
   if (!area) throw badRequest('INVALID_AREA', 'Choose a delivery area.');
-  const threadId = await ensureThread(sql, l, user.id);
-  const id = uuidv7();
+  const threadId = await ensureThread(sql, l, user.id), id = uuidv7();
   await sql.query(`insert into quote_requests (id, listing_id, listing_version, buyer_user_id, seller_org_id, thread_id, quantity, unit, delivery_area, needed_by, notes, expires_at, share_phone)
                    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + make_interval(days => $12), $13)`,
     [id, l.id, l.version, user.id, l.seller_org_id, threadId, body.quantity, body.unit, body.deliveryArea, body.neededBy ?? null, body.notes ?? null, s.pack.policy.quoteRequestExpiryDays, body.sharePhone]);
@@ -249,13 +245,11 @@ export function registerContact(app: FastifyInstance, s: Services) {
       if (day >= lim.revealsPerUserPerDay) throw tooMany('You have revealed the maximum number of phone numbers for today. Use chat instead.', 86_400);
       // Device limits count across accounts. A request without a device id (no cookie, or not from the website)
       // shares one strict bucket with every other such request from its IP, so dropping the cookie never helps.
-      const device = revealDevice(client);
-      const hour = await count(sql, `select reveals_from_device($1, now() - interval '1 hour') as n`, [device]);
+      const device = revealDevice(client), hour = await count(sql, `select reveals_from_device($1, now() - interval '1 hour') as n`, [device]);
       if (hour >= lim.revealsPerDevicePerHour) throw tooMany('Too many phone numbers revealed from this device. Try again later.', 3600);
       const owner = await one<{ phone_e164: string | null }>(sql, `select u.phone_e164 from users u where u.id = $1`, [l.created_by]);
       if (!owner?.phone_e164) throw unprocessable('NO_PHONE', 'This seller has no phone number available. Use chat.');
-      const already = await one(sql, `select 1 from contact_reveals where viewer_user_id = $1 and listing_id = $2`, [user.id, l.id]);
-      const id = uuidv7();
+      const already = await one(sql, `select 1 from contact_reveals where viewer_user_id = $1 and listing_id = $2`, [user.id, l.id]), id = uuidv7();
       await sql.query(`insert into contact_reveals (id, listing_id, seller_org_id, viewer_user_id, device_id, prompt_after) values ($1, $2, $3, $4, $5, now() + make_interval(days => $6))`,
         [id, l.id, l.seller_org_id, user.id, device, s.pack.policy.reviewPromptDays]);
       if (!already) await sql.query(`select listing_count_contact($1)`, [l.id]);
@@ -335,8 +329,7 @@ export function registerContact(app: FastifyInstance, s: Services) {
       const e = await eligibility(sql, s, params.orgId, user.id);
       if (!e.eligible) throw unprocessable('REVIEW_NOT_ALLOWED', e.reason!);
       // Reviews with contact details, links or abuse wait for moderation.
-      const flagged = scanText(body.body, s.pack).length > 0;
-      const id = uuidv7();
+      const flagged = scanText(body.body, s.pack).length > 0, id = uuidv7();
       await sql.query(`insert into reviews (id, seller_org_id, author_user_id, rating, body, basis, status) values ($1, $2, $3, $4, $5, $6, $7)`,
         [id, params.orgId, user.id, body.rating, body.body, e.basis, flagged ? 'pending' : 'published']);
       if (!flagged) await publish(sql, 'SellerReviewPublished', { reviewId: id, sellerOrgId: params.orgId });

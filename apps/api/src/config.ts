@@ -127,8 +127,7 @@ const none = () => ({ kind: 'none' as const });
 /** An AI provider's key and model (`modelVar`, else `model`). */
 const ai = <K extends string>(kind: K, keyVar: string, model: string) => (provider: string, modelVar: string, fallback = model) =>
   ({ kind, apiKey: need(provider, keyVar)[0], model: process.env[modelVar] || fallback });
-const claude = ai('anthropic', 'ANTHROPIC_API_KEY', 'claude-opus-5-5');
-const gemini = ai('gemini', 'GEMINI_API_KEY', DEFAULT_GEMINI_TEXT_MODELS);
+const claude = ai('anthropic', 'ANTHROPIC_API_KEY', 'claude-opus-5-5'), gemini = ai('gemini', 'GEMINI_API_KEY', DEFAULT_GEMINI_TEXT_MODELS);
 const openai = ai('openai', 'OPENAI_API_KEY', 'gpt-image-1.5');
 
 export function loadProviders(): Config['providers'] {
@@ -188,8 +187,7 @@ export function loadProviders(): Config['providers'] {
  * to Claude; on quota, timeout or failure BuildWise's own assistant and engine answer.
  */
 export function paidAiJobs(p: Config['providers']): string[] {
-  const designers = p.designer.kind === 'chain' ? p.designer.list.map((d) => d.kind) : [p.designer.kind];
-  const dream = p.dream && p.dream.kind !== 'none';
+  const designers = p.designer.kind === 'chain' ? p.designer.list.map((d) => d.kind) : [p.designer.kind], dream = p.dream && p.dream.kind !== 'none';
   return ([
     [p.builder.kind === 'anthropic', 'builder chat (anthropic)'],
     [p.architect.kind === 'anthropic', 'architect review (anthropic)'],
@@ -220,8 +218,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   const e = process.env, raw = e.NODE_ENV;
   // Unknown values ("staging", "prod") get the production checks; unset means local development.
   const env: Config['env'] = e.APP_ENV === 'staging' ? 'staging' : raw === 'development' || raw === 'test' || raw === 'production' ? raw : raw ? 'production' : 'development';
-  const deployed = env === 'staging' || env === 'production', local = !deployed;
-  const providers = overrides.providers ?? loadProviders();
+  const deployed = env === 'staging' || env === 'production', local = !deployed, providers = overrides.providers ?? loadProviders();
   const scanner = e.MALWARE_SCANNER || 'dev';
   if (scanner !== 'dev') throw new Error(`Unknown MALWARE_SCANNER "${scanner}" (only dev is available; a real scanner is still to be connected)`);
   const level = e.LOG_LEVEL;

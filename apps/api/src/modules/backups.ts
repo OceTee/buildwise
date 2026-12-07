@@ -20,9 +20,7 @@ import { foreignKeys, ident, type Fk } from './test-data.js';
  */
 const MAGIC = Buffer.from('KNBK1');
 /** Short-lived tables that are not worth restoring (and one-time codes, which must never come back). */
-const SKIP = ['schema_migrations', 'rate_limit_windows', 'idempotency_keys', 'otp_codes', 'reset_doom'];
-const DUMP_EVERY_HOURS = 20;
-const KEEP_AT_LEAST = 3;
+const SKIP = ['schema_migrations', 'rate_limit_windows', 'idempotency_keys', 'otp_codes', 'reset_doom'], DUMP_EVERY_HOURS = 20, KEEP_AT_LEAST = 3;
 
 export interface BackupDoc {
   format: 'kolenest-backup';
@@ -36,20 +34,16 @@ export interface BackupDoc {
 const keyOf = (secret: string) => createHash('sha256').update(`kolenest-backup:${secret}`).digest();
 
 export function sealBackup(data: Buffer, secret: string): Buffer {
-  const iv = randomBytes(12);
-  const c = createCipheriv('aes-256-gcm', keyOf(secret), iv);
-  const body = Buffer.concat([c.update(gzipSync(data)), c.final()]);
+  const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', keyOf(secret), iv), body = Buffer.concat([c.update(gzipSync(data)), c.final()]);
   return Buffer.concat([MAGIC, iv, c.getAuthTag(), body]);
 }
 
 export function openBackup(sealed: Buffer, secret: string): BackupDoc {
   if (!sealed.subarray(0, MAGIC.length).equals(MAGIC)) throw new Error('Not a Kọ́léNest backup file');
-  const iv = sealed.subarray(MAGIC.length, MAGIC.length + 12);
-  const tag = sealed.subarray(MAGIC.length + 12, MAGIC.length + 28);
+  const iv = sealed.subarray(MAGIC.length, MAGIC.length + 12), tag = sealed.subarray(MAGIC.length + 12, MAGIC.length + 28);
   const d = createDecipheriv('aes-256-gcm', keyOf(secret), iv);
   d.setAuthTag(tag);
-  const plain = Buffer.concat([d.update(sealed.subarray(MAGIC.length + 28)), d.final()]);
-  const doc = JSON.parse(gunzipSync(plain).toString('utf8')) as BackupDoc;
+  const plain = Buffer.concat([d.update(sealed.subarray(MAGIC.length + 28)), d.final()]), doc = JSON.parse(gunzipSync(plain).toString('utf8')) as BackupDoc;
   if (doc.format !== 'kolenest-backup' || doc.version !== 1) throw new Error('Unknown backup format');
   return doc;
 }
@@ -85,8 +79,7 @@ const photoKeys = (id: string) => Object.keys(PHOTO_SIZES).map((size) => `photos
 
 /** Copies listing photos not yet copied (a few hundred a run), and removes copies of photos gone for keepDays. */
 export async function copyPhotos(s: Pick<Services, 'db' | 'storage' | 'config'>, opts: { maxPhotos?: number; maxMs?: number } = {}) {
-  const started = Date.now();
-  const todo = await s.db.tx({ kind: 'system' }, (sql) => many<{ id: string }>(sql,
+  const started = Date.now(), todo = await s.db.tx({ kind: 'system' }, (sql) => many<{ id: string }>(sql,
     `select p.id from listing_photos p where p.status = 'ready' and not exists (select 1 from backup_files b where b.key = 'photos/' || p.id || '/full.webp') order by p.created_at limit $1`, [opts.maxPhotos ?? 300]));
   let copied = 0;
   for (const { id } of todo) {
@@ -131,8 +124,7 @@ export async function runBackup(s: Pick<Services, 'db' | 'storage' | 'config'>, 
     const id = uuidv7();
     await s.db.tx({ kind: 'system' }, (sql) => sql.query(`insert into backups (id) values ($1)`, [id]));
     try {
-      const doc = await dumpDatabase(s.db);
-      const sealed = sealBackup(Buffer.from(JSON.stringify(doc)), cfg.secret);
+      const doc = await dumpDatabase(s.db), sealed = sealBackup(Buffer.from(JSON.stringify(doc)), cfg.secret);
       const key = `backups/db/${doc.createdAt.slice(0, 10)}-${id}.knbk`;
       await s.storage.put(key, sealed, 'application/octet-stream');
       const rows = Object.values(doc.tables).reduce((n, t) => n + t.rows.length, 0);
@@ -169,22 +161,19 @@ export async function runBackup(s: Pick<Services, 'db' | 'storage' | 'config'>, 
 export async function restoreBackup(args: { db: Database; from: Storage; to: Storage; secret: string; key: string; files?: boolean }) {
   const sealed = await args.from.read(args.key);
   if (!sealed) throw new Error(`No backup at ${args.key}`);
-  const doc = openBackup(sealed, args.secret);
-  const counts = await args.db.tx({ kind: 'system' }, async (sql) => {
+  const doc = openBackup(sealed, args.secret), counts = await args.db.tx({ kind: 'system' }, async (sql) => {
     const users = await one<{ n: number }>(sql, `select count(*)::int as n from users`);
     if ((users?.n ?? 0) > 0) throw new Error('Refused: the target database already has accounts. Restore only into an empty database.');
     const have = new Set((await many<{ name: string }>(sql, `select name from schema_migrations`)).map((r) => r.name));
     const missing = doc.migrations.filter((m) => !have.has(m));
     if (missing.length) throw new Error(`Refused: the target database lacks migrations ${missing.join(', ')}. Migrate it first.`);
-    const present = new Set(await tablesOf(sql));
-    const tables = Object.keys(doc.tables).filter((t) => present.has(t));
+    const present = new Set(await tablesOf(sql)), tables = Object.keys(doc.tables).filter((t) => present.has(t));
     const fks = (await foreignKeys(sql)).filter((f) => tables.includes(f.child) && tables.includes(f.parent) && f.child !== f.parent);
     const cols = new Map<string, Awaited<ReturnType<typeof columnsOf>>>();
     for (const t of tables) cols.set(t, await columnsOf(sql, t));
     // Parents before children. A loop between tables is broken at a reference whose columns may be empty: those
     // columns go in empty and are filled in once every table is loaded.
-    const order: string[] = [];
-    const deferred: Fk[] = [];
+    const order: string[] = [], deferred: Fk[] = [];
     let live = [...fks];
     const left = new Set(tables);
     while (left.size) {
@@ -204,8 +193,7 @@ export async function restoreBackup(args: { db: Database; from: Storage; to: Sto
       rowsIn[t] = rows.length;
       if (!rows.length) continue;
       const tc = cols.get(t)!.filter((c) => doc.tables[t]!.columns.includes(c.name));
-      const nulled = new Set(deferred.filter((f) => f.child === t).flatMap((f) => f.childCols));
-      const list = tc.map((c) => ident(c.name)).join(', ');
+      const nulled = new Set(deferred.filter((f) => f.child === t).flatMap((f) => f.childCols)), list = tc.map((c) => ident(c.name)).join(', ');
       const values = tc.map((c) => (nulled.has(c.name) ? 'null' : `r.${ident(c.name)}`)).join(', ');
       const overriding = tc.some((c) => c.identity === 'a') ? ' overriding system value' : '';
       for (let i = 0; i < rows.length; i += 1000) {
@@ -215,8 +203,7 @@ export async function restoreBackup(args: { db: Database; from: Storage; to: Sto
     for (const f of deferred) {
       const pk = (await many<{ name: string }>(sql, `select a.attname::text as name from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any(i.indkey) where i.indrelid = $1::regclass and i.indisprimary`, [`public.${f.child}`])).map((r) => r.name);
       if (!pk.length) throw new Error(`${f.child} has no primary key to fill in ${f.childCols.join(', ')}`);
-      const set = f.childCols.map((c) => `${ident(c)} = r.${ident(c)}`).join(', ');
-      const on = pk.map((c) => `x.${ident(c)} = r.${ident(c)}`).join(' and ');
+      const set = f.childCols.map((c) => `${ident(c)} = r.${ident(c)}`).join(', '), on = pk.map((c) => `x.${ident(c)} = r.${ident(c)}`).join(' and ');
       await sql.query(`update ${ident(f.child)} x set ${set} from jsonb_populate_recordset(null::${ident(f.child)}, $1::jsonb) r where ${on}`, [JSON.stringify(doc.tables[f.child]!.rows)]);
     }
     for (const t of tables) await sql.query(`alter table ${ident(t)} enable trigger user`);

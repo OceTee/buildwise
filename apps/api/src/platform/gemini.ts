@@ -69,8 +69,7 @@ export function createGeminiBuilder(cfg: GeminiSettings): BuilderProvider {
         ...input.history.map((t) => ({ type: t.role === 'user' ? 'user_input' : 'model_output', content: text(t.text) })),
         { type: 'user_input', content: text(input.message) },
       ];
-      let calls = 0;
-      let model: string | undefined;
+      let calls = 0, model: string | undefined;
       for (let round = 0; round < (input.maxSteps ?? 5); round++) {
         const res = await interact(cfg, 'builder', {
           system_instruction: `${PERSONA}\n\n${input.system}`,
@@ -90,7 +89,7 @@ export function createGeminiBuilder(cfg: GeminiSettings): BuilderProvider {
         steps.push(...out);
         for (const c of fcalls) {
           calls++;
-          let result: unknown; let failed = false;
+          let result: unknown, failed = false;
           try { result = await input.runTool(c.name, c.arguments ?? {}); } catch (err) { result = { error: String(err).slice(0, 300) }; failed = true; }
           steps.push({ type: 'function_result', call_id: c.id, name: c.name, result: text(JSON.stringify(result)), ...(failed ? { is_error: true } : {}) });
         }
@@ -195,8 +194,7 @@ export function createGeminiBrain(cfg: GeminiSettings, system: string): BrainPro
       const refuses = /\b(no|not|without|don'?t|remove|drop|skip|minus|less|fewer|only one|just one)\b/i.test(input.message);
       const given = Object.fromEntries(Object.entries(o.brief).filter(([k, v]) => (BRIEF_FIELDS as readonly string[]).includes(k) && v !== undefined && v !== null
         && (refuses || (v !== false && !(k === 'bathrooms' && Number(v) < 1))))) as Partial<DesignBrief>;
-      const n = normaliseBrief(given);
-      const brief = Object.fromEntries(Object.keys(given).map((k) => [k, n[k as keyof DesignBrief]])) as Partial<DesignBrief>;
+      const n = normaliseBrief(given), brief = Object.fromEntries(Object.keys(given).map((k) => [k, n[k as keyof DesignBrief]])) as Partial<DesignBrief>;
       const reply = o.reply.trim().replace(/\s+/g, ' ').slice(0, 600);
       if (!reply) return null;
       return {

@@ -13,9 +13,7 @@ type Pack = Pick<MarketPack, 'messaging' | 'timeZone'>;
 
 /** Counts one message against every cap that applies, or refuses it (nothing is counted when one cap is full). */
 export async function reserveSms(sql: Sql, pack: Pack, phone: string, now = new Date()): Promise<SmsOutcome> {
-  const day = smsDay(now, pack.timeZone);
-  const caps = smsCapsFor(pack, phone);
-  const taken: string[] = [];
+  const day = smsDay(now, pack.timeZone), caps = smsCapsFor(pack, phone), taken: string[] = [];
   for (const c of caps) {
     const r = c.cap > 0 ? await one<{ sent: number }>(sql,
       `insert into sms_usage (day, scope, sent) values ($1, $2, 1)
@@ -39,8 +37,7 @@ export async function reserveSms(sql: Sql, pack: Pack, phone: string, now = new 
  * Runs in a transaction that commits, which for sign-in is a separate one: the request itself is refused.
  */
 export async function recordRefusal(sql: Sql, pack: Pack, scope: string, cap: number, now = new Date()) {
-  const day = smsDay(now, pack.timeZone);
-  const r = await one<{ first: boolean }>(sql,
+  const day = smsDay(now, pack.timeZone), r = await one<{ first: boolean }>(sql,
     `insert into sms_usage (day, scope, refused, capped_at) values ($1, $2, 1, now())
      on conflict (day, scope) do update set refused = sms_usage.refused + 1, capped_at = coalesce(sms_usage.capped_at, now())
      returning (refused = 1) as first`, [day, scope]);

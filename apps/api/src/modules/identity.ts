@@ -9,8 +9,7 @@ import { recordRefusal, reserveSms, sendSms } from '../platform/sms.js';
 import { deleteAccount, deletionPlan } from './privacy.js';
 
 /** Accounts, phone verification, sessions and business sellers (spec §3.11). */
-const OTP_TTL_MIN = 10;
-const OTP_MAX_ATTEMPTS = 5;
+const OTP_TTL_MIN = 10, OTP_MAX_ATTEMPTS = 5;
 
 const codeHash = (s: Services, phone: string, code: string) => sha256(`${s.config.authSecret}:${phone}:${code}`);
 
@@ -88,8 +87,7 @@ async function issueOtp(sql: Sql, s: Services, phone: string, client: Client, pu
   }
   const lastHour = async (column: 'phone_e164' | 'ip' | 'device_id', value: string) =>
     count(sql, `select count(*)::int as n from otp_codes where ${column} = $1 and created_at > now() - interval '1 hour'`, [value]);
-  const perNumber = await lastHour('phone_e164', phone);
-  const perIp = await lastHour('ip', client.ip);
+  const perNumber = await lastHour('phone_e164', phone), perIp = await lastHour('ip', client.ip);
   // SMS-pumping and enumeration protection (§3.14): limits per number, IP and device.
   if (perNumber >= (s.config.otpLimitPerHour ?? lim.otpPerNumberPerHour) || perIp >= (s.config.otpLimitPerHour ?? lim.otpPerIpPerHour)) {
     throw tooMany('Too many codes requested. Wait a while before trying again.', 3600);
@@ -181,8 +179,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
       deviceLabel: z.string().trim().max(80).optional(),
     }),
     handler: async ({ sql, body, client }) => {
-      const phone = phoneOrThrow(s, body.phone);
-      const otpId = await checkOtp(sql, s, phone, body.code, 'sign_in', null, false);
+      const phone = phoneOrThrow(s, body.phone), otpId = await checkOtp(sql, s, phone, body.code, 'sign_in', null, false);
       let user = await one<{ id: string; status: string; display_name: string; last_seen_at: unknown }>(sql, `select id, status, display_name, last_seen_at from users where phone_e164 = $1`, [phone]);
       // Recycled numbers (§3.11): a dormant account, reached from a device it has never used, asks first.
       if (user && !body.freshAccount && !body.confirmExisting) {

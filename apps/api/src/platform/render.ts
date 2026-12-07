@@ -23,8 +23,7 @@ export const isPng = (b: Buffer) => b.length > PNG_MAGIC.length && b.subarray(0,
  * image. GPT image models always answer with base64 (`data[0].b64_json`); `response_format` is not sent.
  */
 export function createOpenAiRender(cfg: OpenAiSettings): RenderProvider {
-  const model = cfg.model || DEFAULT_RENDER_MODEL;
-  const api = apiOf(cfg, OPENAI_BASE);
+  const model = cfg.model || DEFAULT_RENDER_MODEL, api = apiOf(cfg, OPENAI_BASE);
   // High input fidelity keeps the snapshot's geometry; only the gpt-image-1 / 1.5 family accepts the parameter.
   const fidelity = model === 'gpt-image-1' || model.startsWith('gpt-image-1.5');
   return {

@@ -18,8 +18,7 @@ import { applyRoleChange } from '../modules/staff.js';
 const BOOTSTRAP_OPS_ADMINS = 2;
 
 export async function grantStaff(db: Database, marketId: string, args: { phone: string; role: GrantableStaffRole; reason: string; dryRun?: boolean }): Promise<{ ok: boolean; message: string }> {
-  const pack = getMarket(marketId);
-  const phone = normalizePhone(args.phone, pack);
+  const pack = getMarket(marketId), phone = normalizePhone(args.phone, pack);
   if (!phone) return { ok: false, message: `That is not a mobile number for this market (${pack.phone.defaultCallingCode}).` };
   if (!(GRANTABLE_STAFF_ROLES as readonly string[]).includes(args.role)) return { ok: false, message: `Role must be one of ${GRANTABLE_STAFF_ROLES.join(', ')}.` };
   if (args.reason.trim().length < 5) return { ok: false, message: 'Give a reason of at least five characters (it goes into the audit log).' };
@@ -50,8 +49,7 @@ async function main() {
     console.error('Usage: pnpm --filter @bw/api staff:grant --phone <number> --reason "<why>" [--role ops_admin|moderator|qs_reviewer] [--dry-run]');
     process.exit(2);
   }
-  const config = loadConfig();
-  const db = await openDatabase(config);
+  const config = loadConfig(), db = await openDatabase(config);
   console.log(`Database: ${config.databaseUrl ? 'Postgres (DATABASE_URL)' : 'local development database'}`);
   try {
     const r = await grantStaff(db, config.marketId, { phone: values.phone, role: values.role as GrantableStaffRole, reason: values.reason, dryRun: values['dry-run'] });

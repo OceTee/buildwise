@@ -40,9 +40,7 @@ export function honest(line: string, f: z.infer<typeof Option>['facts']): boolea
 export function registerExplain(app: FastifyInstance, s: Services) {
   app.post('/v1/build/explain', async (req, reply) => {
     await aiClient(req, reply, s);
-    const body = aiBody(req, ExplainBody);
-    const engine = (reason: string) => ({ source: 'engine', reason });
-    const p = s.config.providers.brain;
+    const body = aiBody(req, ExplainBody), engine = (reason: string) => ({ source: 'engine', reason }), p = s.config.providers.brain;
     if (!p || p.kind !== 'gemini') return engine('not_connected');
     if (await overCeiling(s, 'explain', s.config.assistantDailyLimit)) return engine('busy');
     // Names are a nicety: one model, a short wait, else the engine's own words.
@@ -54,10 +52,8 @@ export function registerExplain(app: FastifyInstance, s: Services) {
     }).catch(() => null);
     const parsed = ExplainOutput.safeParse(jsonOf(res ? interactionText(res.body) : null));
     if (!parsed.success) return engine('unavailable');
-    const byId = new Map(body.options.map((o) => [o.id, o]));
-    const options = parsed.data.options.flatMap((x) => {
-      const o = byId.get(x.id);
-      const title = plain(x.title, 40); const line = plain(x.line, 160);
+    const byId = new Map(body.options.map((o) => [o.id, o])), options = parsed.data.options.flatMap((x) => {
+      const o = byId.get(x.id), title = plain(x.title, 40), line = plain(x.line, 160);
       return o && title.split(' ').length <= 5 && line && honest(line, o.facts) && honest(title, o.facts) ? [{ id: x.id, title, line }] : [];
     });
     return options.length ? { source: 'ai', model: res?.model ?? p.model, options } : engine('unavailable');

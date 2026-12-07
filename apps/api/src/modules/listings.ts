@@ -124,8 +124,7 @@ async function normalizeInput(sql: Sql, s: Services, input: ListingInput) {
   const priceMinor = input.quoteOnRequest ? null : parseMajor(input.price!, s.pack.currency);
   if (!input.quoteOnRequest && (priceMinor == null || priceMinor <= 0n)) throw fieldError('price', 'Enter a valid price.');
   // Valid attributes are stored cleaned, others as typed (submission checks them); an edit moves to the current category version (§3.3).
-  const att = validateAttributes(cat, input.attributes), attrs = att.ok ? att.clean : input.attributes;
-  const pack = packSizeOf(cat, input.attributes);
+  const att = validateAttributes(cat, input.attributes), attrs = att.ok ? att.clean : input.attributes, pack = packSizeOf(cat, input.attributes);
   const cmp = priceMinor != null ? comparablePrice(priceMinor, input.unit, pack) : null;
   const filled = cat.attributes.filter((a) => input.attributes[a.key] != null && input.attributes[a.key] !== '').length;
   const completeness = Math.round(((filled / Math.max(1, cat.attributes.length)) * 50) + Math.min(input.photoIds.length, 5) * 6 + Math.min(input.description.length, 400) / 20);
@@ -198,8 +197,7 @@ async function evaluate(sql: Sql, s: Services, l: Row, user: Actor) {
   const matches = new Set<string>();
   for (const p of photos) for (const o of others) if (hammingHex(p.dhash, o.dhash) <= PHASH_MATCH_DISTANCE) matches.add(o.listing_id);
   const textAttrs = cat.attributes.filter((a) => a.type === 'text').map((a) => String(l.attributes?.[a.key] ?? '')).join(' ');
-  const findings = scanText(`${l.title}\n${l.description}\n${textAttrs}`, s.pack);
-  const observed = l.compare_key && l.price_minor != null
+  const findings = scanText(`${l.title}\n${l.description}\n${textAttrs}`, s.pack), observed = l.compare_key && l.price_minor != null
     ? (await many<{ v: unknown }>(sql, `select per_base_minor as v from listings where status = 'live' and expires_at > now() and compare_key = $1 and region_code = $2 and seller_org_id <> $3 and category_slug = $4 and price_confirmed_at > now() - interval '90 days'`,
       [l.compare_key, l.region_code, l.seller_org_id, l.category_slug])).map((x) => Number(x.v))
     : [];
@@ -209,8 +207,7 @@ async function evaluate(sql: Sql, s: Services, l: Row, user: Actor) {
   const reports = await count(sql, `select org_open_report_count($1) as n`, [l.seller_org_id]);
   // Established = the seller has had listings live for the configured number of days, with no recent rejections.
   const firstLive = await one<{ days: number | null }>(sql, `select floor(extract(epoch from now() - min(published_at)) / 86400)::int as days from listings where seller_org_id = $1 and published_at is not null`, [l.seller_org_id]);
-  const established = (firstLive?.days ?? 0) >= s.pack.moderation.establishedSellerMinLiveDays && rejections === 0 && reports === 0;
-  const result = runChecks({
+  const established = (firstLive?.days ?? 0) >= s.pack.moderation.establishedSellerMinLiveDays && rejections === 0 && reports === 0, result = runChecks({
     category: cat, title: l.title, description: l.description, attributes: l.attributes ?? {}, photoCount: photos.length, textFindings: findings,
     reusedPhotoMatches: matches.size, outlier, account: { ageDays, priorRejections: rejections, openReports: reports, restricted: false, established },
   });
@@ -299,9 +296,7 @@ type SearchResult = {
  */
 export async function searchMany(sql: Sql, s: Services, searches: ({ q: SearchQuery } & SearchOptions)[]): Promise<{ result: SearchResult; attributes: Map<string, Record<string, unknown>>; rows: Map<string, Row> }[]> {
   if (!searches.length) return [];
-  const params: unknown[] = [];
-  const p = (v: unknown) => { params.push(v); return `$${params.length}`; };
-  const areas = searches.map(({ q }) => {
+  const params: unknown[] = [], p = (v: unknown) => { params.push(v); return `$${params.length}`; }, areas = searches.map(({ q }) => {
     const area = q.area ? findArea(s.pack, q.area) : null;
     if (q.area && !area) throw badRequest('INVALID_AREA', 'Unknown area.');
     return area;
@@ -352,12 +347,9 @@ export async function searchMany(sql: Sql, s: Services, searches: ({ q: SearchQu
   const now = Date.now();
   // Each search is placed first; its cards are drawn once the shown listings' first photos are in.
   type Build = (card: (l: Row) => SearchResult['groups'][number]['items'][number]['listing']) => SearchResult;
-  const shown = new Set<string>();
-  const builds: Build[] = searches.map(({ q, limit: limitIn }, i) => {
-    const rows = rowsOf[i]!; const area = areas[i];
-    const scored = rows.map((l) => {
-      const freshDays = (now - date(l.price_confirmed_at).getTime()) / 86_400_000;
-      const dist = area ? distanceKm(area, { lat: l.lat, lng: l.lng }) : 0;
+  const shown = new Set<string>(), builds: Build[] = searches.map(({ q, limit: limitIn }, i) => {
+    const rows = rowsOf[i]!, area = areas[i], scored = rows.map((l) => {
+      const freshDays = (now - date(l.price_confirmed_at).getTime()) / 86_400_000, dist = area ? distanceKm(area, { lat: l.lat, lng: l.lng }) : 0;
       const score = Number(l.text_rank) * 4 + Math.max(0, 1 - freshDays / s.pack.policy.priceFreshDays) + l.completeness / 100 + (l.verified ? 0.3 : 0) - Math.min(dist, 50) / 50;
       return { l, score, dist };
     });
@@ -382,8 +374,7 @@ export async function searchMany(sql: Sql, s: Services, searches: ({ q: SearchQu
     const top = promoRows.filter((x) => x.kind === 'top' && x.listing_id && ids.has(x.listing_id)).map((x) => ({ id: x.listing_id!, weight: 1 }));
     const byId = new Map(scored.map((x) => [x.l.id, x.l]));
     const promoted = rows.filter((r) => pkgW.has(r.seller_org_id)).map((r) => ({ id: r.id as string, weight: pkgW.get(r.seller_org_id)! }));
-    const pages = Math.max(1, Math.ceil(scored.length / limit));
-    const page = Math.min(q.page, pages);
+    const pages = Math.max(1, Math.ceil(scored.length / limit)), page = Math.min(q.page, pages);
     const organic = scored.slice((page - 1) * limit, page * limit).map((x) => ({ id: x.l.id as string }));
     const placed = placeSlots(organic, page === 1 ? top : [], promoted, { topPerPage: s.pack.slots.topPerPage, everyN: s.pack.slots.promotedEveryN, seed: Math.floor(now / 3_600_000) + page });
     for (const x of placed) shown.add(x.item.id);
@@ -393,8 +384,7 @@ export async function searchMany(sql: Sql, s: Services, searches: ({ q: SearchQu
     });
   });
 
-  const photoOf = await firstPhotos(sql, [...shown]);
-  const card = (l: Row) => ({ ...cardView(l, photoOf.get(l.id) ?? null, s), verified: l.verified as boolean });
+  const photoOf = await firstPhotos(sql, [...shown]), card = (l: Row) => ({ ...cardView(l, photoOf.get(l.id) ?? null, s), verified: l.verified as boolean });
   return builds.map((build, i) => ({
     result: build(card),
     attributes: new Map(rowsOf[i]!.map((r) => [r.id as string, json<Record<string, unknown>>(r.attributes) ?? {}])),
@@ -414,8 +404,7 @@ export function registerListings(app: FastifyInstance, s: Services) {
       const rows = await many<Row>(sql, `select c.slug, c.parent_slug, c.name, c.sort, c.current_version, v.definition from categories c join category_versions v on v.slug = c.slug and v.version = c.current_version where c.status = 'active' order by c.sort, c.name`);
       const counts = await many<{ category_slug: string; n: number }>(sql,
         `select category_slug, count(*)::int as n from listings where status = 'live' and expires_at > now() and ($1::text is null or area_code = $1 or $1 = any(service_areas)) group by category_slug`, [query.area ?? null]);
-      const count = new Map(counts.map((c) => [c.category_slug, c.n]));
-      const defs = rows.map((r) => {
+      const count = new Map(counts.map((c) => [c.category_slug, c.n])), defs = rows.map((r) => {
         const d = json<CategoryDef>(r.definition);
         return { slug: r.slug, parent: r.parent_slug, name: r.name, version: r.current_version, listingType: d.listingType, priceUnits: d.priceUnits, minPhotos: d.minPhotos, attributes: d.attributes, seoText: d.seoText ?? null, liveCount: count.get(r.slug) ?? 0 };
       });
@@ -465,8 +454,7 @@ export function registerListings(app: FastifyInstance, s: Services) {
       const before = await requireOwnListing(sql, user.id, params.id);
       if (before.status === 'blocked') throw conflict('BLOCKED', 'Blocked listings cannot be edited. You can appeal the decision.');
       if (before.version !== body.expectedVersion) throw conflict('STALE_VERSION', 'This listing changed since you opened it. Reload and try again.', { currentVersion: before.version });
-      const { snap: snapBefore } = await snapshot(sql, params.id);
-      const n = await normalizeInput(sql, s, { ...body, orgId: undefined });
+      const { snap: snapBefore } = await snapshot(sql, params.id), n = await normalizeInput(sql, s, { ...body, orgId: undefined });
       await sql.query(
         `update listings set category_slug = $2, category_version = $3, listing_type = $4, title = $5, description = $6, attributes = $7::jsonb, price_minor = $8, unit = $9, negotiable = $10, quote_on_request = $11,
            pack_value = $12, pack_unit = $13, compare_key = $14, per_base_minor = $15, region_code = $16, area_code = $17, service_areas = $18, lat = $19, lng = $20, delivery_offered = $21,

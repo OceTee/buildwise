@@ -36,10 +36,8 @@ export async function audit(sql: Sql, e: { actorUserId: string | null; action: s
   // transaction-scoped advisory lock is used instead of a row lock.
   await sql.query(`select pg_advisory_xact_lock(727274)`);
   // audit_last_hash() is security definer: signed-in users append entries but cannot read the log (016).
-  const prev = await one<{ hash: string | null }>(sql, `select audit_last_hash() as hash`);
-  const id = uuidv7();
-  const body = JSON.stringify({ id, ...e, at: new Date().toISOString() });
-  const prevHash = prev?.hash ?? 'genesis';
+  const prev = await one<{ hash: string | null }>(sql, `select audit_last_hash() as hash`), id = uuidv7();
+  const body = JSON.stringify({ id, ...e, at: new Date().toISOString() }), prevHash = prev?.hash ?? 'genesis';
   await sql.query(
     `insert into audit_events (id, actor_user_id, action, target_type, target_id, reason, metadata, prev_hash, hash) values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)`,
     [id, e.actorUserId, e.action, e.targetType, e.targetId, e.reason ?? null, JSON.stringify(e.metadata ?? {}), prevHash, sha256(prevHash + body)],
@@ -145,8 +143,7 @@ export function createLocalStorage(dir: string): Storage {
 export async function createBlobStorage(): Promise<Storage> {
   // Loaded with the first file, not at start-up (it is half a second of a cold start, and most requests touch no file).
   let loading: Promise<typeof import('@vercel/blob')> | null = null;
-  const load = () => (loading ??= import('@vercel/blob').catch((e) => { loading = null; throw e; }));
-  const opts = { access: 'private' as const };
+  const load = () => (loading ??= import('@vercel/blob').catch((e) => { loading = null; throw e; })), opts = { access: 'private' as const };
   return {
     kind: 'blob',
     async put(key, data, contentType) {
@@ -168,8 +165,7 @@ export async function createBlobStorage(): Promise<Storage> {
     },
     async remove(key) { await (await load()).del(key).catch(() => undefined); },
     async directUploadUrl(key, maxBytes, ttlSeconds) {
-      const validUntil = Date.now() + ttlSeconds * 1000;
-      const blob = await load();
+      const validUntil = Date.now() + ttlSeconds * 1000, blob = await load();
       const token = await blob.issueSignedToken({ pathname: key, operations: ['put'], maximumSizeInBytes: maxBytes, validUntil });
       const { presignedUrl } = await blob.presignUrl(token, { operation: 'put', pathname: key, access: 'private', maximumSizeInBytes: maxBytes, addRandomSuffix: false, allowOverwrite: true, validUntil });
       return presignedUrl;
@@ -290,8 +286,7 @@ export function signWebhook(secret: string, body: string, ts = Math.floor(Date.n
 
 export function verifyWebhook(secret: string, header: string | undefined, rawBody: string, toleranceSec = 300): boolean {
   if (!header) return false;
-  const parts = Object.fromEntries(header.split(',').map((kv) => kv.split('=') as [string, string]));
-  const ts = Number(parts.t);
+  const parts = Object.fromEntries(header.split(',').map((kv) => kv.split('=') as [string, string])), ts = Number(parts.t);
   if (!ts || Math.abs(Date.now() / 1000 - ts) > toleranceSec || !parts.v1) return false;
   return safeEqual(createHmac('sha256', secret).update(`${ts}.${rawBody}`).digest('hex'), parts.v1);
 }
