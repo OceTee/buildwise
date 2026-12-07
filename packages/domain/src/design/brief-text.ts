@@ -80,40 +80,40 @@ export function readBriefText(text: string): BriefReading {
   const has = (re: RegExp) => re.test(t);
   const firstOf = <T>(rows: [RegExp, T][]) => rows.find(([re]) => has(re))?.[1];
   const without = (what: string) => has(new RegExp(`\\b${DROP_WORDS} (?:the |a |an )?(?:${what})\\b`));
-  const num = (s: string) => NUMBER_WORDS[s] ?? Number(s);
-  const beds = t.match(/(\d|one|two|three|four|five|six)\s*-?\s*(?:bed(?:room)?s?|br)\b/);
-  if (beds) brief.bedrooms = num(beds[1]!);
+  const set = (patch: Partial<DesignBrief>) => Object.assign(brief, patch);
+  // The number the first group of `re` holds (digits or words), or null when it does not match.
+  const numOf = (re: RegExp) => { const m = t.match(re); return m && (NUMBER_WORDS[m[1]!] ?? Number(m[1])); };
+  const beds = numOf(/(\d|one|two|three|four|five|six)\s*-?\s*(?:bed(?:room)?s?|br)\b/);
+  if (beds !== null) brief.bedrooms = beds;
   const everyRoom = EVERY_ROOM_ENSUITE.some(has);
-  if (everyRoom) { brief.allEnsuite = true; brief.ensuite = true; }
+  if (everyRoom) set({ allEnsuite: true, ensuite: true });
   const noWc = has(/\b(?:no|without|remove|drop|don'?t (?:need|want))(?: the| an?)? (?:guest|visitors?'?s?) (?:toilet|wc)\b/);
   if (noWc) brief.guestWc = false;
   else if (has(/\b(?:guest|visitors?'?s?|down ?stairs?) (?:toilet|wc|convenience|cloakroom)\b|\btoilet (?:for (?:guests?|visitors?)|down ?stairs)\b/)) {
     brief.guestWc = true;
   }
   // "5 toilets" counts them all: the ensuites and the guest toilet first, the rest shared.
-  const baths = t.match(/(\d|one|two|three|four)\s*-?\s*bath(?:room)?s?\b(?! (?:per|for each|for every|in each|in every))/);
-  const toilets = t.match(/(\d|one|two|three|four|five|six)\s*-?\s*(?:toilets?|wcs?)\b(?! (?:per|for each|for every|in each|in every|down|up))/);
-  if (baths && !everyRoom) {
-    const n = num(baths[1]!);
-    if (brief.bedrooms && n >= brief.bedrooms) { brief.allEnsuite = true; brief.ensuite = true; }
-    else { brief.bathrooms = n; if (brief.bedrooms) brief.allEnsuite = false; }
-  } else if (toilets && !everyRoom) {
-    const n = num(toilets[1]!); const rooms = brief.bedrooms ?? 3;
-    if (n > rooms) { brief.allEnsuite = true; brief.ensuite = true; brief.guestWc = true; }
-    else { brief.bathrooms = Math.max(1, Math.min(4, n - 1 - (noWc ? 0 : 1))); brief.allEnsuite = false; }
+  const baths = numOf(/(\d|one|two|three|four)\s*-?\s*bath(?:room)?s?\b(?! (?:per|for each|for every|in each|in every))/);
+  const toilets = numOf(/(\d|one|two|three|four|five|six)\s*-?\s*(?:toilets?|wcs?)\b(?! (?:per|for each|for every|in each|in every|down|up))/);
+  if (baths !== null && !everyRoom) {
+    if (brief.bedrooms && baths >= brief.bedrooms) set({ allEnsuite: true, ensuite: true });
+    else { brief.bathrooms = baths; if (brief.bedrooms) brief.allEnsuite = false; }
+  } else if (toilets !== null && !everyRoom) {
+    if (toilets > (brief.bedrooms ?? 3)) set({ allEnsuite: true, ensuite: true, guestWc: true });
+    else set({ bathrooms: Math.max(1, Math.min(4, toilets - 1 - (noWc ? 0 : 1))), allEnsuite: false });
   }
   const type = TYPE_WORDS.find(([, re]) => has(re))?.[0];
   if (type) brief.type = type;
   // Storeys: "4-storey", "four floors", or the Nigerian "G+3" (ground plus three = four storeys).
-  const gplus = t.match(/\bg\s*\+\s*(\d{1,2})\b/);
-  const floors = t.match(new RegExp(`\\b${NUM}[- ]?(?:stor(?:e)?y|stories|storeys|floors?|levels?)\\b`));
-  if (gplus) brief.storeys = Math.min(10, num(gplus[1]!) + 1);
-  else if (floors && num(floors[1]!) >= 1 && num(floors[1]!) <= 10) brief.storeys = num(floors[1]!);
+  const gplus = numOf(/\bg\s*\+\s*(\d{1,2})\b/);
+  const floors = numOf(new RegExp(`\\b${NUM}[- ]?(?:stor(?:e)?y|stories|storeys|floors?|levels?)\\b`));
+  if (gplus !== null) brief.storeys = Math.min(10, gplus + 1);
+  else if (floors !== null && floors >= 1 && floors <= 10) brief.storeys = floors;
   else if (has(/\b(duplex|storey building|upstairs)\b/)) brief.storeys = 2;
   else if (has(/\b(bungalow|single[- ]stor(?:e)?y)\b/)) brief.storeys = 1;
   if (!type && has(/\bbungalow\b/)) brief.type = 'bungalow';
   if (!type && has(/\bduplex\b/)) brief.type = 'duplex';
-  const count = (re: string) => { const m = t.match(new RegExp(`\\b${NUM}\\s*-?\\s*(?:${re})\\b`)); return m ? num(m[1]!) : undefined; };
+  const count = (re: string) => numOf(new RegExp(`\\b${NUM}\\s*-?\\s*(?:${re})\\b`)) ?? undefined;
   const [words, shared] = (type && UNIT_WORDS[type]) || [];
   let units = words === undefined ? undefined : count(words);
   if (shared && units !== undefined) units = Math.ceil(units / Math.max(1, brief.storeys ?? BUILDING_TYPES[type ?? 'bungalow'].storeys.default));
@@ -129,11 +129,11 @@ export function readBriefText(text: string): BriefReading {
   if (Object.keys(counts).length) brief.counts = cleanCounts(counts);
   if (counts.store || has(/\bstore ?rooms?\b/)) brief.store = true;
   if (has(/\bopen[- ]plan\b/)) brief.kitchen = 'open';
-  else if (CLOSED_KITCHEN.some(has)) { brief.kitchen = 'closed'; brief.kitchenWalls = true; }
+  else if (CLOSED_KITCHEN.some(has)) set({ kitchen: 'closed', kitchenWalls: true });
   if (without('study|home office')) brief.study = false;
   else if (has(/\b(study|studies|home offices?)\b/) || (!type && has(/\boffice\b/))) brief.study = true;
   if (SHARED_BATHROOMS.some(has) && !everyRoom) brief.allEnsuite = false;
-  if (has(/\b(no|without) (an? )?ensuite\b/)) { brief.ensuite = false; brief.allEnsuite = false; }
+  if (has(/\b(no|without) (an? )?ensuite\b/)) set({ ensuite: false, allEnsuite: false });
   else if (has(/\b(ensuite|en-suite|master bath)\b/)) brief.ensuite = true;
   if (without("bq|boys'? ?quarters?|staff quarters?")) brief.bq = false;
   else if (has(/\b(bq|boys'? ?quarters?|staff quarters?|servants'? quarters?|domestic quarters?)\b/)) brief.bq = true;
@@ -147,8 +147,8 @@ export function readBriefText(text: string): BriefReading {
     [/\b(long[- ]?span|aluminium|aluminum) (roof|roofing|sheets?)\b/, 'aluminium'],
   ]);
   if (finish) brief.roofFinish = finish;
-  const cars = t.match(/(\d|one|two)\s*-?\s*(?:car|parking)/);
-  if (cars) brief.parking = num(cars[1]!);
+  const cars = numOf(/(\d|one|two)\s*-?\s*(?:car|parking)/);
+  if (cars !== null) brief.parking = cars;
   else if (has(/\b(garage|parking|car port|carport)\b/)) brief.parking = 1;
   const style = firstOf<DesignBrief['style']>([
     [/\b(modern|contemporary|minimalist)\b/, 'modern'], [/\b(classic|traditional|colonial)\b/, 'classic'],
