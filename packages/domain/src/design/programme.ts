@@ -138,8 +138,6 @@ export function programmeFor(cfg: DesignConfig, b: DesignBrief): Programme {
   });
   const stairW = b.type === 'terrace' ? 1.0 : cfg.stair.foldedM + 0.1;
   const stair = (name = 'Stair'): Item => ({ kind: 'stair', name, target: stairW * cfg.stair.minRunM, min: 0, minDim: stairW, fixedW: stairW });
-  const lift = needsLift(b.type, S, b.features);
-  const two = needsTwoStairs(b.type, S);
   const toilets = (pair: boolean): Item[] => (pair ? [it('toilets', 'Toilets (men)'), it('toilets', 'Toilets (women)')] : [it('toilets', 'Toilets')]);
   const halves = <T,>(xs: T[]): [T[], T[]] => { const k = Math.ceil(xs.length / 2); return [xs.slice(0, k), xs.slice(k)]; };
   const tag = (s: number) => (s === 0 ? 'G' : String(s));
@@ -147,7 +145,10 @@ export function programmeFor(cfg: DesignConfig, b: DesignBrief): Programme {
   // The core starts the rear band on every floor (aligned), an escape stair ends it in tall buildings.
   const floor = (front: Item[], rear: Item[]) => ({
     front,
-    rear: [...(S > 1 ? [stair(), ...(lift ? [liftItem()] : [])] : []), ...rear, ...(S > 1 && two ? [stair('Escape stair')] : [])],
+    rear: [
+      ...(S > 1 ? [stair(), ...(needsLift(b.type, S, b.features) ? [liftItem()] : [])] : []), ...rear,
+      ...(S > 1 && needsTwoStairs(b.type, S) ? [stair('Escape stair')] : []),
+    ],
   });
   const floors: Floor[] = [];
   const each = (f: (s: number) => Floor) => { for (let s = 0; s < S; s++) floors.push(f(s)); };

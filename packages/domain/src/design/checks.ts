@@ -4,7 +4,7 @@ import { buildabilityChecks } from '../buildability-check';
 import { isHouse, needsLift, needsTwoStairs } from '../building';
 import { HOME_ROOMS, askedRooms } from '../home-rooms';
 import { doorBetween, linkProblems } from '../links';
-import { r1, r2, sumOf, unique } from '../num';
+import { failing, r1, r2, sumOf, unique } from '../num';
 import { bends, groundRects, stretchAt, trueArea, trueWidth } from '../shape';
 import { edgeOnStrip, hallEdges, stairOpenings, stairRun } from '../stairs';
 import { clearance, rectInPolygon, shared } from './geometry';
@@ -35,9 +35,8 @@ export function checkDesign(d: Design, base: DesignConfig = DEFAULT_DESIGN_CONFI
   const names = (rs: Room[]) => rs.map((r) => r.name).join(', ');
   const ground = groundRects(d); const slack = bends(d.shape) ? 0.02 : 1e-6;
   const insideOf = (z: Rect, e: number) => (b: Rect) => b.x >= z.x - e && b.y >= z.y - e && b.x + b.w <= z.x + z.w + e && b.y + b.d <= z.y + z.d + e;
-  const sb = cfg.setbacksM;
   push('setbacks', 'Building lines and setbacks', ground.every(insideOf(d.envelope, slack)),
-    `At least ${sb.front} m front, ${sb.side} m sides, ${sb.rear} m rear kept clear.`);
+    `At least ${cfg.setbacksM.front} m front, ${cfg.setbacksM.side} m sides, ${cfg.setbacksM.rear} m rear kept clear.`);
   const houses = ground.filter((b) => b.kind === 'house');
   const z = d.brief.site;
   if (z) {
@@ -137,12 +136,12 @@ export function checkDesign(d: Design, base: DesignConfig = DEFAULT_DESIGN_CONFI
     const short = unique(extra.map((x) => HOME_ROOMS[x.key].kind)).flatMap((k) => {
       const want = extra.filter((x) => HOME_ROOMS[x.key].kind === k); const got = d.rooms.filter((r) => r.kind === k && r.block !== 'bq').length;
       if (got >= want.length) return [];
-      return [want.length - got === 1 && want.length === 1 ? want[0]!.name.toLowerCase() : `${want.length - got} of ${lower(want)}`];
+      return [want.length === 1 && !got ? want[0]!.name.toLowerCase() : `${want.length - got} of ${lower(want)}`];
     });
-    const missing = [
-      ...(has('living', 'living-kitchen') ? [] : ['a living room']), ...(has('kitchen', 'living-kitchen') ? [] : ['a kitchen']),
-      ...(beds >= d.brief.bedrooms ? [] : [`${d.brief.bedrooms - beds} bedroom(s)`]),
-    ];
+    const missing = failing([
+      [!has('living', 'living-kitchen'), 'a living room'], [!has('kitchen', 'living-kitchen'), 'a kitchen'],
+      [!(beds >= d.brief.bedrooms), `${d.brief.bedrooms - beds} bedroom(s)`],
+    ]);
     push('programme', 'Every room asked for', missing.length ? false : short.length ? (d.edits ? 'warn' : false) : true,
       missing.length || short.length ? `Missing ${[...missing, ...short].join(', ')}.`
         : `A living room, a kitchen and all ${d.brief.bedrooms} bedrooms${extra.length ? `, and ${lower(extra)}` : ''}.`);

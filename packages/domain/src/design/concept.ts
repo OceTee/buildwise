@@ -59,7 +59,6 @@ export function designDigest(d: Design) {
   // Tall buildings repeat their upper floors: the ground and first floor are enough to judge, with a count per floor.
   const tall = d.storeys > 2;
   const gross = sumOf(d.rooms, areaOf);
-  const floorName = (s: number) => (s === 0 ? 'ground' : s === 1 ? 'first' : `floor ${s}`);
   return {
     id: d.id,
     name: d.name,
@@ -78,7 +77,8 @@ export function designDigest(d: Design) {
     circulationPct: gross ? Math.round((sumOf(d.rooms.filter((r) => r.kind === 'corridor'), areaOf) / gross) * 100) : 0,
     rooms: d.rooms.filter((r) => (!tall || r.storey <= 1) && r.kind !== 'corridor').map((r) => ({
       name: r.name,
-      floor: d.blocks.find((b) => b.id === r.block)?.kind === 'outbuilding' ? 'outbuilding' : floorName(r.storey),
+      floor: d.blocks.find((b) => b.id === r.block)?.kind === 'outbuilding' ? 'outbuilding'
+        : r.storey === 0 ? 'ground' : r.storey === 1 ? 'first' : `floor ${r.storey}`,
       size: `${r1(r.w)} x ${r1(r.d)} m`,
       areaM2: r1(r.w * r.d),
       windowWalls: windowWalls(d.openings, r.id),
