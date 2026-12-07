@@ -12,10 +12,13 @@ for (const dir of process.argv.slice(2)) {
     let c = 0; const seen = new Set(); const count = (rs) => { for (const r of rs ?? []) if (!seen.has(r.pos)) { seen.add(r.pos); c += nonws(src.slice(r.pos, r.end)); } };
     ts.forEachChild(sf, function v(n) { count(ts.getLeadingCommentRanges(src, n.pos)); count(ts.getTrailingCommentRanges(src, n.end)); ts.forEachChild(n, v); });
     count(ts.getLeadingCommentRanges(src, sf.endOfFileToken.pos));
+    // Comments inside a string or type node are already counted as comments: take them out of that node's share.
+    const ranges = []; seen.forEach((pos) => { const end = src.indexOf(src.startsWith('//', pos) ? '\n' : '*/', pos); ranges.push([pos, end < 0 ? src.length : end + (src.startsWith('//', pos) ? 0 : 2)]); });
+    const inner = (n) => ranges.filter(([a, b]) => a >= n.getStart(sf) && b <= n.end).reduce((t, [a, b]) => t + nonws(src.slice(a, b)), 0);
     let s = 0, ty = 0;
     (function v(n) {
-      if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateExpression(n)) { s += nonws(n.getText(sf)); return; }
-      if (ts.isTypeNode(n) || ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n)) { ty += nonws(n.getText(sf)); return; }
+      if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateExpression(n)) { s += nonws(n.getText(sf)) - inner(n); return; }
+      if (ts.isTypeNode(n) || ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n)) { ty += nonws(n.getText(sf)) - inner(n); return; }
       ts.forEachChild(n, v);
     })(sf);
     t.comments += c; t.strings += s; t.types += ty;
