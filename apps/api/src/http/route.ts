@@ -24,29 +24,22 @@ export interface Services {
   email: MessageChannel;
   payments: PaymentProvider;
   limiter: RateLimiter;
-  /** Malware scanning of uploaded documents (MALWARE_SCANNER). */
   scanner: Scanner;
   architect: ArchitectProvider;
   builder: BuilderProvider;
-  /** The live brain behind the build assistant (Gemini), with BuildWise's local model as the fallback. */
+  /** The build assistant's live brain (Gemini). */
   brain: BrainProvider;
   render: RenderProvider;
   designer: DesignerProvider;
-  /** Error tracking (Sentry when SENTRY_DSN is set, otherwise nothing is sent). */
   errors: ErrorTracker;
-  /** Dream renders (AI-painted impressions) and Claude checking them against the 3D model. */
   dream: DreamProvider;
   checker: CheckerProvider;
-  /** The waitlist's Google Sheet export (WAITLIST_SHEET_URL); `live: false` forwards nothing. */
   waitlistSheet: WaitlistSheet;
-  /** Called with the ids of the outbox events a request wrote, once its transaction has committed (dispatches them). */
+  /** Dispatches the outbox events a request wrote, once it has committed. */
   afterCommit?: (eventIds: string[]) => void;
 }
 
-/**
- * The signed-in person. `isStaff` and `staffRole` hold only once the session has passed the staff second factor
- * (TOTP, §19.1); until then a staff member acts as an ordinary user and `staffPending` is set.
- */
+/** The signed-in person. `isStaff`/`staffRole` hold only after the staff second factor (§19.1); until then `staffPending`. */
 export interface Actor { id: string; sessionId: string; isStaff: boolean; staffRole: string | null; staffPending?: boolean; mfaAt?: Date | null }
 export interface Client { ip: string; deviceId: string | null }
 
@@ -68,28 +61,27 @@ export interface RouteDef<B extends ZodType | undefined, Q extends ZodType | und
   auth: A;
   body?: B; query?: Q; params?: P;
   successStatus?: number;
-  /** Largest request body in bytes, when a route takes more than the 1 MiB default (e.g. an image as a data URL). */
+  /** Largest body in bytes, above the 1 MiB default. */
   bodyLimit?: number;
-  /** Run in system context: staff routes that span projects, and public routes that touch no user data (the assistant). */
+  /** System context: staff routes across projects, public routes that touch no user data. */
   systemContext?: boolean;
-  /** A tighter per-IP limit on top of the global one (scraping-prone pages such as search and listings). */
+  /** A tighter per-IP limit on top of the global one. */
   rateLimit?: { bucket: string; perMinute: (c: Config) => number };
-  /** Staff routes: the roles that may call it, from `STAFF_ACCESS` in `@bw/domain` (required with `auth: 'staff'`). */
+  /** Required with `auth: 'staff'`: the roles that may call it (`STAFF_ACCESS`). */
   staffRoles?: readonly StaffRole[];
   handler: (ctx: Ctx<Infer<B>, Infer<Q>, Infer<P>> & { user: A extends 'public' ? Actor | null : Actor }) => Promise<unknown>;
 }
 
-/** Public, user-independent answers from the market pack: browsers keep them 5 minutes, shared caches too. */
+/** Public answers from the market pack, cached 5 minutes. */
 export const PUBLIC_PACK_CACHE = 'public, max-age=300, s-maxage=300, stale-while-revalidate=600';
 
-/** The `:id` path parameter most routes take. */
 export const idParams = z.object({ id: z.uuid() });
 
 export const registry: { method: string; url: string; auth: string }[] = [];
 
 // ---------------------------------------------------------------- sessions
 const SESSION_TTL_DAYS = 30;
-/** A session nobody has used for this long stops working, even inside its 30-day lifetime. */
+/** An unused session stops working after this long, even inside its 30-day lifetime. */
 export const SESSION_IDLE_DAYS = 14;
 const key = (s: Services) => new TextEncoder().encode(s.config.authSecret);
 
@@ -116,19 +108,19 @@ async function authenticate(req: FastifyRequest, s: Services): Promise<Actor | n
     if (r && !r.revoked_at && !r.idle && r.stale) await sql.query(`update sessions set last_seen_at = now() where id = $1`, [payload.sid]);
     return r;
   });
-  // Revoked sessions, deleted and suspended accounts stop working immediately (sign-out-everywhere, §3.11); idle ones expire.
+  // Revoked sessions, deleted and suspended accounts stop working immediately (§3.11); idle ones expire.
   if (!row || row.revoked_at || row.idle || row.status !== 'active') throw unauthorized();
   const mfaAt = row.mfa_at ? new Date(String(row.mfa_at)) : null, verified = staffSessionVerified(s, mfaAt), staff = row.is_staff && verified;
   return { id: payload.sub!, sessionId: String(payload.sid), isStaff: staff, staffRole: staff ? row.staff_role : null, staffPending: row.is_staff && !verified, mfaAt };
 }
 
-/** A staff session counts as staff once its second factor was entered within the pack's window (or MFA is off in development). */
+/** A staff session counts once its second factor was entered within the pack's window (or MFA is off). */
 export function staffSessionVerified(s: Services, mfaAt: Date | null): boolean {
   if (s.config.staffMfa === 'off') return true;
   return !!mfaAt && Date.now() - mfaAt.getTime() < s.pack.privacy.staff.mfaSessionHours * 3_600_000;
 }
 
-/** Compares secrets without leaking, through timing, how much of a guess was right. */
+/** Compares secrets in constant time. */
 export function secretEquals(given: unknown, expected: string): boolean {
   if (typeof given !== 'string' || !expected) return false;
   const digest = (x: string) => createHash('sha256').update(x).digest();
@@ -136,10 +128,8 @@ export function secretEquals(given: unknown, expected: string): boolean {
 }
 
 /**
- * Where a request came from, for rate limits. The web server forwards the end user's IP and device id with a shared
- * secret. Anyone else gets the address the platform saw: on Vercel the edge's own `x-real-ip` /
- * `x-vercel-forwarded-for` (set by Vercel, not by the client), elsewhere the socket. A client-written
- * `x-forwarded-for` is never trusted, so nobody can pick their own rate-limit bucket.
+ * Where a request came from, for rate limits: the web server's forwarded IP and device id (with the shared secret),
+ * else the address the platform saw. A client-written `x-forwarded-for` is never trusted, so nobody picks their bucket.
  */
 export function clientOf(req: FastifyRequest, s: Services): Client {
   const trusted = secretEquals(req.headers['x-internal-secret'], s.config.internalSecret), fwdIp = req.headers['x-client-ip'], dev = req.headers['x-device-id'];
@@ -149,7 +139,7 @@ export function clientOf(req: FastifyRequest, s: Services): Client {
   };
 }
 
-/** The client address as the hosting platform saw it (never a header the client wrote). */
+/** The client address as the platform saw it (on Vercel, headers Vercel sets). */
 export function platformIp(req: FastifyRequest): string {
   if (process.env.VERCEL) {
     const h = req.headers['x-vercel-forwarded-for'] ?? req.headers['x-real-ip'], v = (Array.isArray(h) ? h[0] : h)?.split(',')[0]?.trim();
@@ -158,7 +148,7 @@ export function platformIp(req: FastifyRequest): string {
   return req.ip;
 }
 
-/** A handler's answer that is not JSON: an image, a file or a download, sent as it is. */
+/** A handler's answer that is not JSON, sent as it is. */
 type Raw = { __raw: { contentType: string; body: string | Buffer | NodeJS.ReadableStream; cache?: string } };
 const isRaw = (x: unknown): x is Raw => !!x && typeof x === 'object' && '__raw' in x;
 
@@ -222,7 +212,6 @@ export function route<B extends ZodType | undefined = undefined, Q extends ZodTy
         return result;
       }));
       const out = await tx.run;
-      // Committed: send this request's events now rather than at the next scheduled run.
       if (tx.events.length) s.afterCommit?.(tx.events);
       reply.code(status);
       if (isRaw(out)) {

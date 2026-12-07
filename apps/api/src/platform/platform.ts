@@ -32,8 +32,7 @@ export function safeEqual(expected: string, given: string): boolean {
 
 // ---------------------------------------------------------------- audit (append-only, hash-chained, §20.4)
 export async function audit(sql: Sql, e: { actorUserId: string | null; action: string; targetType: string; targetId: string; reason?: string | null; metadata?: Record<string, unknown> }) {
-  // Serialise writers so the chain never forks; the app role may append but not update audit rows, so a
-  // transaction-scoped advisory lock is used instead of a row lock.
+  // Serialise writers so the chain never forks (an advisory lock: the app role cannot update audit rows to lock them).
   await sql.query(`select pg_advisory_xact_lock(727274)`);
   // audit_last_hash() is security definer: signed-in users append entries but cannot read the log (016).
   const prev = await one<{ hash: string | null }>(sql, `select audit_last_hash() as hash`), id = uuidv7();
@@ -43,11 +42,11 @@ export async function audit(sql: Sql, e: { actorUserId: string | null; action: s
     [id, e.actorUserId, e.action, e.targetType, e.targetId, e.reason ?? null, JSON.stringify(e.metadata ?? {}), prevHash, sha256(prevHash + body)],
   );
 }
-/** `audit` with its fields in their usual order (an absent metadata or reason is left out, as before). */
+/** `audit` with positional fields. */
 export const auditAs = (sql: Sql, actorUserId: string | null, action: string, targetType: string, targetId: string, metadata?: Record<string, unknown>, reason?: string | null) =>
   audit(sql, { actorUserId, action, targetType, targetId, reason, metadata });
 
-// ---------------------------------------------------------------- outbox (facts, written in the business transaction)
+// ---------------------------------------------------------------- outbox
 export type EventType =
   | 'PhoneVerified' | 'ListingSubmitted' | 'ListingPublished' | 'ListingRejected' | 'ListingExpired' | 'ListingClosed' | 'ListingBlocked'
   | 'ListingReported' | 'ContactRevealed' | 'QuoteRequested' | 'QuoteRequestAnswered' | 'MessageSent' | 'SellerReviewPublished'
@@ -65,10 +64,7 @@ export type EventType =
   | 'TenderCreated' | 'TenderOpened' | 'TenderQuestionAsked' | 'TenderClarificationPublished' | 'MilestonesSet' | 'MilestoneChanged' | 'VariationSubmitted' | 'VariationApproved'
   | 'QuoteExpired' | 'SmsCapReached' | 'ProjectInvitationSent' | 'WaitlistJoined' | 'ProductPurchased';
 
-/**
- * Writes an event in the business transaction, tagged with the correlation id of the request or worker cycle that wrote
- * it; a request's events are dispatched right after it commits.
- */
+/** Writes an event in the business transaction, tagged with the current correlation id. */
 export async function publish(sql: Sql, type: EventType, payload: Record<string, unknown>) {
   const id = uuidv7();
   await sql.query(`insert into outbox (event_id, event_type, payload, correlation_id) values ($1, $2, $3::jsonb, $4)`, [id, type, JSON.stringify(payload), currentCorrelationId()]);
@@ -84,10 +80,7 @@ export async function notify(sql: Sql, userIds: (string | null | undefined)[], n
   }
 }
 
-/**
- * One unread notification per person and group (a chat thread, say): a new one, or the unread one updated with the
- * new title and body and its count raised. Returns the count per person, so 1 means "this is the first unread".
- */
+/** One unread notification per person and group (a chat thread, say), its count raised. Returns the count per person. */
 export async function notifyCoalesced(sql: Sql, userIds: (string | null | undefined)[], group: string, n: { kind: string; title: (count: number) => string; body: string; link?: string | null }): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   for (const u of people(userIds)) {
@@ -98,16 +91,13 @@ export async function notifyCoalesced(sql: Sql, userIds: (string | null | undefi
   return out;
 }
 
-/** Marks a person's unread notification for a group read (they opened the thread it stands for). */
+/** Marks a person's unread notification for a group read. */
 export async function readGroup(sql: Sql, userId: string, group: string) {
   await sql.query(`update notifications set read_at = now() where user_id = $1 and group_key = $2 and read_at is null`, [userId, group]);
 }
 
 // ---------------------------------------------------------------- object storage
-/**
- * Object storage behind one interface: local disk in development and tests, Vercel Blob (private store) when
- * deployed. Keys are opaque paths such as `photos/{id}/card.webp` or `quarantine/{revisionId}`.
- */
+/** Object storage: local disk in development and tests, Vercel Blob when deployed. Keys are paths like `photos/{id}/card.webp`. */
 export interface Storage {
   kind: 'local' | 'blob';
   put(key: string, data: Buffer, contentType: string): Promise<void>;
@@ -115,7 +105,7 @@ export interface Storage {
   stream(key: string): Promise<{ body: NodeJS.ReadableStream; contentType: string | null } | null>;
   exists(key: string): Promise<boolean>;
   remove(key: string): Promise<void>;
-  /** A short-lived URL the browser can PUT the file to directly, or null when uploads go through the API. */
+  /** A short-lived URL the browser can PUT to, or null when uploads go through the API. */
   directUploadUrl(key: string, maxBytes: number, ttlSeconds: number): Promise<string | null>;
 }
 
@@ -136,12 +126,9 @@ export function createLocalStorage(dir: string): Storage {
   };
 }
 
-/**
- * Vercel Blob, private store. Authenticates with OIDC on Vercel (BLOB_STORE_ID) or BLOB_READ_WRITE_TOKEN elsewhere.
- * Browser uploads use presigned PUT URLs, so large drawings never pass through a function.
- */
+/** Vercel Blob (private). Browser uploads use presigned PUT URLs, so large drawings never pass through a function. */
 export async function createBlobStorage(): Promise<Storage> {
-  // Loaded with the first file, not at start-up (it is half a second of a cold start, and most requests touch no file).
+  // Loaded with the first file: half a second of a cold start, and most requests touch no file.
   let loading: Promise<typeof import('@vercel/blob')> | null = null;
   const load = () => (loading ??= import('@vercel/blob').catch((e) => { loading = null; throw e; })), opts = { access: 'private' as const };
   return {
@@ -174,8 +161,6 @@ export async function createBlobStorage(): Promise<Storage> {
 }
 
 // ---------------------------------------------------------------- signed, short-lived file tokens (§7.5, §12.3)
-// Uploads and downloads go through tokens issued after a policy check. With S3-compatible storage these become
-// presigned URLs; the local adapter serves them from the API.
 export interface FileToken { op: 'upload' | 'download'; key: string; exp: number; maxBytes?: number; mime?: string; name?: string; ref?: string }
 
 export function signFileToken(secret: string, t: Omit<FileToken, 'exp'>, ttlSec: number): string {
@@ -209,7 +194,7 @@ export function sniffType(b: Buffer): string | null {
   return /^\s*0\s*\r?\nSECTION/.test(text) ? 'image/vnd.dxf' : text.includes(',') ? 'text/csv' : null;
 }
 
-/** Malware scan adapter. Development detects the EICAR test signature only; production plugs in a real scanner. */
+/** Development scanner: detects the EICAR test signature only. */
 export interface Scanner { scan(data: Buffer): Promise<{ clean: boolean; signature?: string }> }
 export const devScanner: Scanner = {
   async scan(data) {
@@ -224,14 +209,11 @@ export const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 
 export class PhotoError extends Error {}
 
-/** sharp (a native image library) loads on first use, not on every cold start: most requests never touch an image. */
+/** sharp loads on first use: most requests never touch an image. */
 let sharpLoading: Promise<typeof import('sharp').default> | null = null;
 export const loadSharp = () => (sharpLoading ??= import('sharp').then((m) => m.default, (e) => { sharpLoading = null; throw e; }));
 
-/**
- * Decodes the upload (rejecting anything that isn't a real image), strips EXIF/GPS and device metadata by
- * re-encoding, produces WebP sizes and a 64-bit difference hash for reused-photo detection.
- */
+/** Decodes the upload (only real images), strips EXIF/GPS by re-encoding, makes WebP sizes and a 64-bit dHash. */
 export async function processPhoto(input: Buffer): Promise<{ sizes: Record<PhotoSize, Buffer>; width: number; height: number; dhash: string }> {
   if (input.length > MAX_PHOTO_BYTES) throw new PhotoError('Photos must be 10 MB or smaller.');
   const sharp = await loadSharp();
@@ -267,7 +249,7 @@ export function createFileChannel(outboxDir: string, name: 'sms' | 'email'): Mes
   };
 }
 
-/** Deployed without an SMS/email provider (staging): log that a message was sent, never its content. */
+/** Staging without a provider: log that a message was sent, never its content. */
 export function createLogChannel(name: 'sms' | 'email'): MessageChannel {
   return { async send(to, _text, kind) { console.log(`[${name}] ${kind} message to ${to.slice(0, 4)}…${to.slice(-3)} (no provider connected)`); } };
 }
@@ -275,11 +257,7 @@ export function createLogChannel(name: 'sms' | 'email'): MessageChannel {
 export const newOtp = () => String(randomInt(0, 1_000_000)).padStart(6, '0');
 
 // ---------------------------------------------------------------- hosted checkout adapter (dev provider)
-/**
- * Promotion purchases go through a provider's hosted checkout (§3.13). The dev adapter simulates the provider:
- * the web shows a test checkout page and the "provider" calls our webhook with an HMAC signature.
- * A real provider adapter implements the same two functions.
- */
+/** The dev checkout provider signs its webhook with HMAC, like a real one (§3.13). */
 export function signWebhook(secret: string, body: string, ts = Math.floor(Date.now() / 1000)): string {
   return `t=${ts},v1=${createHmac('sha256', secret).update(`${ts}.${body}`).digest('hex')}`;
 }

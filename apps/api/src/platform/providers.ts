@@ -5,11 +5,7 @@ import type { AiArchitectReview, designDigest } from '@bw/domain';
 import { devScanner, safeEqual, type MessageChannel, type Scanner } from './platform.js';
 import type { Config } from '../config.js';
 
-/**
- * Real provider adapters. Each one is selected by configuration and implements the same seam as the
- * development stand-in, so nothing above this file knows which provider is connected. Secrets come from the
- * environment and are never logged; message content is never logged either.
- */
+/** Real provider adapters, behind the same seams as the development stand-ins. Secrets and message content are never logged. */
 
 export type Fetch = typeof fetch;
 
@@ -17,7 +13,7 @@ export class ProviderError extends Error {
   constructor(public provider: string, public status: number, message: string) { super(`${provider}: ${message}`); }
 }
 
-/** POSTs to a provider and returns its JSON answer (null when it is not JSON); an HTTP error becomes a ProviderError. */
+/** POSTs to a provider: its JSON answer (null when not JSON); an HTTP error becomes a ProviderError. */
 async function post(provider: string, fetchImpl: Fetch, url: string, headers: Record<string, string>, body: string): Promise<any> {
   return expectOk(provider, await fetchImpl(url, { method: 'POST', headers, body }));
 }
@@ -32,7 +28,7 @@ async function expectOk(provider: string, res: Response): Promise<any> {
 
 export interface TwilioSettings { accountSid: string; authToken: string; from: string }
 
-/** Twilio Programmable Messaging. `from` is a sender number (E.164) or a Messaging Service SID (MG…). */
+/** Twilio. `from` is a sender number (E.164) or a Messaging Service SID (MG…). */
 export function createTwilioSms(cfg: TwilioSettings, fetchImpl: Fetch = fetch): MessageChannel {
   return {
     live: true,
@@ -47,10 +43,7 @@ export function createTwilioSms(cfg: TwilioSettings, fetchImpl: Fetch = fetch): 
 
 export interface TermiiSettings { apiKey: string; senderId: string; baseUrl: string }
 
-/**
- * Termii (Nigeria and other African markets). Sign-in codes go on the DND-cleared route so they reach numbers
- * on the do-not-disturb register; other messages use the generic route.
- */
+/** Termii. Sign-in codes go on the DND-cleared route so they reach numbers on the do-not-disturb register. */
 export function createTermiiSms(cfg: TermiiSettings, fetchImpl: Fetch = fetch): MessageChannel {
   return {
     live: true,
@@ -77,19 +70,19 @@ export function createResendEmail(cfg: ResendSettings, fetchImpl: Fetch = fetch)
 
 // ---------------------------------------------------------------- payments
 
-/** A verified provider event, in the shape the promotions module applies. */
+/** A verified provider event. */
 export interface CheckoutEvent { id: string; type: 'checkout.completed' | 'checkout.failed'; data: { ref: string; amountMinor: string; currency: string } }
 
 export interface StartCheckout { ref: string; amountMinor: bigint; currency: string; email: string; returnUrl: string; description: string }
 
 export interface PaymentProvider {
-  /** `dev` is the built-in stand-in (a test checkout page on our own site); anything else moves real money. */
+  /** `dev` is the built-in test checkout; anything else moves real money. */
   kind: 'dev' | 'paystack';
-  /** Creates the hosted checkout and returns the URL to send the buyer to. */
+  /** The hosted checkout's URL. */
   start(input: StartCheckout): Promise<{ url: string }>;
-  /** Checks the signature over the exact bytes; returns the event, `null` for events we ignore, or throws on a bad signature. */
+  /** Checks the signature over the exact bytes: the event, `null` for ignored events, or a throw. */
   parseWebhook(headers: Record<string, string | string[] | undefined>, rawBody: string): CheckoutEvent | null;
-  /** Asks the provider for the outcome directly (used when the buyer returns before the webhook arrives). */
+  /** The outcome straight from the provider (the buyer may return before the webhook). */
   lookup(ref: string): Promise<CheckoutEvent | null>;
 }
 
@@ -107,9 +100,8 @@ export function createDevPayments(publicWebUrl: string): PaymentProvider {
 export interface PaystackSettings { secretKey: string; baseUrl?: string }
 
 /**
- * Paystack hosted checkout. Amounts are already in the currency's minor unit (kobo, pesewas, cents), as
- * Paystack expects. Webhooks are signed with HMAC-SHA512 of the raw body using the secret key. The event id is
- * derived from Paystack's transaction id, so a webhook and a direct lookup of the same payment are applied once.
+ * Paystack. Amounts are in minor units, as Paystack expects; webhooks are HMAC-SHA512 of the raw body. The event id
+ * comes from Paystack's transaction id, so a webhook and a lookup of the same payment apply once.
  */
 export function createPaystack(cfg: PaystackSettings, fetchImpl: Fetch = fetch): PaymentProvider {
   const base = (cfg.baseUrl ?? 'https://api.paystack.co').replace(/\/$/, ''), auth = { authorization: `Bearer ${cfg.secretKey}` };
@@ -144,18 +136,18 @@ export function createPaystack(cfg: PaystackSettings, fetchImpl: Fetch = fetch):
 
 // ---------------------------------------------------------------- AI architect
 
-/** What the AI architect is given: the plot, the brief and a numbers-only digest of each generated design. */
+/** The plot, the brief and a numbers-only digest of each generated design. */
 export interface ArchitectInput {
   market: string;
   climate: string;
   plot: { widthM: number; depthM: number };
   brief: Record<string, unknown>;
   designs: ReturnType<typeof designDigest>[];
-  /** Town or state, when the person gave one (no other personal details). */
+  /** Town or state (no other personal details). */
   location?: string;
 }
 
-/** Reviews and ranks generated designs. It never changes geometry or the rule checks. */
+/** Reviews and ranks generated designs; never changes geometry or the rule checks. */
 export interface ArchitectProvider { live: boolean; model: string; review(input: ArchitectInput): Promise<AiArchitectReview | null> }
 
 export const noArchitect: ArchitectProvider = { live: false, model: 'engine', review: async () => null };
@@ -194,12 +186,12 @@ Then present the design you rank first as a concept: give it a name, tell its st
 
 Write for the client, not for another architect: plain words, concrete, specific to the design's numbers. Each note is one sentence. Never claim the design complies with a building code or is structurally sound; these are concept designs that a registered architect and engineers must develop before building. Rank every design you are given, best first, using its id exactly as given.`;
 
-/** The user message every AI architect gets: market, climate, location, then the plot, brief and design digests. */
+/** The AI architect's user message. */
 export function architectMessage(input: ArchitectInput): string {
   return `Market: ${input.market}. Climate: ${input.climate}${input.location ? `\nLocation: ${input.location}` : ''}\n\nPlot, brief and designs (metres; y is the distance from the street boundary):\n${JSON.stringify({ plot: input.plot, brief: input.brief, designs: input.designs })}`;
 }
 
-/** A parsed architect answer, trimmed to the lengths the app shows. */
+/** A parsed answer, trimmed to the lengths the app shows. */
 export function toArchitectReview(out: z.infer<typeof ArchitectOutput>): AiArchitectReview {
   const c = out.concept;
   return {
@@ -221,7 +213,7 @@ export async function anthropicClient(apiKey: string, timeout: number) {
 /** On a policy decline the API retries on a fallback model inside the same call. */
 export const SERVER_FALLBACK = { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const };
 
-/** Anthropic's Claude as the AI architect. Structured output, so the reply is always a valid review or nothing. */
+/** Claude as the AI architect (structured output: a valid review or nothing). */
 export async function createClaudeArchitect(cfg: { apiKey: string; model: string }): Promise<ArchitectProvider> {
   const { betaZodOutputFormat } = await import('@anthropic-ai/sdk/helpers/beta/zod'), client = await anthropicClient(cfg.apiKey, 90_000);
   return {
@@ -251,20 +243,17 @@ export interface BuilderChatInput {
   history: BuilderTurn[];
   message: string;
   tools: BuilderTool[];
-  /** Runs one of our deterministic tools; whatever it returns is sent back to the model as JSON. */
+  /** Runs one of our tools; its answer goes back to the model as JSON. */
   runTool: (name: string, input: unknown) => Promise<unknown>;
   maxSteps?: number;
 }
 export interface BuilderChatOutput { text: string; stopReason: string; toolCalls: number; model: string }
-/** The conversational model behind the Builder AI. Null output means it declined or failed: use the local reply. */
+/** The Builder AI's model. Null: it declined or failed, so the local reply is used. */
 export interface BuilderProvider { live: boolean; model: string; chat(input: BuilderChatInput): Promise<BuilderChatOutput | null> }
 
 export const noBuilder: BuilderProvider = { live: false, model: 'local', chat: async () => null };
 
-/**
- * Claude as the Builder AI. A manual tool loop over our own calculators: the model asks, our code computes, the
- * model explains. The long system prompt is cached; each request carries the conversation and the project context.
- */
+/** Claude as the Builder AI: a manual tool loop over our calculators, with the long system prompt cached. */
 export async function createClaudeBuilder(cfg: { apiKey: string; model: string }): Promise<BuilderProvider> {
   const client = await anthropicClient(cfg.apiKey, 120_000);
   return {
@@ -312,8 +301,7 @@ export async function createClaudeBuilder(cfg: { apiKey: string; model: string }
 
 // ---------------------------------------------------------------- malware scanning
 /**
- * The scanner that checks every uploaded document before it leaves quarantine (MALWARE_SCANNER). Only the
- * development scanner exists (it knows the EICAR test file and nothing else); production refuses to start with it.
+ * Checks uploaded documents before they leave quarantine. Only the development scanner (EICAR only) exists.
  * TODO(security): add a real vendor here (a ClamAV daemon over TCP or a scanning API), with an injectable fetch for tests.
  */
 export function createScanner(kind: Config['malwareScanner']): Scanner {
@@ -327,7 +315,7 @@ export function createScanner(kind: Config['malwareScanner']): Scanner {
 /** Fixed one-minute windows: `hit` returns 0 when allowed, otherwise the seconds until the window resets. */
 export interface RateLimiter { hit(key: string, limit: number): Promise<number> }
 
-/** Per process. Fine for one long-running server; on serverless every instance has its own count. */
+/** Per process: on serverless every instance has its own count. */
 export function createMemoryLimiter(): RateLimiter {
   const windows = new Map<string, { start: number; n: number }>();
   return {
@@ -342,7 +330,7 @@ export function createMemoryLimiter(): RateLimiter {
   };
 }
 
-/** Shared across every instance: one upserted counter row per key and minute. Old rows are swept by the worker. */
+/** Shared by every instance: one counter row per key and minute (swept by the worker). */
 export function createPostgresLimiter(db: Database): RateLimiter {
   return {
     async hit(key, limit) {
