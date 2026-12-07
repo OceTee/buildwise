@@ -19,9 +19,7 @@ export interface CasesConfig {
   businessHours: { utcOffsetMinutes: number; days: number[]; start: string; end: string };
   /** One appeal within this many days, then the decision is final. */
   appealWindowDays: number;
-  /** A party asked for information is reminded once after this long. */
   partyReminderHours: number;
-  /** Shown at once to whoever raises a safety case. */
   emergencyMessage: string;
   /** Paged for S1 cases. */
   safetyOwnerRole: string;
@@ -157,7 +155,6 @@ export interface CaseTimes {
   appealedAt: string | null;
 }
 
-/** Where a case stands against its targets. */
 export function caseClock(c: CaseTimes, now: Date, cfg: Pick<CasesConfig, 'appealWindowDays'>) {
   const due = c.responseDueAt ? new Date(c.responseDueAt) : null;
   const responded = c.firstResponseAt ? new Date(c.firstResponseAt) : null;
@@ -191,7 +188,6 @@ export function caseQueueOrder<T extends CaseTimes & { id: string }>(cases: T[],
   return [...cases].sort((a, b) => rank(a) - rank(b) || overdue(a) - overdue(b) || due(a) - due(b) || a.openedAt.localeCompare(b.openedAt) || a.id.localeCompare(b.id));
 }
 
-/** The decision that stands: the appeal's when it overturned the original. */
 export function standingOutcome(c: { outcome: CaseOutcome | null; appealOutcome: AppealOutcome | null; appealNewOutcome: CaseOutcome | null }): CaseOutcome | null {
   return c.appealOutcome === 'overturned' && c.appealNewOutcome ? c.appealNewOutcome : c.outcome;
 }

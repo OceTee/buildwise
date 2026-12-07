@@ -46,7 +46,6 @@ export const REVIEW_REMOVAL_KEYS = Object.keys(REVIEW_REMOVAL_REASONS) as Review
 
 export const TRANSACTION_REVIEW_NOTICE = 'From a completed Kọ́léNest order. Ratings describe the transaction, not structural safety, and do not replace a case.';
 
-/** When the order counts as completed or terminated for reviews; null when it is neither yet. */
 export function reviewableSince(o: { state: OrderState; confirmedAt: string | null; fulfilledAt: string | null; closedAt: string | null; updatedAt: string }): string | null {
   // Terminated = cancelled after the supplier confirmed it; a placed order never confirmed is not a transaction.
   return o.state === 'fulfilled' || o.state === 'closed' ? o.fulfilledAt ?? o.closedAt ?? o.updatedAt : o.state === 'cancelled' && o.confirmedAt ? o.updatedAt : null;
@@ -65,7 +64,7 @@ export function reviewEligibilityFor(
   return now.getTime() > new Date(closesAt).getTime() ? { ok: false, reason: `Reviews close ${cfg.windowDays} days after the order completes.`, closesAt } : { ok: true, closesAt };
 }
 
-/** Ratings must cover exactly the side's dimensions, each a whole number 1–5. */
+/** Exactly the side's dimensions, each a whole number 1–5. */
 export function ratingProblems(side: ReviewSide, ratings: Record<string, number>): string[] {
   const dims = REVIEW_DIMENSIONS[side];
   return [
@@ -93,7 +92,6 @@ export interface ReviewSummary {
   enough: boolean;
 }
 
-/** Client-side dimension averages over a provider's published reviews. */
 export function reviewSummary(reviews: { ratings: Record<string, number> }[], minSample: number): ReviewSummary {
   const enough = reviews.length >= minSample;
   return {

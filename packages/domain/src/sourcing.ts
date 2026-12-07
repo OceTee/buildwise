@@ -22,7 +22,6 @@ export const SOURCING_MODE_LABELS: Record<SourcingMode, { label: string; help: s
 
 export type ConflictRule = 'block' | 'warn';
 export interface SourcingConfig {
-  /** Across one client organization's lists. */
   maxListEntries: number;
   /** An approval without an end date lasts this long. */
   approvedDefaultMonths: number;
@@ -32,7 +31,6 @@ export interface SourcingConfig {
   estimateReviewer: ConflictRule;
   /** Two invited providers share a member (possible related bids). */
   relatedBidders: ConflictRule;
-  /** Per request. */
   maxNominated: number;
 }
 
@@ -69,7 +67,7 @@ export function listEntryProblems(e: Pick<SupplierListEntry, 'kind' | 'reason' |
 
 const covers = (e: SupplierListEntry, orgId: string, categorySlug: string) => e.providerOrgId === orgId && (!e.categorySlugs.length || e.categorySlugs.includes(categorySlug));
 
-/** A provider's entries in force for a category at `at` (a date or ISO time). */
+/** `at` is a date or ISO time. */
 export function entriesInForce(entries: SupplierListEntry[], orgId: string, categorySlug: string, at: string): SupplierListEntry[] {
   const day = at.slice(0, 10);
   return entries.filter((e) => covers(e, orgId, categorySlug) && (!e.validFrom || e.validFrom <= day) && (!e.validUntil || e.validUntil >= day));
@@ -86,7 +84,7 @@ export interface ConflictFacts {
 
 export interface Conflict { code: 'own_organization' | 'shared_member' | 'estimate_reviewer' | 'declared' | 'related_bidders'; rule: ConflictRule; message: string }
 
-/** Conflicts of interest beyond "your own organization" (§13.1.5, §10.5 step 4), each with the rule that applies. */
+/** Conflicts of interest beyond "your own organization" (§13.1.5, §10.5 step 4). */
 export function conflictsOf(facts: ConflictFacts | undefined, declared: SupplierListEntry[], cfg: SourcingConfig): Conflict[] {
   const out: Conflict[] = [];
   for (const d of declared.filter((e) => e.kind === 'conflict')) out.push({ code: 'declared', rule: 'block', message: `Declared conflict of interest: ${d.reason ?? 'recorded on your list'}.` });

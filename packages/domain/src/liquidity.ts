@@ -14,7 +14,6 @@ export interface LiquidityConfig {
   targetPct: number;
   /** Fewer decided RFQs in a cell and it shows a count, not a share. */
   minRfqsPerCell: number;
-  /** How far back the dashboard looks. */
   weeks: number;
 }
 export const DEFAULT_LIQUIDITY_CONFIG: LiquidityConfig = { minComparableResponses: 3, windowHours: 72, targetPct: 80, minRfqsPerCell: 5, weeks: 12 };
