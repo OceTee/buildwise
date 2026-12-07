@@ -8,7 +8,10 @@ for (const dir of process.argv.slice(2)) {
   for (const f of walk(dir)) {
     const src = fs.readFileSync(f, 'utf8'); const sf = ts.createSourceFile(f, src, ts.ScriptTarget.Latest, true);
     const nonws = (s) => s.replace(/\s+/g, '').length; const tot = nonws(src); t.total += tot;
-    let c = 0; ts.forEachChild(sf, function v(n) { for (const r of ts.getLeadingCommentRanges(src, n.pos) ?? []) c += nonws(src.slice(r.pos, r.end)); ts.forEachChild(n, v); });
+    // A node and its first child share a start, so each comment range is counted once (by its position).
+    let c = 0; const seen = new Set(); const count = (rs) => { for (const r of rs ?? []) if (!seen.has(r.pos)) { seen.add(r.pos); c += nonws(src.slice(r.pos, r.end)); } };
+    ts.forEachChild(sf, function v(n) { count(ts.getLeadingCommentRanges(src, n.pos)); count(ts.getTrailingCommentRanges(src, n.end)); ts.forEachChild(n, v); });
+    count(ts.getLeadingCommentRanges(src, sf.endOfFileToken.pos));
     let s = 0, ty = 0;
     (function v(n) {
       if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateExpression(n)) { s += nonws(n.getText(sf)); return; }
