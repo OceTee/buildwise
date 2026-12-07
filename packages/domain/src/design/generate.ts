@@ -2,6 +2,7 @@
 
 import { FEATURES, isHouse } from '../building';
 import { houseBlocks } from '../geom';
+import { sumOf } from '../num';
 import { gardenRooms, outdoorSteps } from '../home-rooms';
 import { courtPlan } from '../wings';
 import { lPlan, layout, twinPlan, typeVariants } from './banded';
@@ -31,8 +32,11 @@ export function generateDesigns(plot: Plot, briefIn: Partial<DesignBrief>, cfg: 
   const info = typeOf(brief);
   if (!designs.length && !isHouse(brief.type)) {
     const asked = brief;
-    const unitSteps = [asked.units];
-    const U = info.units;
+    const unitSteps = [asked.units], U = info.units;
+    const limits = 'do not fit this plot within the setbacks and coverage limit, so these designs have';
+    // Flats (apartments, or over shops) may also come smaller, once fewer units are not enough.
+    const flatted = (asked.type === 'apartments' || (asked.type === 'mixed-use' && !asked.features.includes('upper-offices'))) && asked.bedrooms > 1;
+    const bedSteps = flatted ? Array.from({ length: asked.bedrooms }, (_, i) => asked.bedrooms - i) : [asked.bedrooms];
     // Large counts drop by about 15% a time.
     for (let u = asked.units; U && u > U.min;) {
       u = Math.max(U.min, U.max <= 24 ? u - U.step : Math.min(u - U.step, Math.floor((u * 0.85) / U.step) * U.step));
@@ -40,16 +44,11 @@ export function generateDesigns(plot: Plot, briefIn: Partial<DesignBrief>, cfg: 
     }
     search: for (const parking of [...new Set([asked.parking, 0])]) {
       for (const features of asked.features.length ? [asked.features, []] : [asked.features]) {
-        // Flats (apartments, or over shops) may also come smaller, once fewer units are not enough.
-        const flatted = (asked.type === 'apartments' || (asked.type === 'mixed-use' && !asked.features.includes('upper-offices')))
-          && asked.bedrooms > 1;
-        const bedSteps = flatted ? Array.from({ length: asked.bedrooms }, (_, i) => asked.bedrooms - i) : [asked.bedrooms];
         for (const bedrooms of bedSteps) for (const units of unitSteps) {
           if (units === asked.units && features === asked.features && parking === asked.parking && bedrooms === asked.bedrooms) continue;
           const tryBrief = normaliseBrief({ ...asked, units, features, parking, bedrooms });
           const found = tryAll(plot, tryBrief, cfg);
           if (!found.length) continue;
-          const limits = 'do not fit this plot within the setbacks and coverage limit, so these designs have';
           if (features !== asked.features) {
             notes.push(`To fit this plot, these designs leave out: ${asked.features.map((f) => FEATURES[f].label.toLowerCase()).join(', ')}.`);
           }
@@ -82,17 +81,17 @@ export function candidateDesigns(plot: Plot, briefIn: Partial<DesignBrief>, cfg:
 export function tooMuch(plot: Plot, brief: DesignBrief, cfg: DesignConfig): boolean {
   if (!isHouse(brief.type)) return false;
   const least = (i: Item) => (i.fixedW ? 0 : i.min) + (i.withEnsuite ? cfg.rooms.ensuite.minM2 : 0);
-  const floor = Math.max(...programme(cfg, brief).map((f) => [...f.front, ...f.rear].reduce((s, i) => s + least(i), 0)));
-  const garden = gardenRooms(brief).slice(0, brief.garden ?? 0).reduce((s, x) => s + homeItem(cfg, x.key, x.name).min, 0);
+  const floor = Math.max(...programme(cfg, brief).map((f) => sumOf([...f.front, ...f.rear], least)));
+  const garden = sumOf(gardenRooms(brief).slice(0, brief.garden ?? 0), (x) => homeItem(cfg, x.key, x.name).min);
   return ((floor * 1.18 + garden) / (plot.widthM * plot.depthM)) * 100 > cfg.maxCoveragePct;
 }
 
-function tryAll(plot: Plot, brief: DesignBrief, base: DesignConfig, max = MAX_DESIGNS, includeComparisonVariants = false): Design[] {
+function tryAll(plot: Plot, brief: DesignBrief, base: DesignConfig, max = MAX_DESIGNS, extra = false): Design[] {
   const at = (cfg: DesignConfig) => (isHouse(brief.type)
     ? [
       ...HUB_VARIANTS.map((v) => hubPlan(plot, brief, cfg, v)),
-      ...(includeComparisonVariants ? [hubPlan(plot, brief, cfg, ENTRY_COURT_VARIANT)] : []),
-      ...(includeComparisonVariants && brief.kitchen === 'closed' ? [hubPlan(plot, brief, cfg, HOSTING_VARIANT)] : []),
+      ...(extra ? [hubPlan(plot, brief, cfg, ENTRY_COURT_VARIANT)] : []),
+      ...(extra && brief.kitchen === 'closed' ? [hubPlan(plot, brief, cfg, HOSTING_VARIANT)] : []),
       narrowPlan(plot, brief, cfg, false), narrowPlan(plot, brief, cfg, true),
       lPlan(plot, brief, cfg),
     ]
@@ -100,9 +99,8 @@ function tryAll(plot: Plot, brief: DesignBrief, base: DesignConfig, max = MAX_DE
       ...typeVariants(brief.type).map((v) => layout(plot, brief, cfg, v)), ...(['l', 'u'] as const).map((f) => courtPlan(plot, brief, cfg, f)),
       twinPlan(plot, brief, cfg, 'depth'), twinPlan(plot, brief, cfg, 'width'),
     ]);
-  const full = tooMuch(plot, brief, base);
   // On chosen ground: rooms sized to fill it, then a little smaller while that does not fit.
-  const candidates = full ? []
+  const candidates = tooMuch(plot, brief, base) ? []
     : brief.site && isHouse(brief.type) ? [1, 0.85, 0.72, 0.6].flatMap((f) => at(sizedConfig(plot, brief, base, f)))
       : at(sizedConfig(plot, brief, base));
   const seen = new Set<string>();
@@ -114,7 +112,7 @@ function tryAll(plot: Plot, brief: DesignBrief, base: DesignConfig, max = MAX_DE
   // A full house: the rooms that mind it least move to a garden building, as few as it takes.
   if (!out.length && isHouse(brief.type) && !brief.garden && !brief.allEnsuite) {
     for (const k of outdoorSteps(brief).filter((k, i, all) => i % 2 === 1 || k === all.at(-1))) {
-      const found = tryAll(plot, { ...brief, garden: k }, base, max, includeComparisonVariants);
+      const found = tryAll(plot, { ...brief, garden: k }, base, max, extra);
       if (found.length) return found;
     }
   }

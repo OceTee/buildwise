@@ -189,20 +189,17 @@ export function lPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig): Design
   const masterStack = brief.ensuite ? cfg.rooms.master.minDimM + cfg.rooms.ensuite.minDimM : 0;
   const Dp = r2(Math.max(cfg.minBandM, 4.2));
   const D = r2(Math.max(cfg.minBandM, 4.2, masterStack));
-  const [prog] = programme(cfg, brief);
-  const wc = prog!.front.filter((i) => i.kind === 'wc');
+  const { front, rear } = programme(cfg, brief)[0]!;
+  const isWc = (i: Item) => i.kind === 'wc';
   // The living room reaches past the bedroom wing's hallway, which opens off it.
-  const reach = r2(D + c + 0.3);
-  const pub = prog!.front.filter((i) => i.kind !== 'wc')
-    .map((i) => (i.kind === 'living' || i.kind === 'living-kitchen' ? { ...i, minDim: Math.max(i.minDim, reach) } : i));
+  const pub = front.filter((i) => !isWc(i))
+    .map((i) => (i.kind === 'living' || i.kind === 'living-kitchen' ? { ...i, minDim: Math.max(i.minDim, r2(D + c + 0.3)) } : i));
   // The master at the far end of the bedroom wing: the quietest spot.
-  const priv = [...wc, ...prog!.rear.filter((i) => i.kind !== 'master'), ...prog!.rear.filter((i) => i.kind === 'master')];
-  const bands0 = balance({ front: priv, rear: [] }, D, D);
+  const bands0 = balance({ front: [...front.filter(isWc), ...rear.filter((i) => i.kind !== 'master'), ...rear.filter((i) => i.kind === 'master')], rear: [] }, D, D);
   const atStart = pub[0]?.kind;
   // A WC that would have to sit against the living rooms moves to the other band.
   if (atStart && affinity(atStart, 'wc') < 0 && bands0.front.filter((i) => !i.withEnsuite).length < 2) {
-    const wcs = bands0.front.filter((i) => i.kind === 'wc');
-    bands0.front = bands0.front.filter((i) => i.kind !== 'wc'); bands0.rear = [...bands0.rear, ...wcs];
+    bands0.rear = [...bands0.rear, ...bands0.front.filter(isWc)]; bands0.front = bands0.front.filter((i) => !isWc(i));
   }
   const bands = { front: arrange(bands0.front, atStart), rear: arrange(bands0.rear, atStart) };
   const Lb = r2(Math.max(bandLength(bands.front, D), bandLength(bands.rear, D)));
@@ -228,6 +225,7 @@ export function lPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig): Design
   putBand(bands.front, x0, 'end');
   put('corridor', 'Hallway', bedBlock, { x: x0 + D, y: y1, w: c, d: Lb });
   putBand(bands.rear, r3(x0 + D + c), 'start');
-  const blurb = 'Living rooms across the front and the bedrooms in their own wing behind, around a private garden.';
-  return finish(plot, brief, cfg, envelope, { key: 'l-plan', name: 'L-plan', typology: 'l-plan', blurb }, [pubBlock, bedBlock], rooms);
+  return finish(plot, brief, cfg, envelope, {
+    key: 'l-plan', name: 'L-plan', typology: 'l-plan', blurb: 'Living rooms across the front and the bedrooms in their own wing behind, around a private garden.',
+  }, [pubBlock, bedBlock], rooms);
 }

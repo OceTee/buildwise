@@ -164,9 +164,8 @@ export function layBand(
   items.forEach((it, k) => {
     const w = k === items.length - 1 && !it.fixedW ? r3(band.a + W - a) : r3(widths[k]!);
     // The room an annex opens off (a pantry off the kitchen, a wardrobe off a bedroom).
-    const host = [items[k - 1], items[k + 1]].filter(Boolean)
-      .sort((p, q) => (q!.kind === 'kitchen' ? 1 : 0) - (p!.kind === 'kitchen' ? 1 : 0))
-      .find((n) => n!.kind === 'kitchen' || n!.kind === 'bedroom' || n!.kind === 'master');
+    const near = [items[k - 1], items[k + 1]];
+    const host = near.find((n) => n?.kind === 'kitchen') ?? near.find((n) => n?.kind === 'bedroom' || n?.kind === 'master');
     const pair = (nearItem: Item, nearD: number, farItem: Item, farD: number) => {
       const [near, far] = corridorSide === 'start' ? [band.b, r3(band.b + nearD)] : [r3(band.b + farD), band.b];
       out.push({ item: nearItem, r: { a, b: near, la: w, lb: nearD } }, { item: farItem, r: { a, b: far, la: w, lb: farD } });
