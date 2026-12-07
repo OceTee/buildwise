@@ -7,12 +7,7 @@ import { lineFromRow, qvDomain } from './procurement.js';
 import { type Row } from './rows.js';
 import { pick, routes } from './shared.js';
 
-/**
- * Liquidity dashboard for the Release 3 exit gate (spec §25): the share of published requests for quotes that got at
- * least three comparable responses within 72 hours, by category, area and week. "Comparable" is the comparison page's
- * own like-for-like rule (`compareQuotes`), applied to each provider's latest quote version submitted inside the
- * window, against the RFQ version it answered. Staff only, system context (it spans every project).
- */
+/** Liquidity for the R3 exit gate (§25): RFQs with three like-for-like (`compareQuotes`) responses within the window. */
 
 export async function liquidityInputs(sql: Sql, s: Services, since: Date): Promise<LiquidityRfq[]> {
   const cfg = s.pack.liquidity;

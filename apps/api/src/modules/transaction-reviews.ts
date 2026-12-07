@@ -8,13 +8,7 @@ import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { json, type Row } from './rows.js';
 import { act, insert, pick, routes, rowOr404 } from './shared.js';
 
-/**
- * Transaction reviews, R3 third slice (spec §13.4). After a completed or terminated order each side reviews the other
- * once, within the market pack's window: structured ratings plus text, checked with the same content rules as
- * listings (contact details, payment instructions, scam phrases). A flagged review waits for a moderator. The other
- * side's review stays hidden until both have reviewed or the window closes. The reviewed side may reply once.
- * Removal needs a policy reason and is audited.
- */
+/** Transaction reviews (spec §13.4): once per side, hidden until both reviewed or the window closes; one reply. */
 
 const removalReason = z.enum(REVIEW_REMOVAL_KEYS as [ReviewRemovalReason, ...ReviewRemovalReason[]]);
 
@@ -103,7 +97,7 @@ export function registerTransactionReviews(app: FastifyInstance, s: Services) {
     return { ok: true };
   });
 
-  // ---------------------------------------------------------------- moderation (held and reported reviews)
+  // moderation (held and reported reviews)
   api('GET', '/v1/moderation/transaction-reviews', { auth: 'staff', staffRoles: STAFF_ACCESS.moderation, systemContext: true }, async ({ sql }) => {
     const rows = await many(sql, `select t.*, o.name as provider, u.display_name as author,
         (select count(*)::int from reports r where r.target_type = 'transaction_review' and r.target_id = t.id and r.status = 'open') as open_reports
@@ -134,10 +128,7 @@ export function registerTransactionReviews(app: FastifyInstance, s: Services) {
   });
 }
 
-/**
- * Publish a held review, or remove one for a stated policy reason. Never because a provider asked (§13.4): a removal
- * without a reason code is refused, and every decision is audited.
- */
+/** Removal needs a policy reason code, never just a provider's request (§13.4). */
 export async function decideTransactionReview(sql: Sql, r: Row, staffId: string, removeFor: ReviewRemovalReason | null, note: string) {
   if (removeFor === null) {
     if (r.status === 'removed') throw conflict('REMOVED', 'This review was removed.');

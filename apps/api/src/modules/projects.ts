@@ -14,10 +14,7 @@ import { act, pick, routes, rowOr404 } from './shared.js';
 
 export interface ProjectAccess { projectId: string; role: ProjectRole; viaStaffSession: boolean }
 
-/**
- * The policy decision point for project resources (§7.5). Members get their project role; staff with a live,
- * reason-coded access session get read-only `viewer` access. Anything else is reported as not found.
- */
+/** Policy decision point (§7.5): members get their role, staff on a live access session `viewer`, anyone else a 404. */
 export async function projectAccess(sql: Sql, user: Actor, projectId: string, action: ProjectAction): Promise<ProjectAccess> {
   const m = await one<{ role: ProjectRole }>(sql, `select role from project_members where project_id = $1 and user_id = $2`, [projectId, user.id]);
   let role = m?.role ?? null;
@@ -64,7 +61,6 @@ function validateBrief(s: Services, b: z.infer<typeof briefSchema>) {
 
 const briefOf = (p: Row): Brief => ({ ...(json<Row>(p.brief) ?? {}), ...pick(p, 'name building_use area_code region_code') });
 
-/** A member's project role, or a 404. */
 async function memberRole(sql: Sql, projectId: string, userId: string) {
   const m = await one<{ role: ProjectRole }>(sql, `select role from project_members where project_id = $1 and user_id = $2`, [projectId, userId]);
   if (!m) throw notFound('Member');
@@ -149,7 +145,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
     return { status: 'archived' };
   });
 
-  // ---------------------------------------------------------------- members and invitations
+  // members and invitations
   api('GET', '/v1/projects/:id/members', {}, async ({ sql, params, user }) => {
     const a = await projectAccess(sql, user, params.id, 'members.read');
     const members = await many(sql, `select m.*, u.display_name from project_members m join users u on u.id = m.user_id where m.project_id = $1 order by m.created_at`, [params.id]);
@@ -225,7 +221,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
     return { removed: true };
   });
 
-  // ---------------------------------------------------------------- staff access sessions (§7.6)
+  // staff access sessions (§7.6)
   api('POST', '/v1/staff/access-sessions', {
     auth: 'staff',
     staffRoles: STAFF_ACCESS.projectAccess,

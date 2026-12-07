@@ -8,11 +8,7 @@ import { notifyOrg, orderSide, type OrderSide } from './parties.js';
 import { json, type Row } from './rows.js';
 import { act, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, orderRef, pick, ref, required, routes, rowOr404 } from './shared.js';
 
-/**
- * Milestones, variations and award revisions (spec §9.5, §9.6, §10.5 steps 6–7, §14.1). Every award (supply order
- * or tender contract) can carry a payment schedule; a priced variation is proposed by either side, decided by the
- * project owner, and an approved one writes a new award revision (value and programme). Payments stay record-only.
- */
+/** Milestones, variations and award revisions (spec §9.5, §9.6, §10.5 steps 6–7, §14.1). */
 
 export async function createFirstRevision(sql: Sql, a: { orderId: string; projectId: string; providerOrgId: string; valueMinor: bigint; termsHash: string; completionDate: string | null; userId: string }) {
   const snapshot = { kind: 'AwardRevision', orderId: a.orderId, number: 1, valueMinor: String(a.valueMinor), timeDays: 0, completionDate: a.completionDate, termsHash: a.termsHash, reason: 'Award' };
@@ -53,7 +49,6 @@ function allowed(who: 'client' | 'provider' | 'either' | 'proposer', side: Order
   if (who === 'client') return side.side === 'client' && side.canManage;
   return side.side === 'provider' || side.canManage;
 }
-/** Only the project owner (not via a staff session) decides a variation. */
 const decides = (side: OrderSide) => side.side === 'client' && !side.access.viaStaffSession && can(side.access.role, 'variation.approve');
 
 async function tellOther(sql: Sql, side: OrderSide, title: string, body: string) {
@@ -117,7 +112,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
 
   api('GET', '/v1/orders/:id/contract', {}, async ({ sql, params, user }) => view(sql, await orderSide(sql, user, params.id)));
 
-  // ---------------------------------------------------------------- milestones (§9.5)
+  // milestones (§9.5)
   api('POST', '/v1/orders/:id/milestones', {
     body: z.object({ milestones: z.array(z.object({ title: z.string().trim().max(160), description: z.string().trim().max(1000).optional(), amount: z.string().max(24), dueDate: z.iso.date().optional() })).min(1).max(20) }),
   }, async ({ sql, params, body, user }) => {
@@ -185,7 +180,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
     return { state: to, orderState: await syncContract(sql, m.order_id) };
   });
 
-  // ---------------------------------------------------------------- variations (§9.6)
+  // variations (§9.6)
   function parseLines(lines: z.infer<typeof lineSchema>[], currency: string): VariationLine[] {
     return lines.map((l, i) => {
       const rate = parseMajor(l.rate, currency);
@@ -298,7 +293,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
   });
 }
 
-/** Payment against a milestone: only a completed one, and never more than it has left after retention. */
+/** Only a completed milestone, never more than it has left after retention. */
 export async function milestonePaymentCheck(sql: Sql, o: Row, milestoneId: string, minor: bigint) {
   const m = (await milestonesOf(sql, o.id)).find((x) => x.id === milestoneId);
   if (!m) throw badRequest('INVALID_REFERENCE', 'That milestone is not on this award.');

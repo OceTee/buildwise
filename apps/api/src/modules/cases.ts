@@ -8,14 +8,7 @@ import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { type Row } from './rows.js';
 import { act, fresh, insert, pick, ref, required, routes, rowOr404 } from './shared.js';
 
-/**
- * Trust and safety cases, R3 third slice (spec §9.10, §13.3). A contested discrepancy or a disputed order becomes a
- * case; staff triage it (severity and response target), ask the parties for information, propose and decide a
- * resolution, and a party may appeal once, decided by a different staff member. Safety cases (S1) skip triage, page
- * the on-call safety owner and show the local emergency message. Every step is in the hash-chained audit log and in
- * the case's own communication log. Parties use `route()` with RLS; staff work cases from the moderation area in
- * system context.
- */
+/** Supplier cases (spec §9.10, §13.3): one appeal, decided by someone else; safety cases (S1) skip triage and page on-call. */
 
 const caseRef = (n: number) => ref('CASE', n);
 const caseType = z.enum(CASE_TYPE_KEYS as [CaseType, ...CaseType[]]);
@@ -26,7 +19,6 @@ const times = (c: Row) => ({
   state: c.state as CaseState, severity: c.severity as Severity, openedAt: iso(c.created_at)!, ...pick(c, 'response_due_at:iso first_response_at:iso decided_at:iso appealed_at:iso'),
 });
 
-// ---------------------------------------------------------------- people on each side
 async function clientUsers(sql: Sql, orderId: string) {
   const o = await one(sql, `select o.awarded_by, r.created_by from orders o join rfqs r on r.id = o.rfq_id where o.id = $1`, [orderId]);
   return [o?.awarded_by, o?.created_by].filter(Boolean) as string[];
@@ -47,7 +39,6 @@ async function logMessage(sql: Sql, c: Row, m: { author: string | null; role: 'c
   });
 }
 
-// ---------------------------------------------------------------- opening a case
 export interface OpenCaseInput {
   order: Row;
   source: CaseSource;
@@ -58,10 +49,7 @@ export interface OpenCaseInput {
   raisedSide: CaseSide;
 }
 
-/**
- * Opens a case, or returns the one already open for the same discrepancy or order dispute. A safety case is
- * triaged by the system at once (S1, 24/7 target) and pages the on-call safety owner.
- */
+/** Opens a case, or returns the one already open for the same discrepancy or dispute. */
 export async function openCase(sql: Sql, s: Services, i: OpenCaseInput): Promise<{ id: string; number: number; reference: string; created: boolean; safety: boolean; emergencyMessage: string | null }> {
   const cfg = s.pack.cases;
   const existing = i.discrepancyId
@@ -89,7 +77,6 @@ export async function openCase(sql: Sql, s: Services, i: OpenCaseInput): Promise
   return { id, number: row.number, reference: caseRef(row.number), created: true, safety, emergencyMessage: safety ? cfg.emergencyMessage : null };
 }
 
-// ---------------------------------------------------------------- views
 async function discrepancyOf(sql: Sql, c: Row) {
   if (!c.discrepancy_id) return null;
   const x = await one(sql, `select x.*, d.number as delivery_number from delivery_discrepancies x join deliveries d on d.id = x.delivery_id where x.id = $1`, [c.discrepancy_id]);
@@ -156,7 +143,7 @@ async function partyView(sql: Sql, s: Services, c: Row, side: OrderSide, user: A
   };
 }
 
-// ---------------------------------------------------------------- party routes
+// party routes
 export function registerCases(app: FastifyInstance, s: Services) {
   const api = routes(app, s);
   const cfg = s.pack.cases;
@@ -256,7 +243,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
     return { state: to };
   });
 
-  // ---------------------------------------------------------------- staff (moderation area, system context)
+  // staff (moderation area, system context)
   api('GET', '/v1/moderation/cases', {
     auth: 'staff',
     staffRoles: STAFF_ACCESS.cases,
@@ -415,12 +402,8 @@ export function registerCases(app: FastifyInstance, s: Services) {
   });
 }
 
-// ---------------------------------------------------------------- worker: appeal windows and reminders
-/**
- * Decisions nobody appealed in time become final; overdue first responses remind staff once; a party asked for
- * information and silent past `partyReminderHours` is reminded once; received deliveries left uninspected past the
- * inspection window remind the client once. Idempotent.
- */
+// worker: appeal windows and reminders
+/** Finalises unappealed decisions; reminds (once) staff of overdue responses, silent parties and uninspected deliveries. */
 export async function runCaseTimers(sql: Sql, s: Services): Promise<{ finalized: number; staffReminders: number; partyReminders: number; inspectionReminders: number }> {
   const cfg = s.pack.cases;
   const finals = await many(sql, `update cases set state = 'final', final_at = now(), version = version + 1, updated_at = now()

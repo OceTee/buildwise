@@ -11,12 +11,7 @@ import { orderFilesOf } from './order-files.js';
 import { dec, json, q3, today, type Row } from './rows.js';
 import { act, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, orderRef, pick, ref, required, routes, rowOr404, totalStrings } from './shared.js';
 
-/**
- * Fulfilment, R3 second slice (spec §9.4, §10.4 steps 7–9, §14.1, §22.6): deliveries booked into slots, consignments
- * dispatched by the supplier, proof of delivery, inspection and discrepancies, returns, supplier invoices with a
- * three-way match and approval of variances, and record-only payments against the order. Every route goes through
- * `route()` (one transaction, RLS for the signed-in user); the rules live in `@bw/domain` `fulfilment.ts`.
- */
+/** Fulfilment (spec §9.4, §10.4 steps 7–9, §14.1, §22.6): deliveries, inspection, returns, three-way match, payments. */
 
 const decOrNull = (v: unknown) => (v == null ? null : dec(v));
 const qtyField = z.string().trim().regex(/^\d+(\.\d{1,6})?$/, 'Enter a quantity.');
@@ -24,7 +19,6 @@ const lineQty = z.object({ lineKey: z.uuid(), quantity: qtyField });
 const version = { expectedVersion: z.number().int() };
 const ACTIVE = ['confirmed', 'partially_fulfilled', 'fulfilled', 'disputed'];
 
-// ---------------------------------------------------------------- loading
 export async function loadFulfilment(sql: Sql, o: Row) {
   const rows = (table: string, order?: string) => many(sql, `select * from ${table} where order_id = $1${order ? ` order by ${order}` : ''}`, [o.id]);
   const terms = json<Row>(o.terms);
@@ -55,7 +49,7 @@ function invoiceInput(inv: Row, ilRows: Row[]): InvoiceInput {
     ...pick(inv, 'delivery_minor:big delivery_tax_rate_pct:num stated_total_minor:big'),
   };
 }
-/** Invoices billed before this one (submission order), which its quantities and delivery charge add to. */
+/** Invoices billed before this one, in submission order. */
 function priorInvoices(f: Loaded, inv: Row | null): PriorInvoice[] {
   const before = f.iRows.filter((x) => BILLED_INVOICE_STATES.includes(x.state) && (!inv || (x.id !== inv.id && (iso(x.created_at)! < iso(inv.created_at)! || (iso(x.created_at) === iso(inv.created_at) && x.id < inv.id)))));
   return before.map((x) => { const i = invoiceInput(x, f.ilRows); return { lines: i.lines.map((l) => ({ lineKey: l.lineKey, quantity: l.quantity })), deliveryMinor: i.deliveryMinor }; });
@@ -75,10 +69,7 @@ function matchJson(m: ThreeWayMatch) {
 
 const matchOf = (s: Services, f: Loaded, input: InvoiceInput, inv: Row | null) => threeWayMatch({ lines: f.lines, ...f.deliveryTerms }, f.progress, input, priorInvoices(f, inv), s.pack.fulfilment);
 
-/**
- * After anything that changes what was received, kept or billed: re-run the three-way match on open invoices and
- * move the order to partially fulfilled / fulfilled when its deliveries say so (system commands).
- */
+/** After any change to what was received, kept or billed: re-match open invoices and move the order on. */
 export async function syncOrder(sql: Sql, s: Services, orderId: string): Promise<{ state: OrderState }> {
   const o = (await one(sql, `select * from orders where id = $1`, [orderId]))!;
   const f = await loadFulfilment(sql, o);
@@ -113,7 +104,6 @@ export async function orderCloseCheck(sql: Sql, o: Row) {
   return closeBlockers(o.state, f.progress, f.iRows.map((i) => ({ state: i.state as InvoiceState })));
 }
 
-// ---------------------------------------------------------------- permissions and messages
 function allowed(who: FulfilmentActor, side: OrderSide) {
   if (who === 'system') return false;
   if (who === 'provider') return side.side === 'provider';
@@ -129,7 +119,6 @@ async function deliveryCtx(sql: Sql, user: Actor, id: string) {
   return { d, side, o: side.o };
 }
 
-/** A delivery the caller may run `command` on, at the version they read. */
 async function deliveryFor(sql: Sql, user: Actor, id: string, command: DeliveryCommand, expected: number, refusal?: string) {
   const ctx = await deliveryCtx(sql, user, id);
   if (!allowed(DELIVERY_ACTOR[command], ctx.side)) throw forbidden(refusal);
@@ -154,7 +143,6 @@ const quantities = (lines: { lineKey: string; quantity: string }[]) => lines.map
 const descriptions = (f: Loaded) => Object.fromEntries(f.lines.map((l) => [l.lineKey, l.description]));
 const lineOf = (f: Loaded, key: string | null) => f.lines.find((l) => l.lineKey === key);
 
-// ---------------------------------------------------------------- the fulfilment view
 function fulfilmentView(s: Services, side: OrderSide, f: Loaded, payments: Row[]) {
   const o = side.o;
   const money = moneyOf(s);
@@ -239,7 +227,6 @@ function fulfilmentView(s: Services, side: OrderSide, f: Loaded, payments: Row[]
   };
 }
 
-// ---------------------------------------------------------------- routes
 export function registerFulfilment(app: FastifyInstance, s: Services) {
   const api = routes(app, s);
   const cfg = s.pack.fulfilment;
@@ -257,7 +244,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     return { ...fulfilmentView(s, side, f, payments), kind: side.o.kind, files: await orderFilesOf(sql, side) };
   });
 
-  // ---------------------------------------------------------------- deliveries: book, reschedule, cancel
+  // deliveries: book, reschedule, cancel
   api('POST', '/v1/orders/:id/deliveries', {
     body: z.object({ date: z.iso.date(), slot: z.string().max(40), instructions: z.string().trim().max(1000).optional(), lines: z.array(lineQty).min(1).max(200) }),
   }, async ({ sql, params, body, user }) => {
@@ -312,7 +299,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     return { state: 'cancelled' };
   });
 
-  // ---------------------------------------------------------------- dispatch (consignment) and arrival
+  // dispatch (consignment) and arrival
   api('POST', '/v1/deliveries/:id/dispatch', {
     successStatus: 200,
     body: z.object({
@@ -348,7 +335,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     return { state: 'arrived' };
   });
 
-  // ---------------------------------------------------------------- proof of delivery: a receipt, not an acceptance (§22.6)
+  // proof of delivery: a receipt, not an acceptance (§22.6)
   api('POST', '/v1/deliveries/:id/receive', {
     successStatus: 200,
     body: z.object({
@@ -378,7 +365,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     return { state: 'received', podHash: hash, orderState: after.state, notice: RECEIPT_NOTICE };
   });
 
-  // ---------------------------------------------------------------- inspection and discrepancies
+  // inspection and discrepancies
   api('POST', '/v1/deliveries/:id/inspect', {
     successStatus: 200,
     body: z.object({
@@ -432,7 +419,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     await tellClient(sql, o, body.action === 'acknowledge' ? 'The supplier acknowledged a discrepancy' : 'The supplier contests a discrepancy', `${ref('DEL', d.number)}: ${body.note}`);
     await publish(sql, 'DiscrepancyAnswered', { orderId: o.id, discrepancyId: x.id, action: body.action });
     await act(sql, user.id, `discrepancy.${body.action}`, 'Discrepancy', x.id, { reason: body.note });
-    // A contested discrepancy becomes a supplier case (§13.3): staff look at both sides' evidence.
+    // A contested discrepancy becomes a supplier case (§13.3).
     const kind = x.kind as DiscrepancyKind;
     const opened = body.action === 'contest'
       ? await openCase(sql, s, {
@@ -461,7 +448,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     return { state: 'resolved', deliveryState: open ? d.state : 'resolved', orderState: after.state };
   });
 
-  // ---------------------------------------------------------------- returns
+  // returns
   api('POST', '/v1/orders/:id/returns', {
     body: z.object({ reason: z.string().trim().min(3).max(1000), discrepancyId: z.uuid().optional(), lines: z.array(lineQty).min(1).max(200) }),
   }, async ({ sql, params, body, user }) => {
@@ -522,7 +509,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     return { state: to, orderState: after.state };
   });
 
-  // ---------------------------------------------------------------- supplier invoices and the three-way match
+  // supplier invoices and the three-way match
   api('POST', '/v1/orders/:id/invoices', {
     body: z.object({
       invoiceNumber: z.string().trim().min(1).max(60), issuedOn: z.iso.date(), dueOn: z.iso.date().optional(), notes: z.string().trim().max(1000).optional(),
@@ -600,12 +587,11 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     else await tellProvider(sql, o, cmd === 'approve' ? 'Invoice variance approved' : 'Invoice rejected', text);
     await publish(sql, cmd === 'withdraw' ? 'SupplierInvoiceWithdrawn' : 'SupplierInvoiceDecided', { orderId: o.id, invoiceId: inv.id, state: to });
     await act(sql, user.id, `invoice.${cmd}`, 'SupplierInvoice', inv.id, { reason: body.reason, metadata: { variances: json<Row>(inv.match).variances?.map((v: Row) => v.kind) ?? [] } });
-    // Later invoices bill on top of this one; re-match them.
-    await syncOrder(sql, s, o.id);
+      await syncOrder(sql, s, o.id);
     return { state: to };
   });
 
-  // ---------------------------------------------------------------- record-only payments against the order (§14.1)
+  // record-only payments against the order (§14.1)
   api('POST', '/v1/orders/:id/payments', {
     body: z.object({
       amount: z.string().max(24), paidOn: z.iso.date(), method: z.enum(['bank_transfer', 'cash', 'card', 'mobile_money', 'cheque', 'other']),

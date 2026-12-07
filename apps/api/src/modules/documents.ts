@@ -11,7 +11,7 @@ import { inBackground } from '../platform/background.js';
 // Background work lives in platform/background.ts; re-exported for existing callers.
 export { drainBackground } from '../platform/background.js';
 
-/** Documents, revisions, the processing pipeline, takeoff geometry and RFIs (spec §10.2, §11.2, §12). */
+/** Documents, revisions, processing, takeoff and RFIs (spec §10.2, §11.2, §12). */
 
 const ALLOWED_TYPES: Record<string, { label: string; preview: 'pdf' | 'image' | 'none' }> = {
   'application/pdf': { label: 'PDF', preview: 'pdf' },
@@ -55,7 +55,6 @@ function checkRestricted(role: string, restricted: boolean) {
   if (restricted && !['owner', 'manager'].includes(role)) throw notFound('Document');
 }
 
-/** A revision and the caller's access to its project for `action`; restricted documents need an owner or manager. */
 async function revisionFor(sql: Sql, user: Actor, id: string, action: ProjectAction, restricted = true) {
   const r = await docForRevision(sql, id);
   const a = await projectAccess(sql, user, r.project_id, action);
@@ -70,7 +69,6 @@ export function downloadLink(s: Services, revisionId: string, type: string | nul
   return { url: `/v1/files/${token}`, expiresInSeconds: DOWNLOAD_TTL };
 }
 
-/** The uploaded bytes waiting in quarantine, within the size limit. */
 export async function quarantined(s: Services, revisionId: string) {
   const data = await s.storage.read(`quarantine/${revisionId}`);
   if (!data) throw conflict('UPLOAD_MISSING', 'The file has not arrived yet. Upload it again.');
@@ -81,10 +79,7 @@ export async function quarantined(s: Services, revisionId: string) {
 /** Takeoff: client estimators and reviewers measure; staff on an access session only look. */
 const canMeasure = (a: ProjectAccess) => (can(a.role, 'estimate.edit_client') || can(a.role, 'estimate.review')) && !a.viaStaffSession;
 
-/**
- * Where the browser sends the file: a presigned storage URL when the store supports it (the file never passes
- * through a function), otherwise the API's own signed upload endpoint. Either way the client then calls `complete`.
- */
+/** A presigned storage URL when the store supports one, else the API's signed upload endpoint. */
 export async function uploadTarget(s: Services, revisionId: string) {
   const key = `quarantine/${revisionId}`;
   const max = s.pack.projects.maxUploadBytes;
@@ -102,10 +97,7 @@ export async function markUploaded(s: Services, sql: Sql, rev: Row, data: Buffer
   return dup ? `${dup.title}, revision ${dup.revision_label}` : null;
 }
 
-/**
- * The processing pipeline: scan → sniff → sanitise/inspect → available (§12.2). Each step records its state;
- * a failure keeps the original and can be retried. Safe to run twice.
- */
+/** scan → sniff → sanitise/inspect → available (§12.2); a failure keeps the original for a retry. Idempotent. */
 export async function processRevision(s: Services, revisionId: string): Promise<string> {
   // Claim the revision atomically so a background run and a retry never process it twice.
   const claimed = await s.db.tx({ kind: 'system' }, (sql) => one<{ id: string }>(sql,
@@ -183,7 +175,6 @@ async function finishRevision(sql: Sql, revisionId: string) {
   await publish(sql, 'DocumentRevisionIssued', { projectId: r.project_id, documentId: r.document_id, revisionId });
 }
 
-/** The columns of a new revision awaiting its upload. */
 const newRevision = (id: string, documentId: string, projectId: string, b: { revisionLabel: string; issuedDate?: string; fileName: string; bytes: number }, userId: string) => ({
   id, document_id: documentId, project_id: projectId, revision_label: b.revisionLabel, issued_date: b.issuedDate ?? null, storage_key: `active/${id}`, original_name: b.fileName, bytes: b.bytes, uploaded_by: userId,
 });
@@ -197,7 +188,6 @@ const newRevisionFields = z.object({
 
 export function registerDocuments(app: FastifyInstance, s: Services) {
   const api = routes(app, s);
-  // ---------------------------------------------------------------- register
   api('GET', '/v1/projects/:id/documents', {}, async ({ sql, params, user }) => {
     const a = await projectAccess(sql, user, params.id, 'documents.read');
     const rows = await many(sql,
@@ -294,8 +284,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     return await uploadTarget(s, r.id);
   });
 
-  // Called by the browser after uploading. After a direct upload to storage it records the file and queues
-  // processing; after an upload through the API it simply reports the state.
+  // After a direct upload: record the file and queue processing; after one through the API, report the state.
   api('POST', '/v1/revisions/:id/complete', { successStatus: 200 }, async ({ sql, params, user }) => {
     const { r } = await revisionFor(sql, user, params.id, 'documents.upload', false);
     if (r.state !== 'awaiting_upload') return { state: r.state, duplicateOf: null };
@@ -344,7 +333,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     return { status: body.status };
   });
 
-  // ---------------------------------------------------------------- takeoff (§11.2)
+  // takeoff (§11.2)
   api('GET', '/v1/revisions/:id/takeoff', {}, async ({ sql, params, user }) => {
     const { r, a } = await revisionFor(sql, user, params.id, 'documents.read');
     const cals = await many(sql, `select * from calibrations where revision_id = $1 and current`, [r.id]);
@@ -414,7 +403,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     return { confirmed: true };
   });
 
-  // ---------------------------------------------------------------- RFIs (§10.2 step 5)
+  // RFIs (§10.2 step 5)
   api('GET', '/v1/projects/:id/rfis', {}, async ({ sql, params, user }) => {
     await projectAccess(sql, user, params.id, 'rfi.read');
     const rows = await many(sql,

@@ -8,13 +8,7 @@ import { downloadLink, markUploaded, quarantined, uploadTarget } from './documen
 import { orderSide, type OrderSide } from './parties.js';
 import { act, ref, routes, rowOr404 } from './shared.js';
 
-/**
- * Supplier uploads (R3 last slice): a proof-of-delivery photo against a delivery and a PDF of an invoice it sent.
- * The awarded supplier is not a project member, so `supplier_file_create` (a narrow security-definer function)
- * creates the project document and revision; the bytes then go through the same quarantine, malware scan, content
- * sniff and sharp pipeline as every project document (documents.ts). A photo must turn out to be an image and an
- * invoice a PDF, or the file is marked wrong-type and never shown as evidence.
- */
+/** Supplier uploads (POD photo, invoice PDF): `supplier_file_create` (security definer) since suppliers are not project members. */
 
 const PURPOSE = {
   pod_photo: { label: 'Proof-of-delivery photo', accept: (t: string | null) => !!t && t.startsWith('image/'), wrong: 'This is not a photo. Upload a JPEG, PNG or WebP image.' },
@@ -67,7 +61,6 @@ export function registerOrderFiles(app: FastifyInstance, s: Services) {
     return { fileId: fid, revisionId: rid, upload: { ...(await uploadTarget(s, rid)), complete: `/v1/order-files/${fid}/complete` } };
   });
 
-  // After the bytes arrive: record hash and size and queue the scan → sniff → sharp pipeline.
   api('POST', '/v1/order-files/:id/complete', { successStatus: 200 }, async ({ sql, params, user }) => {
     const f = await rowOr404(sql, 'order_files', params.id, 'File');
     const side = await orderSide(sql, user, f.order_id);

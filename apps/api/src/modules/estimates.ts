@@ -8,7 +8,7 @@ import { projectAccess, projectRow } from './projects.js';
 import { dec, json, type Row } from './rows.js';
 import { act, insert, invalid, moneyOf, nextNumber, pick, routes, rowOr404 } from './shared.js';
 
-/** Estimates, review workflow, catalog and rates, and record-only payments (spec §9.1, §10.3, §11, §14.1). */
+/** Estimates, review, catalog and rates, record-only payments (spec §9.1, §10.3, §11, §14.1). */
 
 /** Version states after which a new version can be started. */
 const SETTLED = ['issued', 'accepted', 'expired', 'shared', 'withdrawn', 'changes_requested'];
@@ -31,7 +31,6 @@ export function toLine(r: Row): LineInput & { key: string; rateCategory: 'volati
 }
 
 const linesOf = (sql: Sql, versionId: string) => many(sql, `select * from estimate_lines where version_id = $1 order by position, updated_at`, [versionId]);
-/** The caller's active review assignment on a version (primary or second), if any. */
 const assignmentOf = (sql: Sql, versionId: string, userId: string) =>
   one<{ kind: string }>(sql, `select kind from review_assignments where version_id = $1 and reviewer_user_id = $2 and status = 'active'`, [versionId, userId]);
 
@@ -161,7 +160,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     return { unit, gross: gross!, deductions: deductions!, measurementIds, quantitySource, rates, manualRateChanged: !!body.rates && Object.keys(body.rates).length > 0 };
   }
 
-  // ---------------------------------------------------------------- estimates and versions
+  // estimates and versions
   api('GET', '/v1/projects/:id/estimates', {}, async ({ sql, params, user }) => {
     await projectAccess(sql, user, params.id, 'estimate.read');
     const rows = await many(sql,
@@ -250,7 +249,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     return { version: v.version + 1 };
   });
 
-  // ---------------------------------------------------------------- lines (each line has its own optimistic concurrency, §11.2)
+  // lines (each line has its own optimistic concurrency, §11.2)
   api('POST', '/v1/estimate-versions/:id/lines', { body: lineFields }, async ({ sql, params, body, user }) => {
     const v = await editableVersion(sql, user, params.id);
     const f = await applyLineFields(sql, v, body, null);
@@ -339,7 +338,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     return { imported: rows.length, errors };
   });
 
-  // ---------------------------------------------------------------- client-specified: share; new versions
+  // client-specified: share; new versions
   api('POST', '/v1/estimate-versions/:id/share', { successStatus: 200 }, async ({ sql, params, user }) => {
     const v = await loadVersion(sql, params.id);
     const a = await projectAccess(sql, user, v.project_id, 'estimate.edit_client');
@@ -384,7 +383,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     return { against: { id: o.id, number: o.number }, before: m(d.beforeMinor), after: m(d.afterMinor), change: m(d.afterMinor - d.beforeMinor), rows: d.rows.map((r) => ({ ...r, before: r.before && { ...r.before, amount: m(BigInt(r.before.amountMinor)) }, after: r.after && { ...r.after, amount: m(BigInt(r.after.amountMinor)) } })), changeReason: v.change_reason };
   });
 
-  // ---------------------------------------------------------------- reviewed estimate workflow (§9.1)
+  // reviewed estimate workflow (§9.1)
   api('POST', '/v1/estimate-versions/:id/commands/:command', {
     successStatus: 200,
     params: z.object({ id: z.uuid(), command: z.enum(['submit', 'request_information', 'request_changes', 'resume', 'complete_review', 'issue', 'accept', 'withdraw']) }),
@@ -501,7 +500,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     };
   });
 
-  // ---------------------------------------------------------------- reviewer queue and assignment (staff)
+  // reviewer queue and assignment (staff)
   api('GET', '/v1/review/queue', { auth: 'staff', staffRoles: STAFF_ACCESS.estimateReview, systemContext: true }, async ({ sql, user }) => {
     if (!reviewStaff(user.staffRole)) throw forbidden();
     const waiting = await many(sql,
@@ -584,7 +583,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     return { id };
   });
 
-  // ---------------------------------------------------------------- catalog and rates (§11.3)
+  // catalog and rates (§11.3)
   api('GET', '/v1/catalog', {
     query: z.object({ q: z.string().max(80).optional(), region: z.string().max(20).optional(), unit: z.string().max(20).optional() }),
   }, async ({ sql, query }) => {
@@ -689,7 +688,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     return { considered: ls.length, added };
   });
 
-  // ---------------------------------------------------------------- record-only payments (§14.1)
+  // record-only payments (§14.1)
   api('GET', '/v1/projects/:id/payments', {}, async ({ sql, params, user }) => {
     const a = await projectAccess(sql, user, params.id, 'payments.read');
     const rows = await many(sql, `select r.*, u.display_name as recorder, k.display_name as acknowledger from payment_records r join users u on u.id = r.recorded_by left join users k on k.id = r.acknowledged_by where r.project_id = $1 order by r.paid_on desc, r.created_at desc`, [params.id]);
@@ -746,7 +745,6 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
 }
 
 const divMinor = (scaled: bigint) => (scaled + 500_000n) / 1_000_000n;
-/** Scaled minor units → a major-unit decimal string for display and editing ("11000", "12.5"). */
 const majorStr = (scaledMinor: bigint, currency: string) => formatDec(scaledMinor / 10n ** BigInt(minorDigits(currency)), 2);
 
 function toObservation(rateCategory: 'volatile' | 'general' | 'labour') {
@@ -756,10 +754,7 @@ function toObservation(rateCategory: 'volatile' | 'general' | 'labour') {
   });
 }
 
-/**
- * Freezes a version into an immutable snapshot (§8.6): lines with their calculations, totals, rate sources, and the
- * document revisions every measurement came from. The SHA-256 of its canonical JSON is stored beside it.
- */
+/** Freezes a version into an immutable, hashed snapshot with the document revisions its measurements came from (§8.6). */
 async function freeze(sql: Sql, s: Services, v: Row, rows: Row[], state: 'issued' | 'shared', userId: string) {
   const lines = rows.map((r) => lineView(r, s));
   const t = totalsView(rows, v, s);

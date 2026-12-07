@@ -5,7 +5,6 @@ import { forbidden, notFound, notify } from '../platform/platform.js';
 import { projectAccess, type ProjectAccess } from './projects.js';
 import { type Row } from './rows.js';
 
-/** Who acts on a procurement object: the client's project members or the provider organization (R3). */
 
 const ACTING = `role in ('owner', 'admin', 'member')`;
 
@@ -22,7 +21,6 @@ export async function orgUsers(sql: Sql, orgId: string) {
   return (await many<{ user_id: string }>(sql, `select user_id from org_members where org_id = $1 and ${ACTING}`, [orgId])).map((r) => r.user_id);
 }
 
-/** Notifies everyone who acts for an organization. */
 export async function notifyOrg(sql: Sql, orgId: string, n: Parameters<typeof notify>[2]) {
   await notify(sql, await orgUsers(sql, orgId), n);
 }

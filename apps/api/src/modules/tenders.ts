@@ -11,12 +11,7 @@ import { invite, invitedOrgs, notifyInvited, rfqRef, rfqRow, sealOf, sideOf, tel
 import { json, today, type Row } from './rows.js';
 import { act, fresh, insert, invalid, manages, pick, required, routes, rowOr404 } from './shared.js';
 
-/**
- * Sealed tenders for trade packages (spec §10.5, §19.2): the package, clarifications shared with every bidder, the
- * bid opening at the deadline with its register, and the evaluation (normalised price plus scored quality, with
- * evaluators' declarations of interest). Bids themselves are RFQ quote versions; sealing is enforced by row-level
- * security (`app_rfq_prices_open`), so nothing here can read a bid before the opening exists.
- */
+/** Sealed tenders (spec §10.5, §19.2). Bids are RFQ quote versions, sealed by RLS (`app_rfq_prices_open`) until the opening. */
 
 
 export const packageInput = z.object({
@@ -115,7 +110,6 @@ export async function tenderProviderExtras(sql: Sql, s: Services, r: Row, orgId:
   };
 }
 
-/** Bid responses next to the priced comparison, the evaluation and the opening register (client side only). */
 export async function tenderComparisonExtras(sql: Sql, s: Services, r: Row, columns: ComparisonColumn[], user: Actor, access: ProjectAccess) {
   const cfg = s.pack.tenders;
   const pkg = (await packageOf(sql, r.id))!;
@@ -139,11 +133,7 @@ export async function tenderComparisonExtras(sql: Sql, s: Services, r: Row, colu
   };
 }
 
-/**
- * Opens every bid together at the deadline (§10.5, §19.2). The RFQ's `opened_at` is set first (the database refuses
- * it before the deadline), which is what makes the bids readable inside this transaction; then the register is built
- * from exactly what was submitted, hashed and written once. Run by the client or by the worker at the deadline.
- */
+/** Opens every bid at the deadline: setting `opened_at` first (refused earlier by the database) makes bids readable here. */
 export async function openTender(sql: Sql, s: Services, r: Row, userId: string | null) {
   const blocker = openingBlocker(sealOf(r));
   if (blocker) throw conflict('NOT_OPENABLE', blocker);
@@ -182,8 +172,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
   }
   const tenderOnly = (r: Row) => { if (r.kind !== 'tender') throw notFound('Tender'); };
   const STALE = 'Someone else changed this tender. Reload and try again.';
-  /** A tender the caller may read: the client side or an invited bidder. */
-  async function tenderFor(sql: Sql, user: Actor, id: string) {
+    async function tenderFor(sql: Sql, user: Actor, id: string) {
     const r = await rfqRow(sql, id);
     tenderOnly(r);
     return { r, side: await sideOf(sql, user, r) };
@@ -210,7 +199,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
     return link;
   });
 
-  // ---------------------------------------------------------------- clarifications (§10.5 step 5)
+  // clarifications (§10.5 step 5)
   api('POST', '/v1/rfqs/:id/clarifications', {
     body: z.object({ question: z.string().trim().min(5).max(2000), answer: z.string().trim().min(2).max(4000).optional() }),
   }, async ({ sql, params, body, user }) => {
@@ -261,7 +250,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
     return { items: await clarifications(sql, r.id, side.side === 'client' ? { side: 'client' } : { side: 'provider', orgId: side.orgId }) };
   });
 
-  // ---------------------------------------------------------------- opening (§10.5, §19.2)
+  // opening (§10.5, §19.2)
   api('POST', '/v1/rfqs/:id/open', { successStatus: 200, body: z.object({ expectedVersion: z.number().int() }) }, async ({ sql, params, body, user }) => {
     const { r } = await manageable(sql, user, params.id);
     tenderOnly(r);
@@ -279,7 +268,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
     return o;
   });
 
-  // ---------------------------------------------------------------- evaluation (§10.5 step 4)
+  // evaluation (§10.5 step 4)
   api('POST', '/v1/rfqs/:id/declaration', { body: z.object({ conflict: z.boolean(), details: z.string().trim().max(1000).optional() }) }, async ({ sql, params, body, user }) => {
     const { r } = await manageable(sql, user, params.id);
     tenderOnly(r);
@@ -313,7 +302,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
     return { saved: body.scores.length };
   });
 
-  // ---------------------------------------------------------------- named (nominated) suppliers (§10.4 step 2)
+  // named (nominated) suppliers (§10.4 step 2)
   api('POST', '/v1/rfqs/:id/nominations', {
     successStatus: 200,
     body: z.object({ handles: z.array(z.string().trim().min(2).max(80)).min(1).max(20), remove: z.boolean().default(false) }),

@@ -8,11 +8,7 @@ import { projectAccess } from './projects.js';
 import { today, type Row } from './rows.js';
 import { act, insert, invalid, manages, pick, routes } from './shared.js';
 
-/**
- * Client supplier lists (spec §13.1.5): preferred, blocked, approved (framework) and declared conflicts of interest,
- * kept by the project's owner organization and applied to every RFQ and tender it runs. Entries are never edited;
- * they are removed with a reason and a new one added, so every sourcing decision stays traceable.
- */
+/** Client supplier lists (spec §13.1.5). Entries are never edited, only removed with a reason, so sourcing stays traceable. */
 
 export async function listEntries(sql: Sql, ownerOrgId: string): Promise<SupplierListEntry[]> {
   return (await many(sql, `select * from supplier_lists where owner_org_id = $1 and removed_at is null`, [ownerOrgId])).map((r) => ({
@@ -20,11 +16,7 @@ export async function listEntries(sql: Sql, ownerOrgId: string): Promise<Supplie
   }));
 }
 
-/**
- * Everything the sourcing screen needs for one RFQ: the owner organization's lists, the suppliers it named, and the
- * conflict-of-interest facts for each candidate (project team members who belong to the provider, a provider member
- * who reviewed the source estimate, candidates that share a member).
- */
+/** The owner organization's lists, named suppliers and each candidate's conflict-of-interest facts. */
 export async function clientPolicy(sql: Sql, rfq: Row, candidates: Pick<ProviderCandidate, 'orgId' | 'name'>[], deadline: string): Promise<SourcingPolicy> {
   const p = (await one<{ owner_org_id: string }>(sql, `select owner_org_id from projects where id = $1`, [rfq.project_id]))!;
   const orgIds = candidates.map((c) => c.orgId);

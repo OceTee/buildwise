@@ -17,11 +17,7 @@ import { day, dec, json, today, type Row } from './rows.js';
 import { act, fresh, insert, invalid, manages, moneyOf, nextNumber, orderRef, pick, ref, required, routes, rowOr404, totalDisplays, totalStrings } from './shared.js';
 import { toLine } from './estimates.js';
 
-/**
- * Structured procurement, R3 first slice (spec §3.17, §9.2–§9.4, §10.4 steps 1–7, §13.1, §13.5, §14.1): provider
- * profiles derived from storefronts, RFQs from reviewed or client-specified estimate lines, matching, sealed
- * quotes with immutable versions, normalised comparison, award and a record-only order.
- */
+/** Structured procurement (spec §3.17, §9.2–§9.4, §10.4 steps 1–7, §13.1, §13.5, §14.1). */
 
 const DAY = 86_400_000;
 const STALE_RFQ = 'Someone else changed this request. Reload and try again.';
@@ -29,10 +25,9 @@ const STALE_DRAFT = 'This draft changed in another window. Reload and try again.
 const sourcingMode = z.enum(SOURCING_MODES as [SourcingMode, ...SourcingMode[]]);
 const tenderNotOpen = () => invalid('A tender goes to invited bidders.', 'sourcingMode', 'Choose invited, approved or named suppliers.');
 
-/** Shortest response window: the pack's days, or a development-only override in minutes (e2e runs a real deadline). */
+/** The pack's days, or a development-only override in minutes (e2e runs a real deadline). */
 const minResponseMs = (s: Services, days: number) => (s.config.minResponseMinutes != null ? s.config.minResponseMinutes * 60_000 : days * DAY - 3_600_000);
 
-/** The response window for an RFQ or a tender, and whether a deadline falls outside it. */
 function responseWindow(s: Services, kind: string, deadline: Date) {
   const win = kind === 'tender' ? s.pack.tenders : s.pack.procurement;
   const t = deadline.getTime();
@@ -56,22 +51,16 @@ const replyRatePct = (s: Services, st: Row) => {
 const matchStats = (sql: Sql, s: Services, orgIds: string[]) =>
   many(sql, `select * from provider_match_stats($1::uuid[], $2, $3)`, [orgIds, s.pack.policy.reputationWindowDays, s.pack.policy.replyWindowHours]);
 
-// ---------------------------------------------------------------- loading
 export async function rfqRow(sql: Sql, id: string): Promise<Row> {
   const r = await rowOr404(sql, 'rfqs', id, 'Request for quotes');
-  // Time-based state is settled when the RFQ is read, not only by the scheduler: a passed deadline closes it and
-  // quotes past their validity expire. Row-level security limits this to what the reader may change (the client
-  // side closes; a provider expires its own quote); the views also read the state as of now (rfqStateAt).
+  // Time-based state is settled on read too; RLS limits it to what the reader may change (client closes, provider expires its own).
   if (!['published', 'closed'].includes(r.state)) return r;
   const closed = r.state === 'published' && rfqStateAt(r) === 'closed' ? await closeAtDeadline(sql, id) : 0;
   const expired = await expireQuotes(sql, id);
   return closed || expired ? (await one(sql, `select * from rfqs where id = $1`, [id]))! : r;
 }
 
-/**
- * Closes RFQs whose deadline has passed (one, or all of them for the scheduler) and tells both sides. The update
- * re-checks the state under the row lock, so a read and the scheduler never close the same RFQ twice.
- */
+/** Closes RFQs past their deadline; the update re-checks the state under the row lock, so nothing closes twice. */
 async function closeAtDeadline(sql: Sql, rfqId?: string): Promise<number> {
   const closed = await many(sql, `update rfqs set state = 'closed', closed_at = now(), close_reason = 'Deadline reached', version = version + 1, updated_at = now()
     where state = 'published' and kind = 'rfq' and deadline <= now() ${rfqId ? 'and id = $1' : ''} returning id, title, project_id, created_by`, rfqId ? [rfqId] : []);
@@ -85,7 +74,6 @@ async function closeAtDeadline(sql: Sql, rfqId?: string): Promise<number> {
   return closed.length;
 }
 
-/** Expires live quote versions past their validity date (on one RFQ, or everywhere) and tells the provider. */
 async function expireQuotes(sql: Sql, rfqId?: string): Promise<number> {
   const expired = await many<{ id: string; quote_id: string; rfq_id: string; provider_org_id: string }>(sql,
     `update quote_versions set state = 'expired', version = version + 1, updated_at = now() where state = any($1::text[]) and valid_until < current_date ${rfqId ? 'and rfq_id = $2' : ''}
@@ -117,13 +105,11 @@ async function insertLines(sql: Sql, rfqId: string, projectId: string, versionId
   }
 }
 
-/** Tells the person who raised the RFQ, with a link to it. */
 export const tellRfqOwner = (sql: Sql, r: Row, title: string, body: string) =>
   notify(sql, [r.created_by], { kind: 'rfq', title, body, link: `/projects/${r.project_id}/rfqs/${r.id}` });
 
 const linesHash = (lines: RfqLine[], deadline: string, notes: string | null) => sha256(canonicalJson({ lines: lines.map((l) => ({ ...l, quantity: formatDec(l.quantity) })), deadline, notes }));
 
-/** Organizations invited to an RFQ (not revoked; with `exceptDeclined`, still in the running). */
 export async function invitedOrgs(sql: Sql, rfqId: string, exceptDeclined = false) {
   return (await many<{ provider_org_id: string }>(sql, `select provider_org_id from rfq_invitations where rfq_id = $1 and state not in ('revoked'${exceptDeclined ? `, 'declined'` : ''})`, [rfqId]))
     .map((x) => x.provider_org_id);
@@ -131,7 +117,7 @@ export async function invitedOrgs(sql: Sql, rfqId: string, exceptDeclined = fals
 
 type Side = { side: 'client'; access: ProjectAccess } | { side: 'provider'; orgId: string; invitation: Row };
 
-/** Who is looking at an RFQ: a member of the client's project, or an invited provider. Anyone else gets a 404. */
+/** A member of the client's project, or an invited provider; anyone else gets a 404. */
 export async function sideOf(sql: Sql, user: Actor, rfq: Row): Promise<Side> {
   const access = await clientAccess(sql, user, rfq.project_id);
   if (access) return { side: 'client', access };
@@ -148,12 +134,8 @@ async function categoryInfo(sql: Sql, slug: string) {
   return { slug, name: def.name, listingType: def.listingType, slugs: [slug, ...children], rfqType: rfqTypeFor(slug, def.listingType) };
 }
 
-// ---------------------------------------------------------------- matching inputs (§13.1)
-/**
- * Candidates are sellers with a live listing in the RFQ's category. Everything a provider profile shows is derived
- * from the storefront: listings (categories, areas, service areas), verification checks, restrictions and history.
- * Fee, commission and promotion data are never passed to ranking; promotion is read only for its label.
- */
+// matching inputs (§13.1)
+/** Sellers with a live listing in the category. Fees, commission and promotion never reach ranking (promotion is a label). */
 async function candidatesFor(sql: Sql, s: Services, rfq: Row, lineText: string, clientOrgIds: string[]) {
   const cat = await categoryInfo(sql, rfq.category_slug);
   const area = findArea(s.pack, rfq.area_code);
@@ -173,7 +155,7 @@ async function candidatesFor(sql: Sql, s: Services, rfq: Row, lineText: string, 
   const stats = await matchStats(sql, s, orgIds);
   const perf = await performanceFor(sql, s, orgIds);
   const txReviews = await transactionReviewStats(sql, s, orgIds);
-  // Local price context: the median advertised per-base-unit price for the most common comparison key.
+  // Median advertised per-base-unit price for the most common comparison key.
   const keys = new Map<string, number[]>();
   for (const l of listings) if (l.per_base_minor != null && l.compare_key) keys.set(l.compare_key, [...(keys.get(l.compare_key) ?? []), Number(l.per_base_minor)]);
   const [mainKey, prices] = [...keys.entries()].sort((a, b) => b[1].length - a[1].length)[0] ?? [null, []];
@@ -230,7 +212,6 @@ async function runMatch(sql: Sql, s: Services, rfq: Row, user: Actor, deadline?:
 
 type Refusal = { orgId: string; name: string; reasons: string[] };
 
-/** Invites providers that pass hard eligibility in a fresh match run; others are refused with their reasons. */
 export async function invite(sql: Sql, s: Services, rfq: Row, user: Actor, orgIds: string[], source: 'matched' | 'quote_request', quoteRequestId: string | null = null, prior?: { id: string; result: MatchResult }) {
   const run = prior ?? await runMatch(sql, s, rfq, user);
   const invited: string[] = []; const refused: Refusal[] = [];
@@ -262,7 +243,6 @@ export async function notifyInvited(sql: Sql, rfq: Row, orgIds: string[], title:
   }
 }
 
-// ---------------------------------------------------------------- views
 function lineView(l: RfqLine) {
   return { ...pick(l, 'lineKey position section description specification unit'), unitLabel: unitLabel(l.unit), quantity: formatDec(l.quantity, 3), pack: l.pack, provenance: l.provenance };
 }
@@ -398,18 +378,16 @@ async function providerView(sql: Sql, s: Services, r: Row, side: Extract<Side, {
   };
 }
 
-/** The lines an estimate version can put out to tender, with their provenance (§10.4 step 1). */
+/** §10.4 step 1 */
 async function estimateRfqLines(sql: Sql, v: Row, lineIds?: string[]) {
   const rows = await many(sql, `select * from estimate_lines where version_id = $1 order by position`, [v.id]);
   const lines = rows.map((x) => ({ ...toLine(x), position: x.position }));
   return rfqLinesFromEstimate({ estimateId: v.estimate_id, versionId: v.id, versionNumber: v.number, ...pick(v, 'maturity state snapshot_hash'), lines }, lineIds);
 }
 
-/** Who may run an order command: ORDER_ACTOR says client, provider, either or (system) nobody. */
 const orderActor = (who: string, side: 'client' | 'provider', canClient: boolean) =>
   who === 'either' ? side === 'provider' || canClient : who === 'provider' ? side === 'provider' : who === 'client' && canClient;
 
-// ---------------------------------------------------------------- schemas
 const quantity = z.string().regex(/^\d+(\.\d{1,6})?$/);
 const lineEdit = z.object({ lineKey: z.uuid(), quantity: quantity.optional(), specification: z.string().trim().max(500).nullable().optional(), description: z.string().trim().min(2).max(300).optional(), remove: z.boolean().optional() });
 const tenderResponseSchema = z.object({
@@ -447,7 +425,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     };
   });
 
-  // ---------------------------------------------------------------- what can feed an RFQ (§10.4 step 1, §3.17)
+  // what can feed an RFQ (§10.4 step 1, §3.17)
   api('GET', '/v1/projects/:id/rfq-sources', {}, async ({ sql, params, user }) => {
     await projectAccess(sql, user, params.id, 'rfq.read');
     const vs = await many(sql, `select e.id as estimate_id, e.title, e.maturity, v.id, v.number, v.state, v.totals, v.issued_at, v.created_at,
@@ -473,7 +451,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     return { usable: true, reason: null, lines: r.lines.map((l) => ({ ...lineView(l), estimateLineId: l.provenance.estimateLineId })) };
   });
 
-  // ---------------------------------------------------------------- create (draft)
+  // create (draft)
   api('POST', '/v1/projects/:id/rfqs', {
     body: z.object({
       title: z.string().trim().min(3).max(160), categorySlug: z.string().max(60),
@@ -575,9 +553,8 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     return { ok: true };
   });
 
-  // ---------------------------------------------------------------- matching and invitations (§13.1)
-  /** The RFQ, for a project member who manages it, while it is still a draft or published. */
-  async function openForManager(sql: Sql, user: Actor, id: string, closedMessage: string) {
+  // matching and invitations (§13.1)
+    async function openForManager(sql: Sql, user: Actor, id: string, closedMessage: string) {
     const r = await rfqRow(sql, id);
     await projectAccess(sql, user, r.project_id, 'rfq.manage');
     if (!['draft', 'published'].includes(r.state)) throw conflict('INVALID_TRANSITION', closedMessage);
@@ -605,7 +582,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     return { requested: true, message: 'Our operations team will look for more suppliers and add any that pass the same checks. You stay in control of who is invited and who is awarded.' };
   });
 
-  // Operations work queue for assisted sourcing (§13.1.6). Staff see the request, not the project's documents.
+  // Assisted sourcing queue (§13.1.6): staff see the request, not the project's documents.
   api('GET', '/v1/admin/assisted-sourcing', { auth: 'staff', staffRoles: STAFF_ACCESS.marketplace, systemContext: true }, async ({ sql }) => ({
     items: (await many(sql, `select r.id, r.title, r.category_slug, r.area_code, r.deadline, r.state, r.assisted_sourcing_requested_at, r.assisted_sourcing_note,
         (select count(*)::int from rfq_invitations i where i.rfq_id = r.id and i.state <> 'revoked') as invited
@@ -613,7 +590,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       .map((r) => ({ ...pick(r, 'id title category_slug area_code deadline:iso state'), requestedAt: iso(r.assisted_sourcing_requested_at), note: r.assisted_sourcing_note, invited: r.invited })),
   }));
 
-  // ---------------------------------------------------------------- lifecycle commands (§9.2)
+  // lifecycle commands (§9.2)
   api('POST', '/v1/rfqs/:id/commands/:command', {
     successStatus: 200,
     params: z.object({ id: z.uuid(), command: z.enum(['publish', 'close', 'cancel', 'no_award']) }),
@@ -716,7 +693,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     return { versionNumber: number, changes, quotesNeedingRevision: marked };
   });
 
-  // ---------------------------------------------------------------- comparison (§10.4 step 4, §19.2 sealed quotes)
+  // comparison (§10.4 step 4, §19.2 sealed quotes)
   api('GET', '/v1/rfqs/:id/comparison', {}, async ({ sql, params, user }) => {
     const r = await rfqRow(sql, params.id);
     const access = await projectAccess(sql, user, r.project_id, 'rfq.read');
@@ -764,7 +741,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     };
   });
 
-  // ---------------------------------------------------------------- award → record-only order (§10.4 steps 6–7, §14.1)
+  // award → record-only order (§10.4 steps 6–7, §14.1)
   api('POST', '/v1/rfqs/:id/award', {
     body: z.object({ quoteVersionId: z.uuid(), expectedVersion: z.number().int(), reason: z.string().trim().max(500).optional() }),
   }, async ({ sql, params, body, user }) => {
@@ -811,7 +788,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     return { orderId, number: n, paymentNotice: RECORD_ONLY_PAYMENT_NOTICE };
   });
 
-  // ---------------------------------------------------------------- provider side: inbox, decline, quote drafts
+  // provider side: inbox, decline, quote drafts
   api('GET', '/v1/provider/rfqs', {}, async ({ sql, user }) => {
     const orgs = await myOrgIds(sql, user);
     if (!orgs.length) return { items: [], orders: [] };
@@ -829,8 +806,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     };
   });
 
-  /** The RFQ and the caller's invitation to it, for a provider. */
-  async function asProvider(sql: Sql, user: Actor, id: string) {
+    async function asProvider(sql: Sql, user: Actor, id: string) {
     const r = await rfqRow(sql, id);
     const side = await sideOf(sql, user, r);
     if (side.side !== 'provider') throw notFound('Invitation');
@@ -896,8 +872,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     if (side.side === 'provider' && side.orgId !== v.provider_org_id) throw notFound('Quote');
     return { v, r, side };
   }
-  /** A quote version of the caller's own organization. */
-  async function ownQv(sql: Sql, user: Actor, id: string) {
+    async function ownQv(sql: Sql, user: Actor, id: string) {
     const x = await loadQv(sql, user, id);
     if (x.side.side !== 'provider') throw notFound('Quote');
     return { ...x, side: x.side };
@@ -1016,8 +991,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     return { state: 'withdrawn' };
   });
 
-  /** A quote that is not a draft (for the client) or the caller's own (for a provider). */
-  async function quoteFor(sql: Sql, user: Actor, id: string) {
+    async function quoteFor(sql: Sql, user: Actor, id: string) {
     const q = await rowOr404(sql, 'quotes', id, 'Quote');
     const r = await rfqRow(sql, q.rfq_id);
     const side = await sideOf(sql, user, r);
@@ -1043,7 +1017,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
 
   api('GET', '/v1/quotes/:id/clarifications', {}, async ({ sql, params, user }) => ({ items: await clarificationsOf(sql, (await quoteFor(sql, user, params.id)).q.id) }));
 
-  // ---------------------------------------------------------------- orders (§9.4), record-only payment (§14.1)
+  // orders (§9.4), record-only payment (§14.1)
   api('GET', '/v1/orders/:id', {}, async ({ sql, params, user }) => {
     const { o, side, canManage } = await orderSide(sql, user, params.id);
     const terms = json<Row>(o.terms);
@@ -1096,7 +1070,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     return { state: after?.state ?? to, caseId: opened?.id ?? null, caseReference: opened?.reference ?? null, emergencyMessage: opened?.emergencyMessage ?? null };
   });
 
-  // ---------------------------------------------------------------- provider profile (§3.17: storefront → provider profile)
+  // provider profile (§3.17: storefront → provider profile)
   api('GET', '/v1/providers/:handle', { auth: 'public', params: z.object({ handle: z.string().min(2).max(80) }) }, async ({ sql, params }) => {
     const o = await one(sql, `select o.*, pp.accepts_rfqs, pp.capacity_note from organizations o left join provider_profiles pp on pp.org_id = o.id where o.handle = $1`, [params.handle]);
     if (!o) throw notFound('Provider');
@@ -1124,7 +1098,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       performance: {
         rfqInvitations: Number(stats.invitations ?? 0), rfqResponses: Number(stats.responses ?? 0), orders: Number(stats.awards ?? 0), replyRatePct: replyRatePct(s, stats),
         websiteReviews: { count: Number(stats.review_count ?? 0), average: stats.review_avg != null ? Math.round(Number(stats.review_avg) * 10) / 10 : null, label: 'Website reviews (from enquiries, not completed orders)' },
-        // Delivery and quote record from completed orders (R3 slice 3). Small samples are counts, not scores.
+        // Small samples are counts, not scores.
         windowDays: s.pack.performance.windowDays, minSample,
         metrics: (perf?.metrics ?? []).map((m) => pick(m, 'key label display enough sample value higherIsBetter')),
       },
@@ -1152,10 +1126,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
   });
 }
 
-/**
- * Worker step: close published RFQs at their deadline, open due tenders together with their opening record, and
- * expire quote versions past their validity.
- */
+/** Worker step: close RFQs and open tenders at their deadline, expire quotes. */
 export async function runProcurementTimers(sql: Sql, s: Services): Promise<{ closed: number; expired: number; opened: number }> {
   const closed = await closeAtDeadline(sql);
   const due = await many(sql, `select * from rfqs where state = 'published' and kind = 'tender' and opened_at is null and deadline <= now() order by deadline limit 50 for update skip locked`);

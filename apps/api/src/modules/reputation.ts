@@ -3,11 +3,7 @@ import { many, type Sql } from '../db/database.js';
 import type { Services } from '../http/route.js';
 import { json, type Row } from './rows.js';
 
-/**
- * Provider reputation from completed transactions (R3 slice 3): delivery and quote performance through the narrow
- * `provider_performance_inputs` function (dates, states and counts only), and published transaction reviews written
- * by clients. Used by the provider profile and by RFQ matching.
- */
+/** Provider reputation from completed orders and client reviews, for profiles and matching. */
 
 const arr = <T>(v: unknown): T[] => ((typeof v === 'string' ? JSON.parse(v) : v) ?? []) as T[];
 const isoOf = (v: unknown) => (v == null ? null : new Date(String(v)).toISOString());
