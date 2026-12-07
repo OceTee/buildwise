@@ -6,7 +6,7 @@ import { HABITABLE, MATERIALS, WET, type Design, type MaterialKey, type RoomKind
 import { cladAreas } from './finishes';
 import { roomArea, shapeOf, trueLength } from './shape';
 import { BUILDING_TYPES, isHouse } from './building';
-import { r1, r2, sumOf } from './num';
+import { r1, r2, step, sumOf } from './num';
 
 export type FinishBand = 'basic' | 'standard' | 'premium';
 export type CostStage = 'substructure' | 'frame' | 'walls' | 'roof' | 'openings' | 'finishes' | 'services';
@@ -162,6 +162,9 @@ export interface StructureConfig {
 const services = (people: number, m2PerPerson: number, activity: RoomServices['activity'], equipWPerM2: number, lux: number, sockets: number, m2PerSocket: number, freshLps = 8, cooled = true): RoomServices =>
   ({ people, m2PerPerson, activity, equipWPerM2, lux, sockets, m2PerSocket, freshLps, cooled });
 
+/** Rows of numbers as objects with these keys, in this order. */
+const rows = <K extends string>(keys: K[], ...vals: number[][]) => vals.map((v) => Object.fromEntries(keys.map((k, i) => [k, v[i]!])) as Record<K, number>);
+
 const dry = (lux: number, sockets = 0, m2PerSocket = 100) => services(0, 1000, 'seated', 0, lux, sockets, m2PerSocket, 0, false);
 
 /** [Proposed] concept values for a hot-humid West African coast, 230/400 V 50 Hz, metric practice. */
@@ -202,11 +205,10 @@ export const DEFAULT_MEP_CONFIG: MepConfig = {
   },
   electrical: {
     phaseV: 230, lineV: 400, powerFactor: 0.9,
-    cables: [
-      { mm2: 1.5, amps: 17.5, mvAm: 29 }, { mm2: 2.5, amps: 24, mvAm: 18 }, { mm2: 4, amps: 32, mvAm: 11 }, { mm2: 6, amps: 41, mvAm: 7.3 }, { mm2: 10, amps: 57, mvAm: 4.4 }, { mm2: 16, amps: 76, mvAm: 2.8 },
-      { mm2: 25, amps: 101, mvAm: 1.75 }, { mm2: 35, amps: 125, mvAm: 1.25 }, { mm2: 50, amps: 151, mvAm: 0.94 }, { mm2: 70, amps: 192, mvAm: 0.65 }, { mm2: 95, amps: 232, mvAm: 0.5 }, { mm2: 120, amps: 269, mvAm: 0.41 },
-      { mm2: 150, amps: 300, mvAm: 0.34 }, { mm2: 185, amps: 341, mvAm: 0.29 }, { mm2: 240, amps: 400, mvAm: 0.24 },
-    ],
+    cables: rows(
+      ['mm2', 'amps', 'mvAm'], [1.5, 17.5, 29], [2.5, 24, 18], [4, 32, 11], [6, 41, 7.3], [10, 57, 4.4], [16, 76, 2.8], [25, 101, 1.75], [35, 125, 1.25],
+      [50, 151, 0.94], [70, 192, 0.65], [95, 232, 0.5], [120, 269, 0.41], [150, 300, 0.34], [185, 341, 0.29], [240, 400, 0.24],
+    ),
     ambientFactor: 0.87, breakersA: [6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500], dropPct: { lighting: 3, power: 5 },
     ringAreaM2: 100, socketsPerRadial: 8, smallPowerWPerM2: { home: 20, other: 25 },
     cookerKw: 7, liftKw: 11,
@@ -217,17 +219,18 @@ export const DEFAULT_MEP_CONFIG: MepConfig = {
   plumbing: {
     loading: { wc: { private: 2.2, public: 5 }, basin: { private: 0.7, public: 2 }, shower: { private: 1.4, public: 3 }, sink: { private: 1.4, public: 3 }, washer: { private: 1.4, public: 3 }, tap: { private: 2, public: 2 } },
     demand: [[0, 0], [1, 0.19], [2, 0.32], [3, 0.41], [4, 0.51], [5, 0.59], [6, 0.67], [8, 0.81], [10, 0.92], [15, 1.1], [20, 1.24], [30, 1.47], [40, 1.66], [50, 1.84], [60, 2.02], [80, 2.4], [100, 2.74], [140, 3.31], [200, 4.1], [300, 5.36], [400, 6.62], [500, 7.82], [750, 10.7], [1000, 13.1], [1500, 17], [2000, 20.5], [3000, 27.3], [5000, 37.4]],
-    pipes: [{ mm: 20, boreMm: 13.2 }, { mm: 25, boreMm: 16.6 }, { mm: 32, boreMm: 21.2 }, { mm: 40, boreMm: 26.6 }, { mm: 50, boreMm: 33.2 }, { mm: 63, boreMm: 42 }, { mm: 75, boreMm: 50 }, { mm: 90, boreMm: 60 }, { mm: 110, boreMm: 73.2 }, { mm: 160, boreMm: 106 }],
+    pipes: rows(['mm', 'boreMm'], [20, 13.2], [25, 16.6], [32, 21.2], [40, 26.6], [50, 33.2], [63, 42], [75, 50], [90, 60], [110, 73.2], [160, 106]),
     maxVelocityMs: 2.2, minHeadM: 2, maxHeadM: 45, frictionMPerM: 0.04, fittingsFactor: 1.3, boosterHeadM: 20,
     hotLitresPerPersonDay: 35, hotRiseK: 32, centralHotRooms: 20, showerHeadM: 2,
   },
   drainage: {
     discharge: { wc: 2, basin: 0.5, shower: 0.6, sink: 0.8, washer: 0.8, tap: 0 }, frequency: { home: 0.5, frequent: 0.7, public: 1 },
-    stacks: [{ mm: 110, maxLps: 4 }, { mm: 160, maxLps: 9.5 }, { mm: 200, maxLps: 16 }],
-    drains: [{ mm: 110, fall: 40, maxLps: 6 }, { mm: 160, fall: 80, maxLps: 14 }, { mm: 225, fall: 100, maxLps: 32 }, { mm: 300, fall: 150, maxLps: 60 }], branches: { wc: 110, shower: 50, sink: 50, washer: 50, basin: 40 },
+    stacks: rows(['mm', 'maxLps'], [110, 4], [160, 9.5], [200, 16]),
+    drains: rows(['mm', 'fall', 'maxLps'], [110, 40, 6], [160, 80, 14], [225, 100, 32], [300, 150, 60]), branches: { wc: 110, shower: 50, sink: 50, washer: 50, basin: 40 },
     maxBranchM: 3, chamberSpacingM: 15, minDrainFallM: 0.6,
     septicLPerPerson: 180, septicBaseL: 2000, percolationSPerMm: 25, soakawayFactor: 0.25, treatmentPlantPersons: 100, boreholeClearanceM: 30, septicClearanceM: 5,
-    rainMmPerHour: 150, gutters: [{ mm: 125, maxLps: 1.9 }, { mm: 150, maxLps: 2.9 }, { mm: 200, maxLps: 5.5 }, { mm: 300, maxLps: 14 }], downpipes: [{ mm: 75, maxLps: 2.8 }, { mm: 110, maxLps: 6 }, { mm: 160, maxLps: 14 }], outletSpacingM: 12, pavedRunoff: 0.9, stormMinutes: 20,
+    rainMmPerHour: 150, gutters: rows(['mm', 'maxLps'], [125, 1.9], [150, 2.9], [200, 5.5], [300, 14]), downpipes: rows(['mm', 'maxLps'], [75, 2.8], [110, 6], [160, 14]),
+    outletSpacingM: 12, pavedRunoff: 0.9, stormMinutes: 20,
   },
   fire: {
     m2PerPerson: { 'open-office': 6, office: 6, shop: 4, hall: 1, restaurant: 1.2, lobby: 4, library: 4, warehouse: 30, gym: 4 },
@@ -322,10 +325,10 @@ export function coolingPlan(d: Design, opts: CoolingOptions, cfg: PlanningConfig
   return {
     result: { rooms, acUnits, inputKw, kwhPerDay, fans: sumOf(rooms, (r) => r.fans) },
     steps: [
-      { label: 'Cooling load per room', value: sumOf(rooms, (r) => r.loadW), unit: 'W', how: `floor area × W/m² by room type + ${c.wPerPerson} W per person + window glass × ${c.glassWPerM2} W/m² of sun through glass` },
-      { label: 'Air-conditioner units', value: acUnits, unit: 'units', how: `smallest standard size (${c.acSizesBtu.map((b) => b / 1000 + 'k').join(', ')} BTU/h) at or above each room's load` },
-      { label: 'Electrical input of all ACs together', value: inputKw, unit: 'kW', how: `cooling capacity ÷ 3,412 BTU/h per kW ÷ COP ${c.cop} (inverter units)` },
-      { label: 'Cooling energy per day', value: kwhPerDay, unit: 'kWh/day', how: `input kW × hours of use × ${c.dutyCycle} duty cycle, plus ${c.fanW} W ceiling fans` },
+      step('Cooling load per room', sumOf(rooms, (r) => r.loadW), 'W', `floor area × W/m² by room type + ${c.wPerPerson} W per person + window glass × ${c.glassWPerM2} W/m² of sun through glass`),
+      step('Air-conditioner units', acUnits, 'units', `smallest standard size (${c.acSizesBtu.map((b) => b / 1000 + 'k').join(', ')} BTU/h) at or above each room's load`),
+      step('Electrical input of all ACs together', inputKw, 'kW', `cooling capacity ÷ 3,412 BTU/h per kW ÷ COP ${c.cop} (inverter units)`),
+      step('Cooling energy per day', kwhPerDay, 'kWh/day', `input kW × hours of use × ${c.dutyCycle} duty cycle, plus ${c.fanW} W ceiling fans`),
     ],
     assumptions: [
       'Loads are rules of thumb for a hot, humid climate with a roof that is not insulated; roof insulation and shading can cut them by a quarter or more.',
@@ -358,8 +361,8 @@ export function waterPlan(d: Design, opts: WaterOptions, cfg: PlanningConfig = D
   const showers = wet.filter((r) => r.kind !== 'wc' && r.kind !== 'toilets').length + own;
   const wcCount = sumOf(wet, (r) => (r.kind === 'toilets' ? Math.max(2, Math.round((r.w * r.d) / 4)) : 1)) + own;
   const steps: CalcStep[] = [
-    { label: 'Daily water use', value: demand, unit: 'litres/day', how: `${people} people × ${w.litresPerPersonDay} L per person per day` },
-    { label: 'Storage', value: storageL, unit: 'litres', how: `${days} days of use, in standard tanks: ${tanks.map((t) => `${t} L`).join(' + ')}` },
+    step('Daily water use', demand, 'litres/day', `${people} people × ${w.litresPerPersonDay} L per person per day`),
+    step('Storage', storageL, 'litres', `${days} days of use, in standard tanks: ${tanks.map((t) => `${t} L`).join(' + ')}`),
   ];
   let pump: { hp: number; kw: number; flowM3h: number; headM: number; kwhPerDay: number } | null = null;
   if (opts.borehole) {
@@ -368,15 +371,15 @@ export function waterPlan(d: Design, opts: WaterOptions, cfg: PlanningConfig = D
     const hp = pick(w.pumpSizesHp, (1000 * 9.81 * (flowM3h / 3600) * head) / 1000 / w.pumpEfficiency / 0.746);
     pump = { hp, kw: r2(hp * 0.746), flowM3h: r2(flowM3h), headM: r1(head), kwhPerDay: r2(hp * 0.746 * w.pumpHoursPerDay) };
     steps.push(
-      { label: 'Pump flow', value: pump.flowM3h, unit: 'm³/h', how: `daily use pumped in ${w.pumpHoursPerDay} hours` },
-      { label: 'Total head', value: pump.headM, unit: 'm', how: `${w.boreholeDepthM} m borehole + ${w.tankHeightM} m tank stand, + 15% pipe friction` },
-      { label: 'Pump size', value: hp, unit: 'hp', how: `ρ·g·Q·H ÷ ${w.pumpEfficiency} efficiency, rounded up to a standard size` },
+      step('Pump flow', pump.flowM3h, 'm³/h', `daily use pumped in ${w.pumpHoursPerDay} hours`),
+      step('Total head', pump.headM, 'm', `${w.boreholeDepthM} m borehole + ${w.tankHeightM} m tank stand, + 15% pipe friction`),
+      step('Pump size', hp, 'hp', `ρ·g·Q·H ÷ ${w.pumpEfficiency} efficiency, rounded up to a standard size`),
     );
   }
   const heaters = opts.hotWater ? showers : 0;
-  if (heaters) steps.push({ label: 'Water heaters', value: heaters, unit: 'units', how: `one ${w.heaterLitres} L, ${w.heaterKw} kW heater per bathroom or ensuite` });
+  if (heaters) steps.push(step('Water heaters', heaters, 'units', `one ${w.heaterLitres} L, ${w.heaterKw} kW heater per bathroom or ensuite`));
   const septicL = Math.max(3000, people * 400);
-  steps.push({ label: 'Septic tank (indicative)', value: septicL, unit: 'litres', how: 'about 400 L per person, at least 3,000 L; the engineer sizes it with the soakaway' });
+  steps.push(step('Septic tank (indicative)', septicL, 'litres', 'about 400 L per person, at least 3,000 L; the engineer sizes it with the soakaway'));
   return {
     result: {
       people, demandLPerDay: demand, storageL, tanks, pump, heaters,
@@ -455,10 +458,10 @@ export function energyPlan(loadsIn: Load[], solar: SolarOptions, cfg: PlanningCo
   const peakKw = peakOf(loads);
   const surge = surgeOf(loads);
   const steps: CalcStep[] = [
-    { label: 'Energy per day', value: r1(daily), unit: 'kWh/day', how: 'Σ watts × quantity × hours of use ÷ 1,000' },
-    { label: 'Connected load', value: r1(connectedKw), unit: 'kW', how: 'everything switched on at once (it never is)' },
-    { label: 'Peak demand', value: r1(peakKw), unit: 'kW', how: `connected load × likelihood of running together (${Object.entries(e.simultaneity).map(([k, v]) => `${k} ${v}`).join(', ')})` },
-    { label: 'Largest starting surge', value: r1(surge), unit: 'kW', how: 'watts × surge factor of the biggest motor (fridge, pump, AC compressor)' },
+    step('Energy per day', r1(daily), 'kWh/day', 'Σ watts × quantity × hours of use ÷ 1,000'),
+    step('Connected load', r1(connectedKw), 'kW', 'everything switched on at once (it never is)'),
+    step('Peak demand', r1(peakKw), 'kW', `connected load × likelihood of running together (${Object.entries(e.simultaneity).map(([k, v]) => `${k} ${v}`).join(', ')})`),
+    step('Largest starting surge', r1(surge), 'kW', 'watts × surge factor of the biggest motor (fridge, pump, AC compressor)'),
   ];
   const warnings: string[] = [];
   const assumptions: string[] = ['Hours of use are typical; change them in the load schedule to match how you live.'];
@@ -476,11 +479,11 @@ export function energyPlan(loadsIn: Load[], solar: SolarOptions, cfg: PlanningCo
       inverterKw, dailyYieldKwh: r1(((panels * e.panelW) / 1000) * e.peakSunHours * e.performanceRatio),
     };
     steps.push(
-      { label: 'Energy the solar system covers', value: system.coveredKwh, unit: 'kWh/day', how: { essential: 'essential loads only', most: 'everything except heavy appliances', all: 'every load' }[solar.cover] },
-      { label: 'Solar array', value: system.arrayKwp, unit: 'kWp', how: `covered kWh ÷ (${e.peakSunHours} peak sun hours × ${e.performanceRatio} performance ratio), as ${panels} × ${e.panelW} W panels` },
-      { label: 'Battery, usable', value: system.batteryUsableKwh, unit: 'kWh', how: `${Math.round(e.nightShare * 100)}% of covered energy is used after dark × ${solar.autonomyDays} day(s) of autonomy ÷ ${e.roundTripEfficiency} round-trip efficiency` },
-      { label: 'Battery, nominal', value: system.batteryNominalKwh, unit: 'kWh', how: `usable ÷ ${e.batteryDoD} depth of discharge (lithium iron phosphate); ${system.batteryAh} Ah at ${e.systemVoltage} V` },
-      { label: 'Inverter', value: inverterKw, unit: 'kW', how: `peak demand of covered loads × ${e.inverterHeadroom} headroom, and at least half the largest surge; rounded to a standard size` },
+      step('Energy the solar system covers', system.coveredKwh, 'kWh/day', { essential: 'essential loads only', most: 'everything except heavy appliances', all: 'every load' }[solar.cover]),
+      step('Solar array', system.arrayKwp, 'kWp', `covered kWh ÷ (${e.peakSunHours} peak sun hours × ${e.performanceRatio} performance ratio), as ${panels} × ${e.panelW} W panels`),
+      step('Battery, usable', system.batteryUsableKwh, 'kWh', `${Math.round(e.nightShare * 100)}% of covered energy is used after dark × ${solar.autonomyDays} day(s) of autonomy ÷ ${e.roundTripEfficiency} round-trip efficiency`),
+      step('Battery, nominal', system.batteryNominalKwh, 'kWh', `usable ÷ ${e.batteryDoD} depth of discharge (lithium iron phosphate); ${system.batteryAh} Ah at ${e.systemVoltage} V`),
+      step('Inverter', inverterKw, 'kW', `peak demand of covered loads × ${e.inverterHeadroom} headroom, and at least half the largest surge; rounded to a standard size`),
     );
     assumptions.push(
       `${e.peakSunHours} peak sun hours a day on average; in the rainy season it can drop by a third, so plan a generator or grid backup for cloudy spells.`,
@@ -493,7 +496,7 @@ export function energyPlan(loadsIn: Load[], solar: SolarOptions, cfg: PlanningCo
     assumptions.push('No solar: the grid and a generator supply everything.');
   }
   const generatorKva = pick([3.5, 5, 7.5, 10, 15, 20, 30], (peakKw / 0.8) * 1.25);
-  steps.push({ label: 'Backup generator', value: generatorKva, unit: 'kVA', how: 'peak demand ÷ 0.8 power factor × 1.25 headroom' });
+  steps.push(step('Backup generator', generatorKva, 'kVA', 'peak demand ÷ 0.8 power factor × 1.25 headroom'));
   const management = [
     'Run the washing machine, water heaters and borehole pump in the middle of the day.',
     'Keep fridge, lighting, router and security on an essential circuit that is never shed.',
@@ -587,8 +590,8 @@ export function budgetPlan(d: Design, input: BudgetInput, systems: { cooling?: R
   return {
     result: { grossFloorM2: gfa, lines, stages, totalMinor: Math.round(total), lowMinor: to1000(total * (1 - band)), highMinor: to1000(total * (1 + band)), budgetMinor: input.budgetMinor, gapMinor: gap === null ? null : Math.round(gap), options },
     steps: [
-      { label: 'Building cost', value: Math.round(building / 100), unit: 'currency', how: `gross floor ${gfa} m² × rate per m² for a ${input.finish} finish` },
-      { label: 'Total with fees, permits and contingency', value: Math.round(total / 100), unit: 'currency', how: lines.map((l) => l.label).join(' + ') },
+      step('Building cost', Math.round(building / 100), 'currency', `gross floor ${gfa} m² × rate per m² for a ${input.finish} finish`),
+      step('Total with fees, permits and contingency', Math.round(total / 100), 'currency', lines.map((l) => l.label).join(' + ')),
     ] as CalcStep[],
     assumptions: [
       `Rates are illustrative for ${c.priceDate} and marked proposed; prices in your area may differ. The materials list prices actual items from live listings.`,
