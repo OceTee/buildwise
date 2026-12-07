@@ -9,14 +9,13 @@ import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { milestonePaymentCheck } from './contracts.js';
 import { orderFilesOf } from './order-files.js';
 import { dec, json, q3, today, type Row } from './rows.js';
-import { act, allow, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, oneOr404, orderRef, pick, ref, required, routes, rowOr404, totalStrings } from './shared.js';
+import { act, allow, chars, expected, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, OK, oneOr404, orderRef, pick, ref, required, routes, rowOr404, totalStrings, trimmed } from './shared.js';
 
 /** Fulfilment (spec §9.4, §10.4 steps 7–9, §14.1, §22.6): deliveries, inspection, returns, three-way match, payments. */
 
 const decOrNull = (v: unknown) => (v == null ? null : dec(v));
 const qtyField = z.string().trim().regex(/^\d+(\.\d{1,6})?$/, 'Enter a quantity.');
 const lineQty = z.object({ lineKey: z.uuid(), quantity: qtyField });
-const version = { expectedVersion: z.number().int() };
 const ACTIVE = ['confirmed', 'partially_fulfilled', 'fulfilled', 'disputed'];
 
 export async function loadFulfilment(sql: Sql, o: Row) {
@@ -246,7 +245,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
 
   // deliveries: book, reschedule, cancel
   api('POST', '/v1/orders/:id/deliveries', {
-    body: z.object({ date: z.iso.date(), slot: z.string().max(40), instructions: z.string().trim().max(1000).optional(), lines: z.array(lineQty).min(1).max(200) }),
+    body: z.object({ date: z.iso.date(), slot: chars(40), instructions: trimmed(1000).optional(), lines: z.array(lineQty).min(1).max(200) }),
   }, async ({ sql, params, body, user }) => {
     const side = await orderSide(sql, user, params.id);
     if (!side.canManage) throw side.side === 'provider' ? forbidden('The client books deliveries.') : forbidden();
@@ -276,8 +275,8 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/deliveries/:id/reschedule', {
-    successStatus: 200,
-    body: z.object({ ...version, date: z.iso.date(), slot: z.string().max(40), reason: z.string().trim().min(3).max(500) }),
+    ...OK,
+    body: z.object({ ...expected, date: z.iso.date(), slot: chars(40), reason: trimmed(500, 3) }),
   }, async ({ sql, params, body, user }) => {
     const { d, side, o } = await deliveryFor(sql, user, params.id, 'reschedule', body.expectedVersion);
     allow(deliveryMachine, d.state, 'reschedule', 'Only a delivery that has not left can be rescheduled.');
@@ -289,7 +288,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     return { state: d.state };
   });
 
-  api('POST', '/v1/deliveries/:id/cancel', { successStatus: 200, body: z.object({ ...version, reason: z.string().trim().min(3).max(500) }) }, async ({ sql, params, body, user }) => {
+  api('POST', '/v1/deliveries/:id/cancel', { ...OK, body: z.object({ ...expected, reason: trimmed(500, 3) }) }, async ({ sql, params, body, user }) => {
     const { d, side, o } = await deliveryFor(sql, user, params.id, 'cancel', body.expectedVersion);
     allow(deliveryMachine, d.state, 'cancel', 'A delivery that has arrived cannot be cancelled. Record what arrived (0 if it was refused).');
     await sql.query(`update deliveries set state = 'cancelled', cancelled_at = now(), cancel_reason = $2, version = version + 1, updated_at = now() where id = $1`, [d.id, body.reason]);
@@ -301,10 +300,10 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
 
   // dispatch (consignment) and arrival
   api('POST', '/v1/deliveries/:id/dispatch', {
-    successStatus: 200,
+    ...OK,
     body: z.object({
-      ...version, consignmentRef: z.string().trim().min(1).max(80), vehicle: z.string().trim().max(80).optional(), driverName: z.string().trim().max(80).optional(),
-      notes: z.string().trim().max(1000).optional(), lines: z.array(lineQty).min(1).max(200),
+      ...expected, consignmentRef: trimmed(80, 1), vehicle: trimmed(80).optional(), driverName: trimmed(80).optional(),
+      notes: trimmed(1000).optional(), lines: z.array(lineQty).min(1).max(200),
     }),
   }, async ({ sql, params, body, user }) => {
     const { d, o } = await deliveryFor(sql, user, params.id, 'dispatch', body.expectedVersion, 'The supplier dispatches deliveries.');
@@ -326,7 +325,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     return { state: 'dispatched' };
   });
 
-  api('POST', '/v1/deliveries/:id/arrive', { successStatus: 200, body: z.object(version) }, async ({ sql, params, body, user }) => {
+  api('POST', '/v1/deliveries/:id/arrive', { ...OK, body: z.object(expected) }, async ({ sql, params, body, user }) => {
     const { d, side, o } = await deliveryFor(sql, user, params.id, 'arrive', body.expectedVersion);
     allow(deliveryMachine, d.state, 'arrive', d.state === 'scheduled' ? 'The supplier has not dispatched this delivery yet.' : 'This delivery has already arrived.');
     await sql.query(`update deliveries set state = 'arrived', arrived_at = now(), arrived_by = $2, version = version + 1, updated_at = now() where id = $1`, [d.id, user.id]);
@@ -337,9 +336,9 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
 
   // proof of delivery: a receipt, not an acceptance (§22.6)
   api('POST', '/v1/deliveries/:id/receive', {
-    successStatus: 200,
+    ...OK,
     body: z.object({
-      ...version, receivedBy: z.string().trim().min(2).max(120), receivedAt: z.iso.datetime({ offset: true }), notes: z.string().trim().max(1000).optional(),
+      ...expected, receivedBy: trimmed(120, 2), receivedAt: z.iso.datetime({ offset: true }), notes: trimmed(1000).optional(),
       proofRevisionId: z.uuid().optional(), lines: z.array(lineQty).min(1).max(200),
     }),
   }, async ({ sql, params, body, user }) => {
@@ -367,10 +366,10 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
 
   // inspection and discrepancies
   api('POST', '/v1/deliveries/:id/inspect', {
-    successStatus: 200,
+    ...OK,
     body: z.object({
-      ...version, notes: z.string().trim().max(1000).optional(),
-      lines: z.array(z.object({ lineKey: z.uuid(), accepted: qtyField, rejected: qtyField.default('0'), kind: z.enum(DISCREPANCY_KINDS).nullable().optional(), note: z.string().trim().max(500).nullable().optional() })).min(1).max(200),
+      ...expected, notes: trimmed(1000).optional(),
+      lines: z.array(z.object({ lineKey: z.uuid(), accepted: qtyField, rejected: qtyField.default('0'), kind: z.enum(DISCREPANCY_KINDS).nullable().optional(), note: trimmed(500).nullable().optional() })).min(1).max(200),
     }),
   }, async ({ sql, params, body, user }) => {
     const { d, o } = await deliveryFor(sql, user, params.id, 'accept', body.expectedVersion, 'The client inspects deliveries.');
@@ -408,8 +407,8 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
   }
 
   api('POST', '/v1/discrepancies/:id/respond', {
-    successStatus: 200,
-    body: z.object({ action: z.enum(['acknowledge', 'contest']), note: z.string().trim().min(3).max(1000) }),
+    ...OK,
+    body: z.object({ action: z.enum(['acknowledge', 'contest']), note: trimmed(1000, 3) }),
   }, async ({ sql, params, body, user }) => {
     const { x, side, o, d } = await discrepancyCtx(sql, user, params.id);
     if (!allowed(DISCREPANCY_ACTOR[body.action], side)) throw forbidden('The supplier answers discrepancies.');
@@ -431,8 +430,8 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/discrepancies/:id/resolve', {
-    successStatus: 200,
-    body: z.object({ resolution: z.enum(RESOLUTIONS), note: z.string().trim().max(1000).optional() }),
+    ...OK,
+    body: z.object({ resolution: z.enum(RESOLUTIONS), note: trimmed(1000).optional() }),
   }, async ({ sql, params, body, user }) => {
     const { x, side, o, d } = await discrepancyCtx(sql, user, params.id);
     if (!allowed(DISCREPANCY_ACTOR.resolve, side)) throw forbidden('The client resolves discrepancies.');
@@ -450,7 +449,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
 
   // returns
   api('POST', '/v1/orders/:id/returns', {
-    body: z.object({ reason: z.string().trim().min(3).max(1000), discrepancyId: z.uuid().optional(), lines: z.array(lineQty).min(1).max(200) }),
+    body: z.object({ reason: trimmed(1000, 3), discrepancyId: z.uuid().optional(), lines: z.array(lineQty).min(1).max(200) }),
   }, async ({ sql, params, body, user }) => {
     const side = await orderSide(sql, user, params.id);
     if (!side.canManage) throw forbidden('The client requests returns.');
@@ -483,8 +482,8 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
 
   api('POST', '/v1/returns/:id/:action', {
     params: z.object({ id: z.uuid(), action: z.enum(['approve', 'reject', 'collect', 'cancel']) }),
-    successStatus: 200,
-    body: z.object({ ...version, note: z.string().trim().min(3).max(1000).optional() }),
+    ...OK,
+    body: z.object({ ...expected, note: trimmed(1000, 3).optional() }),
   }, async ({ sql, params, body, user }) => {
     const r = await rowOr404(sql, 'return_requests', params.id, 'Return');
     const side = await sideFor(sql, user, r.order_id, 'Return');
@@ -512,11 +511,11 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
   // supplier invoices and the three-way match
   api('POST', '/v1/orders/:id/invoices', {
     body: z.object({
-      invoiceNumber: z.string().trim().min(1).max(60), issuedOn: z.iso.date(), dueOn: z.iso.date().optional(), notes: z.string().trim().max(1000).optional(),
-      deliveryCharge: z.string().max(24).default('0'), deliveryTaxRatePct: z.number().min(0).max(50).default(0), statedTotal: z.string().max(24),
+      invoiceNumber: trimmed(60, 1), issuedOn: z.iso.date(), dueOn: z.iso.date().optional(), notes: trimmed(1000).optional(),
+      deliveryCharge: chars(24).default('0'), deliveryTaxRatePct: z.number().min(0).max(50).default(0), statedTotal: chars(24),
       lines: z.array(z.object({
-        lineKey: z.uuid().nullable(), description: z.string().trim().max(300).optional(), unit: z.string().max(20).optional(),
-        quantity: qtyField, unitPrice: z.string().max(24), taxRatePct: z.number().min(0).max(50).default(0),
+        lineKey: z.uuid().nullable(), description: trimmed(300).optional(), unit: chars(20).optional(),
+        quantity: qtyField, unitPrice: chars(24), taxRatePct: z.number().min(0).max(50).default(0),
       })).min(1).max(200),
     }),
   }, async ({ sql, params, body, user }) => {
@@ -568,8 +567,8 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
 
   api('POST', '/v1/invoices/:id/:action', {
     params: z.object({ id: z.uuid(), action: z.enum(['approve', 'reject', 'withdraw']) }),
-    successStatus: 200,
-    body: z.object({ ...version, reason: z.string().trim().min(3).max(1000) }),
+    ...OK,
+    body: z.object({ ...expected, reason: trimmed(1000, 3) }),
   }, async ({ sql, params, body, user }) => {
     const inv = await rowOr404(sql, 'supplier_invoices', params.id, 'Invoice');
     const side = await sideFor(sql, user, inv.order_id, 'Invoice');
@@ -593,8 +592,8 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
   // record-only payments against the order (§14.1)
   api('POST', '/v1/orders/:id/payments', {
     body: z.object({
-      amount: z.string().max(24), paidOn: z.iso.date(), method: z.enum(['bank_transfer', 'cash', 'card', 'mobile_money', 'cheque', 'other']),
-      reference: z.string().trim().max(120).optional(), invoiceId: z.uuid().optional(), proofRevisionId: z.uuid().optional(), milestoneId: z.uuid().optional(),
+      amount: chars(24), paidOn: z.iso.date(), method: z.enum(['bank_transfer', 'cash', 'card', 'mobile_money', 'cheque', 'other']),
+      reference: trimmed(120).optional(), invoiceId: z.uuid().optional(), proofRevisionId: z.uuid().optional(), milestoneId: z.uuid().optional(),
     }),
   }, async ({ sql, params, body, user }) => {
     const side = await orderSide(sql, user, params.id);
@@ -622,7 +621,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     return { id, notice: RECORD_ONLY_PAYMENT_NOTICE };
   });
 
-  api('POST', '/v1/payment-records/:id/supplier-acknowledge', { successStatus: 200 }, async ({ sql, params, user }) => {
+  api('POST', '/v1/payment-records/:id/supplier-acknowledge', OK, async ({ sql, params, user }) => {
     const p = await oneOr404(sql, `select * from payment_records where id = $1 and order_id is not null`, [params.id], 'Payment record');
     const side = await sideFor(sql, user, p.order_id, 'Payment record');
     if (side.side !== 'provider') throw forbidden('The supplier confirms receipt of a payment.');

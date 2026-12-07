@@ -6,7 +6,7 @@ import { type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { notifyOrg, orderSide, type OrderSide } from './parties.js';
 import { json, type Row } from './rows.js';
-import { act, allow, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, orderRef, pick, ref, required, routes, rowOr404 } from './shared.js';
+import { act, allow, chars, expected, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, OK, orderRef, pick, ref, required, routes, rowOr404, trimmed } from './shared.js';
 
 /** Milestones, variations and award revisions (spec §9.5, §9.6, §10.5 steps 6–7, §14.1). */
 
@@ -60,7 +60,7 @@ async function tellOther(sql: Sql, side: OrderSide, title: string, body: string)
 const minorOrNull = (v: bigint | null) => (v == null ? null : String(v));
 const linesJson = (lines: VariationLine[]) => JSON.stringify(lines.map((l) => ({ ...l, rateMinor: String(l.rateMinor) })));
 const owner = (o: Row) => ({ order_id: o.id, project_id: o.project_id, provider_org_id: o.provider_org_id });
-const lineSchema = z.object({ description: z.string().trim().min(2).max(300), quantity: z.string().regex(/^-?\d+(\.\d{1,6})?$/), unit: z.string().max(20), rate: z.string().max(24) });
+const lineSchema = z.object({ description: trimmed(300, 2), quantity: z.string().regex(/^-?\d+(\.\d{1,6})?$/), unit: chars(20), rate: chars(24) });
 
 export function registerContracts(app: FastifyInstance, s: Services) {
   const api = routes(app, s);
@@ -113,7 +113,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
 
   // milestones (§9.5)
   api('POST', '/v1/orders/:id/milestones', {
-    body: z.object({ milestones: z.array(z.object({ title: z.string().trim().max(160), description: z.string().trim().max(1000).optional(), amount: z.string().max(24), dueDate: z.iso.date().optional() })).min(1).max(20) }),
+    body: z.object({ milestones: z.array(z.object({ title: trimmed(160), description: trimmed(1000).optional(), amount: chars(24), dueDate: z.iso.date().optional() })).min(1).max(20) }),
   }, async ({ sql, params, body, user }) => {
     const side = await orderSide(sql, user, params.id);
     if (side.side !== 'client' || !side.canManage) throw forbidden('The client sets the payment milestones.');
@@ -150,9 +150,9 @@ export function registerContracts(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/milestones/:id/commands/:command', {
-    successStatus: 200,
+    ...OK,
     params: z.object({ id: z.uuid(), command: z.enum(['ready', 'start', 'claim', 'accept', 'reject', 'block', 'unblock', 'dispute', 'resolve', 'cancel']) }),
-    body: z.object({ expectedVersion: z.number().int(), reason: z.string().trim().min(3).max(1000).optional(), evidenceNote: z.string().trim().max(2000).optional() }),
+    body: z.object({ ...expected, reason: trimmed(1000, 3).optional(), evidenceNote: trimmed(2000).optional() }),
   }, async ({ sql, params, body, user }) => {
     const m = await rowOr404(sql, 'order_milestones', params.id, 'Milestone');
     const side = await orderSide(sql, user, m.order_id);
@@ -201,8 +201,8 @@ export function registerContracts(app: FastifyInstance, s: Services) {
 
   api('POST', '/v1/orders/:id/variations', {
     body: z.object({
-      title: z.string().trim().max(160), description: z.string().trim().max(4000), reason: z.string().trim().max(1000),
-      costImpact: z.string().max(24).optional(), timeImpactDays: z.number().int().optional(), lines: z.array(lineSchema).max(50).default([]), submit: z.boolean().default(false),
+      title: trimmed(160), description: trimmed(4000), reason: trimmed(1000),
+      costImpact: chars(24).optional(), timeImpactDays: z.number().int().optional(), lines: z.array(lineSchema).max(50).default([]), submit: z.boolean().default(false),
     }),
   }, async ({ sql, params, body, user }) => {
     const side = await orderSide(sql, user, params.id);
@@ -234,9 +234,9 @@ export function registerContracts(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/variations/:id/commands/:command', {
-    successStatus: 200,
+    ...OK,
     params: z.object({ id: z.uuid(), command: z.enum(['assess', 'submit', 'return', 'approve', 'reject', 'withdraw', 'instruct', 'execute', 'value']) }),
-    body: z.object({ expectedVersion: z.number().int(), note: z.string().trim().max(2000).optional(), costImpact: z.string().max(24).optional(), timeImpactDays: z.number().int().optional(), lines: z.array(lineSchema).max(50).optional() }),
+    body: z.object({ ...expected, note: trimmed(2000).optional(), costImpact: chars(24).optional(), timeImpactDays: z.number().int().optional(), lines: z.array(lineSchema).max(50).optional() }),
   }, async ({ sql, params, body, user }) => {
     const v = await rowOr404(sql, 'variations', params.id, 'Variation');
     const side = await orderSide(sql, user, v.order_id);

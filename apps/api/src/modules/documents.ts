@@ -6,7 +6,7 @@ import { clientOf, type Actor, type Services } from '../http/route.js';
 import { ApiError, badRequest, conflict, forbidden, loadSharp, notFound, notify, publish, sha256, signFileToken, sniffType, unprocessable, verifyFileToken } from '../platform/platform.js';
 import { projectAccess, type ProjectAccess } from './projects.js';
 import { day, json, type Row } from './rows.js';
-import { act, column, insert, invalid, nextNumber, oneOr404, pick, routes, rowOr404 } from './shared.js';
+import { act, chars, column, insert, invalid, nextNumber, OK, oneOr404, pick, routes, rowOr404, trimmed } from './shared.js';
 import { inBackground } from '../platform/background.js';
 // Background work lives in platform/background.ts; re-exported for existing callers.
 export { drainBackground } from '../platform/background.js';
@@ -179,9 +179,9 @@ const newRevision = (id: string, documentId: string, projectId: string, b: { rev
 });
 
 const newRevisionFields = z.object({
-  revisionLabel: z.string().trim().min(1).max(20),
+  revisionLabel: trimmed(20, 1),
   issuedDate: z.iso.date().optional(),
-  fileName: z.string().trim().min(1).max(200),
+  fileName: trimmed(200, 1),
   bytes: z.number().int().positive(),
 });
 
@@ -208,8 +208,8 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
 
   api('POST', '/v1/projects/:id/documents', {
     body: newRevisionFields.extend({
-      title: z.string().trim().min(2).max(200), number: z.string().trim().max(40).optional(),
-      docType: z.string().max(30), discipline: z.string().max(30), restricted: z.boolean().default(false),
+      title: trimmed(200, 2), number: trimmed(40).optional(),
+      docType: chars(30), discipline: chars(30), restricted: z.boolean().default(false),
     }),
   }, async ({ sql, params, body, user }) => {
     const a = await projectAccess(sql, user, params.id, 'documents.upload');
@@ -283,13 +283,13 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
   });
 
   // After a direct upload: record the file and queue processing; after one through the API, report the state.
-  api('POST', '/v1/revisions/:id/complete', { successStatus: 200 }, async ({ sql, params, user }) => {
+  api('POST', '/v1/revisions/:id/complete', OK, async ({ sql, params, user }) => {
     const { r } = await revisionFor(sql, user, params.id, 'documents.upload', false);
     if (r.state !== 'awaiting_upload') return { state: r.state, duplicateOf: null };
     return { state: 'quarantined', duplicateOf: await markUploaded(s, sql, r, await quarantined(s, r.id)) };
   });
 
-  api('POST', '/v1/revisions/:id/retry', { successStatus: 200 }, async ({ sql, params, user }) => {
+  api('POST', '/v1/revisions/:id/retry', OK, async ({ sql, params, user }) => {
     const { r } = await revisionFor(sql, user, params.id, 'documents.upload', false);
     if (r.state !== 'failed') throw conflict('NOT_RETRYABLE', 'Only failed processing can be retried.');
     inBackground(() => processRevision(s, r.id));
@@ -298,7 +298,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
 
   // Downloads: policy check first, then a short-lived signed link (§7.5).
   api('POST', '/v1/revisions/:id/file-link', {
-    successStatus: 200,
+    ...OK,
     body: z.object({ disposition: z.enum(['inline', 'attachment']).default('inline') }),
   }, async ({ sql, params, body, user }) => {
     const { r, a } = await revisionFor(sql, user, params.id, 'documents.read');
@@ -321,8 +321,8 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
 
   // Status labels are attributed to whoever set them, with their basis (§10.2 step 3).
   api('POST', '/v1/revisions/:id/status', {
-    successStatus: 200,
-    body: z.object({ status: z.string().max(30), basis: z.string().trim().min(3).max(500) }),
+    ...OK,
+    body: z.object({ status: chars(30), basis: trimmed(500, 3) }),
   }, async ({ sql, params, body, user }) => {
     const { r } = await revisionFor(sql, user, params.id, 'documents.set_status');
     if (!s.pack.projects.documentStatuses.some((x) => x.code === body.status)) throw badRequest('VALIDATION_FAILED', 'Choose a status.');
@@ -346,7 +346,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
 
   const pt = z.object({ x: z.number().finite(), y: z.number().finite() });
   api('POST', '/v1/revisions/:id/calibrations', {
-    body: z.object({ page: z.number().int().min(1), a: pt, b: pt, knownLength: z.string().max(20), knownUnit: z.enum(['m', 'mm']), check: z.object({ a: pt, b: pt, knownLength: z.string().max(20), knownUnit: z.enum(['m', 'mm']) }).nullable().optional() }),
+    body: z.object({ page: z.number().int().min(1), a: pt, b: pt, knownLength: chars(20), knownUnit: z.enum(['m', 'mm']), check: z.object({ a: pt, b: pt, knownLength: chars(20), knownUnit: z.enum(['m', 'mm']) }).nullable().optional() }),
   }, async ({ sql, params, body, user }) => {
     const r = await measurable(sql, user, params.id);
     if (r.detected_type !== 'application/pdf' || body.page > (r.pages ?? 0)) throw badRequest('INVALID_PAGE', 'Choose a page of this PDF.');
@@ -362,9 +362,9 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
 
   api('POST', '/v1/revisions/:id/measurements', {
     body: z.object({
-      page: z.number().int().min(1), kind: z.enum(['count', 'linear', 'perimeter', 'area', 'volume', 'manual']), label: z.string().trim().min(1).max(120),
-      layer: z.string().max(30).default('architectural'), points: z.array(pt).max(2000).default([]), count: z.number().int().min(1).max(100000).optional(),
-      depth: z.string().max(20).nullable().optional(), manualValue: z.string().max(30).nullable().optional(), manualUnit: z.string().max(20).nullable().optional(), formula: z.string().max(300).nullable().optional(),
+      page: z.number().int().min(1), kind: z.enum(['count', 'linear', 'perimeter', 'area', 'volume', 'manual']), label: trimmed(120, 1),
+      layer: chars(30).default('architectural'), points: z.array(pt).max(2000).default([]), count: z.number().int().min(1).max(100000).optional(),
+      depth: chars(20).nullable().optional(), manualValue: chars(30).nullable().optional(), manualUnit: chars(20).nullable().optional(), formula: chars(300).nullable().optional(),
     }),
   }, async ({ sql, params, body, user }) => {
     const r = await measurable(sql, user, params.id);
@@ -382,7 +382,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     return measurementView(m);
   });
 
-  api('DELETE', '/v1/measurements/:id', { successStatus: 200 }, async ({ sql, params, user }) => {
+  api('DELETE', '/v1/measurements/:id', OK, async ({ sql, params, user }) => {
     const m = await oneOr404(sql, `select * from measurements where id = $1 and deleted_at is null`, [params.id], 'Measurement');
     await measurable(sql, user, m.revision_id);
     const used = await one(sql, `select 1 from estimate_lines l join estimate_versions v on v.id = l.version_id where $1 = any(l.measurement_ids) and v.state not in ('draft', 'under_review', 'information_required', 'changes_requested')`, [m.id]);
@@ -391,7 +391,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     return { deleted: true };
   });
 
-  api('POST', '/v1/measurements/:id/confirm', { successStatus: 200 }, async ({ sql, params, user }) => {
+  api('POST', '/v1/measurements/:id/confirm', OK, async ({ sql, params, user }) => {
     const m = await oneOr404(sql, `select * from measurements where id = $1 and deleted_at is null`, [params.id], 'Measurement');
     await projectAccess(sql, user, m.project_id, 'estimate.review');
     await sql.query(`update measurements set confirmed = true, potentially_affected = false where id = $1`, [m.id]);
@@ -413,7 +413,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
 
   api('POST', '/v1/projects/:id/rfis', {
     body: z.object({
-      subject: z.string().trim().min(3).max(200), question: z.string().trim().min(5).max(4000),
+      subject: trimmed(200, 3), question: trimmed(4000, 5),
       revisionId: z.uuid().optional(), page: z.number().int().min(1).optional(), measurementId: z.uuid().optional(), estimateLineId: z.uuid().optional(),
       assigneeUserId: z.uuid().optional(), dueDate: z.iso.date().optional(),
     }),
@@ -445,7 +445,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/rfis/:id/entries', {
-    body: z.object({ kind: z.enum(['response', 'decision', 'note', 'question']), body: z.string().trim().min(2).max(4000), close: z.boolean().default(false) }),
+    body: z.object({ kind: z.enum(['response', 'decision', 'note', 'question']), body: trimmed(4000, 2), close: z.boolean().default(false) }),
   }, async ({ sql, params, body, user }) => {
     const r = await rowOr404(sql, 'rfis', params.id, 'RFI');
     await projectAccess(sql, user, r.project_id, 'rfi.respond');

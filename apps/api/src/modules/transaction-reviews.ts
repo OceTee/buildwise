@@ -6,7 +6,7 @@ import { type Services } from '../http/route.js';
 import { conflict, forbidden, notify, publish, unprocessable } from '../platform/platform.js';
 import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { json, type Row } from './rows.js';
-import { act, insert, pick, routes, rowOr404, staff } from './shared.js';
+import { act, insert, OK, pick, routes, rowOr404, staff, trimmed } from './shared.js';
 
 /** Transaction reviews (spec §13.4): once per side, hidden until both reviewed or the window closes; one reply. */
 
@@ -85,7 +85,7 @@ export function registerTransactionReviews(app: FastifyInstance, s: Services) {
     };
   });
 
-  api('POST', '/v1/transaction-reviews/:id/reply', { successStatus: 200, body: z.object({ body: z.string().trim().min(2).max(cfg.maxReplyChars) }) }, async ({ sql, params, body, user }) => {
+  api('POST', '/v1/transaction-reviews/:id/reply', { ...OK, body: z.object({ body: z.string().trim().min(2).max(cfg.maxReplyChars) }) }, async ({ sql, params, body, user }) => {
     const r = await rowOr404(sql, 'transaction_reviews', params.id, 'Review');
     const side = await sideFor(sql, user, r.order_id, 'Review');
     if (side.side === r.author_side) throw forbidden('You cannot reply to your own review.');
@@ -115,8 +115,8 @@ export function registerTransactionReviews(app: FastifyInstance, s: Services) {
 
   api('POST', '/v1/moderation/transaction-reviews/:id/decide', {
     ...staff(STAFF_ACCESS.moderation),
-    successStatus: 200,
-    body: z.object({ publish: z.boolean(), reasonCode: removalReason.optional(), note: z.string().trim().min(3).max(500) }),
+    ...OK,
+    body: z.object({ publish: z.boolean(), reasonCode: removalReason.optional(), note: trimmed(500, 3) }),
   }, async ({ sql, params, body, user }) => {
     const r = await rowOr404(sql, 'transaction_reviews', params.id, 'Review');
     const out = await decideTransactionReview(sql, r, user.id, body.publish ? null : body.reasonCode ?? null, body.note);

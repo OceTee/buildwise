@@ -6,7 +6,7 @@ import { type Actor, type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notFound, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { projectAccess, projectRow } from './projects.js';
 import { dec, json, type Row } from './rows.js';
-import { act, allow, column, insert, invalid, moneyOf, nextNumber, oneOr404, pick, routes, rowOr404, staff } from './shared.js';
+import { act, allow, chars, column, insert, invalid, moneyOf, nextNumber, OK, oneOr404, pick, routes, rowOr404, staff, trimmed } from './shared.js';
 
 /** Estimates, review, catalog and rates, record-only payments (spec §9.1, §10.3, §11, §14.1). */
 
@@ -109,12 +109,12 @@ async function versionView(sql: Sql, s: Services, v: Row, viewer: { role: string
 }
 
 const lineFields = z.object({
-  section: z.string().max(30), description: z.string().trim().min(2).max(300), specification: z.string().trim().max(300).nullable().optional(),
-  unit: z.string().max(20), gross: z.string().max(24).optional(), deductions: z.string().max(24).optional(), wastePct: z.number().min(0).max(100).optional(),
+  section: chars(30), description: trimmed(300, 2), specification: trimmed(300).nullable().optional(),
+  unit: chars(20), gross: chars(24).optional(), deductions: chars(24).optional(), wastePct: z.number().min(0).max(100).optional(),
   status: z.enum(['measured', 'provisional', 'excluded', 'clarification_required']).optional(),
   quantitySource: z.enum(['measurement', 'client_entered', 'imported', 'provisional_sum']).nullable().optional(),
   measurementIds: z.array(z.uuid()).max(200).optional(), rateCategory: z.enum(['volatile', 'general', 'labour']).optional(),
-  rates: z.partialRecord(z.enum(RATE_COMPONENTS), z.string().max(24).nullable()).optional(), notes: z.string().max(1000).nullable().optional(),
+  rates: z.partialRecord(z.enum(RATE_COMPONENTS), chars(24).nullable()).optional(), notes: chars(1000).nullable().optional(),
 });
 
 export function registerEstimates(app: FastifyInstance, s: Services) {
@@ -199,7 +199,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/projects/:id/estimates', {
-    body: z.object({ maturity: z.enum(['client_specified', 'reviewed_cost_plan']), title: z.string().trim().min(2).max(120) }),
+    body: z.object({ maturity: z.enum(['client_specified', 'reviewed_cost_plan']), title: trimmed(120, 2) }),
   }, async ({ sql, params, body, user }) => {
     await projectAccess(sql, user, params.id, body.maturity === 'reviewed_cost_plan' ? 'estimate.request_review' : 'estimate.edit_client');
     const p = await projectRow(sql, params.id);
@@ -236,8 +236,8 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   api('PATCH', '/v1/estimate-versions/:id', {
     body: z.object({
       expectedVersion: z.number().int().positive(), contingencyPct: z.number().min(0).max(50).optional(),
-      assumptions: z.array(z.string().trim().min(2).max(300)).max(50).optional(), exclusions: z.array(z.string().trim().min(2).max(300)).max(50).optional(),
-      changeReason: z.string().trim().max(500).nullable().optional(),
+      assumptions: z.array(trimmed(300, 2)).max(50).optional(), exclusions: z.array(trimmed(300, 2)).max(50).optional(),
+      changeReason: trimmed(500).nullable().optional(),
     }),
   }, async ({ sql, params, body, user }) => {
     const v = await editableVersion(sql, user, params.id);
@@ -265,7 +265,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   api('PATCH', '/v1/estimate-lines/:id', {
-    body: lineFields.partial().extend({ rowVersion: z.number().int().positive(), rateSourceReference: z.string().max(200).optional() }),
+    body: lineFields.partial().extend({ rowVersion: z.number().int().positive(), rateSourceReference: chars(200).optional() }),
   }, async ({ sql, params, body, user }) => {
     const l = await rowOr404(sql, 'estimate_lines', params.id, 'Line');
     const v = await editableVersion(sql, user, l.version_id);
@@ -282,7 +282,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     return lineAfter(sql, l.id);
   });
 
-  api('DELETE', '/v1/estimate-lines/:id', { successStatus: 200 }, async ({ sql, params, user }) => {
+  api('DELETE', '/v1/estimate-lines/:id', OK, async ({ sql, params, user }) => {
     const l = await rowOr404(sql, 'estimate_lines', params.id, 'Line');
     await editableVersion(sql, user, l.version_id);
     await sql.query(`delete from estimate_lines where id = $1`, [l.id]);
@@ -291,7 +291,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
 
   // Rates come from the catalog with source class and date, by the precedence rules (§11.3).
   api('POST', '/v1/estimate-lines/:id/apply-rate', {
-    successStatus: 200,
+    ...OK,
     body: z.object({ catalogItemId: z.uuid(), component: z.enum(RATE_COMPONENTS), rowVersion: z.number().int().positive(), observationId: z.uuid().optional(), reconfirm: z.boolean().default(false) }),
   }, async ({ sql, params, body, user }) => {
     const l = await rowOr404(sql, 'estimate_lines', params.id, 'Line');
@@ -318,7 +318,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
 
   // Quantity lists come in as client-specified (or reviewer draft) lines, keeping the original unit (§12.1).
   api('POST', '/v1/estimate-versions/:id/import', {
-    body: z.object({ csv: z.string().min(1).max(2_000_000), defaultSection: z.string().max(30).default('other') }),
+    body: z.object({ csv: z.string().min(1).max(2_000_000), defaultSection: chars(30).default('other') }),
   }, async ({ sql, params, body, user }) => {
     const v = await editableVersion(sql, user, params.id);
     const { rows, errors } = parseQuantityCsv(body.csv, body.defaultSection);
@@ -336,7 +336,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   // client-specified: share; new versions
-  api('POST', '/v1/estimate-versions/:id/share', { successStatus: 200 }, async ({ sql, params, user }) => {
+  api('POST', '/v1/estimate-versions/:id/share', OK, async ({ sql, params, user }) => {
     const v = await loadVersion(sql, params.id);
     const a = await projectAccess(sql, user, v.project_id, 'estimate.edit_client');
     if (v.maturity !== 'client_specified' || v.state !== 'draft' || !managerRole(a.role)) throw conflict('NOT_SHAREABLE', 'Only a draft client-specified estimate can be shared.');
@@ -346,7 +346,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     return { state: 'shared' };
   });
 
-  api('POST', '/v1/estimates/:id/versions', { body: z.object({ changeReason: z.string().trim().min(3).max(500) }) }, async ({ sql, params, body, user }) => {
+  api('POST', '/v1/estimates/:id/versions', { body: z.object({ changeReason: trimmed(500, 3) }) }, async ({ sql, params, body, user }) => {
     const e = await one(sql, `select * from estimates where id = $1`, [params.id]);
     if (!e || e.maturity === 'indicative') throw notFound('Estimate');
     const a = await projectAccess(sql, user, e.project_id, 'estimate.edit_client');
@@ -382,9 +382,9 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
 
   // reviewed estimate workflow (§9.1)
   api('POST', '/v1/estimate-versions/:id/commands/:command', {
-    successStatus: 200,
+    ...OK,
     params: z.object({ id: z.uuid(), command: z.enum(['submit', 'request_information', 'request_changes', 'resume', 'complete_review', 'issue', 'accept', 'withdraw']) }),
-    body: z.object({ expectedVersion: z.number().int().positive(), message: z.string().trim().max(4000).optional(), lineId: z.uuid().optional() }),
+    body: z.object({ expectedVersion: z.number().int().positive(), message: trimmed(4000).optional(), lineId: z.uuid().optional() }),
   }, async ({ sql, params, body, user }) => {
     const v = await loadVersion(sql, params.id);
     if (v.maturity !== 'reviewed_cost_plan') throw conflict('INVALID_TRANSITION', 'This estimate does not go through review.');
@@ -457,7 +457,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/estimate-versions/:id/qa-acknowledgements', {
-    body: z.object({ key: z.string().max(120), reason: z.string().trim().min(5).max(500) }),
+    body: z.object({ key: chars(120), reason: trimmed(500, 5) }),
   }, async ({ sql, params, body, user }) => {
     const v = await loadVersion(sql, params.id);
     if ((await assignmentOf(sql, v.id, user.id))?.kind !== 'primary') throw notFound('Estimate');
@@ -469,8 +469,8 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/estimate-versions/:id/second-review', {
-    successStatus: 200,
-    body: z.object({ approve: z.boolean(), note: z.string().trim().min(5).max(2000) }),
+    ...OK,
+    body: z.object({ approve: z.boolean(), note: trimmed(2000, 5) }),
   }, async ({ sql, params, body, user }) => {
     const v = await loadVersion(sql, params.id);
     if ((await assignmentOf(sql, v.id, user.id))?.kind !== 'second') throw notFound('Estimate');
@@ -564,7 +564,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
 
   api('POST', '/v1/admin/reviewer-qualifications', {
     ...staff(STAFF_ACCESS.admin),
-    body: z.object({ userId: z.uuid(), classCode: z.string().max(40), credential: z.string().trim().min(3).max(200), validUntil: z.iso.date().optional() }),
+    body: z.object({ userId: z.uuid(), classCode: chars(40), credential: trimmed(200, 3), validUntil: z.iso.date().optional() }),
   }, async ({ sql, body, user }) => {
     if (user.staffRole !== 'ops_admin') throw forbidden('Only operations admins record reviewer qualifications.');
     if (!s.pack.projects.classes.some((c) => c.code === body.classCode)) throw badRequest('VALIDATION_FAILED', 'Unknown project class.');
@@ -578,7 +578,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
 
   // catalog and rates (§11.3)
   api('GET', '/v1/catalog', {
-    query: z.object({ q: z.string().max(80).optional(), region: z.string().max(20).optional(), unit: z.string().max(20).optional() }),
+    query: z.object({ q: chars(80).optional(), region: chars(20).optional(), unit: chars(20).optional() }),
   }, async ({ sql, query }) => {
     const items = await many(sql, `select * from catalog_items where status = 'active' and ($1::text is null or name ilike '%' || $1 || '%' or code ilike '%' || $1 || '%') and ($2::text is null or unit = $2) order by section, name limit 100`, [query.q ?? null, query.unit ?? null]);
     const obs = items.length ? await many(sql, `select o.* from rate_observations o where o.catalog_item_id = any($1::uuid[]) and ($2::text is null or region_code = $2)`, [items.map((i) => i.id), query.region ?? null]) : [];
@@ -609,7 +609,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
 
   api('POST', '/v1/admin/catalog-items', {
     ...staff(STAFF_ACCESS.admin),
-    body: z.object({ code: z.string().trim().regex(/^[a-z0-9-]{2,40}$/), name: z.string().trim().min(2).max(160), section: z.string().max(30), unit: z.string().max(20), rateCategory: z.enum(['volatile', 'general', 'labour']), specification: z.string().max(300).optional() }),
+    body: z.object({ code: z.string().trim().regex(/^[a-z0-9-]{2,40}$/), name: trimmed(160, 2), section: chars(30), unit: chars(20), rateCategory: z.enum(['volatile', 'general', 'labour']), specification: chars(300).optional() }),
   }, async ({ sql, body, user }) => {
     if (user.staffRole !== 'ops_admin') throw forbidden('Only operations admins manage the catalog.');
     if (await one(sql, `select 1 from catalog_items where code = $1`, [body.code])) throw conflict('CODE_EXISTS', 'That code is already used.');
@@ -625,8 +625,8 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   api('POST', '/v1/admin/rate-observations', {
     ...staff(STAFF_ACCESS.estimateReview),
     body: z.object({
-      catalogItemId: z.uuid(), regionCode: z.string().max(20), sourceClass: z.enum(SOURCE_CLASSES), rate: z.string().max(24),
-      observedAt: z.iso.date(), validUntil: z.iso.date().optional(), includesDelivery: z.boolean().default(false), includesTax: z.boolean().default(false), reference: z.string().trim().min(3).max(300),
+      catalogItemId: z.uuid(), regionCode: chars(20), sourceClass: z.enum(SOURCE_CLASSES), rate: chars(24),
+      observedAt: z.iso.date(), validUntil: z.iso.date().optional(), includesDelivery: z.boolean().default(false), includesTax: z.boolean().default(false), reference: trimmed(300, 3),
     }),
   }, async ({ sql, body, user }) => {
     if (!reviewStaff(user.staffRole)) throw forbidden();
@@ -648,7 +648,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   // Website prices become rate evidence: only live listings with a fresh price and a comparable unit (§3.17, §11.3).
   api('POST', '/v1/admin/rate-observations/from-listings', {
     ...staff(STAFF_ACCESS.estimateReview),
-    body: z.object({ catalogItemId: z.uuid(), categorySlug: z.string().max(60) }),
+    body: z.object({ catalogItemId: z.uuid(), categorySlug: chars(60) }),
   }, async ({ sql, body, user }) => {
     if (!reviewStaff(user.staffRole)) throw forbidden();
     const item = await rowOr404(sql, 'catalog_items', body.catalogItemId, 'Catalog item');
@@ -693,7 +693,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/projects/:id/payments', {
-    body: z.object({ payee: z.string().trim().min(2).max(160), description: z.string().trim().min(2).max(300), amount: z.string().max(24), paidOn: z.iso.date(), method: z.enum(['bank_transfer', 'cash', 'card', 'mobile_money', 'cheque', 'other']), reference: z.string().trim().max(120).optional(), proofRevisionId: z.uuid().optional() }),
+    body: z.object({ payee: trimmed(160, 2), description: trimmed(300, 2), amount: chars(24), paidOn: z.iso.date(), method: z.enum(['bank_transfer', 'cash', 'card', 'mobile_money', 'cheque', 'other']), reference: trimmed(120).optional(), proofRevisionId: z.uuid().optional() }),
   }, async ({ sql, params, body, user }) => {
     await projectAccess(sql, user, params.id, 'payments.record');
     const minor = parseMajor(body.amount, s.pack.currency);
@@ -711,9 +711,9 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/payment-records/:id/:action', {
-    successStatus: 200,
+    ...OK,
     params: z.object({ id: z.uuid(), action: z.enum(['acknowledge', 'void']) }),
-    body: z.object({ reason: z.string().trim().min(3).max(300).optional() }),
+    body: z.object({ reason: trimmed(300, 3).optional() }),
   }, async ({ sql, params, body, user }) => {
     const r = await rowOr404(sql, 'payment_records', params.id, 'Payment record');
     const a = await projectAccess(sql, user, r.project_id, 'payments.read');

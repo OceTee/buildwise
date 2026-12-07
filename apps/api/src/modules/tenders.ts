@@ -9,17 +9,17 @@ import { projectAccess, type ProjectAccess } from './projects.js';
 import { myOrgIds, notifyOrg } from './parties.js';
 import { invite, invitedOrgs, notifyInvited, rfqRef, rfqRow, sealOf, sideOf, tellRfqOwner } from './procurement.js';
 import { json, today, type Row } from './rows.js';
-import { act, fresh, insert, invalid, manages, oneOr404, pick, required, routes, rowOr404 } from './shared.js';
+import { act, chars, expected, fresh, insert, invalid, manages, OK, oneOr404, pick, required, routes, rowOr404, trimmed } from './shared.js';
 
 /** Sealed tenders (spec §10.5, §19.2). Bids are RFQ quote versions, sealed by RLS (`app_rfq_prices_open`) until the opening. */
 
 export const packageInput = z.object({
-  scope: z.string().trim().min(1).max(8000),
+  scope: trimmed(8000, 1),
   siteVisitRequired: z.boolean().default(false),
-  siteVisitNote: z.string().trim().max(1000).nullable().optional(),
+  siteVisitNote: trimmed(1000).nullable().optional(),
   startDate: z.iso.date().nullable().optional(),
   finishDate: z.iso.date().nullable().optional(),
-  conditions: z.string().trim().max(5000).nullable().optional(),
+  conditions: trimmed(5000).nullable().optional(),
   requiredChecks: z.array(z.enum(['identity_contact', 'business_registration', 'professional_credential', 'trade_reference', 'stock_evidence'])).max(5).default([]),
   retentionPct: z.number().min(0).max(100).optional(),
   responseFields: z.array(z.enum(TENDER_FIELD_KEYS as [TenderField, ...TenderField[]])).max(10).optional(),
@@ -176,7 +176,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
     return { r, side: await sideOf(sql, user, r) };
   }
 
-  api('PUT', '/v1/rfqs/:id/package', { body: packageInput.extend({ expectedVersion: z.number().int() }) }, async ({ sql, params, body, user }) => {
+  api('PUT', '/v1/rfqs/:id/package', { body: packageInput.extend(expected) }, async ({ sql, params, body, user }) => {
     const { r } = await manageable(sql, user, params.id);
     tenderOnly(r);
     if (r.state !== 'draft') throw conflict('NOT_DRAFT', 'The package is fixed once the tender is published. Publish a clarification or revise the tender instead.');
@@ -187,7 +187,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
   });
 
   // Bidders download the issued scope documents through the tender, never through the project.
-  api('POST', '/v1/rfqs/:id/documents/:revisionId/link', { params: z.object({ id: z.uuid(), revisionId: z.uuid() }), successStatus: 200 }, async ({ sql, params, user }) => {
+  api('POST', '/v1/rfqs/:id/documents/:revisionId/link', { params: z.object({ id: z.uuid(), revisionId: z.uuid() }), ...OK }, async ({ sql, params, user }) => {
     const { r, side } = await tenderFor(sql, user, params.id);
     if (side.side === 'provider' && r.state === 'draft') throw notFound('Tender');
     const d = (await packageOf(sql, r.id))?.documents.find((x) => x.revisionId === params.revisionId);
@@ -199,7 +199,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
 
   // clarifications (§10.5 step 5)
   api('POST', '/v1/rfqs/:id/clarifications', {
-    body: z.object({ question: z.string().trim().min(5).max(2000), answer: z.string().trim().min(2).max(4000).optional() }),
+    body: z.object({ question: trimmed(2000, 5), answer: trimmed(4000, 2).optional() }),
   }, async ({ sql, params, body, user }) => {
     const r = await rfqRow(sql, params.id);
     tenderOnly(r);
@@ -232,7 +232,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
     await publish(sql, 'TenderClarificationPublished', { rfqId: r.id, bidders: orgs.length });
   }
 
-  api('POST', '/v1/tender-clarifications/:id/answer', { successStatus: 200, body: z.object({ answer: z.string().trim().min(2).max(4000) }) }, async ({ sql, params, body, user }) => {
+  api('POST', '/v1/tender-clarifications/:id/answer', { ...OK, body: z.object({ answer: trimmed(4000, 2) }) }, async ({ sql, params, body, user }) => {
     const c = await rowOr404(sql, 'tender_clarifications', params.id, 'Clarification');
     const { r } = await manageable(sql, user, c.rfq_id);
     if (r.state !== 'published') throw conflict('NOT_OPEN', 'This tender is no longer open.');
@@ -249,7 +249,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
   });
 
   // opening (§10.5, §19.2)
-  api('POST', '/v1/rfqs/:id/open', { successStatus: 200, body: z.object({ expectedVersion: z.number().int() }) }, async ({ sql, params, body, user }) => {
+  api('POST', '/v1/rfqs/:id/open', { ...OK, body: z.object(expected) }, async ({ sql, params, body, user }) => {
     const { r } = await manageable(sql, user, params.id);
     tenderOnly(r);
     fresh(r, body.expectedVersion, STALE);
@@ -267,7 +267,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
   });
 
   // evaluation (§10.5 step 4)
-  api('POST', '/v1/rfqs/:id/declaration', { body: z.object({ conflict: z.boolean(), details: z.string().trim().max(1000).optional() }) }, async ({ sql, params, body, user }) => {
+  api('POST', '/v1/rfqs/:id/declaration', { body: z.object({ conflict: z.boolean(), details: trimmed(1000).optional() }) }, async ({ sql, params, body, user }) => {
     const { r } = await manageable(sql, user, params.id);
     tenderOnly(r);
     if (body.conflict && (!body.details || body.details.length < 5)) throw required('details', 'Describe the conflict of interest.');
@@ -280,7 +280,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
   });
 
   api('PUT', '/v1/rfqs/:id/scores', {
-    body: z.object({ quoteId: z.uuid(), scores: z.array(z.object({ criterion: z.string().max(40), score: z.number().int(), note: z.string().trim().max(1000).optional() })).min(1).max(10) }),
+    body: z.object({ quoteId: z.uuid(), scores: z.array(z.object({ criterion: chars(40), score: z.number().int(), note: trimmed(1000).optional() })).min(1).max(10) }),
   }, async ({ sql, params, body, user }) => {
     const { r } = await manageable(sql, user, params.id);
     tenderOnly(r);
@@ -301,8 +301,8 @@ export function registerTenders(app: FastifyInstance, s: Services) {
 
   // named (nominated) suppliers (§10.4 step 2)
   api('POST', '/v1/rfqs/:id/nominations', {
-    successStatus: 200,
-    body: z.object({ handles: z.array(z.string().trim().min(2).max(80)).min(1).max(20), remove: z.boolean().default(false) }),
+    ...OK,
+    body: z.object({ handles: z.array(trimmed(80, 2)).min(1).max(20), remove: z.boolean().default(false) }),
   }, async ({ sql, params, body, user }) => {
     const { r } = await manageable(sql, user, params.id);
     if (r.sourcing_mode !== 'nominated') throw conflict('NOT_NOMINATED_MODE', 'Switch the request to “Suppliers you name” first.');

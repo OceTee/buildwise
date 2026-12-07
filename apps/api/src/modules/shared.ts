@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import type { ZodType } from 'zod';
+import { z, type ZodType } from 'zod';
 import { formatMoney, orderMachine, type OrderCommand, type StaffRole } from '@bw/domain';
 import { count, iso, many, one, type Sql } from '../db/database.js';
 import { idParams, route, type RouteDef, type Services } from '../http/route.js';
@@ -19,6 +19,15 @@ export const routes = (app: FastifyInstance, s: Services) =>
     method: RouteDef<B, Q, P, A>['method'], url: string, opts: Omit<RouteDef<B, Q, P, A>, 'method' | 'url' | 'auth' | 'handler'> & { auth?: A },
     handler: RouteDef<B, Q, P, A>['handler'],
   ) => route(app, s, { method, url, auth: 'user' as A, params: (url.includes(':id') ? idParams : undefined) as P, ...opts, handler });
+
+/** A trimmed string of at most `max` characters (and at least `min`). */
+export const trimmed = (max: number, min?: number) => (min == null ? z.string().trim() : z.string().trim().min(min)).max(max);
+/** A string of at most `max` characters. */
+export const chars = (max: number) => z.string().max(max);
+/** The version the caller read (optimistic concurrency). */
+export const expected = { expectedVersion: z.number().int() };
+/** Options of a POST that answers 200 rather than 201. */
+export const OK = { successStatus: 200 } as const;
 
 /** Options of a staff route: who may call it, in system context. */
 export const staff = (staffRoles: readonly StaffRole[]) => ({ auth: 'staff' as const, staffRoles, systemContext: true });

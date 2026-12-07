@@ -6,7 +6,7 @@ import { type Services } from '../http/route.js';
 import { conflict, forbidden, unprocessable } from '../platform/platform.js';
 import { downloadLink, markUploaded, quarantined, uploadTarget } from './documents.js';
 import { orderSide, type OrderSide } from './parties.js';
-import { act, oneOr404, pick, ref, routes, rowOr404 } from './shared.js';
+import { act, OK, oneOr404, pick, ref, routes, rowOr404, trimmed } from './shared.js';
 
 /** Supplier uploads (POD photo, invoice PDF): `supplier_file_create` (security definer) since suppliers are not project members. */
 
@@ -38,7 +38,7 @@ export function registerOrderFiles(app: FastifyInstance, s: Services) {
   api('POST', '/v1/orders/:id/files', {
     body: z.object({
       purpose: z.enum(['pod_photo', 'invoice_pdf']), deliveryId: z.uuid().optional(), invoiceId: z.uuid().optional(),
-      fileName: z.string().trim().min(1).max(200), bytes: z.number().int().positive(),
+      fileName: trimmed(200, 1), bytes: z.number().int().positive(),
     }),
   }, async ({ sql, params, body, user }) => {
     const side = await orderSide(sql, user, params.id);
@@ -61,7 +61,7 @@ export function registerOrderFiles(app: FastifyInstance, s: Services) {
     return { fileId: fid, revisionId: rid, upload: { ...(await uploadTarget(s, rid)), complete: `/v1/order-files/${fid}/complete` } };
   });
 
-  api('POST', '/v1/order-files/:id/complete', { successStatus: 200 }, async ({ sql, params, user }) => {
+  api('POST', '/v1/order-files/:id/complete', OK, async ({ sql, params, user }) => {
     const f = await rowOr404(sql, 'order_files', params.id, 'File');
     const side = await orderSide(sql, user, f.order_id);
     if (side.side !== 'provider') throw forbidden();
@@ -73,7 +73,7 @@ export function registerOrderFiles(app: FastifyInstance, s: Services) {
     return { state: 'quarantined' };
   });
 
-  api('POST', '/v1/order-files/:id/link', { successStatus: 200 }, async ({ sql, params, user }) => {
+  api('POST', '/v1/order-files/:id/link', OK, async ({ sql, params, user }) => {
     const f = await oneOr404(sql, `select f.*, r.state, r.detected_type, r.original_name from order_files f join document_revisions r on r.id = f.revision_id where f.id = $1`, [params.id], 'File');
     const side = await orderSide(sql, user, f.order_id);
     if (f.state !== 'available' || !PURPOSE[f.purpose as Purpose].accept(f.detected_type)) throw conflict('NOT_AVAILABLE', 'This file is not available.');

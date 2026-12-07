@@ -6,7 +6,7 @@ import { type Services } from '../http/route.js';
 import { conflict, forbidden, unprocessable } from '../platform/platform.js';
 import { projectAccess } from './projects.js';
 import { today, type Row } from './rows.js';
-import { act, column, insert, invalid, manages, oneOr404, pick, routes } from './shared.js';
+import { act, chars, column, insert, invalid, manages, OK, oneOr404, pick, routes, trimmed } from './shared.js';
 
 /** Client supplier lists (spec §13.1.5). Entries are never edited, only removed with a reason, so sourcing stays traceable. */
 
@@ -63,8 +63,8 @@ export function registerSupplierLists(app: FastifyInstance, s: Services) {
 
   api('POST', '/v1/projects/:id/supplier-lists', {
     body: z.object({
-      handle: z.string().trim().min(2).max(80), kind: z.enum(SUPPLIER_LIST_KINDS as [SupplierListKind, ...SupplierListKind[]]),
-      categorySlugs: z.array(z.string().max(60)).max(20).default([]), validFrom: z.iso.date().optional(), validUntil: z.iso.date().optional(), reason: z.string().trim().max(500).optional(),
+      handle: trimmed(80, 2), kind: z.enum(SUPPLIER_LIST_KINDS as [SupplierListKind, ...SupplierListKind[]]),
+      categorySlugs: z.array(chars(60)).max(20).default([]), validFrom: z.iso.date().optional(), validUntil: z.iso.date().optional(), reason: trimmed(500).optional(),
     }),
   }, async ({ sql, params, body, user }) => {
     const a = await projectAccess(sql, user, params.id, 'suppliers.manage');
@@ -96,8 +96,8 @@ export function registerSupplierLists(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/supplier-lists/:id/remove', {
-    successStatus: 200,
-    body: z.object({ projectId: z.uuid(), reason: z.string().trim().min(3).max(500) }),
+    ...OK,
+    body: z.object({ projectId: z.uuid(), reason: trimmed(500, 3) }),
   }, async ({ sql, params, body, user }) => {
     const a = await projectAccess(sql, user, body.projectId, 'suppliers.manage');
     if (a.viaStaffSession) throw forbidden();

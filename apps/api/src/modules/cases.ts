@@ -6,7 +6,7 @@ import { type Actor, type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notFound, notify, publish, unprocessable } from '../platform/platform.js';
 import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { type Row } from './rows.js';
-import { act, allow, column, fresh, insert, oneOr404, pick, ref, required, routes, rowOr404, staff } from './shared.js';
+import { act, allow, column, expected, fresh, insert, OK, oneOr404, pick, ref, required, routes, rowOr404, staff, trimmed } from './shared.js';
 
 /** Supplier cases (spec §9.10, §13.3): one appeal, decided by someone else; safety cases (S1) skip triage and page on-call. */
 
@@ -166,7 +166,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/orders/:id/cases', {
-    body: z.object({ type: caseType, summary: z.string().trim().min(10).max(2000), discrepancyId: z.uuid().optional() }),
+    body: z.object({ type: caseType, summary: trimmed(2000, 10), discrepancyId: z.uuid().optional() }),
   }, async ({ sql, params, body, user }) => {
     const side = await orderSide(sql, user, params.id);
     if (!canAct(side)) throw forbidden('Only the project owner or a manager can raise a case for the client.');
@@ -182,7 +182,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
     return partyView(sql, s, c, side, user);
   });
 
-  api('POST', '/v1/cases/:id/messages', { body: z.object({ body: z.string().trim().min(2).max(4000) }) }, async ({ sql, params, body, user }) => {
+  api('POST', '/v1/cases/:id/messages', { body: z.object({ body: trimmed(4000, 2) }) }, async ({ sql, params, body, user }) => {
     const { c, side } = await partyCase(sql, user, params.id);
     if (!canAct(side)) throw forbidden();
     if (c.state === 'final') throw conflict('CASE_FINAL', 'This case is closed.');
@@ -203,7 +203,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
     return { state };
   });
 
-  api('POST', '/v1/cases/:id/evidence', { body: z.object({ revisionId: z.uuid(), note: z.string().trim().max(500).optional() }) }, async ({ sql, params, body, user }) => {
+  api('POST', '/v1/cases/:id/evidence', { body: z.object({ revisionId: z.uuid(), note: trimmed(500).optional() }) }, async ({ sql, params, body, user }) => {
     const { c, side } = await partyCase(sql, user, params.id);
     if (side.side !== 'client' || !side.canManage) throw forbidden('The client attaches project documents as evidence. The supplier can describe its evidence in a message.');
     if (c.state === 'final') throw conflict('CASE_FINAL', 'This case is closed.');
@@ -223,8 +223,8 @@ export function registerCases(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/cases/:id/appeal', {
-    successStatus: 200,
-    body: z.object({ statement: z.string().trim().min(10).max(2000), expectedVersion: z.number().int() }),
+    ...OK,
+    body: z.object({ statement: trimmed(2000, 10), ...expected }),
   }, async ({ sql, params, body, user }) => {
     const { c, side } = await partyCase(sql, user, params.id);
     fresh(c, body.expectedVersion, 'This case changed. Reload and try again.');
@@ -291,7 +291,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
 
   api('POST', '/v1/moderation/cases/:id/messages', {
     ...staff(STAFF_ACCESS.cases),
-    body: z.object({ body: z.string().trim().min(2).max(4000), internal: z.boolean().default(false) }),
+    body: z.object({ body: trimmed(4000, 2), internal: z.boolean().default(false) }),
   }, async ({ sql, params, body, user }) => {
     const c = await rowOr404(sql, 'cases', params.id, 'Case');
     await logMessage(sql, c, { author: user.id, role: 'staff', ...pick(body, 'body internal') });
@@ -304,19 +304,19 @@ export function registerCases(app: FastifyInstance, s: Services) {
   });
 
   const commandBody = z.object({
-    expectedVersion: z.number().int(),
-    note: z.string().trim().max(4000).optional(),
+    ...expected,
+    note: trimmed(4000).optional(),
     severity: z.enum(SEVERITIES).optional(),
     type: caseType.optional(),
     side: z.enum(['client', 'provider', 'both']).optional(),
-    resolution: z.string().trim().max(4000).optional(),
+    resolution: trimmed(4000).optional(),
     outcome: caseOutcome.optional(),
     appealOutcome: z.enum(['upheld', 'overturned']).optional(),
   });
 
   api('POST', '/v1/moderation/cases/:id/commands/:command', {
     ...staff(STAFF_ACCESS.cases),
-    successStatus: 200,
+    ...OK,
     params: z.object({ id: z.uuid(), command: z.enum(STAFF_CASE_COMMANDS as [CaseCommand, ...CaseCommand[]]) }),
     body: commandBody,
   }, async ({ sql, params, body, user }) => {

@@ -14,7 +14,7 @@ import { clientPolicy } from './supplier-lists.js';
 import { contractCloseCheck, createFirstRevision } from './contracts.js';
 import { createPackage, packageOf, packageInput, openTender, tenderClientExtras, tenderComparisonExtras, tenderProviderExtras, type PackageBody } from './tenders.js';
 import { day, dec, json, today, type Row } from './rows.js';
-import { act, allow, column, fresh, insert, invalid, manages, moneyOf, nextNumber, oneOr404, orderRef, pick, ref, required, routes, rowOr404, staff, totalDisplays, totalStrings } from './shared.js';
+import { act, allow, chars, column, expected, fresh, insert, invalid, manages, moneyOf, nextNumber, OK, oneOr404, orderRef, pick, ref, required, routes, rowOr404, staff, totalDisplays, totalStrings, trimmed } from './shared.js';
 import { toLine } from './estimates.js';
 
 /** Structured procurement (spec §3.17, §9.2–§9.4, §10.4 steps 1–7, §13.1, §13.5, §14.1). */
@@ -387,21 +387,21 @@ const orderActor = (who: string, side: 'client' | 'provider', canClient: boolean
   who === 'either' ? side === 'provider' || canClient : who === 'provider' ? side === 'provider' : who === 'client' && canClient;
 
 const quantity = z.string().regex(/^\d+(\.\d{1,6})?$/);
-const lineEdit = z.object({ lineKey: z.uuid(), quantity: quantity.optional(), specification: z.string().trim().max(500).nullable().optional(), description: z.string().trim().min(2).max(300).optional(), remove: z.boolean().optional() });
+const lineEdit = z.object({ lineKey: z.uuid(), quantity: quantity.optional(), specification: trimmed(500).nullable().optional(), description: trimmed(300, 2).optional(), remove: z.boolean().optional() });
 const tenderResponseSchema = z.object({
   startDate: z.iso.date().nullable().optional(), programmeWeeks: z.number().int().min(1).max(520).nullable().optional(),
-  staffing: z.string().trim().max(2000).nullable().optional(), method: z.string().trim().max(5000).nullable().optional(),
-  inclusions: z.array(z.string().trim().min(1).max(300)).max(30).optional(), qualifications: z.string().trim().max(3000).nullable().optional(),
-  defectsTerms: z.string().trim().max(1000).nullable().optional(), exceptions: z.array(z.string().trim().min(1).max(500)).max(30).optional(),
-  siteVisitConfirmed: z.boolean().optional(), conflict: z.object({ declared: z.boolean(), details: z.string().trim().max(1000).nullable().optional() }).nullable().optional(),
+  staffing: trimmed(2000).nullable().optional(), method: trimmed(5000).nullable().optional(),
+  inclusions: z.array(trimmed(300, 1)).max(30).optional(), qualifications: trimmed(3000).nullable().optional(),
+  defectsTerms: trimmed(1000).nullable().optional(), exceptions: z.array(trimmed(500, 1)).max(30).optional(),
+  siteVisitConfirmed: z.boolean().optional(), conflict: z.object({ declared: z.boolean(), details: trimmed(1000).nullable().optional() }).nullable().optional(),
 });
 const quoteLineSchema = z.object({
-  rfqLineKey: z.uuid(), status: z.enum(['priced', 'excluded']), offered: z.string().trim().max(200).nullable().optional(),
-  isSubstitution: z.boolean().default(false), substitutionNote: z.string().trim().max(500).nullable().optional(),
+  rfqLineKey: z.uuid(), status: z.enum(['priced', 'excluded']), offered: trimmed(200).nullable().optional(),
+  isSubstitution: z.boolean().default(false), substitutionNote: trimmed(500).nullable().optional(),
   unit: z.string().refine((u) => Object.hasOwn(UNITS, u), 'Unknown unit.'), quantity,
-  packValue: z.number().positive().max(100_000).nullable().optional(), packUnit: z.string().max(20).nullable().optional(),
-  unitPrice: z.string().max(20).default('0'), taxRatePct: z.number().min(0).max(50).default(0),
-  availability: z.string().trim().max(200).nullable().optional(), leadTimeDays: z.number().int().min(0).max(365).nullable().optional(),
+  packValue: z.number().positive().max(100_000).nullable().optional(), packUnit: chars(20).nullable().optional(),
+  unitPrice: chars(20).default('0'), taxRatePct: z.number().min(0).max(50).default(0),
+  availability: trimmed(200).nullable().optional(), leadTimeDays: z.number().int().min(0).max(365).nullable().optional(),
 });
 
 export function registerProcurement(app: FastifyInstance, s: Services) {
@@ -451,9 +451,9 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
   // create (draft)
   api('POST', '/v1/projects/:id/rfqs', {
     body: z.object({
-      title: z.string().trim().min(3).max(160), categorySlug: z.string().max(60),
+      title: trimmed(160, 3), categorySlug: chars(60),
       estimateVersionId: z.uuid().optional(), lineIds: z.array(z.uuid()).min(1).max(500).optional(), quoteRequestId: z.uuid().optional(),
-      deadline: z.iso.datetime({ offset: true }), neededBy: z.iso.date().optional(), sourcingMode: sourcingMode.default('open'), notes: z.string().trim().max(2000).optional(),
+      deadline: z.iso.datetime({ offset: true }), neededBy: z.iso.date().optional(), sourcingMode: sourcingMode.default('open'), notes: trimmed(2000).optional(),
       // A sealed tender for a trade package (§10.5): the package travels with it.
       kind: z.enum(['rfq', 'tender']).default('rfq'), package: packageInput.optional(),
     }),
@@ -531,7 +531,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
   });
 
   api('PATCH', '/v1/rfqs/:id', {
-    body: z.object({ expectedVersion: z.number().int(), title: z.string().trim().min(3).max(160).optional(), deadline: z.iso.datetime({ offset: true }).optional(), neededBy: z.iso.date().nullable().optional(), notes: z.string().trim().max(2000).nullable().optional(), sourcingMode: sourcingMode.optional() }),
+    body: z.object({ ...expected, title: trimmed(160, 3).optional(), deadline: z.iso.datetime({ offset: true }).optional(), neededBy: z.iso.date().nullable().optional(), notes: trimmed(2000).nullable().optional(), sourcingMode: sourcingMode.optional() }),
   }, async ({ sql, params, body, user }) => {
     const r = await rfqRow(sql, params.id);
     await projectAccess(sql, user, r.project_id, 'rfq.manage');
@@ -557,7 +557,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     return r;
   }
 
-  api('POST', '/v1/rfqs/:id/match', { successStatus: 200 }, async ({ sql, params, user }) => {
+  api('POST', '/v1/rfqs/:id/match', OK, async ({ sql, params, user }) => {
     const run = await runMatch(sql, s, await openForManager(sql, user, params.id, 'Matching is only for a draft or published request.'), user);
     return { runId: run.id, ...run.result };
   });
@@ -570,7 +570,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     return { invited, refused };
   });
 
-  api('POST', '/v1/rfqs/:id/assisted-sourcing', { successStatus: 200, body: z.object({ note: z.string().trim().max(1000).optional() }) }, async ({ sql, params, body, user }) => {
+  api('POST', '/v1/rfqs/:id/assisted-sourcing', { ...OK, body: z.object({ note: trimmed(1000).optional() }) }, async ({ sql, params, body, user }) => {
     const r = await openForManager(sql, user, params.id, 'This request is no longer open.');
     await sql.query(`update rfqs set assisted_sourcing_requested_at = coalesce(assisted_sourcing_requested_at, now()), assisted_sourcing_note = $2, updated_at = now() where id = $1`, [r.id, body.note ?? null]);
     await publish(sql, 'AssistedSourcingRequested', { rfqId: r.id, projectId: r.project_id });
@@ -588,9 +588,9 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
 
   // lifecycle commands (§9.2)
   api('POST', '/v1/rfqs/:id/commands/:command', {
-    successStatus: 200,
+    ...OK,
     params: z.object({ id: z.uuid(), command: z.enum(['publish', 'close', 'cancel', 'no_award']) }),
-    body: z.object({ expectedVersion: z.number().int(), reason: z.string().trim().min(3).max(500).optional() }),
+    body: z.object({ ...expected, reason: trimmed(500, 3).optional() }),
   }, async ({ sql, params, body, user }) => {
     const r = await rfqRow(sql, params.id);
     const access = await projectAccess(sql, user, r.project_id, 'rfq.manage');
@@ -651,7 +651,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
 
   // Changing a published RFQ creates a new RfqVersion and marks live quotes as needing revision (§9.2).
   api('POST', '/v1/rfqs/:id/revise', {
-    body: z.object({ expectedVersion: z.number().int(), changeReason: z.string().trim().min(3).max(500), deadline: z.iso.datetime({ offset: true }).optional(), notes: z.string().trim().max(2000).nullable().optional(), lines: z.array(lineEdit).max(500).default([]) }),
+    body: z.object({ ...expected, changeReason: trimmed(500, 3), deadline: z.iso.datetime({ offset: true }).optional(), notes: trimmed(2000).nullable().optional(), lines: z.array(lineEdit).max(500).default([]) }),
   }, async ({ sql, params, body, user }) => {
     const r = await rfqRow(sql, params.id);
     await projectAccess(sql, user, r.project_id, 'rfq.manage');
@@ -739,7 +739,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
 
   // award → record-only order (§10.4 steps 6–7, §14.1)
   api('POST', '/v1/rfqs/:id/award', {
-    body: z.object({ quoteVersionId: z.uuid(), expectedVersion: z.number().int(), reason: z.string().trim().max(500).optional() }),
+    body: z.object({ quoteVersionId: z.uuid(), ...expected, reason: trimmed(500).optional() }),
   }, async ({ sql, params, body, user }) => {
     const r = await rfqRow(sql, params.id);
     const access = await projectAccess(sql, user, r.project_id, 'rfq.award');
@@ -808,7 +808,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     return { r, side };
   }
 
-  api('POST', '/v1/rfqs/:id/decline', { successStatus: 200, body: z.object({ reason: z.string().trim().min(2).max(500) }) }, async ({ sql, params, body, user }) => {
+  api('POST', '/v1/rfqs/:id/decline', { ...OK, body: z.object({ reason: trimmed(500, 2) }) }, async ({ sql, params, body, user }) => {
     const { r, side } = await asProvider(sql, user, params.id);
     allow(invitationMachine, side.invitation.state, 'decline', 'You have already answered this request. Withdraw your quote instead.');
     await sql.query(`update rfq_invitations set state = 'declined', decline_reason = $2, responded_at = now() where id = $1`, [side.invitation.id, body.reason]);
@@ -892,10 +892,10 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
 
   api('PUT', '/v1/quote-versions/:id', {
     body: z.object({
-      expectedVersion: z.number().int(), lines: z.array(quoteLineSchema).min(1).max(500),
-      deliveryCharge: z.string().max(20).default('0'), deliveryTaxRatePct: z.number().min(0).max(50).default(0), validUntil: z.iso.date(),
-      paymentTerms: z.string().trim().max(300).nullable().optional(), warranty: z.string().trim().max(300).nullable().optional(), leadTimeDays: z.number().int().min(0).max(365).nullable().optional(),
-      exclusions: z.array(z.string().trim().min(1).max(300)).max(30).default([]), notes: z.string().trim().max(2000).nullable().optional(),
+      ...expected, lines: z.array(quoteLineSchema).min(1).max(500),
+      deliveryCharge: chars(20).default('0'), deliveryTaxRatePct: z.number().min(0).max(50).default(0), validUntil: z.iso.date(),
+      paymentTerms: trimmed(300).nullable().optional(), warranty: trimmed(300).nullable().optional(), leadTimeDays: z.number().int().min(0).max(365).nullable().optional(),
+      exclusions: z.array(trimmed(300, 1)).max(30).default([]), notes: trimmed(2000).nullable().optional(),
       tenderResponse: tenderResponseSchema.optional(),
     }),
   }, async ({ sql, params, body, user }) => {
@@ -930,7 +930,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     return { version: v.version + 1 };
   });
 
-  api('POST', '/v1/quote-versions/:id/submit', { successStatus: 200, body: z.object({ expectedVersion: z.number().int() }) }, async ({ sql, params, body, user }) => {
+  api('POST', '/v1/quote-versions/:id/submit', { ...OK, body: z.object(expected) }, async ({ sql, params, body, user }) => {
     const { v, r, side } = await ownQv(sql, user, params.id);
     fresh(v, body.expectedVersion, STALE_DRAFT);
     allow(quoteMachine, v.state, 'submit', 'This version was already submitted.');
@@ -971,7 +971,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     return { state: 'submitted', snapshotHash: hash, total: money(t.grossMinor, v.currency) };
   });
 
-  api('POST', '/v1/quote-versions/:id/withdraw', { successStatus: 200, body: z.object({ reason: z.string().trim().min(2).max(500) }) }, async ({ sql, params, body, user }) => {
+  api('POST', '/v1/quote-versions/:id/withdraw', { ...OK, body: z.object({ reason: trimmed(500, 2) }) }, async ({ sql, params, body, user }) => {
     const { v, r } = await ownQv(sql, user, params.id);
     allow(quoteMachine, v.state, 'withdraw', 'This quote can no longer be withdrawn.');
     const blocker = withdrawalBlocker(sealOf(r));
@@ -995,7 +995,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
   }
 
   // Clarifications attach to the quote (§10.4 step 5); a material change needs a new quote version.
-  api('POST', '/v1/quotes/:id/clarifications', { body: z.object({ body: z.string().trim().min(2).max(2000) }) }, async ({ sql, params, body, user }) => {
+  api('POST', '/v1/quotes/:id/clarifications', { body: z.object({ body: trimmed(2000, 2) }) }, async ({ sql, params, body, user }) => {
     const { q, r, side } = await quoteFor(sql, user, params.id);
     if (side.side === 'client' && !manages(side.access)) throw forbidden();
     if (side.side === 'client' && q.status === 'draft') throw notFound('Quote');
@@ -1030,9 +1030,9 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/orders/:id/commands/:command', {
-    successStatus: 200,
+    ...OK,
     params: z.object({ id: z.uuid(), command: z.enum(['confirm', 'cancel', 'dispute', 'close', 'resume']) }),
-    body: z.object({ expectedVersion: z.number().int(), reason: z.string().trim().min(3).max(500).optional(), caseType: z.enum(CASE_TYPE_KEYS as [CaseType, ...CaseType[]]).optional() }),
+    body: z.object({ ...expected, reason: trimmed(500, 3).optional(), caseType: z.enum(CASE_TYPE_KEYS as [CaseType, ...CaseType[]]).optional() }),
   }, async ({ sql, params, body, user }) => {
     const { o, side, canManage } = await orderSide(sql, user, params.id);
     const cmd = params.command as OrderCommand;
@@ -1110,7 +1110,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
   });
 
   api('PUT', '/v1/provider/profile', {
-    body: z.object({ orgId: z.uuid(), acceptsRfqs: z.boolean(), capacityNote: z.string().trim().max(500).nullable().optional() }),
+    body: z.object({ orgId: z.uuid(), acceptsRfqs: z.boolean(), capacityNote: trimmed(500).nullable().optional() }),
   }, async ({ sql, body, user }) => {
     await providerOrg(sql, user, body.orgId);
     await sql.query(`insert into provider_profiles (org_id, accepts_rfqs, capacity_note, updated_by) values ($1, $2, $3, $4)

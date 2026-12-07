@@ -8,7 +8,7 @@ import { type Actor, type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notFound, notify, publish } from '../platform/platform.js';
 import { actingOrg } from './identity.js';
 import { json, type Row } from './rows.js';
-import { act, pick, routes, rowOr404, staff } from './shared.js';
+import { act, chars, OK, pick, routes, rowOr404, staff, trimmed } from './shared.js';
 
 /** Projects, membership, invitations and staff access (spec §7, §10.1). */
 
@@ -30,19 +30,19 @@ export async function projectAccess(sql: Sql, user: Actor, projectId: string, ac
 export const projectRow = (sql: Sql, id: string) => rowOr404(sql, 'projects', id, 'Project');
 
 const briefSchema = z.object({
-  name: z.string().trim().min(2).max(120).optional(),
-  buildingUse: z.string().max(40).nullable().optional(),
-  areaCode: z.string().max(40).nullable().optional(),
+  name: trimmed(120, 2).optional(),
+  buildingUse: chars(40).nullable().optional(),
+  areaCode: chars(40).nullable().optional(),
   floors: z.number().int().min(1).max(60).nullable().optional(),
   grossFloorAreaM2: z.string().regex(/^\d+(\.\d{1,2})?$/).nullable().optional(),
-  finishBand: z.string().max(20).nullable().optional(),
-  siteStatus: z.string().max(40).nullable().optional(),
-  designStage: z.string().max(40).nullable().optional(),
+  finishBand: chars(20).nullable().optional(),
+  siteStatus: chars(40).nullable().optional(),
+  designStage: chars(40).nullable().optional(),
   hasSurvey: z.boolean().nullable().optional(),
   hasGeotechnical: z.boolean().nullable().optional(),
   targetStart: z.iso.date().nullable().optional(),
   budgetMinor: z.string().regex(/^\d+$/).nullable().optional(),
-  constraints: z.string().trim().max(2000).nullable().optional(),
+  constraints: trimmed(2000).nullable().optional(),
 });
 
 function validateBrief(s: Services, b: z.infer<typeof briefSchema>) {
@@ -96,7 +96,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
     return { classes: c.classes.filter((x) => x.enabled).map((x) => pick(x, 'code label')), ...pick(c, 'buildingUses finishBands designStages siteStatuses disciplines documentTypes documentStatuses workSections maxUploadBytes maxPdfPages'), currency: s.pack.currency, illustrative: s.pack.illustrative };
   });
 
-  api('POST', '/v1/projects', { body: briefSchema.extend({ name: z.string().trim().min(2).max(120), orgId: z.uuid().optional() }) }, async ({ sql, body, user }) => {
+  api('POST', '/v1/projects', { body: briefSchema.extend({ name: trimmed(120, 2), orgId: z.uuid().optional() }) }, async ({ sql, body, user }) => {
     validateBrief(s, body);
     const org = await actingOrg(sql, user.id, body.orgId);
     const id = uuidv7();
@@ -137,7 +137,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
     return projectSummary(sql, s, await projectRow(sql, params.id), access);
   });
 
-  api('POST', '/v1/projects/:id/archive', { successStatus: 200 }, async ({ sql, params, user }) => {
+  api('POST', '/v1/projects/:id/archive', OK, async ({ sql, params, user }) => {
     const a = await projectAccess(sql, user, params.id, 'members.manage');
     if (a.role !== 'owner') throw forbidden('Only the project owner can archive it.');
     await sql.query(`update projects set status = 'archived', updated_at = now() where id = $1`, [params.id]);
@@ -176,7 +176,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
     return { id };
   });
 
-  api('DELETE', '/v1/projects/:id/invitations/:inviteId', { successStatus: 200, params: z.object({ id: z.uuid(), inviteId: z.uuid() }) }, async ({ sql, params, user }) => {
+  api('DELETE', '/v1/projects/:id/invitations/:inviteId', { ...OK, params: z.object({ id: z.uuid(), inviteId: z.uuid() }) }, async ({ sql, params, user }) => {
     await projectAccess(sql, user, params.id, 'members.manage');
     await sql.query(`update project_invitations set status = 'revoked' where id = $1 and project_id = $2 and status = 'pending'`, [params.inviteId, params.id]);
     return { status: 'revoked' };
@@ -188,7 +188,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
     return { items: rows.map((i) => ({ ...pick(i, 'id project_name role'), invitedBy: i.invited_by_name, expiresAt: iso(i.expires_at) })) };
   });
 
-  api('POST', '/v1/project-invitations/:id/respond', { successStatus: 200, body: z.object({ accept: z.boolean() }) }, async ({ sql, params, body, user }) => {
+  api('POST', '/v1/project-invitations/:id/respond', { ...OK, body: z.object({ accept: z.boolean() }) }, async ({ sql, params, body, user }) => {
     const r = await one<{ project_id: string | null }>(sql, `select respond_project_invitation($1, $2) as project_id`, [params.id, body.accept]);
     if (!r?.project_id) throw notFound('Invitation');
     await act(sql, user.id, body.accept ? 'project.invitation_accepted' : 'project.invitation_declined', 'Project', r.project_id);
@@ -209,7 +209,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
     return { role: body.role };
   });
 
-  api('DELETE', '/v1/projects/:id/members/:userId', { successStatus: 200, params: z.object({ id: z.uuid(), userId: z.uuid() }) }, async ({ sql, params, user }) => {
+  api('DELETE', '/v1/projects/:id/members/:userId', { ...OK, params: z.object({ id: z.uuid(), userId: z.uuid() }) }, async ({ sql, params, user }) => {
     const self = params.userId === user.id;
     const a = await projectAccess(sql, user, params.id, self ? 'project.read' : 'members.manage');
     const role = await memberRole(sql, params.id, params.userId);
@@ -224,7 +224,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
   // staff access sessions (§7.6)
   api('POST', '/v1/staff/access-sessions', {
     ...staff(STAFF_ACCESS.projectAccess),
-    body: z.object({ projectId: z.uuid(), reasonCode: z.enum(['support_request', 'verification', 'case_investigation', 'review_assignment', 'security']), ticket: z.string().trim().min(3).max(80) }),
+    body: z.object({ projectId: z.uuid(), reasonCode: z.enum(['support_request', 'verification', 'case_investigation', 'review_assignment', 'security']), ticket: trimmed(80, 3) }),
   }, async ({ sql, body, user }) => {
     const p = await projectRow(sql, body.projectId);
     const id = uuidv7();
