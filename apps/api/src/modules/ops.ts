@@ -2,25 +2,17 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { paidAiJobs } from '../config.js';
 import { iso, many, type Sql } from '../db/database.js';
 import { MIGRATIONS } from '../db/migrations.generated.js';
-import { errorEnvelope, platformIp, secretEquals, type Services } from '../http/route.js';
+import { inSystem, errorEnvelope, platformIp, secretEquals, type Services } from '../http/route.js';
 import { ApiError } from '../platform/platform.js';
 import { currentCorrelationId, scrubText } from '../platform/observability.js';
 
-/**
- * Health, readiness and service status (spec §21.4, §28).
- * - `/health/live`: the process answers. No database, no secrets.
- * - `/health/ready`: the database answers within a timeout and every migration is applied. Public, no provider details.
- * - `/health/details`: behind `Authorization: Bearer $CRON_SECRET`: outbox backlog, last worker cycle, AI ceilings.
- * - `/health`: the original summary, kept for anything already probing it: liveness for anyone (rate-limited), the
- *   provider configuration only with the cron secret (or locally, when none is set).
- * - `/v1/status`: what the website tells people: maintenance and degraded AI.
- */
+/** Health, readiness and service status (§21.4, §28): `/health/live`, `/health/ready`, `/health/details`, `/health`, `/v1/status`. */
 
 const READY_TIMEOUT_MS = 2_000;
 /** An AI job counts as degraded while its latest failure is newer than its latest success and this recent. */
 export const AI_DEGRADED_WINDOW_SECONDS = 15 * 60;
 
-/** AI jobs that fall back to BuildWise's own engine or assistant, with the plain words the website uses. */
+/** AI jobs with a fallback, in the website's words. */
 const AI_JOBS: Record<string, string> = {
   designer: 'AI design', critique: 'AI design review', architect: 'AI architect', builder: 'Builder AI chat',
   brain: 'assistant', render: 'photoreal renders', dream: 'dream renders',
@@ -34,28 +26,24 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 export async function readiness(s: Services, timeoutMs = READY_TIMEOUT_MS) {
   const started = Date.now();
   try {
-    const rows = await withTimeout(s.db.tx({ kind: 'system' }, async (sql) => {
+    const rows = await withTimeout(inSystem(s, async (sql) => {
       if (s.db.driver === 'pg') await sql.query(`set local statement_timeout = ${Math.max(100, timeoutMs)}`);
       return many<{ name: string }>(sql, `select name from schema_migrations`);
     }), timeoutMs);
-    const applied = new Set(rows.map((r) => r.name));
-    const pending = MIGRATIONS.filter((m) => !applied.has(m.name)).length;
+    const applied = new Set(rows.map((r) => r.name)), pending = MIGRATIONS.filter((m) => !applied.has(m.name)).length;
     return { ok: pending === 0, db: 'ok' as const, migrations: pending === 0 ? 'current' as const : 'pending' as const, latencyMs: Date.now() - started };
   } catch (e) {
     return { ok: false, db: (e as Error).message === 'timeout' ? 'timeout' as const : 'down' as const, migrations: 'unknown' as const, latencyMs: Date.now() - started };
   }
 }
 
-/**
- * The detailed view's gate, the same as `/health`'s detailed branch: `Authorization: Bearer $CRON_SECRET` (constant
- * time), or nothing at all in development and tests when no secret is set. Deployed envs refuse to start without one.
- */
+/** The detailed views' gate: the cron secret, or nothing in development and tests when none is set. */
 export function hasCronSecret(req: FastifyRequest, s: Services): boolean {
   const { cronSecret, env } = s.config;
   return cronSecret ? secretEquals(req.headers.authorization, `Bearer ${cronSecret}`) : env === 'development' || env === 'test';
 }
 
-/** Public probes share `/health`'s per-IP bucket (HEALTH_PER_MINUTE): an uptime monitor needs a few a minute. */
+/** Public probes share `/health`'s per-IP bucket. */
 async function limited(req: FastifyRequest, reply: FastifyReply, s: Services): Promise<boolean> {
   const wait = await s.limiter.hit(`health:${platformIp(req)}`, s.config.rateLimit.healthPerMinute);
   if (!wait) return false;
@@ -68,24 +56,20 @@ export async function heartbeat(sql: Sql, name: string, detail: Record<string, u
   await sql.query(`insert into ops_heartbeats (name, at, detail) values ($1, now(), $2::jsonb) on conflict (name) do update set at = now(), detail = excluded.detail`, [name, JSON.stringify(detail)]);
 }
 
-/**
- * Records whether an AI provider answered, so `/v1/status` can tell people when designs fall back to the engine.
- * Never throws and never blocks the reply for long: the call is already outside the request transaction.
- */
+/** Records whether an AI provider answered, for `/v1/status`. Never throws. */
 export async function recordAiOutcome(s: Services, kind: keyof typeof AI_JOBS, ok: boolean, reason?: string) {
   try {
-    await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, `ai:${kind}:${ok ? 'ok' : 'fail'}`, ok ? {} : { reason: scrubText(String(reason ?? 'error')).slice(0, 200), correlationId: currentCorrelationId() }));
+    await inSystem(s, (sql) => heartbeat(sql, `ai:${kind}:${ok ? 'ok' : 'fail'}`, ok ? {} : { reason: scrubText(String(reason ?? 'error')).slice(0, 200), correlationId: currentCorrelationId() }));
   } catch { /* the health record must never break the AI fallback */ }
 }
 
 interface Beat { name: string; at: unknown; detail: any }
 const ageSeconds = (at: unknown) => (at == null ? null : Math.round((Date.now() - new Date(String(at)).getTime()) / 1000));
 
-/** Which live AI jobs are falling back right now: a recent failure with no success since, or today's ceiling reached. */
+/** Live AI jobs falling back now: a recent failure with no success since, or today's ceiling reached. */
 async function aiState(s: Services, sql: Sql) {
   const beats = await many<Beat>(sql, `select name, at, detail from ops_heartbeats where name like 'ai:%'`);
-  const usage = await many<{ kind: string; n: number }>(sql, `select kind, n from ai_usage where day = current_date`);
-  const limits: Record<string, number> = {
+  const usage = await many<{ kind: string; n: number }>(sql, `select kind, n from ai_usage where day = current_date`), limits: Record<string, number> = {
     brain: s.config.assistantDailyLimit, builder: s.config.builderLimits.perDay, designer: s.config.designerLimits.perDay,
     critique: s.config.designerLimits.perDay, render: s.config.renderLimits.perDay, dream: s.config.dreamLimits.perDay,
   };
@@ -95,13 +79,9 @@ async function aiState(s: Services, sql: Sql) {
   };
   const at = (n: string) => beats.find((b) => b.name === n);
   return Object.keys(AI_JOBS).map((kind) => {
-    const ok = at(`ai:${kind}:ok`);
-    const fail = at(`ai:${kind}:fail`);
-    const failAge = ageSeconds(fail?.at);
+    const ok = at(`ai:${kind}:ok`), fail = at(`ai:${kind}:fail`), failAge = ageSeconds(fail?.at);
     const failing = !!fail && failAge != null && failAge <= AI_DEGRADED_WINDOW_SECONDS && (!ok || new Date(String(ok.at)) < new Date(String(fail.at)));
-    const used = Number(usage.find((u) => u.kind === kind)?.n ?? 0);
-    const limit = limits[kind];
-    const ceiling = limit != null && used >= limit;
+    const used = Number(usage.find((u) => u.kind === kind)?.n ?? 0), limit = limits[kind], ceiling = limit != null && used >= limit;
     return { kind, label: AI_JOBS[kind]!, live: live[kind] ?? false, used, limit: limit ?? null, ceilingReached: ceiling,
       lastOkAt: iso(ok?.at), lastFailAt: iso(fail?.at), lastFailReason: fail?.detail?.reason ?? null, failing,
       degraded: (live[kind] ?? false) && (failing || ceiling) };
@@ -109,8 +89,7 @@ async function aiState(s: Services, sql: Sql) {
 }
 
 export async function serviceStatus(s: Services) {
-  const ai = await s.db.tx({ kind: 'system' }, (sql) => aiState(s, sql)).catch(() => []);
-  const down = ai.filter((a) => a.degraded);
+  const ai = await inSystem(s, (sql) => aiState(s, sql)).catch(() => []), down = ai.filter((a) => a.degraded);
   const message = s.config.degradedMessage
     ?? (down.length ? 'Some AI features are busy or unavailable, so Kọ́léNest is using its own design engine and assistant. Designs may be simpler and replies shorter until they are back.' : null);
   return {
@@ -145,8 +124,7 @@ export function registerOps(app: FastifyInstance, s: Services) {
   app.get('/health/details', async (req, reply) => {
     reply.header('cache-control', 'no-store');
     if (!hasCronSecret(req, s)) return reply.code(401).send({ error: { code: 'UNAUTHENTICATED', message: 'Not allowed.', correlationId: req.id } });
-    const ready = await readiness(s);
-    const body = await s.db.tx({ kind: 'system' }, async (sql) => {
+    const ready = await readiness(s), body = await inSystem(s, async (sql) => {
       const [pending] = await many<{ n: number; oldest: unknown; failing: number; stuck: number }>(sql,
         `select count(*)::int as n, min(occurred_at) as oldest, count(*) filter (where attempts > 0)::int as failing, count(*) filter (where attempts >= 10)::int as stuck
            from outbox where dispatched_at is null`);
@@ -161,9 +139,7 @@ export function registerOps(app: FastifyInstance, s: Services) {
         lastBackupAt: lastBackup?.at ?? null, ai, architectToday: architectToday[0]?.n ?? 0 };
     }).catch(() => null);
     if (!body) return reply.code(503).send({ ok: false, ready });
-    const oldestAge = ageSeconds(body.pending.oldest);
-    const workerAge = ageSeconds(body.worker?.at);
-    const alerts: string[] = [];
+    const oldestAge = ageSeconds(body.pending.oldest), workerAge = ageSeconds(body.worker?.at), alerts: string[] = [];
     if (!ready.ok) alerts.push(`database ${ready.db}, migrations ${ready.migrations}`);
     // Alert thresholds (docs/ops/monitoring.md): OUTBOX_ALERT_MINUTES (10) and WORKER_ALERT_HOURS (26).
     if (oldestAge != null && oldestAge > config.alerts.outboxMinutes * 60) alerts.push(`outbox oldest pending event is ${Math.round(oldestAge / 60)} min old`);
@@ -184,8 +160,7 @@ export function registerOps(app: FastifyInstance, s: Services) {
       outbox: { pending: body.pending.n, oldestPendingAt: iso(body.pending.oldest), oldestPendingSeconds: oldestAge, retrying: body.pending.failing, gaveUp: body.pending.stuck,
         recentErrors: body.errors.map((e) => ({ eventType: e.event_type, attempts: e.attempts, lastError: e.last_error ? scrubText(e.last_error).slice(0, 300) : null, correlationId: e.correlation_id, occurredAt: iso(e.occurred_at) })) },
       worker: { lastCycleAt: iso(body.worker?.at), lastCycleSeconds: workerAge, ...(body.worker?.detail ?? {}) },
-      // The timed work that ordinary requests start in the background between cron runs (serverless catch-up).
-      catchUp: { lastRunAt: iso(body.catchUp?.at), lastRunSeconds: ageSeconds(body.catchUp?.at), ...(body.catchUp?.detail ?? {}) },
+          catchUp: { lastRunAt: iso(body.catchUp?.at), lastRunSeconds: ageSeconds(body.catchUp?.at), ...(body.catchUp?.detail ?? {}) },
       ai: { jobs: body.ai, architectReviewsToday: body.architectToday, architectDailyLimit: config.architectLimits.perDay, paidAi: paidAiJobs(config.providers) },
       backup: { on: config.backups.on, keySource: config.backups.keySource, lastAt: iso(body.lastBackupAt), lastSeconds: backupAge, ...(body.backup?.detail ?? {}) },
       maintenance: config.maintenance.on, errorTracking: config.errorTracking.kind,

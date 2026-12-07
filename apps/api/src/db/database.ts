@@ -3,16 +3,12 @@ import { dirname } from 'node:path';
 import pg from 'pg';
 import { MIGRATIONS } from './migrations.generated.js';
 
-/**
- * Database access. Every request runs in one transaction; signed-in requests switch to the restricted `app_user`
- * role and set `app.user_id`, so row-level security protects private data (chats, quote requests, reveals,
- * saved items, notifications, sessions) as a second layer behind the handlers (spec §7.5).
- */
+/** One transaction per request; signed-in requests run as `app_user` with `app.user_id`, so row-level security is a second layer (§7.5). */
 export interface Sql {
   query<R = Record<string, any>>(text: string, params?: unknown[]): Promise<{ rows: R[] }>;
 }
 
-/** `staff`: the signed-in person is staff and their session passed the second factor, so `app_is_staff()` holds. */
+/** `staff`: a verified staff session, so `app_is_staff()` holds. */
 export type TxContext = { kind: 'system' } | { kind: 'user'; userId: string; staff?: boolean };
 
 export interface Database {
@@ -49,8 +45,7 @@ export async function createPgliteDatabase(dir: string | null): Promise<Database
   if (dir) mkdirSync(dirname(dir), { recursive: true });
   // Loaded only when used, so deployments on Postgres never load the embedded database.
   const { PGlite } = await import('@electric-sql/pglite');
-  // pg_trgm ships with PGlite: with it, local search uses the same similarity() and trigram index as Postgres in
-  // production (ensureTrigram falls back to plain SQL only where the extension cannot load).
+  // pg_trgm ships with PGlite, so local search matches production's similarity() and index.
   const trgm = await import('@electric-sql/pglite/contrib/pg_trgm').then((m) => m.pg_trgm).catch(() => null);
   const db = await PGlite.create({ ...(dir ? { dataDir: dir } : {}), ...(trgm ? { extensions: { pg_trgm: trgm } } : {}) });
   let chain = Promise.resolve();
@@ -71,7 +66,7 @@ export async function createPgliteDatabase(dir: string | null): Promise<Database
 }
 
 export async function createPgDatabase(url: string): Promise<Database> {
-  // Serverless functions each hold a small pool; use the provider's pooled connection string in production.
+  // Serverless functions each hold a small pool.
   const pool = new pg.Pool({ connectionString: url, max: process.env.VERCEL ? 3 : 10, idleTimeoutMillis: 10_000 });
   return {
     driver: 'pg',
@@ -97,11 +92,7 @@ export async function createPgDatabase(url: string): Promise<Database> {
 
 // Migrations are embedded at build time (scripts/embed-migrations.mjs) so bundled deployments carry them.
 
-/**
- * Fuzzy title matching uses pg_trgm's similarity() where the extension exists (managed Postgres). Embedded
- * PGlite builds cannot always load contrib extensions, so an equivalent pure-SQL similarity() is installed
- * instead: same trigram rules (lower-case words padded with two leading and one trailing space), no index.
- */
+/** pg_trgm's similarity() where the extension loads, else an equivalent plain-SQL one (same trigram rules, no index). */
 async function ensureTrigram(db: Database): Promise<'pg_trgm' | 'sql-fallback'> {
   try {
     await db.tx({ kind: 'system' }, (sql) => sql.query(`create extension if not exists pg_trgm`));
@@ -124,11 +115,7 @@ async function ensureTrigram(db: Database): Promise<'pg_trgm' | 'sql-fallback'> 
   }
 }
 
-/**
- * A cold start's quick check: one statement answers whether every embedded migration is recorded and title search is
- * set up (pg_trgm and its index, or the plain-SQL fallback). Anything missing, or no schema_migrations table yet,
- * takes the full path below.
- */
+/** A cold start's quick check that every migration is recorded and title search is set up; else the full path. */
 async function alreadyCurrent(db: Database): Promise<boolean> {
   try {
     const row = await db.tx({ kind: 'system' }, (sql) => one<{ names: string[] | null; trgm: boolean; fallback: boolean }>(sql,
@@ -168,9 +155,7 @@ export async function migrate(db: Database): Promise<string[]> {
 /** Splits on semicolons outside $$-quoted bodies and strings. */
 function splitSql(text: string): string[] {
   const out: string[] = [];
-  let cur = '';
-  let dollar = false;
-  let quote = false;
+  let cur = '', dollar = false, quote = false;
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!;
     if (!quote && text.startsWith('$$', i)) { dollar = !dollar; cur += '$$'; i++; continue; }

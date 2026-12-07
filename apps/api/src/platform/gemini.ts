@@ -1,16 +1,7 @@
 /**
- * Gemini as BuildWise's brain on Google's free tier, through the Interactions API (POST /v1beta/interactions):
- *
- *  - the Builder AI conversation (a tool loop over BuildWise's own calculators and design engine);
- *  - the AI architect (ranks the engine's designs and writes the concept, as structured JSON);
- *  - the live brain behind the assistant: reads the person's first message (intent, plot, brief) and replies, while
- *    BuildWise's own small model is the instant fallback and learns from every Gemini reading (see modules/assistant).
- *
- * Every request is stateless (`store: false`): the conversation is sent each time, so Google keeps nothing for later
- * retrieval, and BuildWise redacts phone numbers and emails before anything is sent. `model` is a comma-separated
- * chain, best first: free-tier capacity varies by model and hour, so a busy (429/5xx), timed-out or failed model
- * hands over to the next. Within one tool loop the model that answered first is kept (its steps carry signatures).
- * Injectable fetch for tests; the key is never logged.
+ * Gemini (Interactions API, free tier) as the Builder AI, the AI architect and the assistant's live brain. Requests
+ * are stateless (`store: false`) and redacted. `model` is a chain, best first: a busy, timed-out or failed model
+ * hands over to the next; a tool loop keeps the model that answered first (its steps carry signatures).
  */
 import { z } from 'zod';
 import { ASSISTANT_INTENTS, BUILDING_TYPE_KEYS, PRIORITY_KEYS, PURPOSES, TASTE_KEYS, normaliseBrief, validPlot, type AssistantIntent, type DesignBrief, type Priority, type Purpose, type Taste } from '@bw/domain';
@@ -24,10 +15,7 @@ export type GeminiSettings = ModelSettings;
 type Step = { type?: string; [k: string]: unknown };
 export interface Interaction { model: string; status: string; steps: Step[]; body: unknown }
 
-/**
- * One stateless interaction on the first model in the chain that answers (or on `only`, the model a tool loop is
- * already using). Null when every model failed or declined.
- */
+/** One interaction on the first model that answers (or on `only`). Null when every model failed or declined. */
 export async function interact(cfg: GeminiSettings, label: string, request: Record<string, unknown>, only?: string): Promise<Interaction | null> {
   const api = apiOf(cfg, GEMINI_BASE);
   for (const model of only ? [only] : modelChain(cfg.model)) {
@@ -55,10 +43,7 @@ export const jsonOf = (s: string | null): unknown => { if (!s) return null; try 
 
 // ---------------------------------------------------------------- the Builder AI conversation
 
-/**
- * Gemini as the Builder AI: the same tool loop as Claude's. The model asks for a calculator or the design engine,
- * BuildWise computes, the model explains. The persona leads the system instruction so the voice stays BuildWise's.
- */
+/** Gemini as the Builder AI: the same tool loop as Claude's, the persona leading the system instruction. */
 export function createGeminiBuilder(cfg: GeminiSettings): BuilderProvider {
   return {
     live: true,
@@ -69,8 +54,7 @@ export function createGeminiBuilder(cfg: GeminiSettings): BuilderProvider {
         ...input.history.map((t) => ({ type: t.role === 'user' ? 'user_input' : 'model_output', content: text(t.text) })),
         { type: 'user_input', content: text(input.message) },
       ];
-      let calls = 0;
-      let model: string | undefined;
+      let calls = 0, model: string | undefined;
       for (let round = 0; round < (input.maxSteps ?? 5); round++) {
         const res = await interact(cfg, 'builder', {
           system_instruction: `${PERSONA}\n\n${input.system}`,
@@ -90,7 +74,7 @@ export function createGeminiBuilder(cfg: GeminiSettings): BuilderProvider {
         steps.push(...out);
         for (const c of fcalls) {
           calls++;
-          let result: unknown; let failed = false;
+          let result: unknown, failed = false;
           try { result = await input.runTool(c.name, c.arguments ?? {}); } catch (err) { result = { error: String(err).slice(0, 300) }; failed = true; }
           steps.push({ type: 'function_result', call_id: c.id, name: c.name, result: text(JSON.stringify(result)), ...(failed ? { is_error: true } : {}) });
         }
@@ -102,7 +86,7 @@ export function createGeminiBuilder(cfg: GeminiSettings): BuilderProvider {
 
 // ---------------------------------------------------------------- the AI architect
 
-/** Gemini as the AI architect: the same brief and output as Claude's, as JSON checked against the same schema. */
+/** Gemini as the AI architect: the same brief and output schema as Claude's. */
 export function createGeminiArchitect(cfg: GeminiSettings): ArchitectProvider {
   const schema = geminiSchema(z.toJSONSchema(ArchitectOutput));
   return {
@@ -171,7 +155,7 @@ export const BrainOutput = z.object({
   }).describe('Only what the person actually said or clearly implied, for buildings Kọ́léNest designs; leave the rest out.'),
 });
 
-/** Gemini reads the message the way BuildWise's assistant does, but with a model's understanding of language. */
+/** Gemini reads the message the way BuildWise's assistant does. */
 export function createGeminiBrain(cfg: GeminiSettings, system: string): BrainProvider {
   const schema = geminiSchema(z.toJSONSchema(BrainOutput));
   return {
@@ -195,8 +179,7 @@ export function createGeminiBrain(cfg: GeminiSettings, system: string): BrainPro
       const refuses = /\b(no|not|without|don'?t|remove|drop|skip|minus|less|fewer|only one|just one)\b/i.test(input.message);
       const given = Object.fromEntries(Object.entries(o.brief).filter(([k, v]) => (BRIEF_FIELDS as readonly string[]).includes(k) && v !== undefined && v !== null
         && (refuses || (v !== false && !(k === 'bathrooms' && Number(v) < 1))))) as Partial<DesignBrief>;
-      const n = normaliseBrief(given);
-      const brief = Object.fromEntries(Object.keys(given).map((k) => [k, n[k as keyof DesignBrief]])) as Partial<DesignBrief>;
+      const n = normaliseBrief(given), brief = Object.fromEntries(Object.keys(given).map((k) => [k, n[k as keyof DesignBrief]])) as Partial<DesignBrief>;
       const reply = o.reply.trim().replace(/\s+/g, ' ').slice(0, 600);
       if (!reply) return null;
       return {

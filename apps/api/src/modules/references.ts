@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { PATTERN_TAGS, normalisePattern, type PlanPattern, ARRANGEMENTS } from '@bw/domain';
 import { PERSONA } from '../ai/persona.js';
 import { many } from '../db/database.js';
-import { type Services } from '../http/route.js';
+import { inSystem, type Services } from '../http/route.js';
 import { interactionText } from '../platform/designer.js';
 import { interact, type GeminiSettings, jsonOf } from '../platform/gemini.js';
 import { badRequest, loadSharp, sha256 } from '../platform/platform.js';
@@ -12,23 +12,13 @@ import { recordAiOutcome } from './ops.js';
 import { PRIORITY_KEYS, TASTE_KEYS, aiBody, aiClient, noModel, overLimits, placeField } from './ai-route.js';
 
 /**
- * Plan references (POST /v1/build/references and /v1/build/references/upload). Real plans are read into plan
- * patterns: how a house is organised in BuildWise's own vocabulary (`PlanPattern` in @bw/domain), with no
- * coordinates, no copied geometry and no copied text. The solver remixes patterns into original houses.
- *
- *  - references: the weekly library job (`library-job.ts`, `learnReferences`) has Exa find published plans for common
- *    briefs and Gemini read the excerpts (delimited as untrusted data) into one pattern per reference; every pattern
- *    is checked by `normalisePattern` and stored per brief for 30 days. A request only reads them (`storedPatterns`).
- *  - upload: a plan or a house a person loves. The picture is re-encoded (JPEG, at most 1600 px, metadata dropped),
- *    shown to Gemini once and forgotten: neither the picture nor its pattern is stored.
- *
- * Registered without route(): the model calls take a while and must not hold a database transaction open. Every
- * failure answers 200 with `source: 'none'` and a reason, so the browser keeps the ideas library.
+ * Plan references: real plans read into `PlanPattern`s (BuildWise's vocabulary; no coordinates, geometry or copied
+ * text) that the solver remixes. The weekly library job has Exa find plans and Gemini read the excerpts (untrusted
+ * data) into patterns, stored per brief for 30 days; requests only read them. An uploaded picture is re-encoded,
+ * shown to Gemini once and forgotten. Every failure answers 200 `source: 'none'`; the browser keeps the ideas library.
  */
 
-const KITCHENS = ['wing', 'row'] as const;
-const BEDROOMS = ['gallery', 'lobby'] as const;
-const UPPERS = ['lounge', 'over-living', 'terrace'] as const;
+const KITCHENS = ['wing', 'row'] as const, BEDROOMS = ['gallery', 'lobby'] as const, UPPERS = ['lounge', 'over-living', 'terrace'] as const;
 
 export const referencesBody = z.object({
   type: z.enum(['bungalow', 'duplex']),
@@ -41,18 +31,15 @@ export const referencesBody = z.object({
 });
 export type ReferenceBrief = z.infer<typeof referencesBody>;
 
-const CACHE_DAYS = 30;
-const MAX_RETURNED = 16;
-const MAX_REFERENCES = 12;
+const CACHE_DAYS = 30, MAX_RETURNED = 16, MAX_REFERENCES = 12;
 
-/** What the module needs from outside; tests swap it with `useReferenceDeps`. */
+/** Outside dependencies; tests swap them with `useReferenceDeps`. */
 export interface ReferenceDeps {
   gemini: GeminiSettings | null;
   exaApiKey: string | null;
   exaFetch?: typeof fetch;
 }
 const overrides = new WeakMap<Services, ReferenceDeps>();
-/** Tests: replace the Gemini settings, the Exa key and fetches for one app. */
 export function useReferenceDeps(s: Services, deps: ReferenceDeps) { overrides.set(s, deps); }
 function depsOf(s: Services): ReferenceDeps {
   const o = overrides.get(s);
@@ -67,11 +54,10 @@ export function queryKeyOf(b: ReferenceBrief): string {
 }
 
 const PRIORITY_WORDS: Record<(typeof PRIORITY_KEYS)[number], string> = { garden: 'garden courtyard', privacy: 'private master suite', host: 'open plan living for entertaining' };
-/** The web search for a brief, e.g. "4 bedroom two-storey duplex floor plan modern open plan family lounge". */
+/** The web search for a brief. */
 export function referenceQuery(b: ReferenceBrief): string {
   const kind = b.type === 'duplex' ? `${b.storeys >= 3 ? 'three' : 'two'}-storey duplex house` : 'bungalow';
-  const extras = (b.priorities ?? []).map((p) => PRIORITY_WORDS[p]);
-  const base = b.type === 'duplex' ? 'family lounge upstairs' : 'open plan';
+  const extras = (b.priorities ?? []).map((p) => PRIORITY_WORDS[p]), base = b.type === 'duplex' ? 'family lounge upstairs' : 'open plan';
   return [`${b.bedrooms} bedroom ${kind} floor plan`, b.taste ?? '', base, ...extras, b.location ? `${b.location} climate` : ''].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
 }
 
@@ -81,15 +67,14 @@ const exaResponse = z.object({
   results: z.array(z.object({ title: z.string().nullish(), url: z.string(), highlights: z.array(z.string()).nullish(), text: z.string().nullish() })),
 });
 
-/** Published plans for the brief from Exa: https links only, each with a short excerpt of its text. */
+/** Published plans from Exa: https links only, each with a short excerpt. */
 export async function findReferences(b: ReferenceBrief, token: string, fetchSource: typeof fetch = fetch): Promise<Reference[]> {
   const result = await (await exaClient(token, fetchSource)).search(referenceQuery(b), {
     numResults: 10,
     contents: { highlights: true },
     objective: 'Find published house floor plans and architects’ project pages that describe how the house is laid out: the living and sleeping zones, the kitchen, how the bedrooms are reached and what the upper floor does. Exclude image-only galleries and generic advice.',
   });
-  const data = exaResponse.parse(result);
-  const out = new Map<string, Reference>();
+  const data = exaResponse.parse(result), out = new Map<string, Reference>();
   for (const r of data.results) {
     const link = httpsLink(r.url);
     if (!link) continue;
@@ -189,13 +174,12 @@ export function referencesPrompt(b: ReferenceBrief, refs: Reference[]): string {
 
 // ---------------------------------------------------------------- checking what the model said
 
-/** Tags, markdown links and emphasis go before `normalisePattern` (which drops stray markup characters). */
+/** Tags, markdown links and emphasis go before `normalisePattern`. */
 const stripMarkup = (v: unknown) => (typeof v === 'string' ? v.replace(/<[^>]*>/g, ' ').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/https?:\/\/\S+/g, ' ') : v);
-const compact = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
-const words = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const compact = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''), words = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const GENERIC_HOST = new Set(['www', 'com', 'net', 'org', 'info', 'blog', 'shop', 'store', 'house', 'home', 'homes', 'plan', 'plans', 'design', 'designs', 'gov', 'edu']);
 
-/** A name that carries the source's own name (its site or its title) or a trade mark reads as a brand: dropped. */
+/** A name carrying the source's own name or a trade mark reads as a brand: dropped. */
 function brandish(name: string, ref?: Pick<Reference, 'host' | 'title'>): boolean {
   if (/[™®©]/.test(name) || /\b[a-z]*\d{3,}[a-z]*\b/i.test(name)) return true;
   if (!ref) return false;
@@ -210,15 +194,13 @@ function cleanRaw(raw: Record<string, unknown>) {
   return { ...raw, name: stripMarkup(raw.name), moves: Array.isArray(raw.moves) ? raw.moves.map(stripMarkup) : raw.moves };
 }
 
-/** The model's answer as checked patterns: known references only, one each, BuildWise's vocabulary, no brands, nothing copied. */
+/** The model's answer as checked patterns: known references only, one each, no brands, nothing copied. */
 export function patternsFromAnswer(answer: unknown, refs: Reference[]): PlanPattern[] {
-  const items = Array.isArray((answer as { patterns?: unknown })?.patterns) ? (answer as { patterns: unknown[] }).patterns : [];
-  const used = new Set<number>();
+  const items = Array.isArray((answer as { patterns?: unknown })?.patterns) ? (answer as { patterns: unknown[] }).patterns : [], used = new Set<number>();
   const out: PlanPattern[] = [];
   for (const item of items) {
     if (!item || typeof item !== 'object') continue;
-    const raw = item as Record<string, unknown>;
-    const ref = refs.find((r) => r.index === raw.reference);
+    const raw = item as Record<string, unknown>, ref = refs.find((r) => r.index === raw.reference);
     if (!ref || used.has(ref.index)) continue;
     const p = normalisePattern(cleanRaw(raw), { kind: 'web', url: ref.url, title: ref.title });
     if (!p || brandish(p.name, ref)) continue;
@@ -253,7 +235,7 @@ export function sniffImage(b: Buffer): keyof typeof IMAGE_TYPES | null {
   return null;
 }
 
-/** Re-encoded for the model: orientation applied, at most 1600 px on the long side, JPEG, every metadata block dropped. */
+/** Re-encoded for the model: oriented, at most 1600 px, JPEG, no metadata. */
 async function reencode(input: Buffer): Promise<Buffer> {
   const sharp = await loadSharp();
   return sharp(input, { limitInputPixels: 40_000_000 }).rotate()
@@ -266,11 +248,11 @@ const uploadBody = z.object({ image: z.string().max(MAX_DATA_URL) });
 
 // ---------------------------------------------------------------- the library job's part, and what requests read
 
-/** The patterns stored for a brief: its own key, else the same kind of house in any look, else any number of bedrooms. */
+/** The patterns stored for a brief, else for the same house in any look, else with any number of bedrooms. */
 export async function storedPatterns(s: Services, b: ReferenceBrief): Promise<PlanPattern[]> {
   const keys = [queryKeyOf(b), `${b.type}|${b.storeys}|${b.bedrooms}|%`, `${b.type}|${b.storeys}|%`];
   for (const k of keys) {
-    const rows = await s.db.tx({ kind: 'system' }, (sql) => many<{ pattern: PlanPattern }>(sql,
+    const rows = await inSystem(s, (sql) => many<{ pattern: PlanPattern }>(sql,
       `select pattern from plan_patterns where query_key like $1 and not held and created_at > now() - make_interval(days => $2) order by created_at desc limit 60`, [k, CACHE_DAYS]));
     const found = [...new Map(rows.map((r) => [r.pattern.id, r.pattern])).values()];
     if (found.length) return found.slice(0, MAX_RETURNED);
@@ -278,10 +260,7 @@ export async function storedPatterns(s: Services, b: ReferenceBrief): Promise<Pl
   return [];
 }
 
-/**
- * The weekly library job's search for one brief: Exa finds published plans, Gemini reads them into patterns, and
- * they are stored for requests to read. Returns how many were stored, or why none.
- */
+/** The library job's search for one brief: how many patterns were stored, or why none. */
 export async function learnReferences(s: Services, b: ReferenceBrief): Promise<{ stored: number } | { reason: Reason }> {
   const deps = depsOf(s);
   if (!deps.gemini || !deps.exaApiKey) return { reason: 'not_connected' };
@@ -292,8 +271,7 @@ export async function learnReferences(s: Services, b: ReferenceBrief): Promise<{
     return { reason: status === 429 ? 'busy' : 'unavailable' };
   }
   if (!refs.length) return { reason: 'unavailable' };
-  const { cfg, seen } = watched(deps.gemini);
-  const res = await interact(cfg, 'references', {
+  const { cfg, seen } = watched(deps.gemini), res = await interact(cfg, 'references', {
     system_instruction: `${PERSONA}\n\n${REFERENCES_SYSTEM}`,
     input: referencesPrompt(b, refs),
     generation_config: { thinking_level: 'low', max_output_tokens: 8000 },
@@ -302,9 +280,8 @@ export async function learnReferences(s: Services, b: ReferenceBrief): Promise<{
   const answer = res ? jsonOf(interactionText(res.body)) : null;
   await recordAiOutcome(s, 'references', !!answer, answer ? undefined : seen.busy ? 'busy' : 'no answer');
   if (!answer) return { reason: seen.busy ? 'busy' : 'unavailable' };
-  const patterns = patternsFromAnswer(answer, refs);
-  const queryKey = queryKeyOf(b);
-  await s.db.tx({ kind: 'system' }, async (sql) => {
+  const patterns = patternsFromAnswer(answer, refs), queryKey = queryKeyOf(b);
+  await inSystem(s, async (sql) => {
     for (const p of patterns) {
       await sql.query(
         // New ideas wait in a holding area until the engine jobs see them draw a checked house (engine-jobs.ts).
@@ -320,16 +297,15 @@ export async function learnReferences(s: Services, b: ReferenceBrief): Promise<{
 
 type Reason = 'not_connected' | 'busy' | 'unavailable' | 'not_stored';
 
-/** Gemini settings that note whether a model said it was busy or over quota; warnings go on to `g.warn`, else `log`. */
+/** Gemini settings that note whether a model said it was busy or over quota. */
 function watched(g: GeminiSettings, log?: (m: string) => void) {
-  const seen = { busy: false };
-  const warn = (m: string) => { if (/HTTP (429|503)\b/.test(m)) seen.busy = true; (g.warn ?? log)?.(m); };
+  const seen = { busy: false }, warn = (m: string) => { if (/HTTP (429|503)\b/.test(m)) seen.busy = true; (g.warn ?? log)?.(m); };
   return { cfg: { ...g, warn }, seen };
 }
 
 export function registerReferences(app: FastifyInstance, s: Services) {
   app.post('/v1/build/references', async (req, reply) => {
-    // Read from what the weekly library job stored (`library-job.ts`): a customer request never searches the web.
+    // A customer request never searches the web.
     await aiClient(req, reply, s);
     const b = aiBody(req, referencesBody, 'Check the brief.');
     reply.header('cache-control', 'private, no-store');
@@ -338,8 +314,7 @@ export function registerReferences(app: FastifyInstance, s: Services) {
   });
 
   app.post('/v1/build/references/upload', { bodyLimit: MAX_DATA_URL + 64 * 1024 }, async (req, reply) => {
-    const client = await aiClient(req, reply, s);
-    const input = aiBody(req, uploadBody, 'Send a JPEG, PNG or WebP picture under 4 MB.');
+    const client = await aiClient(req, reply, s), input = aiBody(req, uploadBody, 'Send a JPEG, PNG or WebP picture under 4 MB.');
     const m = DATA_URL.exec(input.image);
     if (!m) throw badRequest('BAD_DATA_URL', 'Send the picture as a JPEG, PNG or WebP data URL.');
     const bytes = Buffer.from(m[2]!, 'base64');
@@ -354,8 +329,7 @@ export function registerReferences(app: FastifyInstance, s: Services) {
     const limits = { perMinute: s.config.referencesLimits.perMinute, perDay: s.config.referencesLimits.uploadsPerDay };
     if (await overLimits(s, `reference-upload:${client.ip}`, 'reference_upload', limits)) return noModel('busy');
 
-    const { cfg, seen } = watched(deps.gemini, (x) => req.log.warn(x));
-    const res = await interact(cfg, 'reference upload', {
+    const { cfg, seen } = watched(deps.gemini, (x) => req.log.warn(x)), res = await interact(cfg, 'reference upload', {
       system_instruction: `${PERSONA}\n\n${UPLOAD_SYSTEM}`,
       input: [
         { type: 'text', text: 'Describe the plan pattern in this picture, or answer {"notAPlan": true} if it is neither a floor plan nor a house.' },

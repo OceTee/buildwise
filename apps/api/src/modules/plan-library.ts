@@ -47,23 +47,18 @@ export async function findPublishedPlans(query: Query, key: string, fetchSource:
     ...(query.study ? ['study'] : []), ...(query.openKitchen ? ['open-plan kitchen'] : []), ...features,
     ...(query.plot ? [`plot up to ${query.plot.widthM} by ${query.plot.depthM} metres`] : []),
     ...query.priorities.map((id) => PRIORITIES[id].label)].join(', ');
-  const exa = await exaClient(key, fetchSource, 15_000);
-  const search = (terms: string) => exa.search(terms, {
+  const exa = await exaClient(key, fetchSource, 15_000), search = (terms: string) => exa.search(terms, {
     objective: 'Find specific building designs with public previews and identifiable floor plan drawings. Rank close matches and varied layouts from different publishers. Exclude search pages, inspiration-only image galleries, AI generator landing pages, and generic articles. Extract storeys, bedrooms, disclosed build licence terms and explicit AI attribution when present.',
     contents: { highlights: true, extras: { imageLinks: 24 } },
   });
   const result = await search(`${brief}. ${query.aiOnly ? 'Published AI-generated architectural floor plans with named model attribution' : 'Published individual designs from specialist architectural plan catalogues and architecture studios with visible floor plan previews'}.`);
-  const seen = new Set<string>();
-  const cards = (hits: typeof result.results) => hits.flatMap((hit) => {
-    const page = publicUrl(hit.url);
-    const title = hit.title?.trim().slice(0, 145);
+  const seen = new Set<string>(), cards = (hits: typeof result.results) => hits.flatMap((hit) => {
+    const page = publicUrl(hit.url), title = hit.title?.trim().slice(0, 145);
     if (!page || page.pathname === '/' || !title || seen.has(page.href)) return [];
-    const highlights = (hit.highlights ?? []).map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
-    const evidence = [title, ...highlights].join(' ');
+    const highlights = (hit.highlights ?? []).map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean), evidence = [title, ...highlights].join(' ');
     const disclosedAi = aiDisclosure.test(evidence);
     if (query.aiOnly && !disclosedAi) return [];
-    const domain = page.hostname.replace(/^www\./, '');
-    const extras = (hit as { extras?: { imageLinks?: string[] } }).extras?.imageLinks ?? [];
+    const domain = page.hostname.replace(/^www\./, ''), extras = (hit as { extras?: { imageLinks?: string[] } }).extras?.imageLinks ?? [];
     const assetUrls = [...new Set([hit.image, ...extras])].flatMap((raw) => {
       const url = publicUrl(raw);
       if (!url || branding.test(url.pathname)) return [];
@@ -95,13 +90,12 @@ export async function findPublishedPlans(query: Query, key: string, fetchSource:
 /** Architects' published plans for a brief, from what the weekly library job stored: a request never searches the web. */
 export function registerPlanLibrary(app: FastifyInstance, s: Services) {
   app.post('/v1/build/library', async (req, reply) => {
-    const client = clientOf(req, s);
-    const limited = await s.limiter.hit(`plan-library:${client.ip}`, 15);
+    const client = clientOf(req, s), limited = await s.limiter.hit(`plan-library:${client.ip}`, 15);
     if (limited) throw tooMany('Try searching again shortly.', limited);
     const parsed = input.safeParse(req.body);
     if (!parsed.success) throw badRequest('VALIDATION_FAILED', 'Check the search choices.');
     reply.header('cache-control', 'private, no-store');
-    const q = parsed.data; const house = isHouse(q.type);
+    const q = parsed.data, house = isHouse(q.type);
     const beds = house ? [q.bedrooms, ...[2, 3, 4, 5, 6].filter((b) => b !== q.bedrooms).sort((a, b) => Math.abs(a - q.bedrooms) - Math.abs(b - q.bedrooms))] : [null];
     const plans = await stored<Awaited<ReturnType<typeof findPublishedPlans>>>(s, 'plans', beds.map((b) => plansKey(q.type, q.taste, b)));
     if (!plans) return { status: 'not_stored' as const, plans: [] };

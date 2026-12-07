@@ -5,8 +5,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
  * factor for staff sessions (spec §19.1). Works with any authenticator app. Secrets are stored encrypted.
  */
 export const TOTP_STEP_SECONDS = 30;
-const DIGITS = 6;
-const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const DIGITS = 6, B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
 export function base32Encode(buf: Buffer): string {
   let bits = 0, value = 0, out = '';
@@ -39,8 +38,7 @@ export const stepAt = (ms = Date.now()) => Math.floor(ms / 1000 / TOTP_STEP_SECO
 export function hotp(secret: string, counter: number): string {
   const msg = Buffer.alloc(8);
   msg.writeBigUInt64BE(BigInt(counter));
-  const h = createHmac('sha1', base32Decode(secret)).update(msg).digest();
-  const off = h[h.length - 1]! & 0x0f;
+  const h = createHmac('sha1', base32Decode(secret)).update(msg).digest(), off = h[h.length - 1]! & 0x0f;
   const bin = ((h[off]! & 0x7f) << 24) | (h[off + 1]! << 16) | (h[off + 2]! << 8) | h[off + 3]!;
   return String(bin % 10 ** DIGITS).padStart(DIGITS, '0');
 }
@@ -72,9 +70,7 @@ export function otpauthUrl(secret: string, account: string, issuer = 'KoleNest')
 const keyOf = (appSecret: string) => createHash('sha256').update(`${appSecret}:staff-totp:v1`).digest();
 
 export function sealSecret(appSecret: string, secret: string): string {
-  const iv = randomBytes(12);
-  const c = createCipheriv('aes-256-gcm', keyOf(appSecret), iv);
-  const enc = Buffer.concat([c.update(secret, 'utf8'), c.final()]);
+  const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', keyOf(appSecret), iv), enc = Buffer.concat([c.update(secret, 'utf8'), c.final()]);
   return ['v1', iv.toString('base64url'), c.getAuthTag().toString('base64url'), enc.toString('base64url')].join('.');
 }
 

@@ -7,20 +7,16 @@ import {
 } from '@bw/domain';
 import { iso, many, type Sql } from '../db/database.js';
 import { recordSourcingDemand } from './engine-jobs.js';
-import { route, type Actor, type Services } from '../http/route.js';
+import { router, type Actor, type Services } from '../http/route.js';
 import { badRequest, notFound, unprocessable } from '../platform/platform.js';
 import { createQuoteRequest } from './contact.js';
 import { searchMany } from './listings.js';
 import { hasEntitlement, productOpen, productStateOf } from './monetisation.js';
 
 /**
- * The price book and the seller matcher behind `/v1/build/sourcing` (Phase 5), and "Get quotes" from the materials list.
- *
- * Rule 1: estimates use typical market prices. The book for each line is built from EVERY live listing that matches
- * it (a price-ordered search across the whole market, which places no promoted slots) and every price check; nothing
- * about promotions is read before the book is made, and promotions only add a separate, labelled "Sponsored" slot.
- * Rule 2: a customer's phone number goes to sellers only through "Get quotes", to the 3 to 5 sellers they pick.
- * Nothing here returns a customer's details.
+ * The price book and seller matcher (`/v1/build/sourcing`) and "Get quotes". Rule 1: each line's book comes from
+ * every matching live listing and price check; promotions are read only afterwards, as a labelled "Sponsored" slot.
+ * Rule 2: a customer's phone number reaches only the 3 to 5 sellers they pick through "Get quotes".
  */
 
 export const sourcingItem = z.object({
@@ -49,32 +45,24 @@ const range = (r: { medianMinor: number; lowMinor: number; highMinor: number }, 
   ({ median: money(r.medianMinor, currency), low: money(r.lowMinor, currency), high: money(r.highMinor, currency) });
 
 export async function sourcing(sql: Sql, s: Services, body: z.infer<typeof sourcingBody>, user: Actor | null) {
-  const now = new Date();
-  const cfg = s.pack.priceBook; const match = s.pack.sellerMatch; const cur = s.pack.currency;
-  const known = new Set(s.pack.categories.map((c) => c.slug));
-  const area = body.area ? findArea(s.pack, body.area) : null;
-  const where = { areaCode: area?.code ?? null, regionCode: area?.region.code ?? null };
+  const now = new Date(), cfg = s.pack.priceBook, match = s.pack.sellerMatch, cur = s.pack.currency, known = new Set(s.pack.categories.map((c) => c.slug));
+  const area = body.area ? findArea(s.pack, body.area) : null, where = { areaCode: area?.code ?? null, regionCode: area?.region.code ?? null };
 
   // The materials-list hook (off in the beta): without the product, the first lines are priced and the rest locked.
   const listState = productStateOf(s, 'materials_list');
   const entitled = listState !== 'open' || (!!user && !!body.projectKey && await hasEntitlement(sql, { product: 'materials_list', subject: body.projectKey, userId: user.id }));
   const previewLines = entitled ? Infinity : s.pack.monetisation.previewLines;
 
-  // Searches, all in one statement: per distinct (query, category), the buyer's area by relevance (the "offers", as
-  // before), and the whole market by price (the price book and the seller matcher: every live listing, no paid slots).
+  // One statement: per (query, category), the buyer's area by relevance and the whole market by price (no paid slots).
   const categoryOf = (it: Item) => (it.shop.category && known.has(it.shop.category) ? it.shop.category : undefined);
-  const searchKey = (it: Item) => JSON.stringify([it.shop.q, categoryOf(it) ?? null]);
-  const keys = [...new Set(body.items.map(searchKey))];
-  const parsed = keys.map((k) => JSON.parse(k) as [string, string | null]);
-  const searched = await searchMany(sql, s, [
+  const searchKey = (it: Item) => JSON.stringify([it.shop.q, categoryOf(it) ?? null]), keys = [...new Set(body.items.map(searchKey))];
+  const parsed = keys.map((k) => JSON.parse(k) as [string, string | null]), searched = await searchMany(sql, s, [
     ...parsed.map(([q, category]) => ({ q: { q, category: category ?? undefined, area: area?.code, sort: 'relevance' as const, page: 1 }, limit: 12 })),
     ...parsed.map(([q, category]) => ({ q: { q, category: category ?? undefined, sort: 'price_asc' as const, page: 1 }, limit: 100 })),
   ]);
-  const local = new Map(keys.map((k, i) => [k, searched[i]!]));
-  const market = new Map(keys.map((k, i) => [k, searched[keys.length + i]!]));
+  const local = new Map(keys.map((k, i) => [k, searched[i]!])), market = new Map(keys.map((k, i) => [k, searched[keys.length + i]!]));
 
-  // Price checks for the lines they stand for (cement by the bag, …), from the last `checksLookbackDays`. Checks copied
-  // from listings (`advertised_listing_price`) are left out: the live listings themselves are already in the book.
+  // Recent price checks, except those copied from listings (the listings are already in the book).
   const checkFor = (it: Item) => cfg.checkItems.find((c) => c.q === it.shop.q && (!c.category || c.category === categoryOf(it)));
   const codes = [...new Set(body.items.map(checkFor).filter(Boolean).map((c) => c!.catalogCode))];
   const checks = codes.length ? await many<{ code: string; rate_minor: string; unit: string; region_code: string; observed_at: unknown }>(sql,
@@ -92,17 +80,15 @@ export async function sourcing(sql: Sql, s: Services, body: z.infer<typeof sourc
   const promotedListing = new Set(promos.filter((p) => p.kind === 'top' && p.listing_id).map((p) => p.listing_id!));
   const promotedOrg = new Set(promos.filter((p) => p.kind === 'package').map((p) => p.org_id));
   // The "Get quotes" pool hook (off in the beta): only sellers in the area's pool receive requests while it is on.
-  const poolOn = productOpen(s, 'quotes_pool');
-  const inPool = poolOn && area && orgIds.length ? new Set((await many<{ org_id: string }>(sql,
+  const poolOn = productOpen(s, 'quotes_pool'), inPool = poolOn && area && orgIds.length ? new Set((await many<{ org_id: string }>(sql,
     `select distinct org_id from entitlements where product_code = 'quotes_pool' and subject = $1 and org_id = any($2::uuid[]) and starts_at <= now() and (ends_at is null or ends_at > now())`, [area.code, orgIds])).map((r) => r.org_id)) : new Set<string>();
 
   const lines = [];
-  let totalMinor = 0n; let pricedLines = 0;
+  let totalMinor = 0n, pricedLines = 0;
   const est = { medianMinor: 0, lowMinor: 0, highMinor: 0, lines: 0, staleLines: 0 };
   let index = 0;
   for (const it of body.items) {
-    const category = categoryOf(it);
-    const searchPath = `/search?${new URLSearchParams({ q: it.shop.q, ...(category ? { category } : {}) }).toString()}`;
+    const category = categoryOf(it), searchPath = `/search?${new URLSearchParams({ q: it.shop.q, ...(category ? { category } : {}) }).toString()}`;
     const base = { key: it.key, name: it.name, unit: it.unit, quantity: it.quantity, searchPath };
     if (index++ >= previewLines) { lines.push({ ...base, locked: true, offers: [], sellers: [], sponsored: [], estimate: null }); continue; }
     const wanted = Object.entries(it.shop.attrs ?? {});
@@ -128,8 +114,7 @@ export async function sourcing(sql: Sql, s: Services, body: z.infer<typeof sourc
     if (best) { totalMinor += BigInt(best.lineTotal!.amountMinor); pricedLines++; }
 
     // ---- the whole market, by price: the price book (every live listing and check) and the seller matcher
-    const mk = market.get(searchKey(it))!;
-    const all = mk.result.groups.flatMap((g) => g.items.map((x) => x.listing)).filter(fits(mk.attributes));
+    const mk = market.get(searchKey(it))!, all = mk.result.groups.flatMap((g) => g.items.map((x) => x.listing)).filter(fits(mk.attributes));
     const raw: RawPrice[] = [];
     for (const c of all) {
       if (!c.price) continue;
@@ -140,8 +125,7 @@ export async function sourcing(sql: Sql, s: Services, body: z.infer<typeof sourc
     if (check) for (const o of checks.filter((x) => x.code === check.catalogCode)) {
       raw.push({ source: 'check', priceMinor: Number(o.rate_minor), unit: unitCode(o.unit), pack: check.pack ?? null, at: iso(o.observed_at)!, regionCode: o.region_code });
     }
-    const line = { unit: it.unit, pack: it.shop.pack ?? null };
-    const book = priceBook(samplesFor(line, raw), where, cfg, now);
+    const line = { unit: it.unit, pack: it.shop.pack ?? null }, book = priceBook(samplesFor(line, raw), where, cfg, now);
     const estimate = book ? estimateView(book, it.quantity, area?.label ?? null, s) : null;
     if (estimate) {
       est.medianMinor += Number(estimate.line.median.amountMinor); est.lowMinor += Number(estimate.line.low.amountMinor); est.highMinor += Number(estimate.line.high.amountMinor);
@@ -180,9 +164,7 @@ export async function sourcing(sql: Sql, s: Services, body: z.infer<typeof sourc
     });
   }
 
-  const def = s.pack.monetisation.products.materials_list;
-  const tier = materialsTier(body.type);
-  const tierPrice = priceFor(def, tier, 'a')!;
+  const def = s.pack.monetisation.products.materials_list, tier = materialsTier(body.type), tierPrice = priceFor(def, tier, 'a')!;
   return {
     currency: cur, illustrative: s.pack.illustrative, notice: CONCEPT_NOTICE, goodsNote: GOODS_PAYMENT_NOTE,
     area: area ? { code: area.code, label: area.label, region: area.region.label } : null,
@@ -225,8 +207,9 @@ const quotesBody = z.object({
 });
 
 export function registerPriceBook(app: FastifyInstance, s: Services) {
-  route(app, s, {
-    method: 'POST', url: '/v1/build/sourcing', auth: 'public', successStatus: 200,
+  const r = router(app, s);
+  r('POST /v1/build/sourcing', {
+    auth: 'public', successStatus: 200,
     body: sourcingBody,
     handler: async ({ sql, body, user }) => {
       if (body.area && !findArea(s.pack, body.area)) body = { ...body, area: undefined };
@@ -236,10 +219,9 @@ export function registerPriceBook(app: FastifyInstance, s: Services) {
     },
   });
 
-  // "Get quotes" from the materials list: one quote request to each of 3 to 5 sellers the customer picked, with their
-  // phone number shared with those sellers only.
-  route(app, s, {
-    method: 'POST', url: '/v1/build/quotes', auth: 'user',
+  // "Get quotes": one quote request to each of the 3 to 5 sellers picked, sharing the phone number with them only.
+  r('POST /v1/build/quotes', {
+    auth: 'user',
     body: quotesBody,
     handler: async ({ sql, body, user }) => {
       const area = findArea(s.pack, body.deliveryArea);
@@ -258,8 +240,7 @@ export function registerPriceBook(app: FastifyInstance, s: Services) {
       }
       const requests = [];
       for (const id of ids) {
-        const r = rows.find((x) => x.id === id)!;
-        const pack = r.pack_value ? { value: Number(r.pack_value), unit: r.pack_unit! } : null;
+        const r = rows.find((x) => x.id === id)!, pack = r.pack_value ? { value: Number(r.pack_value), unit: r.pack_unit! } : null;
         const need = unitsNeeded({ unit: body.line.unit, quantity: body.line.quantity, pack: body.line.pack }, { unit: r.unit, pack });
         const qty = need ? { quantity: String(need.count), unit: need.unit } : isKnownUnit(unitCode(body.line.unit)) ? { quantity: String(body.line.quantity), unit: unitCode(body.line.unit) } : null;
         if (!qty) throw unprocessable('UNIT_MISMATCH', 'This seller sells in a unit the line cannot be converted to. Ask them in chat instead.');

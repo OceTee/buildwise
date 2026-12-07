@@ -2,33 +2,21 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { designFromLayout, findArea, listingPath, normaliseBrief, validPlot, type AiLayout, type Design, type DesignBrief, type Plot } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
-import { route, type Services } from '../http/route.js';
-import { ApiError, audit, badRequest, conflict, notFound } from '../platform/platform.js';
+import { router, type Services } from '../http/route.js';
+import { ApiError, auditAs, badRequest, conflict, notFound } from '../platform/platform.js';
 import { plotField } from './ai-route.js';
 import { actingOrg } from './identity.js';
 import { attachPhotos, createListing, listingInput, ownerView, recordVersion, requireOwnListing, storePhoto, submitLike } from './listings.js';
 
 /**
- * Design Studio: certified architects publish the designs they draw in BuildWise as `house-plans` listings, and
- * buyers open them on their own plot (/build?plan=<listingId>).
- *
- *  - GET  /v1/studio/me                     whether the user may publish, per organisation;
- *  - POST /v1/studio/designs                checks the design, creates the listing (same paths as /v1/listings) and submits it for review;
- *  - PUT  /v1/studio/designs/:listingId     replaces the design; a live listing goes back to review;
- *  - GET  /v1/studio/designs/:listingId     the design file, once the listing is live (owners and staff see it before).
- *
- * Certified = the organisation has a passed, unexpired `professional_credential` verification check.
+ * Design Studio: certified architects (a passed, unexpired `professional_credential` check) publish designs as
+ * `house-plans` listings that buyers open on their own plot.
  */
-const CATEGORY = 'house-plans';
-const PNG_PREFIX = 'data:image/png;base64,';
+const CATEGORY = 'house-plans', PNG_PREFIX = 'data:image/png;base64,';
 /** The snapshot as a data URL (~3 MiB of PNG), as for photoreal renders. */
-const MAX_PHOTO_DATA_URL = 4 * 1024 * 1024;
-const MAX_LAYOUT_JSON = 512 * 1024;
-const BODY_LIMIT = MAX_PHOTO_DATA_URL + MAX_LAYOUT_JSON + 64 * 1024;
-const MAX_STOREYS = 3; // the house-plans `storeys` attribute goes up to three
+const MAX_PHOTO_DATA_URL = 4 * 1024 * 1024, MAX_LAYOUT_JSON = 512 * 1024, BODY_LIMIT = MAX_PHOTO_DATA_URL + MAX_LAYOUT_JSON + 64 * 1024, MAX_STOREYS = 3; // the house-plans `storeys` attribute goes up to three
 
-const coord = z.number().min(-1000).max(1000);
-const layoutSchema = z.object({
+const coord = z.number().min(-1000).max(1000), layoutSchema = z.object({
   name: z.string().max(200),
   idea: z.string().max(2000),
   roof: z.string().max(30).optional(),
@@ -84,8 +72,7 @@ const notCertified = () => new ApiError(403, 'NOT_CERTIFIED',
 function checkDesign(s: Services, plot: Plot, briefIn: Record<string, unknown>, layoutIn: z.infer<typeof layoutSchema>) {
   if (JSON.stringify(layoutIn).length > MAX_LAYOUT_JSON) throw badRequest('LAYOUT_TOO_LARGE', 'The design file is too large.');
   if (!validPlot(plot)) throw badRequest('INVALID_PLOT', 'Enter a plot between 6 m and 200 m on each side.');
-  const brief = normaliseBrief(briefIn as Partial<DesignBrief>);
-  const r = designFromLayout(plot, brief, layoutIn as unknown as AiLayout, 'studio', s.pack.design);
+  const brief = normaliseBrief(briefIn as Partial<DesignBrief>), r = designFromLayout(plot, brief, layoutIn as unknown as AiLayout, 'studio', s.pack.design);
   if (!r.design || r.problems.length) throw new ApiError(400, 'DESIGN_PROBLEMS', 'Fix these in the design before publishing it.', { problems: r.problems.length ? r.problems : ['The design could not be built.'] });
   if (r.design.storeys > MAX_STOREYS) throw new ApiError(400, 'DESIGN_PROBLEMS', `House plans can be listed for buildings of up to ${MAX_STOREYS} storeys.`, { problems: [`The design has ${r.design.storeys} storeys.`] });
   return { design: r.design, layout: r.layout, brief };
@@ -103,13 +90,11 @@ function designAttributes(design: Design, plot: Plot) {
 }
 
 function pngOf(dataUrl: string) {
-  const png = Buffer.from(dataUrl.slice(PNG_PREFIX.length), 'base64');
-  const magic = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  const png = Buffer.from(dataUrl.slice(PNG_PREFIX.length), 'base64'), magic = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
   if (png.length < 64 || !magic.every((b, i) => png[i] === b)) throw badRequest('NOT_PNG', 'The snapshot must be a PNG image.');
   return png;
 }
 
-/** A jsonb value, as the driver gives it (parsed by pg, text from some drivers). */
 const json = (v: unknown) => (typeof v === 'string' ? JSON.parse(v) : v);
 
 async function requireDesignFile(sql: Sql, listingId: string) {
@@ -119,8 +104,9 @@ async function requireDesignFile(sql: Sql, listingId: string) {
 }
 
 export function registerStudio(app: FastifyInstance, s: Services) {
-  route(app, s, {
-    method: 'GET', url: '/v1/studio/me', auth: 'user',
+  const r = router(app, s);
+  r('GET /v1/studio/me', {
+    auth: 'user',
     handler: async ({ sql, user }) => {
       const orgs = await many<{ id: string; name: string; kind: string; role: string; certified: boolean }>(sql,
         `select o.id, o.name, o.kind, m.role,
@@ -132,8 +118,8 @@ export function registerStudio(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/studio/designs', auth: 'user', bodyLimit: BODY_LIMIT,
+  r('POST /v1/studio/designs', {
+    auth: 'user', bodyLimit: BODY_LIMIT,
     body: publishBody,
     handler: async ({ sql, body, user }) => {
       const org = await actingOrg(sql, user.id, body.orgId);
@@ -143,8 +129,7 @@ export function registerStudio(app: FastifyInstance, s: Services) {
       const areaCode = body.areaCode ?? orgRow?.area_code ?? null;
       if (!areaCode || !findArea(s.pack, areaCode)) throw badRequest('INVALID_AREA', 'Choose the area where buyers will find this design.', [{ path: 'areaCode', message: 'Choose an area in this market.' }]);
 
-      const photo = await storePhoto(sql, s, org.id, user.id, pngOf(body.photo), `3D view of ${body.title}`.slice(0, 150));
-      const input = listingInput.parse({
+      const photo = await storePhoto(sql, s, org.id, user.id, pngOf(body.photo), `3D view of ${body.title}`.slice(0, 150)), input = listingInput.parse({
         orgId: org.id, categorySlug: CATEGORY, title: body.title, description: body.description, unit: 'set', price: String(body.priceNaira), areaCode,
         attributes: { ...designAttributes(design, body.plot), drawings_included: body.drawingsIncluded, architect_registration: body.architectRegistration, rights_confirmed: true },
         photoIds: [photo.id],
@@ -159,18 +144,16 @@ export function registerStudio(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'PUT', url: '/v1/studio/designs/:listingId', auth: 'user', bodyLimit: BODY_LIMIT,
+  r('PUT /v1/studio/designs/:listingId', {
+    auth: 'user', bodyLimit: BODY_LIMIT,
     params: z.object({ listingId: z.uuid() }),
     body: updateBody,
     handler: async ({ sql, params, body, user }) => {
-      const before = await requireOwnListing(sql, user.id, params.listingId);
-      const file = await requireDesignFile(sql, before.id);
+      const before = await requireOwnListing(sql, user.id, params.listingId), file = await requireDesignFile(sql, before.id);
       if (before.status === 'blocked') throw conflict('BLOCKED', 'Blocked listings cannot be edited. You can appeal the decision.');
       if (body.expectedVersion && before.version !== body.expectedVersion) throw conflict('STALE_VERSION', 'This listing changed since you opened it. Reload and try again.', { currentVersion: before.version });
       if (!(await isCertified(sql, before.seller_org_id))) throw notCertified();
-      const plot = body.plot ?? file.plot;
-      const { design, layout, brief } = checkDesign(s, plot, body.brief ?? file.brief, body.layout);
+      const plot = body.plot ?? file.plot, { design, layout, brief } = checkDesign(s, plot, body.brief ?? file.brief, body.layout);
 
       await sql.query(`update design_files set layout = $2::jsonb, brief = $3::jsonb, plot = $4::jsonb, updated_at = now() where listing_id = $1`,
         [before.id, JSON.stringify(layout), JSON.stringify(brief), JSON.stringify({ widthM: plot.widthM, depthM: plot.depthM })]);
@@ -183,18 +166,17 @@ export function registerStudio(app: FastifyInstance, s: Services) {
         await attachPhotos(sql, before.id, before.seller_org_id, [photo.id, ...current.slice(1).map((p) => p.id)], {});
       }
       // A new design is a material change: a live listing goes back through checks and review (§3.8).
-      const live = before.status === 'live';
-      const current = async () => (await one<Record<string, any>>(sql, `select * from listings where id = $1`, [before.id]))!;
+      const live = before.status === 'live', current = async () => (await one<Record<string, any>>(sql, `select * from listings where id = $1`, [before.id]))!;
       if (live) await submitLike(sql, s, await current(), user, 'material_edit');
       await recordVersion(sql, before.id, user.id, live);
-      await audit(sql, { actorUserId: user.id, action: 'design_file.updated', targetType: 'Listing', targetId: before.id, metadata: { backToReview: live } });
+      await auditAs(sql, user.id, 'design_file.updated', 'Listing', before.id, { backToReview: live });
       const now = await current();
       return { listingId: before.id, status: now.status, version: now.version, listing: await ownerView(sql, s, now) };
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/studio/designs/:listingId', auth: 'public', systemContext: true,
+  r('GET /v1/studio/designs/:listingId', {
+    auth: 'public', systemContext: true,
     params: z.object({ listingId: z.uuid() }),
     handler: async ({ sql, params, user }) => {
       const row = await one<Record<string, any>>(sql,

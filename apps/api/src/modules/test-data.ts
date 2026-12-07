@@ -1,16 +1,11 @@
 import type { Sql } from '../db/database.js';
-import { audit, PHOTO_SIZES } from '../platform/platform.js';
-import type { Services } from '../http/route.js';
+import { auditAs, PHOTO_SIZES } from '../platform/platform.js';
+import { inSystem, type Services } from '../http/route.js';
 
 /**
- * The only reset in the code (beta readiness, item 10). It removes test data and nothing else: the accounts,
- * businesses and listings marked `is_test`, and every row that hangs off them (found by walking the database's own
- * foreign keys, so a new table is covered without a change here), plus the test listings' photo files.
- *
- * Before deleting it checks that nothing real would go: a real account, business or listing caught by the walk, or a
- * row that also belongs to a real account, business or listing (a real buyer's chat with a test seller, say), stops
- * the whole reset and nothing is deleted. Staff accounts acting on test data (a moderator approving a test listing)
- * do not count as real owners. The audit log is never touched; the reset itself is audited.
+ * The only reset: removes rows marked `is_test` and everything hanging off them (by walking the foreign keys) plus
+ * their photos. If anything real would go, nothing is deleted (staff acting on test data do not count as real).
+ * The audit log is never touched; the reset itself is audited.
  */
 export const TEST_ROOTS = ['users', 'organizations', 'listings'] as const;
 
@@ -46,7 +41,7 @@ const count = async (sql: Sql, q: string, p: unknown[] = []) => Number(((await s
 
 export async function resetTestData(s: Pick<Services, 'db' | 'storage'>, opts: { dryRun?: boolean; approvedBy?: string } = {}): Promise<ResetReport> {
   let photoIds: string[] = [];
-  const report = await s.db.tx({ kind: 'system' }, async (sql): Promise<ResetReport> => {
+  const report = await inSystem(s, async (sql): Promise<ResetReport> => {
     const fks = await foreignKeys(sql);
     await sql.query(`create temp table if not exists reset_doom (tbl text not null, rid tid not null, primary key (tbl, rid))`);
     await sql.query(`delete from reset_doom`);
@@ -71,8 +66,7 @@ export async function resetTestData(s: Pick<Services, 'db' | 'storage'>, opts: {
       if (n) problems.push(`${n} real ${t} row${n === 1 ? '' : 's'} would go (they belong to test data)`);
     }
     for (const fk of fks.filter((f) => (TEST_ROOTS as readonly string[]).includes(f.parent) && f.child !== f.parent)) {
-      const { cc, pc } = joinCols(fk);
-      const realOwner = `not p.is_test${fk.parent === 'users' ? ' and not p.is_staff' : ''}`;
+      const { cc, pc } = joinCols(fk), realOwner = `not p.is_test${fk.parent === 'users' ? ' and not p.is_staff' : ''}`;
       const n = await count(sql, `select count(*) as n from ${ident(fk.child)} c
         where c.ctid in (select rid from reset_doom where tbl = '${fk.child}') and (${cc}) in (select ${pc} from ${ident(fk.parent)} p where ${realOwner})`);
       if (n) problems.push(`${n} ${fk.child} row${n === 1 ? '' : 's'} also belong${n === 1 ? 's' : ''} to a real ${fk.parent.replace(/s$/, '')} (${fk.childCols.join(', ')})`);
@@ -93,7 +87,7 @@ export async function resetTestData(s: Pick<Services, 'db' | 'storage'>, opts: {
       }
     }
     await sql.query(`delete from reset_doom`);
-    await audit(sql, { actorUserId: null, action: 'test_data.reset', targetType: 'database', targetId: 'test-data', reason: opts.approvedBy ?? null, metadata: { rows, photos: photoIds.length } });
+    await auditAs(sql, null, 'test_data.reset', 'database', 'test-data', { rows, photos: photoIds.length }, opts.approvedBy ?? null);
     return { ok: true, rows, photos: photoIds.length, problems, deleted: true };
   });
   if (report.deleted) for (const id of photoIds) for (const size of Object.keys(PHOTO_SIZES)) await s.storage.remove(`photos/${id}/${size}.webp`);

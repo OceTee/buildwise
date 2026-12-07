@@ -14,8 +14,7 @@ import { loadConfig, openDatabase, openStorage } from '../config.js';
 import { resetTestData } from '../modules/test-data.js';
 
 async function main() {
-  const { values } = parseArgs({ options: { yes: { type: 'boolean', default: false }, 'owner-approved': { type: 'string' } } });
-  const config = loadConfig();
+  const { values } = parseArgs({ options: { yes: { type: 'boolean', default: false }, 'owner-approved': { type: 'string' } } }), config = loadConfig();
   const dryRun = !values.yes;
   if (!dryRun && config.env === 'production' && !(values['owner-approved'] ?? '').trim()) {
     console.error('Refused: a reset in production needs the owner\'s written go-ahead: --owner-approved "<name, date, where>".');

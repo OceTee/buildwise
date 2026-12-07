@@ -1,20 +1,15 @@
 import { BUILDING_TYPE_KEYS, type BuildingType } from '@bw/domain';
 import { many, one } from '../db/database.js';
-import type { Services } from '../http/route.js';
+import { inSystem, type Services } from '../http/route.js';
 import { TASTE_KEYS } from './ai-route.js';
 import { discoverPlanningSources, referenceRegion } from './build-sources.js';
 import { heartbeat } from './ops.js';
 import { findPublishedPlans } from './plan-library.js';
 import { learnReferences, queryKeyOf, type ReferenceBrief } from './references.js';
 
-/**
- * The weekly library job (PROMPT.md 5.4 and 7): the only place Kọ́léNest searches the web (Exa). It keeps a library of
- * plan patterns, design references, planning sources and architects' published plans for common briefs, refreshing
- * each about once a week, a few at a time; requests read only what it stored. Run from the worker cycle (and so the
- * daily cron), at most every `EVERY_HOURS`, within a time budget, so it fits a serverless function.
- */
+/** The weekly library job: the only web search (Exa). It refreshes each key about weekly, a few at a time; requests read only what it stored. */
 export const LIBRARY = { refreshDays: 7, everyHours: 3, perRun: 12, budgetMs: 200_000 };
-/** Planning sources are kept for the main Nigerian cities; elsewhere a person checks with their local authority. */
+/** Planning sources are kept for the main Nigerian cities. */
 export const PLANNING_PLACES = [
   { city: 'Lagos', state: 'Lagos', country: 'Nigeria' }, { city: 'Abuja', state: 'FCT', country: 'Nigeria' }, { city: 'Port Harcourt', state: 'Rivers', country: 'Nigeria' },
   { city: 'Ibadan', state: 'Oyo', country: 'Nigeria' }, { city: 'Abeokuta', state: 'Ogun', country: 'Nigeria' }, { city: 'Enugu', state: 'Enugu', country: 'Nigeria' },
@@ -24,8 +19,7 @@ const HOUSES: { type: 'bungalow' | 'duplex'; storeys: number; beds: number[] }[]
 
 /** The keys the library keeps, each with the search that refreshes it. */
 export function libraryGrid(s: Services, web: typeof fetch = fetch): { kind: 'patterns' | 'sources' | 'plans'; key: string; run: () => Promise<unknown> }[] {
-  const exa = process.env.EXA_API_KEY?.trim() ?? '';
-  const out: ReturnType<typeof libraryGrid> = [];
+  const exa = process.env.EXA_API_KEY?.trim() ?? '', out: ReturnType<typeof libraryGrid> = [];
   for (const h of HOUSES) for (const bedrooms of h.beds) for (const taste of [null, ...TASTE_KEYS]) {
     const b: ReferenceBrief = { type: h.type, storeys: h.storeys, bedrooms, taste, priorities: [] };
     out.push({ kind: 'patterns', key: queryKeyOf(b), run: () => learnReferences(s, b) });
@@ -51,16 +45,16 @@ export const plansKey = (type: string, taste: string, bedrooms: number | null) =
 /** One run: the keys most overdue, a few at a time. Returns what it did. */
 export async function runLibraryJob(s: Services, opts: { force?: boolean; perRun?: number; fetch?: typeof fetch } = {}): Promise<Record<string, number>> {
   if (!process.env.EXA_API_KEY?.trim() && !opts.force) return { skipped: 1 };
-  const last = await s.db.tx({ kind: 'system' }, (sql) => one<{ at: Date }>(sql, `select at from ops_heartbeats where name = 'library_job'`));
+  const last = await inSystem(s, (sql) => one<{ at: Date }>(sql, `select at from ops_heartbeats where name = 'library_job'`));
   if (!opts.force && last && Date.now() - new Date(last.at).getTime() < LIBRARY.everyHours * 3600_000) return { skipped: 1 };
-  await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'library_job', { started: true }));
+  await inSystem(s, (sql) => heartbeat(sql, 'library_job', { started: true }));
   const grid = libraryGrid(s, opts.fetch);
-  const tried = new Map((await s.db.tx({ kind: 'system' }, (sql) => many<{ kind: string; key: string; attempted_at: Date }>(sql,
+  const tried = new Map((await inSystem(s, (sql) => many<{ kind: string; key: string; attempted_at: Date }>(sql,
     `select 'patterns' as kind, query_key as key, max(created_at) as attempted_at from plan_patterns group by query_key
      union all select kind, key, attempted_at from library_cache`))).map((r) => [`${r.kind}:${r.key}`, new Date(r.attempted_at).getTime()]));
   const due = grid.filter((g) => (tried.get(`${g.kind}:${g.key}`) ?? 0) < Date.now() - LIBRARY.refreshDays * 86_400_000)
     .sort((a, b) => (tried.get(`${a.kind}:${a.key}`) ?? 0) - (tried.get(`${b.kind}:${b.key}`) ?? 0)).slice(0, opts.perRun ?? LIBRARY.perRun);
-  const started = Date.now(); const out: Record<string, number> = { due: due.length, stored: 0, failed: 0 };
+  const started = Date.now(), out: Record<string, number> = { due: due.length, stored: 0, failed: 0 };
   for (const g of due) {
     if (Date.now() - started > LIBRARY.budgetMs) break;
     let payload: unknown = null;
@@ -68,19 +62,19 @@ export async function runLibraryJob(s: Services, opts: { force?: boolean; perRun
     const ok = g.kind === 'patterns' ? !!payload && 'stored' in (payload as object) : Array.isArray(payload);
     out[ok ? 'stored' : 'failed']!++;
     if (g.kind === 'patterns') continue; // stored by learnReferences itself
-    await s.db.tx({ kind: 'system' }, (sql) => sql.query(
+    await inSystem(s, (sql) => sql.query(
       `insert into library_cache (kind, key, payload, attempted_at, refreshed_at) values ($1, $2, $3::jsonb, now(), case when $4 then now() end)
        on conflict (kind, key) do update set attempted_at = now(), payload = coalesce(excluded.payload, library_cache.payload), refreshed_at = coalesce(excluded.refreshed_at, library_cache.refreshed_at)`,
       [g.kind, g.key, ok ? JSON.stringify(payload) : null, ok]));
   }
-  await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'library_job', out));
+  await inSystem(s, (sql) => heartbeat(sql, 'library_job', out));
   return out;
 }
 
 /** What a request reads: a stored payload, or null when the library has none yet. */
 export async function stored<T>(s: Services, kind: 'sources' | 'plans', keys: string[]): Promise<T | null> {
   for (const key of keys) {
-    const row = await s.db.tx({ kind: 'system' }, (sql) => one<{ payload: T | null }>(sql, `select payload from library_cache where kind = $1 and key = $2 and payload is not null`, [kind, key]));
+    const row = await inSystem(s, (sql) => one<{ payload: T | null }>(sql, `select payload from library_cache where kind = $1 and key = $2 and payload is not null`, [kind, key]));
     if (row?.payload) return row.payload;
   }
   return null;

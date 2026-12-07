@@ -7,25 +7,19 @@ import { recordAiOutcome } from './ops.js';
 import { PNG_DATA_URL, aiBody, aiClient, noModel, overLimits, pngFrom } from './ai-route.js';
 
 /**
- * Dream renders (POST /v1/build/dream): an image model paints a photoreal impression of the design from one of four
- * views; when Claude is connected and a 3D snapshot was sent, Claude checks the painting against the snapshot and the
- * design's facts, and a misleading painting is redone once with Claude's correction. The prompt is built here from
- * checked fields only, never taken from the browser. Off unless DREAM_PROVIDER is set.
- *
- * Registered without route(): the models take up to a few minutes, and that must not hold a database transaction.
+ * Dream renders: a painted impression from one of four views, checked by Claude against the snapshot when it can be
+ * (a misleading one is redone once). The prompt is built here from checked fields only.
  */
 
-/** The snapshot data URL as sent. Note: Vercel's serverless functions cap request bodies at 4.5 MB. */
+/** Vercel caps request bodies at 4.5 MB. */
 export const MAX_DREAM_SNAPSHOT = 5.5 * 1024 * 1024;
 export const DREAM_BODY_LIMIT = 6 * 1024 * 1024;
 
 export const DREAM_VIEWS = ['street', 'aerial', 'garden', 'interior'] as const;
 export type DreamView = (typeof DREAM_VIEWS)[number];
 
-const SAFE = /^[\p{L}\p{M}\p{N} ,.'&()/;:!?-]*$/u;
-const label = z.string().trim().max(40).regex(SAFE, 'Use letters, numbers and simple punctuation.');
-const phrase = z.string().trim().max(110).regex(SAFE, 'Use letters, numbers and simple punctuation.');
-const dreamBody = z.object({
+const SAFE = /^[\p{L}\p{M}\p{N} ,.'&()/;:!?-]*$/u, label = z.string().trim().max(40).regex(SAFE, 'Use letters, numbers and simple punctuation.');
+const phrase = z.string().trim().max(110).regex(SAFE, 'Use letters, numbers and simple punctuation.'), dreamBody = z.object({
   snapshot: z.string().max(MAX_DREAM_SNAPSHOT).startsWith(PNG_DATA_URL, 'Send a PNG data URL.').optional(),
   view: z.enum(DREAM_VIEWS),
   facts: z.object({
@@ -56,13 +50,8 @@ const VIEW_TEXT: Record<DreamView, string> = {
 
 /** The prompt sent to the image model: built server-side from checked fields only. */
 export function dreamPrompt(b: Pick<DreamBody, 'view' | 'facts' | 'concept'>, hasSnapshot: boolean, fix?: string): string {
-  const f = b.facts;
-  const storeys = f.storeys === 1 ? 'single-storey' : `${f.storeys}-storey`;
-  const type = prose(f.type, 40) || 'house';
-  const style = prose(f.style, 40) || 'contemporary';
-  const roof = prose(f.roof, 40);
-  const summary = f.summary ? prose(f.summary, 300) : '';
-  const c = b.concept;
+  const f = b.facts, storeys = f.storeys === 1 ? 'single-storey' : `${f.storeys}-storey`, type = prose(f.type, 40) || 'house';
+  const style = prose(f.style, 40) || 'contemporary', roof = prose(f.roof, 40), summary = f.summary ? prose(f.summary, 300) : '', c = b.concept;
   const interior = b.view === 'interior';
   return [
     interior
@@ -89,9 +78,7 @@ export function dreamPrompt(b: Pick<DreamBody, 'view' | 'facts' | 'concept'>, ha
 
 export function registerDream(app: FastifyInstance, s: Services) {
   app.post('/v1/build/dream', { bodyLimit: DREAM_BODY_LIMIT }, async (req, reply) => {
-    const client = await aiClient(req, reply, s);
-    const b = aiBody(req, dreamBody, 'Check the request.');
-    const snapshot: DreamImage | undefined = b.snapshot
+    const client = await aiClient(req, reply, s), b = aiBody(req, dreamBody, 'Check the request.'), snapshot: DreamImage | undefined = b.snapshot
       ? { data: pngFrom(b.snapshot, MAX_DREAM_SNAPSHOT, 'The snapshot must be a PNG image under 4 MB.'), mimeType: 'image/png' } : undefined;
     reply.header('cache-control', 'private, no-store');
 
