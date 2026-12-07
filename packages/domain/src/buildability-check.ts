@@ -19,7 +19,7 @@ const verbS = (xs: unknown[]) => (xs.length === 1 ? 's' : '');
 /** Area of `r` not covered by any of `under` (0.25 m raster, plan metres). */
 function uncovered(r: { x: number; y: number; w: number; d: number }, under: { x: number; y: number; w: number; d: number }[]): { area: number; reach: number } {
   const c = 0.25; const nx = Math.max(1, Math.round(r.w / c)), ny = Math.max(1, Math.round(r.d / c));
-  let n = 0; let reach = 0;
+  let n = 0, reach = 0;
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     const x = r.x + (i + 0.5) * c, y = r.y + (j + 0.5) * c;
     if (under.some((u) => x > u.x - 1e-6 && x < u.x + u.w + 1e-6 && y > u.y - 1e-6 && y < u.y + u.d + 1e-6)) continue;
