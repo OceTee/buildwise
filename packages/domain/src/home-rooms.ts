@@ -1,7 +1,6 @@
 /**
- * The rooms a person can ask for in a home besides the living rooms, kitchen, bedrooms and bathrooms, and how many of
- * each. `study`, `store` and `features` on the brief say whether a room is wanted at all; `counts` says how many when it
- * is more than one. Rooms that work as well across the garden can stand in a garden building when the house is full.
+ * The extra rooms a person can ask for in a home, and how many: `study`, `store` and `features` on the brief say whether
+ * one is wanted, `counts` how many when more than one. Some may stand in a garden building when the house is full.
  */
 import type { FeatureKey } from './building';
 import type { DesignBrief, RoomKind } from './design';
@@ -11,9 +10,7 @@ export type HomeRoomGroup = 'work' | 'family' | 'service';
 
 export interface HomeRoom {
   label: string; blurb: string; group: HomeRoomGroup; max: number;
-  /** How the engine plans it, and what it is called on the plan. */
   kind: RoomKind; name: string;
-  /** Sizes where they differ from the kind's own (m², m). */
   targetM2?: number; minM2?: number; minDimM?: number;
   /** May stand in a garden building; the lower, the sooner. */
   garden?: number;
@@ -42,9 +39,7 @@ export type RoomCounts = Partial<Record<HomeRoomKey, number>>;
 
 type Asked = Pick<DesignBrief, 'study' | 'store' | 'features'> & { counts?: RoomCounts };
 const wants = (b: Asked, k: HomeRoomKey) => (k === 'study' || k === 'store' ? b[k] : b.features.includes(k));
-/** How many of a room the brief asks for. */
 export const roomCount = (b: Asked, k: HomeRoomKey): number => (wants(b, k) ? Math.max(1, Math.min(HOME_ROOMS[k].max, Math.round(b.counts?.[k] ?? 1))) : 0);
-/** The change to a brief that asks for `n` of a room. */
 export function askFor(b: Asked, k: HomeRoomKey, n: number): Partial<DesignBrief> {
   const { [k]: _, ...rest } = b.counts ?? {}; const counts = n > 1 ? { ...rest, [k]: n } : rest;
   return { counts, ...(k === 'study' || k === 'store' ? { [k]: n > 0 } : { features: [...b.features.filter((f) => f !== k), ...(n > 0 ? [k as FeatureKey] : [])] }) };
@@ -55,15 +50,14 @@ export function cleanCounts(raw: unknown): RoomCounts {
   if (raw && typeof raw === 'object') for (const k of HOME_ROOM_KEYS) { const n = Math.min(HOME_ROOMS[k].max, Math.round(Number((raw as RoomCounts)[k]))); if (n > 1) out[k] = n; }
   return out;
 }
-/** Every extra room asked for, one by one, named as on the plan ("Study", "Study 2"). */
+/** Every extra room asked for, named as on the plan ("Study", "Study 2"). */
 export function askedRooms(b: Asked): { key: HomeRoomKey; n: number; name: string }[] {
   return HOME_ROOM_KEYS.flatMap((key) => Array.from({ length: roomCount(b, key) }, (_, i) => ({ key, n: i, name: i ? `${HOME_ROOMS[key].name} ${i + 1}` : HOME_ROOMS[key].name })));
 }
-/** The asked rooms that may stand in the garden, those that mind it least first (the first study last of all). */
-/** Keeps the first study in the house longest. */
 const last = (x: { key: HomeRoomKey; n: number }) => (x.key === 'study' && x.n === 0 ? 1 : 0);
+/** The asked rooms that may stand in the garden, those that mind it least first (the first study last of all). */
 export function gardenRooms(b: Asked): ReturnType<typeof askedRooms> {
   return askedRooms(b).filter((x) => HOME_ROOMS[x.key].garden).sort((p, q) => last(p) - last(q) || HOME_ROOMS[p.key].garden! - HOME_ROOMS[q.key].garden! || q.n - p.n);
 }
-/** How many rooms to try moving out, fewest first; few steps, so a full house is found quickly. */
+/** How many rooms to try moving out: few steps, so a full house is found quickly. */
 export const outdoorSteps = (b: Asked): number[] => { const n = gardenRooms(b).length; return [1, 2, 3, 5, 8, 12].filter((k) => k < n).concat(n ? [n] : []); };
