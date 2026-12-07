@@ -1,6 +1,6 @@
 import { defineMachine } from './core';
 import type { MarketPack } from './market';
-import { DAY_MS, unique } from './num';
+import { DAY_MS } from './num';
 import { median } from './performance';
 
 /** Local or international input as E.164 in one of the pack's calling codes; null if not valid (§3.11). */
@@ -80,12 +80,9 @@ export const remainingAfterPause = (activeSince: Date, remainingSeconds: number,
   Math.max(0, remainingSeconds - Math.floor((pausedAt.getTime() - activeSince.getTime()) / 1000));
 
 /** What happens to a running promotion when its listing leaves `live` (§3.13). */
-export function promotionOnListingChange(to: string, reason?: string | null): 'pause' | 'credit' | 'forfeit' | 'none' {
-  if (to === 'live') return 'none';
-  if (to === 'blocked') return reason === 'prohibited_item' || reason === 'scam_signals' ? 'forfeit' : 'credit';
-  if (to === 'rejected') return 'credit';
-  return 'pause'; // in_review, expired, closed
-}
+export const promotionOnListingChange = (to: string, reason?: string | null): 'pause' | 'credit' | 'forfeit' | 'none' =>
+  to === 'live' ? 'none' : to === 'blocked' ? (reason === 'prohibited_item' || reason === 'scam_signals' ? 'forfeit' : 'credit')
+    : to === 'rejected' ? 'credit' : 'pause'; // pause: in_review, expired, closed
 
 /**
  * Labelled slots (§3.7): up to `topPerPage` top slots, then a promoted one every `everyN` organic results; items must
@@ -97,8 +94,14 @@ export function placeSlots<T extends { id: string }>(
 ): { item: T; slot: 'top' | 'promoted' | 'organic' }[] {
   const rotate = <U extends { id: string; weight: number }>(xs: U[]): U[] => {
     const tickets = xs.flatMap((x) => Array.from({ length: Math.max(1, Math.round(x.weight)) }, () => x));
-    const start = opts.seed % tickets.length; // the seed is a whole hour count, never negative
-    return unique([...tickets.slice(start), ...tickets.slice(0, start)]).slice(0, xs.length);
+    if (!tickets.length) return [];
+    const start = opts.seed % tickets.length;
+    const out: U[] = [];
+    for (let i = 0; i < tickets.length && out.length < xs.length; i++) {
+      const t = tickets[(start + i) % tickets.length]!;
+      if (!out.includes(t)) out.push(t);
+    }
+    return out;
   };
   const used = new Set<string>();
   const result: { item: T; slot: 'top' | 'promoted' | 'organic' }[] = [];
