@@ -399,46 +399,46 @@ export type LoadCategory = 'essential' | 'comfort' | 'heavy' | 'scheduled' | 'fu
 export interface Load { id: string; name: string; category: LoadCategory; watts: number; qty: number; hoursPerDay: number; surgeFactor: number }
 export interface SolarOptions { enabled: boolean; cover: 'essential' | 'most' | 'all'; autonomyDays: number }
 
+const load = (id: string, name: string, category: LoadCategory, watts: number, qty: number, hoursPerDay: number, surgeFactor = 1): Load =>
+  ({ id, name, category, watts, qty, hoursPerDay, surgeFactor });
 /** A starting load schedule from the rooms, cooling and water plans; the person edits it. */
 export function defaultLoads(d: Design, cooling: ReturnType<typeof coolingPlan> | null, water: WaterPlan | null): Load[] {
   const rooms = d.rooms.filter((r) => r.kind !== 'corridor' && r.kind !== 'stair');
   const lights = sumOf(rooms, (r) => (roomArea(d, r) > 16 ? 2 : 1)) + d.rooms.filter((r) => r.kind === 'corridor').length * 2 + 4;
   const loads: Load[] = [
-    { id: 'lights', name: 'LED lighting (inside and outside)', category: 'essential', watts: 10, qty: lights, hoursPerDay: 6, surgeFactor: 1 },
-    { id: 'fridge', name: 'Fridge-freezer', category: 'essential', watts: 150, qty: 1, hoursPerDay: 10, surgeFactor: 3 },
-    { id: 'router', name: 'Wi-Fi router and network', category: 'essential', watts: 20, qty: 1, hoursPerDay: 24, surgeFactor: 1 },
-    { id: 'cctv', name: 'CCTV and security', category: 'essential', watts: 40, qty: 1, hoursPerDay: 24, surgeFactor: 1 },
-    { id: 'devices', name: 'Phones, laptops and small devices', category: 'essential', watts: 60, qty: 3, hoursPerDay: 5, surgeFactor: 1 },
-    { id: 'tv', name: 'Television and decoder', category: 'comfort', watts: 120, qty: 2, hoursPerDay: 5, surgeFactor: 1 },
-    { id: 'washer', name: 'Washing machine', category: 'scheduled', watts: 500, qty: 1, hoursPerDay: 1, surgeFactor: 2 },
-    { id: 'microwave', name: 'Microwave', category: 'heavy', watts: 1200, qty: 1, hoursPerDay: 0.3, surgeFactor: 1 },
-    { id: 'kettle', name: 'Electric kettle', category: 'heavy', watts: 2000, qty: 1, hoursPerDay: 0.2, surgeFactor: 1 },
-    { id: 'iron', name: 'Pressing iron', category: 'heavy', watts: 1200, qty: 1, hoursPerDay: 0.4, surgeFactor: 1 },
+    load('lights', 'LED lighting (inside and outside)', 'essential', 10, lights, 6),
+    load('fridge', 'Fridge-freezer', 'essential', 150, 1, 10, 3),
+    load('router', 'Wi-Fi router and network', 'essential', 20, 1, 24),
+    load('cctv', 'CCTV and security', 'essential', 40, 1, 24),
+    load('devices', 'Phones, laptops and small devices', 'essential', 60, 3, 5),
+    load('tv', 'Television and decoder', 'comfort', 120, 2, 5),
+    load('washer', 'Washing machine', 'scheduled', 500, 1, 1, 2),
+    load('microwave', 'Microwave', 'heavy', 1200, 1, 0.3),
+    load('kettle', 'Electric kettle', 'heavy', 2000, 1, 0.2),
+    load('iron', 'Pressing iron', 'heavy', 1200, 1, 0.4),
   ];
   if (cooling) {
     const fans = cooling.result.fans;
-    if (fans) loads.push({ id: 'fans', name: 'Ceiling fans', category: 'comfort', watts: 75, qty: fans, hoursPerDay: 8, surgeFactor: 1 });
+    if (fans) loads.push(load('fans', 'Ceiling fans', 'comfort', 75, fans, 8));
     for (const { roomId, name, ac, hoursPerDay } of cooling.result.rooms) {
       if (!ac) continue;
-      loads.push({
-        id: `ac-${roomId}`, name: `Air conditioner, ${name} (${ac.btu / 1000}k BTU${ac.units > 1 ? ` × ${ac.units}` : ''})`, category: 'heavy',
-        watts: Math.round((ac.inputKw * 1000) / ac.units), qty: ac.units, hoursPerDay: r2(hoursPerDay * 0.7), surgeFactor: 1.5,
-      });
+      const what = `Air conditioner, ${name} (${ac.btu / 1000}k BTU${ac.units > 1 ? ` × ${ac.units}` : ''})`;
+      loads.push(load(`ac-${roomId}`, what, 'heavy', Math.round((ac.inputKw * 1000) / ac.units), ac.units, r2(hoursPerDay * 0.7), 1.5));
     }
   }
   const pump = water?.result.pump;
-  if (pump) loads.push({ id: 'pump', name: `Borehole pump (${pump.hp} hp)`, category: 'scheduled', watts: Math.round(pump.kw * 1000), qty: 1, hoursPerDay: DEFAULT_PLANNING_CONFIG.water.pumpHoursPerDay, surgeFactor: 3 });
+  if (pump) loads.push(load('pump', `Borehole pump (${pump.hp} hp)`, 'scheduled', Math.round(pump.kw * 1000), 1, DEFAULT_PLANNING_CONFIG.water.pumpHoursPerDay, 3));
   // Larger buildings: equipment in proportion to their floor area.
   if (!isHouse(d.brief.type)) {
     const wPerM2: Partial<Record<string, number>> = { office: 15, 'mixed-use': 8, shops: 20, hotel: 6, school: 4, clinic: 15, 'event-hall': 6, worship: 3, warehouse: 3, apartments: 4, terrace: 4 };
     const w = wPerM2[d.brief.type] ?? 5;
     const gfa = d.metrics.grossFloorM2;
-    loads.push({ id: 'equipment', name: `Equipment and sockets (about ${w} W/m² over ${Math.round(gfa)} m²)`, category: 'comfort', watts: Math.round(w * gfa), qty: 1, hoursPerDay: 8, surgeFactor: 1.2 });
+    loads.push(load('equipment', `Equipment and sockets (about ${w} W/m² over ${Math.round(gfa)} m²)`, 'comfort', Math.round(w * gfa), 1, 8, 1.2));
     const lifts = new Set(d.rooms.filter((r) => r.kind === 'lift').map((r) => `${r.x},${r.y}`)).size;
-    if (lifts) loads.push({ id: 'lift', name: 'Passenger lift', category: 'heavy', watts: 11000, qty: lifts, hoursPerDay: 1.5, surgeFactor: 2 });
+    if (lifts) loads.push(load('lift', 'Passenger lift', 'heavy', 11000, lifts, 1.5, 2));
   }
-  if (water?.result.heaters) loads.push({ id: 'heaters', name: 'Water heaters', category: 'scheduled', watts: 1500, qty: water.result.heaters, hoursPerDay: 1.5, surgeFactor: 1 });
-  loads.push({ id: 'ev', name: 'EV charger (future provision)', category: 'future', watts: 7000, qty: 1, hoursPerDay: 0, surgeFactor: 1 });
+  if (water?.result.heaters) loads.push(load('heaters', 'Water heaters', 'scheduled', 1500, water.result.heaters, 1.5));
+  loads.push(load('ev', 'EV charger (future provision)', 'future', 7000, 1, 0));
   return loads;
 }
 
@@ -466,13 +466,14 @@ export function energyPlan(loadsIn: Load[], solar: SolarOptions, cfg: PlanningCo
     const covered = loads.filter((l) => l.category !== 'future' && (solar.cover === 'all' || l.category === 'essential' || (solar.cover === 'most' && l.category !== 'heavy')));
     const coveredKwh = kwh(covered);
     const panels = Math.ceil(((coveredKwh / (e.peakSunHours * e.performanceRatio)) * 1000) / e.panelW);
+    const kwp = (panels * e.panelW) / 1000;
     const usable = (coveredKwh * e.nightShare * Math.max(0.5, solar.autonomyDays)) / e.roundTripEfficiency;
     const nominal = usable / e.batteryDoD;
     const inverterKw = pick(e.inverterSizesKw, Math.max(peakOf(covered) * e.inverterHeadroom, surgeOf(covered) / 2));
     system = {
-      coveredKwh: r1(coveredKwh), arrayKwp: r2((panels * e.panelW) / 1000), panels,
+      coveredKwh: r1(coveredKwh), arrayKwp: r2(kwp), panels,
       batteryUsableKwh: r1(usable), batteryNominalKwh: r1(nominal), batteryAh: Math.ceil((nominal * 1000) / e.systemVoltage),
-      inverterKw, dailyYieldKwh: r1(((panels * e.panelW) / 1000) * e.peakSunHours * e.performanceRatio),
+      inverterKw, dailyYieldKwh: r1(kwp * e.peakSunHours * e.performanceRatio),
     };
     steps.push(
       step('Energy the solar system covers', system.coveredKwh, 'kWh/day', { essential: 'essential loads only', most: 'everything except heavy appliances', all: 'every load' }[solar.cover]),
@@ -532,7 +533,7 @@ export function budgetPlan(d: Design, input: BudgetInput, systems: { cooling?: R
   const stages = (Object.keys(c.split) as CostStage[]).map((k) => ({ stage: k, minor: Math.round(building * c.split[k] / 100) * 100 }));
   const lines: { key: string; label: string; minor: number; basis: string; optional?: boolean }[] = [];
   const add = (key: string, label: string, minor: number, basis: string, optional?: true) =>
-    lines.push(optional ? { key, label, minor, basis, optional } : { key, label, minor, basis });
+    lines.push({ key, label, minor, basis, ...(optional && { optional }) });
   const share = (of: number, pct: number) => Math.round(of * pct / 100);
   const money = (minor: number) => Math.round(minor / 100).toLocaleString('en');
   add('building', 'Building (structure to finishes)', Math.round(building), `${gfa} m² × ${money(rate * factor)} per m² (${input.finish} finish${factor !== 1 ? `, ${type!.label.toLowerCase()} rate ×${factor}` : ''})${Math.abs(mix) >= 100_00 ? `, ${mix > 0 ? 'plus' : 'less'} ${money(Math.abs(mix))} for ${mix > 0 ? 'more' : 'less'} bathroom and kitchen than usual` : ''}`);
