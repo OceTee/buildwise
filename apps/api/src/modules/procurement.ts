@@ -69,7 +69,7 @@ async function closeAtDeadline(sql: Sql, rfqId?: string): Promise<number> {
     const quoted = await many<{ provider_org_id: string }>(sql, `select provider_org_id from quotes where rfq_id = $1 and status = any($2::text[])`, [r.id, LIVE_QUOTE_STATES]);
     const n = quoted.length;
     await tellRfqOwner(sql, r, n ? 'Deadline reached: compare your quotes' : 'Deadline reached with no quotes', `${r.title}: ${n} quote${n === 1 ? '' : 's'} to compare.`);
-    for (const q of quoted) await notifyOrg(sql, q.provider_org_id, { kind: 'rfq', title: 'Quoting has closed', body: `${r.title}: the client is now comparing quotes.`, link: `/provider/rfqs/${r.id}` });
+    for (const q of quoted) await tellBidder(sql, q.provider_org_id, r.id, 'Quoting has closed', `${r.title}: the client is now comparing quotes.`);
   }
   return closed.length;
 }
@@ -81,7 +81,7 @@ async function expireQuotes(sql: Sql, rfqId?: string): Promise<number> {
   for (const v of expired) {
     if (!(await one(sql, `update quotes set status = 'expired', updated_at = now() where id = $1 and current_version_id = $2 returning 1`, [v.quote_id, v.id]))) continue;
     await publish(sql, 'QuoteExpired', { ...pick(v, 'rfq_id quote_id'), versionId: v.id, orgId: v.provider_org_id });
-    await notifyOrg(sql, v.provider_org_id, { kind: 'rfq', title: 'Your quote has expired', body: 'Its validity date passed. Submit a new version if the request is still open.', link: `/provider/rfqs/${v.rfq_id}` });
+    await tellBidder(sql, v.provider_org_id, v.rfq_id, 'Your quote has expired', 'Its validity date passed. Submit a new version if the request is still open.');
   }
   return expired.length;
 }
@@ -105,6 +105,8 @@ async function insertLines(sql: Sql, rfqId: string, projectId: string, versionId
   }
 }
 
+export const tellBidder = (sql: Sql, orgId: string, rfqId: string, title: string, body: string) =>
+  notifyOrg(sql, orgId, { kind: 'rfq', title, body, link: `/provider/rfqs/${rfqId}` });
 export const tellRfqOwner = (sql: Sql, r: Row, title: string, body: string) =>
   notify(sql, [r.created_by], { kind: 'rfq', title, body, link: `/projects/${r.project_id}/rfqs/${r.id}` });
 
@@ -237,7 +239,7 @@ export async function invite(sql: Sql, s: Services, rfq: Row, user: Actor, orgId
 
 export async function notifyInvited(sql: Sql, rfq: Row, orgIds: string[], title: string, body: string) {
   for (const orgId of orgIds) {
-    await notifyOrg(sql, orgId, { kind: 'rfq', title, body, link: `/provider/rfqs/${rfq.id}` });
+    await tellBidder(sql, orgId, rfq.id, title, body);
     await publish(sql, 'ProviderInvited', { rfqId: rfq.id, orgId });
   }
 }
@@ -317,10 +319,7 @@ function quoteVersionView(s: Services, v: Row, lines: Row[]) {
     ...pick(v, 'id quote_id number'), state, ...pick(v, 'rfq_version_number version currency'), deliveryCharge: majorOf(v.delivery_minor, v.currency), deliveryTaxRatePct: Number(v.delivery_tax_rate_pct),
     validUntil, ...pick(v, 'payment_terms warranty lead_time_days exclusions:json notes submitted_at:iso snapshot_hash'),
     tenderResponse: v.tender_response ? json<TenderResponse>(v.tender_response) : null,
-    totals: {
-      lines: money(t?.linesMinor ?? live.linesMinor, v.currency), delivery: money(t?.deliveryMinor ?? live.deliveryMinor, v.currency),
-      tax: money(t?.taxMinor ?? live.taxMinor, v.currency), gross: money(t?.grossMinor ?? live.grossMinor, v.currency),
-    },
+    totals: Object.fromEntries((['lines', 'delivery', 'tax', 'gross'] as const).map((k) => [k, money(t?.[`${k}Minor`] ?? live[`${k}Minor`], v.currency)])),
     lines: lines.map((l) => ({
       ...pick(l, 'rfq_line_key status offered is_substitution substitution_note unit'), quantity: formatDec(dec(l.quantity), 3), pack: l.pack_value != null ? { value: Number(l.pack_value), unit: l.pack_unit } : null,
       unitPrice: majorOf(l.unit_price_minor, v.currency), unitPriceDisplay: money(l.unit_price_minor, v.currency).display, ...pick(l, 'tax_rate_pct:num availability lead_time_days'),
@@ -643,7 +642,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       await sql.query(`update quotes set status = 'rejected', updated_at = now() where rfq_id = $1 and status = any($2::text[])`, [r.id, LIVE_QUOTE_STATES]);
     }
     const title = cmd === 'cancel' ? 'Request for quotes cancelled' : 'Request closed without an award';
-    for (const o of await invitedOrgs(sql, r.id)) await notifyOrg(sql, o, { kind: 'rfq', title, body: `${r.title}: ${body.reason}`, link: `/provider/rfqs/${r.id}` });
+    for (const o of await invitedOrgs(sql, r.id)) await tellBidder(sql, o, r.id, title, `${r.title}: ${body.reason}`);
     await publish(sql, cmd === 'cancel' ? 'RfqCancelled' : 'RfqNoAward', { rfqId: r.id, reason: body.reason });
     await act(sql, user.id, `rfq.${cmd}`, 'Rfq', r.id, { reason: body.reason });
     return { state: to };
@@ -682,7 +681,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     await sql.query(`update rfqs set current_version_id = $2, current_version_number = $3, deadline = $4, notes = $5, version = version + 1, updated_at = now() where id = $1`, [r.id, vid, number, at, notes]);
     const marked = await count(sql, `select rfq_mark_needs_revision($1) as n`, [r.id]);
     for (const o of await invitedOrgs(sql, r.id, true)) {
-      await notifyOrg(sql, o, { kind: 'rfq', title: 'A request for quotes changed', body: `${r.title}: ${body.changeReason}. Review the changes and re-quote.`, link: `/provider/rfqs/${r.id}` });
+      await tellBidder(sql, o, r.id, 'A request for quotes changed', `${r.title}: ${body.changeReason}. Review the changes and re-quote.`);
     }
     await publish(sql, 'RfqRevised', { rfqId: r.id, version: number, quotesNeedingRevision: marked });
     await act(sql, user.id, 'rfq.revised', 'Rfq', r.id, { reason: body.changeReason, metadata: { version: number, changes } });
@@ -761,7 +760,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     for (const o of others) {
       await sql.query(`update quote_versions set state = 'rejected', version = version + 1, updated_at = now() where id = $1 and state = any($2::text[])`, [o.current_version_id, LIVE_QUOTE_STATES]);
       await sql.query(`update quotes set status = 'rejected', updated_at = now() where id = $1`, [o.id]);
-      await notifyOrg(sql, o.provider_org_id, { kind: 'rfq', title: 'Your quote was not selected', body: r.title, link: `/provider/rfqs/${r.id}` });
+      await tellBidder(sql, o.provider_org_id, r.id, 'Your quote was not selected', r.title);
     }
     const orderId = uuidv7();
     const n = await nextNumber(sql, 'orders', 'project_id', r.project_id);
@@ -1004,7 +1003,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       id, quote_id: q.id, rfq_id: r.id, project_id: r.project_id,
       provider_org_id: q.provider_org_id, side: side.side, body: body.body, author_user_id: user.id,
     });
-    if (side.side === 'client') await notifyOrg(sql, q.provider_org_id, { kind: 'rfq', title: 'Question about your quote', body: r.title, link: `/provider/rfqs/${r.id}` });
+    if (side.side === 'client') await tellBidder(sql, q.provider_org_id, r.id, 'Question about your quote', r.title);
     else await tellRfqOwner(sql, r, 'A supplier replied about their quote', r.title);
     await publish(sql, 'ClarificationRaised', { rfqId: r.id, quoteId: q.id, side: side.side });
     return { id };

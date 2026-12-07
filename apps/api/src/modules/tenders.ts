@@ -6,8 +6,8 @@ import { type Actor, type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notFound, publish, sha256, unprocessable } from '../platform/platform.js';
 import { downloadLink } from './documents.js';
 import { projectAccess, type ProjectAccess } from './projects.js';
-import { myOrgIds, notifyOrg } from './parties.js';
-import { invite, invitedOrgs, notifyInvited, rfqRef, rfqRow, sealOf, sideOf, tellRfqOwner } from './procurement.js';
+import { myOrgIds } from './parties.js';
+import { invite, invitedOrgs, notifyInvited, rfqRef, rfqRow, sealOf, sideOf, tellBidder, tellRfqOwner } from './procurement.js';
 import { json, today, type Row } from './rows.js';
 import { act, chars, expected, fresh, insert, invalid, manages, OK, oneOr404, pick, required, routes, rowOr404, trimmed } from './shared.js';
 
@@ -154,7 +154,7 @@ export async function openTender(sql: Sql, s: Services, r: Row, userId: string |
   await publish(sql, 'TenderOpened', { rfqId: r.id, projectId: r.project_id, bids: record.bids.length, recordHash: hash });
   await act(sql, userId, 'tender.opened', 'Rfq', r.id, { metadata: { bids: record.bids.map((b) => pick(b, 'quoteVersionId snapshotHash')), recordHash: hash, competition: record.competition } });
   await tellRfqOwner(sql, r, 'Tender bids opened', `${r.title}: ${record.note}`);
-  for (const b of record.bids) await notifyOrg(sql, b.providerOrgId, { kind: 'rfq', title: 'Tender bids opened', body: `${r.title}: the bids were opened together at the deadline.`, link: `/provider/rfqs/${r.id}` });
+  for (const b of record.bids) await tellBidder(sql, b.providerOrgId, r.id, 'Tender bids opened', `${r.title}: the bids were opened together at the deadline.`);
   return { record, recordHash: hash };
 }
 
@@ -228,7 +228,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
 
   async function tellBidders(sql: Sql, r: Row, title: string) {
     const orgs = await invitedOrgs(sql, r.id, true);
-    for (const o of orgs) await notifyOrg(sql, o, { kind: 'rfq', title, body: `${r.title}: the answer goes to every bidder.`, link: `/provider/rfqs/${r.id}` });
+    for (const o of orgs) await tellBidder(sql, o, r.id, title, `${r.title}: the answer goes to every bidder.`);
     await publish(sql, 'TenderClarificationPublished', { rfqId: r.id, bidders: orgs.length });
   }
 
