@@ -1,11 +1,6 @@
 import { apiOf, askModel, OPENAI_BASE, type OpenAiSettings } from './ask.js';
 
-/**
- * Photoreal render provider: turns a PNG snapshot of the browser's 3D model into a photorealistic exterior
- * impression with an image-generation model. Claude does not generate images, so this uses OpenAI's Images API.
- * Null output means the model declined or failed; the caller answers with a friendly fallback. The API key is
- * never logged, nor the prompt or the image.
- */
+/** Photoreal renders of the 3D snapshot (OpenAI images). Null when the model declined or failed; key, prompt and image never logged. */
 export interface RenderInput { png: Buffer; prompt: string }
 export interface RenderProvider { kind: 'openai' | 'none'; render(input: RenderInput): Promise<{ png: Buffer } | null> }
 
@@ -18,10 +13,7 @@ export const RENDER_SIZE = '1536x1024';
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 export const isPng = (b: Buffer) => b.length > PNG_MAGIC.length && b.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC);
 
-/**
- * OpenAI Images "create image edit" (POST /v1/images/edits, multipart/form-data) with the snapshot as the input
- * image. GPT image models always answer with base64 (`data[0].b64_json`); `response_format` is not sent.
- */
+/** OpenAI image edits with the snapshot as input (GPT image models answer base64; `response_format` is not sent). */
 export function createOpenAiRender(cfg: OpenAiSettings): RenderProvider {
   const model = cfg.model || DEFAULT_RENDER_MODEL, api = apiOf(cfg, OPENAI_BASE);
   // High input fidelity keeps the snapshot's geometry; only the gpt-image-1 / 1.5 family accepts the parameter.

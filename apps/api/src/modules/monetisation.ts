@@ -35,21 +35,21 @@ export function requireOpen(s: Services, code: PaidProductCode) {
   if (st !== 'open') { const [c, m] = STATE_ERROR[st]; throw unprocessable(c, m); }
 }
 
-/** An entitlement running now for this product and subject, held by the user or one of the given organizations. */
+/** An entitlement running now, held by the user or one of the organizations. */
 export async function hasEntitlement(sql: Sql, want: { product: PaidProductCode; subject: string; userId?: string | null; orgIds?: string[] }): Promise<boolean> {
   if (!want.userId && !want.orgIds?.length) return false;
   return !!(await one(sql, `select 1 from entitlements where product_code = $1 and subject = $2 and starts_at <= now() and (ends_at is null or ends_at > now())
       and (user_id = $3::uuid or org_id = any($4::uuid[])) limit 1`, [want.product, want.subject, want.userId ?? null, want.orgIds ?? []]));
 }
 
-/** The person's own personal organization (a customer's purchases are billed to it). */
+/** The person's personal organization (billed for a customer's purchases). */
 async function personalOrg(sql: Sql, userId: string): Promise<string> {
   const o = await one<{ id: string }>(sql, `select o.id from organizations o join org_members m on m.org_id = o.id where m.user_id = $1 and o.kind = 'personal' and m.role = 'owner' order by o.created_at limit 1`, [userId]);
   if (!o) throw unprocessable('NO_ACCOUNT', 'Your account has no billing details yet.');
   return o.id;
 }
 
-/** Per-lead fee: records a charge for a quote request to a tradesperson or professional, only while the fee is switched on. */
+/** Per-lead fee: a charge for a lead to a tradesperson or professional, while the fee is on. */
 export async function recordLeadCharge(sql: Sql, s: Services, q: { quoteRequestId: string; sellerOrgId: string; listingType: string }) {
   if (!productOpen(s, 'lead_fee')) return null;
   const key = q.listingType === 'professional' ? 'professional' : q.listingType === 'service' ? 'trade' : null;
@@ -59,7 +59,7 @@ export async function recordLeadCharge(sql: Sql, s: Services, q: { quoteRequestI
   return id;
 }
 
-/** A pending checkout of either kind (promotion or product), for the hosted checkout page and the development stand-in. */
+/** A product's checkout by reference. */
 export async function checkoutByRef(sql: Sql, s: Services, ref: string): Promise<{ status: string; gross_minor: string; currency: string; created_at: unknown; productName: string; title: string } | null> {
   const p = await one<Row>(sql, `select p.status, p.gross_minor, p.currency, p.created_at, p.product_code, p.price_key from product_purchases p where p.checkout_ref = $1`, [ref]);
   if (!p) return null;
@@ -67,7 +67,7 @@ export async function checkoutByRef(sql: Sql, s: Services, ref: string): Promise
   return { status: p.status, gross_minor: String(p.gross_minor), currency: p.currency, created_at: p.created_at, productName: def?.name ?? p.product_code, title: def?.prices.find((x) => x.key === p.price_key)?.label ?? '' };
 }
 
-/** Applies a verified provider event to a product purchase (the webhook has already recorded the event id). */
+/** Applies a verified provider event to a product purchase. */
 export async function applyProductEvent(sql: Sql, s: Services, evt: CheckoutEvent): Promise<string | null> {
   const p = await one<Row>(sql, `select * from product_purchases where checkout_ref = $1 for update`, [evt.data.ref]);
   if (!p) return null;

@@ -3,14 +3,9 @@ import { auditAs, PHOTO_SIZES } from '../platform/platform.js';
 import type { Services } from '../http/route.js';
 
 /**
- * The only reset in the code (beta readiness, item 10). It removes test data and nothing else: the accounts,
- * businesses and listings marked `is_test`, and every row that hangs off them (found by walking the database's own
- * foreign keys, so a new table is covered without a change here), plus the test listings' photo files.
- *
- * Before deleting it checks that nothing real would go: a real account, business or listing caught by the walk, or a
- * row that also belongs to a real account, business or listing (a real buyer's chat with a test seller, say), stops
- * the whole reset and nothing is deleted. Staff accounts acting on test data (a moderator approving a test listing)
- * do not count as real owners. The audit log is never touched; the reset itself is audited.
+ * The only reset: removes rows marked `is_test` and everything hanging off them (by walking the foreign keys) plus
+ * their photos. If anything real would go, nothing is deleted (staff acting on test data do not count as real).
+ * The audit log is never touched; the reset itself is audited.
  */
 export const TEST_ROOTS = ['users', 'organizations', 'listings'] as const;
 

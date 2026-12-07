@@ -21,7 +21,7 @@ async function liveListing(sql: Sql, id: string) {
 export const threadGroup = (threadId: string) => `thread:${threadId}`;
 const quoteGroup = (threadId: string) => `quotes:${threadId}`;
 
-/** A thread the person is in, as buyer or as a member of the selling organization; otherwise "not found". */
+/** A thread the person is in, as buyer or seller; otherwise "not found". */
 async function myThread(sql: Sql, id: string, userId: string) {
   const t = await one<Row>(sql, `select * from threads where id = $1`, [id]), asBuyer = t?.buyer_user_id === userId;
   if (!t || (!asBuyer && !(await isMember(sql, t.seller_org_id, userId)))) throw notFound('Conversation');
@@ -33,7 +33,7 @@ async function requirePhoneVerified(sql: Sql, user: Actor) {
   if (!u?.phone_verified_at) throw forbidden('Verify your phone number first.');
 }
 
-/** A live listing someone else sells, for a verified buyer whose account may contact sellers (`refusal` says what it may not do). */
+/** A live listing someone else sells, for a verified buyer allowed to contact sellers. */
 async function contactable(sql: Sql, user: Actor, listingId: string, refusal: string) {
   await requirePhoneVerified(sql, user);
   if (await chatRestricted(sql, user.id)) throw forbidden(refusal);
@@ -70,7 +70,7 @@ async function ensureThread(sql: Sql, l: Record<string, any>, buyerId: string) {
   return id;
 }
 
-/** `quiet`: the message records a quote request or answer, whose own notification already tells the other side. */
+/** `quiet`: a quote request or answer, whose own notification tells the other side. */
 async function postMessage(sql: Sql, s: Services, threadId: string, senderId: string, body: string, opts: { quiet?: boolean } = {}) {
   const { flags, held } = screenMessage(s, body), id = uuidv7();
   await sql.query(`insert into messages (id, thread_id, sender_user_id, body, safety_flags, held) values ($1, $2, $3, $4, $5::jsonb, $6)`, [id, threadId, senderId, body, JSON.stringify(flags), held]);
@@ -79,8 +79,7 @@ async function postMessage(sql: Sql, s: Services, threadId: string, senderId: st
   await sql.query(`update threads set last_message_at = now()${fromSeller ? ', first_seller_reply_at = coalesce(first_seller_reply_at, now())' : ''} where id = $1`, [threadId]);
   if (!held && opts.quiet) await publish(sql, 'MessageSent', { threadId, messageId: id, fromSeller, listingId: t!.listing_id, mirrorTo: [] });
   else if (!held) {
-    // The other side hears about it: one unread notification per thread, and an email/SMS copy only for the first
-    // unread message (by their preferences), so a burst of messages is one alert, not ten.
+    // One unread notification per thread, and an off-platform copy only for the first unread message.
     const meta = await one<{ title: string; seller_name: string; buyer_name: string }>(sql,
       `select l.title, o.name as seller_name, u.display_name as buyer_name from listings l join organizations o on o.id = $2 join users u on u.id = $3 where l.id = $1`, [t!.listing_id, t!.seller_org_id, t!.buyer_user_id]);
     const from = fromSeller ? meta!.seller_name : meta!.buyer_name;
@@ -124,7 +123,7 @@ async function threadView(sql: Sql, s: Services, t: Record<string, any>, userId:
   };
 }
 
-/** The bucket a phone reveal counts against: the device id, or for requests without one, `noip:` + a hash of the IP. */
+/** The bucket a phone reveal counts against: the device id, else `noip:` + a hash of the IP. */
 export function revealDevice(client: Client): string {
   return client.deviceId ?? `noip:${sha256(client.ip).slice(0, 24)}`;
 }
@@ -133,7 +132,7 @@ export interface QuoteRequestInput { quantity: string; unit: string; deliveryAre
   /** The buyer chose "Get quotes" and so to share their phone number with this seller. Never true anywhere else. */
   sharePhone: boolean }
 
-/** A quote request to one live listing (§3.10). The buyer's phone number is shared only with `sharePhone`. */
+/** A quote request to one live listing (§3.10). */
 export async function createQuoteRequest(sql: Sql, s: Services, user: Actor, listingId: string, body: QuoteRequestInput) {
   const l = await contactable(sql, user, listingId, 'Your account cannot send quote requests right now.');
   if (!isKnownUnit(body.unit)) throw badRequest('VALIDATION_FAILED', 'Choose a unit.');
@@ -146,8 +145,7 @@ export async function createQuoteRequest(sql: Sql, s: Services, user: Actor, lis
   await postMessage(sql, s, threadId, user.id, `Quote request: ${body.quantity} ${unitLabel(body.unit)}, delivery to ${area.label}${body.neededBy ? ` by ${body.neededBy}` : ''}.${body.notes ? ` ${body.notes}` : ''}`, { quiet: true });
   await notifyCoalesced(sql, await orgUsers(sql, l.seller_org_id), quoteGroup(threadId), { kind: 'quote_request', title: (n) => (n === 1 ? 'New quote request' : `${n} new quote requests`), body: `${body.quantity} ${unitLabel(body.unit)} for ${l.title}, delivery to ${area.label}`, link: `/messages/${threadId}` });
   await publish(sql, 'QuoteRequested', { quoteRequestId: id, listingId: l.id, sellerOrgId: l.seller_org_id });
-  // Per-lead fee hook (switched off in the beta): a charge for a tradesperson's or professional's lead.
-  await recordLeadCharge(sql, s, { quoteRequestId: id, sellerOrgId: l.seller_org_id, listingType: l.listing_type });
+    await recordLeadCharge(sql, s, { quoteRequestId: id, sellerOrgId: l.seller_org_id, listingType: l.listing_type });
   return { id, threadId, sellerOrgId: l.seller_org_id as string };
 }
 
@@ -243,8 +241,7 @@ export function registerContact(app: FastifyInstance, s: Services) {
       const lim = s.pack.limits;
       const day = await count(sql, `select count(*)::int as n from contact_reveals where viewer_user_id = $1 and created_at > now() - interval '1 day'`, [user.id]);
       if (day >= lim.revealsPerUserPerDay) throw tooMany('You have revealed the maximum number of phone numbers for today. Use chat instead.', 86_400);
-      // Device limits count across accounts. A request without a device id (no cookie, or not from the website)
-      // shares one strict bucket with every other such request from its IP, so dropping the cookie never helps.
+      // Device limits count across accounts; requests without a device id share one bucket per IP, so dropping the cookie never helps.
       const device = revealDevice(client), hour = await count(sql, `select reveals_from_device($1, now() - interval '1 hour') as n`, [device]);
       if (hour >= lim.revealsPerDevicePerHour) throw tooMany('Too many phone numbers revealed from this device. Try again later.', 3600);
       const owner = await one<{ phone_e164: string | null }>(sql, `select u.phone_e164 from users u where u.id = $1`, [l.created_by]);

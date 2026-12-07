@@ -6,16 +6,10 @@ import { auditAs, conflict, sha256, signFileToken, tooMany } from '../platform/p
 import { applyListingStatus } from './effects.js';
 import { json, type Row } from './rows.js';
 
-/**
- * Data rights (spec §20.2, §20.3, §28): a person can export everything BuildWise holds about them, and deleting
- * an account closes, archives and leaves what it should while keeping what law and audit require.
- */
+/** Data rights (§20.2, §20.3, §28): export, and deletion that keeps only what law and audit require. */
 
 // ---------------------------------------------------------------- export
-/**
- * The archive: the person's own records, and in shared records (chats, quote requests, reviews of their
- * businesses) only what they can already see, without other people's identifiers or contact details.
- */
+/** The archive: the person's own records, and in shared ones only what they can see, without others' identifiers. */
 export async function buildExport(sql: Sql, s: Services, userId: string) {
   const u = await one<Row>(sql, `select * from users where id = $1`, [userId]);
   const orgs = await many<Row>(sql, `select o.*, m.role from organizations o join org_members m on m.org_id = o.id where m.user_id = $1 order by o.created_at`, [userId]);
@@ -124,7 +118,7 @@ export function registerPrivacy(app: FastifyInstance, s: Services) {
 }
 
 // ---------------------------------------------------------------- deletion (§3.11, §20.3)
-/** What a deletion would touch: businesses and projects the person owns alone, and the ones they share. */
+/** What a deletion would touch. */
 export async function deletionPlan(sql: Sql, userId: string) {
   const orgs = await many<Row>(sql,
     `select o.id, o.kind, o.name, m.role,
@@ -175,8 +169,7 @@ export async function deleteAccount(sql: Sql, s: Services, userId: string) {
   for (const x of exports) await s.storage.remove(x.storage_key);
   await sql.query(`update data_exports set purged_at = now() where user_id = $1 and purged_at is null`, [userId]);
 
-  // Staff roles end with the account.
-  if (u.is_staff) await auditAs(sql, userId, 'staff.role_revoked', 'User', userId, { role: u.staff_role }, 'account deleted');
+    if (u.is_staff) await auditAs(sql, userId, 'staff.role_revoked', 'User', userId, { role: u.staff_role }, 'account deleted');
   await sql.query(`update staff_role_changes set status = 'cancelled', decided_at = now(), decision_note = 'account deleted' where target_user_id = $1 and status = 'pending'`, [userId]);
   await sql.query(`delete from staff_recovery_codes where user_id = $1`, [userId]);
   await sql.query(`delete from staff_mfa where user_id = $1`, [userId]);

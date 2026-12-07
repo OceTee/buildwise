@@ -7,14 +7,9 @@ import { heartbeat } from './ops.js';
 import { findPublishedPlans } from './plan-library.js';
 import { learnReferences, queryKeyOf, type ReferenceBrief } from './references.js';
 
-/**
- * The weekly library job (PROMPT.md 5.4 and 7): the only place Kọ́léNest searches the web (Exa). It keeps a library of
- * plan patterns, design references, planning sources and architects' published plans for common briefs, refreshing
- * each about once a week, a few at a time; requests read only what it stored. Run from the worker cycle (and so the
- * daily cron), at most every `EVERY_HOURS`, within a time budget, so it fits a serverless function.
- */
+/** The weekly library job: the only web search (Exa). It refreshes each key about weekly, a few at a time; requests read only what it stored. */
 export const LIBRARY = { refreshDays: 7, everyHours: 3, perRun: 12, budgetMs: 200_000 };
-/** Planning sources are kept for the main Nigerian cities; elsewhere a person checks with their local authority. */
+/** Planning sources are kept for the main Nigerian cities. */
 export const PLANNING_PLACES = [
   { city: 'Lagos', state: 'Lagos', country: 'Nigeria' }, { city: 'Abuja', state: 'FCT', country: 'Nigeria' }, { city: 'Port Harcourt', state: 'Rivers', country: 'Nigeria' },
   { city: 'Ibadan', state: 'Oyo', country: 'Nigeria' }, { city: 'Abeokuta', state: 'Ogun', country: 'Nigeria' }, { city: 'Enugu', state: 'Enugu', country: 'Nigeria' },

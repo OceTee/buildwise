@@ -7,23 +7,20 @@ import { ApiError, auditAs, conflict, forbidden, notFound, notify, unprocessable
 import { newRecoveryCodes, newTotpSecret, openSecret, otpauthUrl, recoveryCodeHash, sealSecret, totp, verifyTotp } from '../platform/totp.js';
 import { type Row } from './rows.js';
 
-/**
- * Staff access (spec §7.6, §19.1): TOTP as the second factor on every staff session, and staff roles granted and
- * revoked by operations admins with a reason, audited, with a second operations admin approving any ops_admin grant.
- */
+/** Staff access (§7.6, §19.1): TOTP on every staff session; roles granted by ops admins, a second one approving ops_admin grants. */
 const MAX_FAILED = 5, LOCK_MINUTES = 15;
-/** The staff-management routes: operations admins, in system context (role changes span accounts). */
+/** Ops admins, in system context (role changes span accounts). */
 const ADMIN = { auth: 'staff', staffRoles: STAFF_ACCESS.admin, systemContext: true } as const;
 const reasonBody = z.object({ reason: z.string().trim().min(5).max(500) }), noteBody = z.object({ note: z.string().trim().max(500).optional() });
 
-/** Ends a person's second-factor enrolment: recovery codes, the secret and every session's verification. */
+/** Ends a person's second-factor enrolment. */
 async function endMfa(sql: Sql, userId: string) {
   await sql.query(`delete from staff_recovery_codes where user_id = $1`, [userId]);
   await sql.query(`delete from staff_mfa where user_id = $1`, [userId]);
   await sql.query(`update sessions set mfa_at = null where user_id = $1`, [userId]);
 }
 
-/** Grants and revokes need a code entered within the last few minutes (step-up, §19.1 "access elevation"). */
+/** Grants and revokes need a code entered within the last few minutes (step-up, §19.1). */
 function requireStepUp(s: Services, user: Actor) {
   if (s.config.staffMfa === 'off') return;
   const fresh = user.mfaAt && Date.now() - user.mfaAt.getTime() < s.pack.privacy.staff.stepUpMinutes * 60_000;
@@ -34,10 +31,7 @@ async function activeOpsAdmins(sql: Sql, except?: string) {
   return count(sql, `select count(*)::int as n from users where is_staff and staff_role = 'ops_admin' and status = 'active' and ($1::uuid is null or id <> $1)`, [except ?? null]);
 }
 
-/**
- * Applies a grant or revoke to the user row and records it. Revoking (or changing away from a staff role) ends the
- * second-factor enrolment, so a later grant enrols afresh.
- */
+/** Applies a grant or revoke; a revoke ends the second-factor enrolment, so a later grant enrols afresh. */
 export async function applyRoleChange(sql: Sql, c: { id: string; targetUserId: string; action: 'grant' | 'revoke'; role: StaffRole | null; reason: string; requestedBy: string | null; approvedBy: string | null; via: 'staff_screen' | 'cli' }) {
   const t = await one<{ is_staff: boolean; staff_role: string | null }>(sql, `select is_staff, staff_role from users where id = $1 for update`, [c.targetUserId]);
   if (c.action === 'grant') {

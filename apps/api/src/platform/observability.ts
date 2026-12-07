@@ -4,11 +4,7 @@ import { ERROR_TRACKING_DATA_COLLECTION, scrubBreadcrumb, scrubEvent, scrubText 
 
 export { scrubEvent, scrubText };
 
-/**
- * Observability (spec §21.4): the request context that carries the correlation id into logs, outbox events and
- * error reports, and error tracking behind one adapter like the other providers. Nothing here knows a vendor
- * except `createSentryTracker`, which loads `@sentry/node` only when a DSN is configured.
- */
+/** Observability (§21.4): the request context carrying the correlation id, and error tracking (Sentry only with a DSN). */
 
 // ---------------------------------------------------------------- request context
 export interface RequestContext {
@@ -26,7 +22,7 @@ export function runWithContext<T>(ctx: RequestContext, fn: () => T): T { return 
 export const currentContext = (): RequestContext | undefined => store.getStore();
 export const currentCorrelationId = (): string | null => store.getStore()?.correlationId ?? null;
 
-/** A stable, non-reversible id for a user in logs and error reports (HMAC with the server secret, 16 hex chars). */
+/** A stable, non-reversible id for a user in logs (HMAC, 16 hex chars). */
 export function userHashOf(secret: string, userId: string): string {
   return createHmac('sha256', secret).update(`user:${userId}`).digest('hex').slice(0, 16);
 }
@@ -45,7 +41,7 @@ export const noTracker: ErrorTracker = { kind: 'none', capture: () => undefined,
 
 export interface SentrySettings { dsn: string; environment: string; release?: string; sampleRate?: number }
 
-/** The parts of `@sentry/node` used here, so tests can pass a fake SDK. */
+/** The parts of `@sentry/node` used here. */
 export interface SentryLike {
   init(opts: Record<string, unknown>): unknown;
   withScope(fn: (scope: { setTag(k: string, v: string): void; setUser(u: { id: string } | null): void; setLevel?(l: string): void }) => void): void;
