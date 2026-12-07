@@ -30,12 +30,12 @@ export interface PlanReading {
 export const PLAN_READ = { assumedWallM: 0.225, doorM: [0.6, 1.5] as const, windowM: [0.45, 3.2] as const, wallHeightM: 3.0, doorHeadM: 2.1, sillM: 0.9, maxSide: 2600 };
 
 /** Otsu's threshold: the grey level that best splits ink from paper. */
-export function otsu(g: Uint8Array): number {
+function otsu(g: Uint8Array): number {
   const h = new Float64Array(256); for (let i = 0; i < g.length; i++) h[g[i]!]! += 1;
-  const n = g.length; let sum = 0; for (let i = 0; i < 256; i++) sum += i * h[i]!;
+  let sum = 0; for (let i = 0; i < 256; i++) sum += i * h[i]!;
   let wB = 0, sumB = 0, best = 0, at = 128;
   for (let t = 0; t < 256; t++) {
-    wB += h[t]!; if (!wB) continue; const wF = n - wB; if (!wF) break;
+    wB += h[t]!; if (!wB) continue; const wF = g.length - wB; if (!wF) break;
     sumB += t * h[t]!; const mB = sumB / wB, mF = (sum - sumB) / wF; const v = wB * wF * (mB - mF) ** 2;
     if (v > best) { best = v; at = t; }
   }
@@ -43,9 +43,9 @@ export function otsu(g: Uint8Array): number {
 }
 
 /** Chamfer (3-4) distance, in pixels, from each `on` pixel to the nearest pixel that is not. */
-export function distance(on: Uint8Array, w: number, h: number): Float32Array {
-  const INF = 1e9; const d = new Float32Array(w * h);
-  for (let i = 0; i < d.length; i++) d[i] = on[i] ? INF : 0;
+function distance(on: Uint8Array, w: number, h: number): Float32Array {
+  const d = new Float32Array(w * h);
+  for (let i = 0; i < d.length; i++) d[i] = on[i] ? 1e9 : 0;
   const at = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : d[y * w + x]!);
   for (const s of [1, -1]) for (let n = 0; n < h; n++) for (let m = 0; m < w; m++) {
     const y = s > 0 ? n : h - 1 - n, x = s > 0 ? m : w - 1 - m, i = y * w + x; if (!d[i]) continue;
@@ -59,12 +59,12 @@ export function distance(on: Uint8Array, w: number, h: number): Float32Array {
 function grow(m: Uint8Array, w: number, h: number, r: number, out = true): Uint8Array {
   const inv = new Uint8Array(m.length); for (let i = 0; i < m.length; i++) inv[i] = (m[i] ? 1 : 0) ^ (out ? 1 : 0);
   const d = distance(inv, w, h); const res = new Uint8Array(m.length);
-  for (let i = 0; i < m.length; i++) res[i] = out ? (m[i] || d[i]! <= r ? 1 : 0) : (d[i]! > r ? 1 : 0);
+  for (let i = 0; i < m.length; i++) res[i] = out ? (m[i] || d[i]! <= r ? 1 : 0) : d[i]! > r ? 1 : 0;
   return res;
 }
 
 /** The half-thickness of the strokes holding the most ink: a plan's walls (0 when all ink is thin). */
-export function strokeHalf(d: Float32Array, w: number, h: number): number {
+function strokeHalf(d: Float32Array, w: number, h: number): number {
   // Ridge pixels (mid-stroke) weighed by the ink their stroke holds.
   const hist = new Float64Array(64);
   for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
@@ -80,7 +80,7 @@ export function strokeHalf(d: Float32Array, w: number, h: number): number {
  * Ink: clearly darker than the paper around it (measured over a wide square, so shadows and uneven light are not ink)
  * and dark on the page. `faint` (1) also takes light lines, such as thin grey glazing.
  */
-export function inkOf(bm: PlanBitmap, faint: 0 | 1): Uint8Array {
+function inkOf(bm: PlanBitmap, faint: 0 | 1): Uint8Array {
   const { width: w, height: h, data } = bm; const r = Math.max(20, Math.round(Math.max(w, h) / 50));
   const W = w + 1; const I = new Float64Array(W * (h + 1));
   for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += data[y * w + x]!; I[(y + 1) * W + x + 1] = I[y * W + x + 1]! + row; } }
@@ -107,8 +107,9 @@ function tilt(ink: Uint8Array, w: number, h: number): number {
   if (pts.length < 200) return 0;
   const score = (deg: number) => {
     const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a); const rows = new Map<number, number>(), cols = new Map<number, number>();
-    for (const [x, y] of pts) { const ry = Math.round((x * s + y * c) / step), rx = Math.round((x * c - y * s) / step); rows.set(ry, (rows.get(ry) ?? 0) + 1); cols.set(rx, (cols.get(rx) ?? 0) + 1); }
-    let v = 0; for (const k of rows.values()) v += k * k; for (const k of cols.values()) v += k * k; return v;
+    const bump = (m: Map<number, number>, k: number) => m.set(k, (m.get(k) ?? 0) + 1);
+    for (const [x, y] of pts) { bump(rows, Math.round((x * s + y * c) / step)); bump(cols, Math.round((x * c - y * s) / step)); }
+    let v = 0; for (const k of [...rows.values(), ...cols.values()]) v += k * k; return v;
   };
   let best = 0, bestV = score(0);
   const scan = (lo: number, hi: number, by: number) => { for (let d = lo; d <= hi; d += by) { const v = score(d); if (v > bestV * 1.0001) { bestV = v; best = d; } } };
@@ -117,7 +118,7 @@ function tilt(ink: Uint8Array, w: number, h: number): number {
 }
 
 /** The picture turned by `deg` about its centre (paper fills the corners). */
-export function turn(bm: PlanBitmap, deg: number): PlanBitmap {
+function turn(bm: PlanBitmap, deg: number): PlanBitmap {
   const { width: w, height: h, data } = bm; const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a); const out = new Uint8Array(w * h).fill(255);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const dx = x - w / 2, dy = y - h / 2; const sx = Math.round(dx * c + dy * s + w / 2), sy = Math.round(-dx * s + dy * c + h / 2);
@@ -160,16 +161,15 @@ export function readPlan(bm: PlanBitmap, given?: { scale: number; from: 'drawing
   if (Math.abs(angle) >= 0.05) notes.push(`The drawing was turned ${Math.abs(angle).toFixed(1)}° to make its walls level.`);
   const flat = { width: w, height: h, data }; const ink = inkOf(flat, 0), faint = inkOf(flat, 1);
   // Walls drawn solid; where drawn as two thin lines, close the band between them first.
-  let mask: Uint8Array = ink; let half = strokeHalf(distance(ink, w, h), w, h);
-  if (half < 2.5) {
-    let best: { score: number; mask: Uint8Array; half: number } = { score: 0, mask: ink, half: 0 };
-    for (const r of [2, 3, 4, 6, 8, 11]) {
-      const closed = grow(grow(ink, w, h, r), w, h, r, false); const hh = strokeHalf(distance(closed, w, h), w, h); if (hh < 2.5) continue;
-      const probe = wallMask(closed, w, h, hh); const len = bands(probe, w, h, 6 * hh, hh, 5 * hh).reduce((s, b) => s + b.to - b.from, 0);
-      if (len > best.score) best = { score: len, mask: closed, half: hh };
-    }
-    if (best.score) { mask = best.mask; half = best.half; notes.push('Walls are drawn as pairs of lines; the band between them is read as the wall.'); }
+  const stroke = (m: Uint8Array) => strokeHalf(distance(m, w, h), w, h);
+  let best = { score: 0, mask: ink, half: stroke(ink) };
+  if (best.half < 2.5) for (const r of [2, 3, 4, 6, 8, 11]) {
+    const closed = grow(grow(ink, w, h, r), w, h, r, false); const hh = stroke(closed); if (hh < 2.5) continue;
+    const len = bands(wallMask(closed, w, h, hh), w, h, 6 * hh, hh, 5 * hh).reduce((s, b) => s + b.to - b.from, 0);
+    if (len > best.score) best = { score: len, mask: closed, half: hh };
   }
+  if (best.score) notes.push('Walls are drawn as pairs of lines; the band between them is read as the wall.');
+  const { mask, half } = best;
   if (half < 2.5) return { width: w, height: h, walls: [], openings: [], wallPx: 0, angle, scale: given?.scale ?? 0, scaleFrom: given?.from ?? 'assumed', notes: [...notes, 'No walls found: the drawing needs walls drawn as thick lines or as pairs of lines.'] };
   const T = 2 * half; const wm = wallMask(mask, w, h, half);
   // Bands at least three wall-thicknesses long, not much thicker than a wall (not a filled room or title block), nor the frame.
@@ -217,13 +217,13 @@ function assemble(parts: Band[], ink: Uint8Array, w: number, scale: number): { w
   const drafts: Draft[] = [];
   for (const l of lines) {
     // Overlapping pieces (a wall read twice) are one.
-    const ps = l.pieces.sort((p, q) => p.from - q.from); const merged: Band[] = [];
-    for (const p of ps) { const last = merged[merged.length - 1]; if (last && p.from <= last.to + 0.5 * l.t) last.to = Math.max(last.to, p.to); else merged.push({ ...p }); }
+    const merged: Band[] = [];
+    for (const p of l.pieces.sort((p, q) => p.from - q.from)) { const last = merged[merged.length - 1]; if (last && p.from <= last.to + 0.5 * l.t) last.to = Math.max(last.to, p.to); else merged.push({ ...p }); }
     let cur: Draft | null = null;
     for (const p of merged) {
       if (cur) {
         const m = (p.from - cur.to) * scale;
-        const kind = glazed(ink, w, l.horiz, l.c, l.t, cur.to, p.from) ? 'window' : 'door';
+        const kind = glazed(ink, w, l, cur.to, p.from) ? 'window' : 'door';
         const [lo, hi] = kind === 'window' ? PLAN_READ.windowM : PLAN_READ.doorM;
         if (m >= lo * 0.8 && m <= hi) { cur.gaps.push({ from: cur.to, to: p.from, kind }); cur.to = p.to; continue; }
         drafts.push(cur);
@@ -236,24 +236,23 @@ function assemble(parts: Band[], ink: Uint8Array, w: number, scale: number): { w
   for (const d of drafts) for (const end of ['from', 'to'] as const) {
     const at = d[end]; let best: number | null = null;
     for (const o of drafts) {
-      if (o.horiz === d.horiz || o === d) continue;
-      if (d.c < o.from - o.t || d.c > o.to + o.t) continue; // the line of d passes the other wall
+      // Skipped where the line of d passes the other wall.
+      if (o.horiz === d.horiz || o === d || d.c < o.from - o.t || d.c > o.to + o.t) continue;
       const gap = Math.abs(o.c - at); const reach = Math.max(o.t, d.t) * 1.2 + 0.05 / scale;
       if (gap <= reach && (best === null || gap < Math.abs(best - at))) best = o.c;
     }
     if (best !== null) d[end] = best;
   }
-  const walls: PlanWall[] = []; const openings: PlanOpening[] = [];
-  drafts.filter((d) => d.to - d.from >= 1.5 * d.t).forEach((d, i) => {
-    const id = `w${i + 1}`; const p = (k: number): PlanPoint => (d.horiz ? { x: k, y: d.c } : { x: d.c, y: k });
-    walls.push({ id, a: p(d.from), b: p(d.to), t: d.t });
-    d.gaps.forEach((g, k) => openings.push({ id: `${id}o${k + 1}`, wall: id, from: g.from - d.from, to: g.to - d.from, kind: g.kind }));
-  });
-  return { walls, openings };
+  const kept = drafts.filter((d) => d.to - d.from >= 1.5 * d.t);
+  const pt = (d: Draft, k: number): PlanPoint => (d.horiz ? { x: k, y: d.c } : { x: d.c, y: k });
+  return {
+    walls: kept.map((d, i) => ({ id: `w${i + 1}`, a: pt(d, d.from), b: pt(d, d.to), t: d.t })),
+    openings: kept.flatMap((d, i) => d.gaps.map((g, k) => ({ id: `w${i + 1}o${k + 1}`, wall: `w${i + 1}`, from: g.from - d.from, to: g.to - d.from, kind: g.kind }))),
+  };
 }
 
 /** Glazing: thin lines along the wall most of the way across the gap. */
-function glazed(ink: Uint8Array, w: number, horiz: boolean, c: number, t: number, from: number, to: number): boolean {
+function glazed(ink: Uint8Array, w: number, { horiz, c, t }: { horiz: boolean; c: number; t: number }, from: number, to: number): boolean {
   // Within the wall's thickness only: a door swing may touch its face.
   for (let k = Math.round(c - t / 2 + 1); k <= Math.round(c + t / 2 - 1); k++) {
     let on = 0; for (let a = Math.ceil(from); a < Math.floor(to); a++) if (ink[horiz ? k * w + a : a * w + k]) on++;
@@ -271,10 +270,9 @@ export function statedScale(text: string, sheetMm: number, px: number): number |
 
 /** Wall metres, doors, windows and footprint, for the 3D view and the estimate. */
 export function planSummary(r: PlanReading): { wallM: number; doors: number; windows: number; footprint: { w: number; d: number }; openingM: number } {
-  const len = (wl: PlanWall) => Math.hypot(wl.b.x - wl.a.x, wl.b.y - wl.a.y) * r.scale;
   const xs = r.walls.flatMap((wl) => [wl.a.x, wl.b.x]), ys = r.walls.flatMap((wl) => [wl.a.y, wl.b.y]);
   return {
-    wallM: r1(sumOf(r.walls, len)),
+    wallM: r1(sumOf(r.walls, (wl) => Math.hypot(wl.b.x - wl.a.x, wl.b.y - wl.a.y) * r.scale)),
     doors: r.openings.filter((o) => o.kind === 'door').length, windows: r.openings.filter((o) => o.kind === 'window').length,
     openingM: r1(sumOf(r.openings, (o) => (o.to - o.from) * r.scale)),
     footprint: xs.length ? { w: r2((Math.max(...xs) - Math.min(...xs)) * r.scale), d: r2((Math.max(...ys) - Math.min(...ys)) * r.scale) } : { w: 0, d: 0 },
