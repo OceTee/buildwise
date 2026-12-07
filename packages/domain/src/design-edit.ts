@@ -1,13 +1,11 @@
-/**
- * The design editor: a person's changes kept as small operations replayed on the generated design (so they survive
- * reloads and undo), then the whole design rebuilt. Rooms keep tiling their blocks; a broken rule is refused with a reason.
- */
+/** The design editor: small operations replayed on the generated design, then rebuilt; a broken rule is refused with a reason. */
 import {
   DEFAULT_DESIGN_CONFIG, rebuildDesign, sizedConfig, siteFrame,
   type Block, type Design, type DesignBrief, type DesignConfig, type Plot, type Room, type RoomKind,
 } from './design';
 import { bends, groundBox } from './shape';
 import { r2, r3, sumOf } from './num';
+import { boundsOf } from './geom';
 
 export type EditSide = 'front' | 'rear' | 'left' | 'right';
 export type EditableKind = Exclude<RoomKind, 'corridor' | 'stair' | 'lift'>;
@@ -63,14 +61,17 @@ export function applyEdits(base: Design, edits: DesignEdit[], cfg: DesignConfig 
 interface State { blocks: Block[]; rooms: Room[]; /** How much longer a hall may be after the house grew. */ grown?: number; shape?: Design['shape'] }
 const EPS = 1e-3;
 const near = (a: number, b: number) => Math.abs(a - b) < EPS;
-const sideAt = (r: { x: number; y: number; w: number; d: number }, side: EditSide) =>
-  (side === 'front' ? r.y : side === 'rear' ? r.y + r.d : side === 'left' ? r.x : r.x + r.w);
+type Box = { x: number; y: number; w: number; d: number };
+const sideAt = (r: Box, side: EditSide) => (side === 'front' ? r.y : side === 'rear' ? r.y + r.d : side === 'left' ? r.x : r.x + r.w);
+/** Where a rectangle runs along x (`h`), else along y. */
+const spanOf = (r: Box, h: boolean): [number, number] => (h ? [r.x, r.x + r.w] : [r.y, r.y + r.d]);
+const OPPOSITE: Record<EditSide, EditSide> = { front: 'rear', rear: 'front', left: 'right', right: 'left' };
 
 const minDim = (kind: RoomKind, cfg: DesignConfig): number =>
   kind === 'corridor' ? cfg.minCorridorM : kind === 'stair' ? cfg.stair.minWidthM : kind === 'lift' ? 2.4 : Math.max(0.9, cfg.rooms[kind].minDimM);
 const narrower = (x: Room, cfg: DesignConfig) => `${x.name} would be narrower than ${minDim(x.kind, cfg)} m.`;
 /** A rectangle with one side moved to `to`. */
-const withSide = <T extends { x: number; y: number; w: number; d: number }>(x: T, side: EditSide, to: number): T =>
+const withSide = <T extends Box>(x: T, side: EditSide, to: number): T =>
   side === 'front' ? { ...x, y: to, d: r2(x.y + x.d - to) } : side === 'rear' ? { ...x, d: r2(to - x.y) }
     : side === 'left' ? { ...x, x: to, w: r2(x.x + x.w - to) } : { ...x, w: r2(to - x.x) };
 
@@ -81,9 +82,7 @@ function applyOne(base: Design, s: State, e: DesignEdit, cfg: DesignConfig): Sta
       return 'A round or triangular house stays where it was drawn; choose another option to place it differently.';
     }
     // The whole building moves; the setbacks and the ground chosen still hold.
-    const env = base.envelope; const all = s.blocks;
-    const x0 = Math.min(...all.map((b) => b.x)), x1 = Math.max(...all.map((b) => b.x + b.w));
-    const y0 = Math.min(...all.map((b) => b.y)), y1 = Math.max(...all.map((b) => b.y + b.d));
+    const env = base.envelope; const { x0, x1, y0, y1 } = boundsOf(s.blocks);
     if (e.op === 'shift') {
       const dx = r3(e.dx), dy = r3(e.dy);
       const fitX = Math.min(env.x + env.w - x1, Math.max(env.x - x0, dx)), fitY = Math.min(env.y + env.d - y1, Math.max(env.y - y0, dy));
@@ -131,10 +130,9 @@ function split(s: State, room: Room, dir: 'v' | 'h', at: number): State | string
   const kind: EditableKind = (dir === 'v' ? b * room.d : room.w * b) < 4 ? 'store' : room.kind === 'master' ? 'bedroom'
     : room.kind === 'living' || room.kind === 'living-kitchen' ? 'lounge' : room.kind as EditableKind;
   const first: Room = dir === 'v' ? { ...room, w: a } : { ...room, d: a };
-  const second: Room = dir === 'v'
-    // Exactly at the first part's edge (rooms need not sit on a round grid), so the two still tile and can be rejoined.
-    ? { ...room, id: nextId(s.rooms), x: room.x + a, w: room.w - a, kind, name: defaultName(kind, s.rooms) }
-    : { ...room, id: nextId(s.rooms), y: room.y + a, d: room.d - a, kind, name: defaultName(kind, s.rooms) };
+  // Exactly at the first part's edge (rooms need not sit on a round grid), so the two still tile and can be rejoined.
+  const at2 = dir === 'v' ? { x: room.x + a, w: room.w - a } : { y: room.y + a, d: room.d - a };
+  const second: Room = { ...room, id: nextId(s.rooms), ...at2, kind, name: defaultName(kind, s.rooms) };
   return { ...s, rooms: [...s.rooms.map((r) => (r.id === room.id ? first : r)), second] };
 }
 
@@ -158,16 +156,15 @@ function move(base: Design, s: State, room: Room, side: EditSide, by: number, cf
   const h = side === 'front' || side === 'rear';
   const at = sideAt(room, side);
   const to = r2(at + (side === 'rear' || side === 'right' ? 1 : -1) * by);
-  const blockEdge = h ? near(at, block.y) || near(at, block.y + block.d) : near(at, block.x) || near(at, block.x + block.w);
-  return blockEdge ? extend(base, s, block, side, to, cfg) : partition(s, room, h, at, to, cfg);
+  return spanOf(block, !h).some((v) => near(at, v)) ? extend(base, s, block, side, to, cfg) : partition(s, room, h, at, to, cfg);
 }
 
 /** An inside wall: every room along it on that floor and wing changes; the line stays straight. */
 function partition(s: State, seed: Room, h: boolean, at: number, to: number, cfg: DesignConfig): State | string {
   const same = s.rooms.filter((x) => x.storey === seed.storey && x.block === seed.block);
-  const lowEdge = (x: Room) => (h ? x.y + x.d : x.x + x.w);
-  const highEdge = (x: Room) => (h ? x.y : x.x);
-  const span = (x: Room): [number, number] => (h ? [x.x, x.x + x.w] : [x.y, x.y + x.d]);
+  const lowEdge = (x: Room) => spanOf(x, !h)[1];
+  const highEdge = (x: Room) => spanOf(x, !h)[0];
+  const span = (x: Room) => spanOf(x, h);
   let [a0, a1] = span(seed);
   const low = new Set<Room>(); const high = new Set<Room>();
   // Grow the stretch of wall until both sides are covered by whole rooms.
@@ -197,37 +194,34 @@ function partition(s: State, seed: Room, h: boolean, at: number, to: number, cfg
 /** An outside wall of a wing: the wing and every room along that side change. */
 function extend(base: Design, s: State, block: Block, side: EditSide, to: number, cfg: DesignConfig): State | string {
   const env = base.envelope;
-  const ov = (a0: number, a1: number, b0: number, b1: number) => Math.min(a1, b1) - Math.max(a0, b0) > 0.05;
+  const h = side === 'front' || side === 'rear';
+  const ov = (a: Box, b: Box, along: boolean) => {
+    const [a0, a1] = spanOf(a, along), [b0, b1] = spanOf(b, along);
+    return Math.min(a1, b1) - Math.max(a0, b0) > 0.05;
+  };
   const at = sideAt(block, side);
-  const attached = s.blocks.some((o) => o.id !== block.id && (side === 'front' || side === 'rear'
-    ? near(side === 'front' ? o.y + o.d : o.y, at) && ov(o.x, o.x + o.w, block.x, block.x + block.w)
-    : near(side === 'left' ? o.x + o.w : o.x, at) && ov(o.y, o.y + o.d, block.y, block.y + block.d)));
+  const attached = s.blocks.some((o) => o.id !== block.id && near(sideAt(o, OPPOSITE[side]), at) && ov(o, block, h));
   if (attached) return 'This wall joins two wings, so it cannot move.';
   const nb = withSide(block, side, to);
   // The building line, and the parking in front of the house.
   const frontMin = block.kind === 'house' && base.brief.parking ? Math.max(env.y, cfg.parking.depthM + 0.5) : env.y;
   if (nb.x < env.x - EPS || nb.x + nb.w > env.x + env.w + EPS || nb.y < frontMin - EPS || nb.y + nb.d > env.y + env.d + EPS) {
-    const room = side === 'front' ? block.y - frontMin : side === 'rear' ? env.y + env.d - (block.y + block.d)
-      : side === 'left' ? block.x - env.x : env.x + env.w - (block.x + block.w);
+    const room = side === 'front' ? block.y - frontMin : side === 'left' ? block.x - env.x : sideAt(env, side) - sideAt(block, side);
     return `That crosses the building line${side === 'front' && base.brief.parking ? ' or the parking in front' : ''}; `
       + `this wall can move out at most ${Math.max(0, r2(room))} m.`;
   }
-  const hit = s.blocks.find((o) => o.id !== block.id && ov(o.x, o.x + o.w, nb.x, nb.x + nb.w) && ov(o.y, o.y + o.d, nb.y, nb.y + nb.d));
+  const hit = s.blocks.find((o) => o.id !== block.id && ov(o, nb, true) && ov(o, nb, false));
   if (hit) return `That would run into the ${hit.name.toLowerCase()}.`;
   const touching = s.rooms.filter((x) => x.block === block.id && near(sideAt(x, side), at));
   const rooms = s.rooms.map((x) => (touching.includes(x) ? withSide(x, side, to) : x));
   for (const x of rooms.filter((r) => touching.some((t) => t.id === r.id))) {
-    if ((side === 'front' || side === 'rear' ? x.d : x.w) < minDim(x.kind, cfg) - EPS) return narrower(x, cfg);
+    if ((h ? x.d : x.w) < minDim(x.kind, cfg) - EPS) return narrower(x, cfg);
     if (x.kind === 'stair' && Math.max(x.w, x.d) < cfg.stair.minRunM - EPS) return 'The stair would be too short.';
   }
   return { blocks: s.blocks.map((b) => (b.id === block.id ? nb : b)), rooms };
 }
 
-/**
- * The whole house larger or smaller with its plan kept: the grid lines move apart, so walls still line up on every floor;
- * stairs, lifts and hall widths keep their size. It stays on the building lines (or the chosen ground), clear of the
- * boys' quarters and within the coverage limit.
- */
+/** The whole house larger or smaller, plan kept: grid lines move apart; stairs, lifts and hall widths keep their size. */
 function grow(base: Design, s: State, by: number, cfgIn: DesignConfig): State | string {
   if (!Number.isFinite(by) || by < -0.5 || by > 2 || Math.abs(by) < 0.005) return 'Say how much larger or smaller the house should be.';
   const cfg = sizedConfig(base.plot, base.brief, cfgIn);
@@ -235,12 +229,11 @@ function grow(base: Design, s: State, by: number, cfgIn: DesignConfig): State | 
   const shape = s.shape ?? base.shape;
   if (bends(shape)) return growBent(base, s, shape, by, cfg);
   const rooms = s.rooms.filter((r) => ids.has(r.block));
-  const X0 = Math.min(...house.map((b) => b.x)), X1 = Math.max(...house.map((b) => b.x + b.w)), Y0 = Math.min(...house.map((b) => b.y));
-  const ends = (r: Room | Block, x: boolean): [number, number] => (x ? [r.x, r.x + r.w] : [r.y, r.y + r.d]);
+  const { x0: X0, x1: X1, y0: Y0 } = boundsOf(house);
   const fixedOf = (x: boolean) => rooms.filter((r) => r.kind === 'stair' || r.kind === 'lift'
-    || (r.kind === 'corridor' && (x ? r.w : r.d) <= (x ? r.d : r.w) && (x ? r.w : r.d) < 2.4 && Math.max(r.w, r.d) >= 3)).map((r) => ends(r, x));
+    || (r.kind === 'corridor' && (x ? r.w : r.d) <= (x ? r.d : r.w) && (x ? r.w : r.d) < 2.4 && Math.max(r.w, r.d) >= 3)).map((r) => spanOf(r, x));
   const axis = (x: boolean) => {
-    const v = [...house, ...rooms].flatMap((r) => ends(r, x)).sort((a, b) => a - b);
+    const v = [...house, ...rooms].flatMap((r) => spanOf(r, x)).sort((a, b) => a - b);
     const lines = v.filter((n, i) => i === 0 || n - v[i - 1]! > 0.004), fixed = fixedOf(x);
     const spans = lines.slice(1).map((b, i) => ({ len: b - lines[i]!, still: fixed.some(([p, q]) => p < (b + lines[i]!) / 2 && q > (b + lines[i]!) / 2) }));
     return { lines, spans, free: sumOf(spans, (q) => (q.still ? 0 : q.len)), kept: sumOf(spans, (q) => (q.still ? q.len : 0)) };
@@ -285,7 +278,7 @@ function grow(base: Design, s: State, by: number, cfgIn: DesignConfig): State | 
   }
   const W = ax.free * kx + ax.kept;
   const fx = mapOf(ax, kx, r2(Math.min(env.x + env.w - W, Math.max(env.x, (X0 + X1) / 2 - W / 2)))), fy = mapOf(ay, ky, front);
-  const move = <T extends { x: number; y: number; w: number; d: number }>(r: T): T => {
+  const move = <T extends Box>(r: T): T => {
     const x = fx(r.x), y = fy(r.y);
     return { ...r, x, y, w: r2(fx(r.x + r.w) - x), d: r2(fy(r.y + r.d) - y) };
   };
@@ -306,7 +299,7 @@ function growBent(base: Design, s: State, shape: Extract<Design['shape'], { kind
   const x0 = shape.kind === 'round' ? shape.xm : shape.xc;
   const y0 = shape.y0;
   const at = (t: number): State => {
-    const f = <T extends { x: number; y: number; w: number; d: number }>(r: T): T => {
+    const f = <T extends Box>(r: T): T => {
       const x = r2(x0 + (r.x - x0) * t), y = r2(y0 + (r.y - y0) * t);
       return { ...r, x, y, w: r2(x0 + (r.x + r.w - x0) * t - x), d: r2(y0 + (r.y + r.d - y0) * t - y) };
     };
