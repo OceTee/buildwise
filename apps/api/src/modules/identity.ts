@@ -3,13 +3,18 @@ import { z } from 'zod';
 import { DELETION_EFFECTS, maskPhone, normalizePhone, RETAINED_AFTER_DELETION, slugify, uuidv7 } from '@bw/domain';
 import { count, iso, many, one, type Sql } from '../db/database.js';
 import { issueSession, PUBLIC_PACK_CACHE, route, staffSessionVerified, type Actor, type Client, type Services } from '../http/route.js';
-import { ApiError, auditAs, badRequest, conflict, forbidden, newOtp, notFound, publish, sha256, tooMany, unauthorized, unprocessable } from '../platform/platform.js';
+import { ApiError, auditAs, badRequest, conflict, forbidden, found, newOtp, publish, sha256, tooMany, unauthorized, unprocessable } from '../platform/platform.js';
 import { inBackground } from '../platform/background.js';
 import { recordRefusal, reserveSms, sendSms } from '../platform/sms.js';
 import { deleteAccount, deletionPlan } from './privacy.js';
+import { date, type Row } from './rows.js';
 
 /** Accounts, phone verification, sessions and business sellers (spec §3.11). */
 const OTP_TTL_MIN = 10, OTP_MAX_ATTEMPTS = 5;
+const phoneField = z.string().min(6).max(24), codeField = z.string().regex(/^\d{6}$/), orgParams = z.object({ orgId: z.uuid() });
+const REVOKE_ALL = `update sessions set revoked_at = now() where user_id = $1 and revoked_at is null`;
+/** Routes that run in system context but act for the signed-in account only. */
+const signedIn = <U>(user: U | null) => { if (!user) throw unauthorized(); return user; };
 
 const codeHash = (s: Services, phone: string, code: string) => sha256(`${s.config.authSecret}:${phone}:${code}`);
 
@@ -47,22 +52,18 @@ async function createAccount(sql: Sql, phone: string, displayName: string) {
   return id;
 }
 
-/**
- * Where a staff member's second factor stands for this session: `verified` (or `not_required` with MFA off in
- * development), `needs_code` (enrolled, code not entered on this session), or `needs_enrolment`.
- */
+/** Where a staff member's second factor stands for this session. */
 export async function staffMfaState(sql: Sql, s: Services, userId: string, sessionId: string | null): Promise<'not_required' | 'verified' | 'needs_code' | 'needs_enrolment'> {
   if (s.config.staffMfa === 'off') return 'not_required';
   const se = sessionId ? await one<{ mfa_at: unknown }>(sql, `select mfa_at from sessions where id = $1 and user_id = $2`, [sessionId, userId]) : null;
-  if (staffSessionVerified(s, se?.mfa_at ? new Date(String(se.mfa_at)) : null)) return 'verified';
+  if (staffSessionVerified(s, se?.mfa_at ? date(se.mfa_at) : null)) return 'verified';
   const m = await one<{ confirmed_at: unknown }>(sql, `select confirmed_at from staff_mfa where user_id = $1`, [userId]);
   return m?.confirmed_at ? 'needs_code' : 'needs_enrolment';
 }
 
 export async function meView(sql: Sql, userId: string, ctx?: { s: Services; sessionId: string }) {
-  const u = await one<Record<string, any>>(sql, `select * from users where id = $1`, [userId]);
-  if (!u) throw notFound('Account');
-  const orgs = await many<Record<string, any>>(sql,
+  const u = found(await one<Row>(sql, `select * from users where id = $1`, [userId]), 'Account');
+  const orgs = await many<Row>(sql,
     `select o.*, m.role from organizations o join org_members m on m.org_id = o.id where m.user_id = $1 order by o.kind desc, o.created_at`, [userId]);
   return {
     id: u.id, displayName: u.display_name, phone: u.phone_e164, phoneMasked: u.phone_e164 ? maskPhone(u.phone_e164) : null, email: u.email,
@@ -73,29 +74,23 @@ export async function meView(sql: Sql, userId: string, ctx?: { s: Services; sess
   };
 }
 
-/**
- * Sends a one-time code to a number, with the sign-in limits per number, IP and device (§3.14). `phone_change`
- * codes are tied to the signed-in account and are never accepted for signing in.
- */
+/** Sends a one-time code, within the limits per number, IP and device (§3.14). `phone_change` codes never sign in. */
 async function issueOtp(sql: Sql, s: Services, phone: string, client: Client, purpose: 'sign_in' | 'phone_change', userId: string | null) {
   const lim = s.pack.limits;
-  // Count-then-insert is made atomic with transaction-scoped locks on the number, the IP and the device, always
-  // taken in that order (so two requests never wait on each other in a cycle). A concurrent request for the same
-  // key waits for this one to commit and then sees its code in the count.
+  // Count-then-insert is atomic under transaction locks on number, IP and device, always in that order (no cycles).
   for (const k of [`otp:phone:${phone}`, `otp:ip:${client.ip}`, ...(client.deviceId ? [`otp:device:${client.deviceId}`] : [])]) {
     await sql.query(`select pg_advisory_xact_lock(hashtextextended($1, 0))`, [k]);
   }
   const lastHour = async (column: 'phone_e164' | 'ip' | 'device_id', value: string) =>
     count(sql, `select count(*)::int as n from otp_codes where ${column} = $1 and created_at > now() - interval '1 hour'`, [value]);
   const perNumber = await lastHour('phone_e164', phone), perIp = await lastHour('ip', client.ip);
-  // SMS-pumping and enumeration protection (§3.14): limits per number, IP and device.
   if (perNumber >= (s.config.otpLimitPerHour ?? lim.otpPerNumberPerHour) || perIp >= (s.config.otpLimitPerHour ?? lim.otpPerIpPerHour)) {
     throw tooMany('Too many codes requested. Wait a while before trying again.', 3600);
   }
   if (client.deviceId && (await lastHour('device_id', client.deviceId)) >= lim.otpPerIpPerHour) {
     throw tooMany('Too many codes requested from this device.', 3600);
   }
-  // The daily SMS caps (market pack `messaging`): past one, codes by SMS pause and ops are told.
+  // Past a daily SMS cap (pack `messaging`) codes pause and ops are told.
   const reserved = await reserveSms(sql, s.pack, phone);
   if (!reserved.sent) {
     // This transaction is refused, so the refusal (and the first one's ops alert) is recorded in its own.
@@ -162,7 +157,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
     method: 'POST', url: '/v1/auth/otp/request', auth: 'public',
     // System context: a browser that is still signed in may ask for a code for another number (sign-in is not their data).
     systemContext: true,
-    body: z.object({ phone: z.string().min(6).max(24) }),
+    body: z.object({ phone: phoneField }),
     // Same response whether or not an account exists.
     handler: async ({ sql, body, client }) => issueOtp(sql, s, phoneOrThrow(s, body.phone, true), client, 'sign_in', null),
   });
@@ -170,7 +165,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'POST', url: '/v1/auth/otp/verify', auth: 'public', systemContext: true,
     body: z.object({
-      phone: z.string().min(6).max(24), code: z.string().regex(/^\d{6}$/),
+      phone: phoneField, code: codeField,
       displayName: z.string().trim().min(2).max(60).optional(),
       /** The number was recycled: start a new account instead of signing in to the previous holder's (§3.11). */
       freshAccount: z.boolean().default(false),
@@ -183,8 +178,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
       let user = await one<{ id: string; status: string; display_name: string; last_seen_at: unknown }>(sql, `select id, status, display_name, last_seen_at from users where phone_e164 = $1`, [phone]);
       // Recycled numbers (§3.11): a dormant account, reached from a device it has never used, asks first.
       if (user && !body.freshAccount && !body.confirmExisting) {
-        const lastSeen = user.last_seen_at ? new Date(String(user.last_seen_at)).getTime() : 0;
-        const dormant = Date.now() - lastSeen > s.pack.policy.dormantAccountDays * 86_400_000;
+        const dormant = Date.now() - (user.last_seen_at ? date(user.last_seen_at).getTime() : 0) > s.pack.policy.dormantAccountDays * 86_400_000;
         const knownDevice = client.deviceId ? !!(await one(sql, `select 1 from sessions where user_id = $1 and device_id = $2`, [user.id, client.deviceId])) : false;
         if (dormant && !knownDevice) return { needsName: true, phoneMasked: maskPhone(phone), existingAccount: true, accountHint: `${user.display_name.slice(0, 1)}…` };
       }
@@ -195,22 +189,19 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
       if (user && body.freshAccount) {
         // Detach the number from the previous holder; they recover through support or another factor.
         await sql.query(`update users set phone_e164 = null where id = $1`, [user.id]);
-        await sql.query(`update sessions set revoked_at = now() where user_id = $1 and revoked_at is null`, [user.id]);
+        await sql.query(REVOKE_ALL, [user.id]);
         await auditAs(sql, null, 'account.phone_recycled', 'User', user.id, { reason: 'new holder verified the number' });
         user = null;
       }
       if (user && user.status === 'suspended') throw forbidden('This account is suspended. Contact support to appeal.');
       if (!user) {
         const id = await createAccount(sql, phone, body.displayName!);
-        user = { id, status: 'active', display_name: body.displayName!, last_seen_at: null };
-        isNew = true;
+        user = { id, status: 'active', display_name: body.displayName!, last_seen_at: null }; isNew = true;
         await publish(sql, 'PhoneVerified', { userId: id });
         await auditAs(sql, id, 'account.created', 'User', id);
       }
       // Signing in again from the same browser replaces that browser's earlier session (a stolen copy of its cookie stops working).
-      if (client.deviceId) {
-        await sql.query(`update sessions set revoked_at = now() where user_id = $1 and device_id = $2 and revoked_at is null`, [user.id, client.deviceId]);
-      }
+      if (client.deviceId) await sql.query(`update sessions set revoked_at = now() where user_id = $1 and device_id = $2 and revoked_at is null`, [user.id, client.deviceId]);
       const sid = uuidv7();
       await sql.query(`insert into sessions (id, user_id, device_label, device_id) values ($1, $2, $3, $4)`, [sid, user.id, body.deviceLabel ?? null, client.deviceId]);
       await sql.query(`update users set last_seen_at = now() where id = $1`, [user.id]);
@@ -236,15 +227,13 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
     },
   });
 
-  // Changing the phone number: a code goes to the new number, with the same limits as signing in.
-  // One-time codes are server-only (016_rls_marketplace), so these run in system context like sign-in; every
-  // statement is scoped to the signed-in account, which is required explicitly.
+  // Changing the phone number: a code goes to the new number. One-time codes are server-only (016), so this runs in
+  // system context like sign-in, every statement scoped to the signed-in account, which is required explicitly.
   route(app, s, {
     method: 'POST', url: '/v1/me/phone/request', auth: 'public', systemContext: true,
-    body: z.object({ phone: z.string().min(6).max(24) }),
-    handler: async ({ sql, body, user, client }) => {
-      if (!user) throw unauthorized();
-      const phone = phoneOrThrow(s, body.phone, true);
+    body: z.object({ phone: phoneField }),
+    handler: async ({ sql, body, user: u, client }) => {
+      const user = signedIn(u), phone = phoneOrThrow(s, body.phone, true);
       const current = await one<{ phone_e164: string | null }>(sql, `select phone_e164 from users where id = $1`, [user.id]);
       if (current?.phone_e164 === phone) throw unprocessable('SAME_PHONE', 'That is already your number.');
       if (await one(sql, `select 1 from users where phone_e164 = $1`, [phone])) throw conflict('PHONE_IN_USE', 'Another account uses that number. Sign in with it, or delete that account first.');
@@ -254,10 +243,9 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
 
   route(app, s, {
     method: 'POST', url: '/v1/me/phone/verify', auth: 'public', systemContext: true, successStatus: 200,
-    body: z.object({ phone: z.string().min(6).max(24), code: z.string().regex(/^\d{6}$/) }),
-    handler: async ({ sql, body, user }) => {
-      if (!user) throw unauthorized();
-      const phone = phoneOrThrow(s, body.phone);
+    body: z.object({ phone: phoneField, code: codeField }),
+    handler: async ({ sql, body, user: u }) => {
+      const user = signedIn(u), phone = phoneOrThrow(s, body.phone);
       await checkOtp(sql, s, phone, body.code, 'phone_change', user.id, true);
       if (await one(sql, `select 1 from users where phone_e164 = $1 and id <> $2`, [phone, user.id])) throw conflict('PHONE_IN_USE', 'Another account uses that number.');
       const old = await one<{ phone_e164: string | null }>(sql, `select phone_e164 from users where id = $1`, [user.id]);
@@ -272,7 +260,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'GET', url: '/v1/me/sessions', auth: 'user',
     handler: async ({ sql, user }) => ({
-      items: (await many<Record<string, any>>(sql, `select * from sessions where user_id = $1 and revoked_at is null order by last_seen_at desc`, [user.id]))
+      items: (await many<Row>(sql, `select * from sessions where user_id = $1 and revoked_at is null order by last_seen_at desc`, [user.id]))
         .map((x) => ({ id: x.id, deviceLabel: x.device_label ?? 'Browser', createdAt: iso(x.created_at), lastSeenAt: iso(x.last_seen_at), current: x.id === user.sessionId })),
     }),
   });
@@ -281,7 +269,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
     method: 'POST', url: '/v1/me/sessions/revoke', auth: 'user', successStatus: 200,
     body: z.object({ sessionId: z.uuid().optional(), everywhere: z.boolean().default(false) }),
     handler: async ({ sql, body, user }) => {
-      if (body.everywhere) await sql.query(`update sessions set revoked_at = now() where user_id = $1 and revoked_at is null`, [user.id]);
+      if (body.everywhere) await sql.query(REVOKE_ALL, [user.id]);
       else await sql.query(`update sessions set revoked_at = now() where user_id = $1 and id = $2`, [user.id, body.sessionId ?? user.sessionId]);
       await auditAs(sql, user.id, body.everywhere ? 'session.revoked_all' : 'session.revoked', 'User', user.id);
       return { revoked: true };
@@ -299,10 +287,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
     // their other members, which row-level security reserves for staff. Every statement names this account.
     method: 'DELETE', url: '/v1/me', auth: 'public', systemContext: true, successStatus: 200,
     body: z.object({ confirm: z.literal('DELETE') }),
-    handler: async ({ sql, user }) => {
-      if (!user) throw unauthorized();
-      return deleteAccount(sql, s, user.id);
-    },
+    handler: async ({ sql, user }) => deleteAccount(sql, s, signedIn(user).id),
   });
 
   // ---------------------------------------------------------------- business sellers
@@ -323,7 +308,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
 
   route(app, s, {
     method: 'PATCH', url: '/v1/organizations/:orgId', auth: 'user',
-    params: z.object({ orgId: z.uuid() }),
+    params: orgParams,
     body: z.object({
       chatOnly: z.boolean().optional(), businessHours: z.string().trim().max(120).nullable().optional(), areaCode: z.string().max(40).optional(),
       businessAddress: z.string().trim().max(200).nullable().optional(), publishAddress: z.boolean().optional(),
@@ -354,8 +339,8 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
 
   route(app, s, {
     method: 'POST', url: '/v1/organizations/:orgId/members', auth: 'user',
-    params: z.object({ orgId: z.uuid() }),
-    body: z.object({ phone: z.string().min(6).max(24), role: z.enum(['admin', 'member', 'billing']) }),
+    params: orgParams,
+    body: z.object({ phone: phoneField, role: z.enum(['admin', 'member', 'billing']) }),
     handler: async ({ sql, params, body, user }) => {
       const m = await one<{ role: string; kind: string }>(sql, `select m.role, o.kind from org_members m join organizations o on o.id = m.org_id where m.org_id = $1 and m.user_id = $2`, [params.orgId, user.id]);
       if (!m || !['owner', 'admin'].includes(m.role) || m.kind !== 'business') throw forbidden('Only business owners and admins can add team members.');
@@ -372,7 +357,7 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'GET', url: '/v1/notifications', auth: 'user',
     handler: async ({ sql, user }) => {
-      const rows = await many<Record<string, any>>(sql, `select * from notifications where user_id = $1 order by created_at desc limit 100`, [user.id]);
+      const rows = await many<Row>(sql, `select * from notifications where user_id = $1 order by created_at desc limit 100`, [user.id]);
       return { unread: rows.filter((r) => !r.read_at).length, items: rows.map((n) => ({ id: n.id, kind: n.kind, title: n.title, body: n.body, link: n.link, count: n.count ?? 1, read: !!n.read_at, createdAt: iso(n.created_at) })) };
     },
   });
