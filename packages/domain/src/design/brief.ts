@@ -2,16 +2,13 @@
 
 import { BUILDING_TYPES, FEATURES, isBuildingType, isHouse, type BuildingType, type BuildingTypeInfo, type FeatureKey } from '../building';
 import { cleanCounts } from '../home-rooms';
-import { round } from '../num';
+import { r2 } from '../num';
 import { PARKING_POSITIONS } from '../parking';
 import { DEFAULT_BRIEF, ROOF_COLOURS, ROOF_FINISHES, ROOF_OPTIONS, type DesignBrief, type Plot, type Rect } from './types';
 
 export const FT = 0.3048;
 
-/**
- * Accepts sizes like "50x100 ft", "15 by 30 m", "60 × 120"; feet when stated, else metres unless the numbers only make
- * sense as feet.
- */
+/** Reads "50x100 ft", "15 by 30 m", "60 × 120": feet when stated, else metres unless the numbers only make sense as feet. */
 export function parsePlotSize(text: string): Plot | null {
   const m = text.toLowerCase()
     .match(/(\d+(?:\.\d+)?)\s*(ft|feet|foot|'|m|metres?|meters?)?\s*(?:x|×|by|\*)\s*(\d+(?:\.\d+)?)\s*(ft|feet|foot|'|m|metres?|meters?)?/);
@@ -20,7 +17,7 @@ export function parsePlotSize(text: string): Plot | null {
   const unit = m[4] ?? m[2];
   const feet = unit ? /^(ft|feet|foot|')$/.test(unit) : Math.max(a, b) > 60; // a 50×100 plot is feet; 15×30 is metres
   const k = feet ? FT : 1;
-  const plot = { widthM: round(Math.min(a, b) * k, 2), depthM: round(Math.max(a, b) * k, 2) };
+  const plot = { widthM: r2(Math.min(a, b) * k), depthM: r2(Math.max(a, b) * k) };
   return validPlot(plot) ? plot : null;
 }
 
@@ -33,17 +30,12 @@ export function validPlot(p: Plot): boolean {
 const sharingBedrooms = (bedrooms: number, ensuite: boolean, allEnsuite: boolean) =>
   Math.max(0, bedrooms - (allEnsuite ? bedrooms : ensuite ? 1 : 0));
 
-/**
- * Shared bathrooms a home should have: one for every two or three bedrooms without their own, and in a storeyed home
- * with a bedroom downstairs (four bedrooms or more) one on each floor. None when every bedroom has its own.
- */
+/** Shared bathrooms a home should have: one per three bedrooms without their own, one a floor in a storeyed home of 4+ bedrooms. */
 export function suggestedBathrooms(bedrooms: number, storeys: number, ensuite: boolean, allEnsuite = false): number {
   const sharing = sharingBedrooms(bedrooms, ensuite, allEnsuite);
   if (!sharing) return 0;
   return Math.min(4, Math.max(Math.ceil(sharing / 3), storeys > 1 && bedrooms >= 4 ? 2 : 1));
 }
-/** Never fewer than this: a bedroom without its own bathroom always has one to use. */
-const leastBathrooms = (bedrooms: number, ensuite: boolean, allEnsuite: boolean) => (sharingBedrooms(bedrooms, ensuite, allEnsuite) > 0 ? 1 : 0);
 
 export function normaliseBrief(b: Partial<DesignBrief>): DesignBrief {
   const x = { ...DEFAULT_BRIEF, ...b };
@@ -73,7 +65,7 @@ export function normaliseBrief(b: Partial<DesignBrief>): DesignBrief {
     bedrooms,
     // Not chosen: as many as the bedrooms need. Chosen: never so few that a bedroom has none to use.
     bathrooms: house && b.bathrooms === undefined ? suggestedBathrooms(bedrooms, storeys, ensuite, allEnsuite)
-      : Math.max(house ? leastBathrooms(bedrooms, ensuite, allEnsuite) : 0, clampInt(x.bathrooms ?? 1, 0, 4)),
+      : Math.max(house && sharingBedrooms(bedrooms, ensuite, allEnsuite) > 0 ? 1 : 0, clampInt(x.bathrooms ?? 1, 0, 4)),
     ensuite, allEnsuite,
     kitchen: x.kitchen === 'open' ? 'open' : 'closed',
     ...(x.kitchenWalls && x.kitchen !== 'open' ? { kitchenWalls: true } : {}),
@@ -87,17 +79,16 @@ export function normaliseBrief(b: Partial<DesignBrief>): DesignBrief {
     roofColour: x.roofColour === 'auto' || Object.hasOwn(ROOF_COLOURS, x.roofColour) ? x.roofColour : 'auto',
     roofPitch: clampInt(x.roofPitch, 10, 45),
     ...(Number.isFinite(x.roomScale) && Math.abs(Number(x.roomScale) - 1) >= 0.02
-      ? { roomScale: cents(Math.min(1.8, Math.max(0.7, Number(x.roomScale)))) } : {}),
-    ...(validRegion(x.region) ? { region: x.region.map(([px, py]) => [cents(px), cents(py)] as [number, number]) } : {}),
+      ? { roomScale: r2(Math.min(1.8, Math.max(0.7, Number(x.roomScale)))) } : {}),
+    ...(validRegion(x.region) ? { region: x.region.map(([px, py]) => [r2(px), r2(py)] as [number, number]) } : {}),
     ...(validRange(x.areaM2) ? { areaM2: [Math.round(Math.min(...x.areaM2)), Math.round(Math.max(...x.areaM2))] as [number, number] } : {}),
     bq: house && !!x.bq,
     ...(Object.keys(counts).length ? { counts } : {}),
     ...(house && Number(x.garden) >= 1 ? { garden: clampInt(x.garden, 1, 12) } : {}),
-    ...(validSite(x.site) ? { site: { x: round(x.site.x, 2), y: round(x.site.y, 2), w: round(x.site.w, 2), d: round(x.site.d, 2) } } : {}),
+    ...(validSite(x.site) ? { site: { x: r2(x.site.x), y: r2(x.site.y), w: r2(x.site.w), d: r2(x.site.d) } } : {}),
   };
 }
 
-const cents = (v: number) => Math.round(v * 100) / 100;
 /** A region of 3 to 40 corners, each a pair of numbers. */
 const validRegion = (r: unknown): r is [number, number][] => Array.isArray(r) && r.length >= 3 && r.length <= 40
   && r.every((p: unknown) => Array.isArray(p) && p.length === 2 && p.every((v) => Number.isFinite(v)));
