@@ -152,7 +152,8 @@ function reviewBuilding(d: Design, cfg: DesignConfig): ArchitectReview {
     hi.push(`${core} serve every floor from the same spot, so structure, lift shaft and services stack straight up.`,
       'Upper floors repeat one plan: one structural grid, the same formwork floor after floor, and pipes and cables that run straight down. '
         + 'That is the cheapest way to build tall.');
-    score += 7;
+    // Two steps, as before: (score + 4) + 3 is not always score + 7 in floating point.
+    score += 4; score += 3;
   }
   const longest = Math.max(...d.blocks.filter((b) => b.kind === 'house').map((b) => Math.max(b.w, b.d)));
   if (d.typology === 'wings') {
