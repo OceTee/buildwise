@@ -3,13 +3,13 @@ import { z } from 'zod';
 import { canonicalJson, evaluateBids, lateAnswerWarning, openingBlocker, openingRecord, packageProblems, questionBlocker, responseNotes, scoreProblems, TENDER_FIELD_KEYS, uuidv7, visibleClarifications, type BidAtOpening, type CheckType, type Clarification, type ComparisonColumn, type QuoteState, type TenderDocument, type TenderField, type TenderPackage, type TenderResponse, TENDER_FIELDS } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { type Actor, type Services } from '../http/route.js';
-import { badRequest, conflict, forbidden, notFound, publish, sha256, unprocessable } from '../platform/platform.js';
+import { auditAs, badRequest, conflict, forbidden, notFound, publish, sha256, unprocessable } from '../platform/platform.js';
 import { downloadLink } from './documents.js';
 import { projectAccess, type ProjectAccess } from './projects.js';
 import { myOrgIds } from './parties.js';
 import { invite, invitedOrgs, notifyInvited, rfqRef, rfqRow, sealOf, sideOf, tellBidder, tellRfqOwner } from './procurement.js';
 import { json, today, type Row } from './rows.js';
-import { act, chars, expected, fresh, insert, invalid, manages, OK, oneOr404, pick, required, routes, rowOr404, trimmed } from './shared.js';
+import { chars, expected, fresh, insert, invalid, manages, OK, oneOr404, pick, required, routes, rowOr404, trimmed } from './shared.js';
 
 /** Sealed tenders (spec §10.5, §19.2). Bids are RFQ quote versions, sealed by RLS (`app_rfq_prices_open`) until the opening. */
 
@@ -152,7 +152,7 @@ export async function openTender(sql: Sql, s: Services, r: Row, userId: string |
     id: uuidv7(), rfq_id: r.id, project_id: r.project_id, opened_at: openedAt, opened_by: userId, 'record::jsonb': JSON.stringify(record), record_hash: hash,
   });
   await publish(sql, 'TenderOpened', { rfqId: r.id, projectId: r.project_id, bids: record.bids.length, recordHash: hash });
-  await act(sql, userId, 'tender.opened', 'Rfq', r.id, { metadata: { bids: record.bids.map((b) => pick(b, 'quoteVersionId snapshotHash')), recordHash: hash, competition: record.competition } });
+  await auditAs(sql, userId, 'tender.opened', 'Rfq', r.id, { bids: record.bids.map((b) => pick(b, 'quoteVersionId snapshotHash')), recordHash: hash, competition: record.competition });
   await tellRfqOwner(sql, r, 'Tender bids opened', `${r.title}: ${record.note}`);
   for (const b of record.bids) await tellBidder(sql, b.providerOrgId, r.id, 'Tender bids opened', `${r.title}: the bids were opened together at the deadline.`);
   return { record, recordHash: hash };
@@ -193,7 +193,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
     const d = (await packageOf(sql, r.id))?.documents.find((x) => x.revisionId === params.revisionId);
     if (!d) throw notFound('Document');
     const link = downloadLink(s, d.revisionId, d.type, d.fileName);
-    if (side.side === 'provider') await act(sql, user.id, 'tender.document_downloaded', 'DocumentRevision', d.revisionId, { metadata: { rfqId: r.id, orgId: side.orgId } });
+    if (side.side === 'provider') await auditAs(sql, user.id, 'tender.document_downloaded', 'DocumentRevision', d.revisionId, { rfqId: r.id, orgId: side.orgId });
     return link;
   });
 
@@ -222,7 +222,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
     if (!body.answer) throw required('answer', 'Write the clarification for bidders.');
     await sql.query(`insert into tender_clarifications (id, rfq_id, project_id, asked_side, question, answer, answered_by, answered_at) values ($1, $2, $3, 'client', $4, $5, $6, now())`, [id, r.id, r.project_id, body.question, body.answer, user.id]);
     await tellBidders(sql, r, 'A tender clarification was published');
-    await act(sql, user.id, 'tender.clarification_published', 'Rfq', r.id, { metadata: { clarificationId: id } });
+    await auditAs(sql, user.id, 'tender.clarification_published', 'Rfq', r.id, { clarificationId: id });
     return { id, warning: lateAnswerWarning(iso(r.deadline)!, cfg) };
   });
 
@@ -239,7 +239,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
     if (c.answered_at) throw conflict('ALREADY_ANSWERED', 'This question is answered. Publish another clarification to add to it.');
     await sql.query(`update tender_clarifications set answer = $2, answered_by = $3, answered_at = now() where id = $1`, [c.id, body.answer, user.id]);
     await tellBidders(sql, r, 'A tender question was answered');
-    await act(sql, user.id, 'tender.clarification_answered', 'Rfq', r.id, { metadata: { clarificationId: c.id } });
+    await auditAs(sql, user.id, 'tender.clarification_answered', 'Rfq', r.id, { clarificationId: c.id });
     return { answered: true, warning: lateAnswerWarning(iso(r.deadline)!, cfg) };
   });
 
@@ -275,7 +275,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
     await insert(sql, 'tender_declarations', {
       id: uuidv7(), rfq_id: r.id, project_id: r.project_id, user_id: user.id, ...pick(body, 'conflict details'),
     });
-    await act(sql, user.id, body.conflict ? 'tender.conflict_declared' : 'tender.no_conflict_declared', 'Rfq', r.id, { reason: body.details ?? null });
+    await auditAs(sql, user.id, body.conflict ? 'tender.conflict_declared' : 'tender.no_conflict_declared', 'Rfq', r.id, undefined, body.details ?? null);
     return { declared: true, canScore: !body.conflict };
   });
 
@@ -315,7 +315,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
     if (next.length > s.pack.sourcing.maxNominated) throw conflict('TOO_MANY_NOMINATED', `Name at most ${s.pack.sourcing.maxNominated} suppliers.`);
     if (!body.remove && (await myOrgIds(sql, user)).some((o) => orgs.some((x) => x.id === o))) throw unprocessable('OWN_ORGANIZATION', 'You cannot name your own organization (conflict of interest).');
     await sql.query(`update rfqs set nominated_org_ids = $2, version = version + 1, updated_at = now() where id = $1`, [r.id, next]);
-    await act(sql, user.id, body.remove ? 'rfq.nominations_removed' : 'rfq.nominated', 'Rfq', r.id, { metadata: { orgIds: orgs.map((o) => o.id) } });
+    await auditAs(sql, user.id, body.remove ? 'rfq.nominations_removed' : 'rfq.nominated', 'Rfq', r.id, { orgIds: orgs.map((o) => o.id) });
     // Once published, a newly named supplier who passes the checks is invited straight away.
     if (body.remove || r.state !== 'published') return { nominated: next.length, invited: [], refused: [] };
     const updated = await rfqRow(sql, r.id);

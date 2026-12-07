@@ -3,10 +3,10 @@ import { z } from 'zod';
 import { approvalBlockers, can, canonicalJson, contractCloseBlockers, contractFulfilmentCommand, formatMoney, MILESTONE_ACTOR, MILESTONE_NEEDS_REASON, milestoneMachine, milestonePayable, milestoneProblems, nextRevision, OPEN_VARIATION_STATES, parseMajor, RECORD_ONLY_PAYMENT_NOTICE, retentionOf, milestoneScheduleProblems, scheduleSummary, uuidv7, VARIATION_ACTOR, variationLinesTotal, variationMachine, variationProblems, type AwardRevision, type MilestoneCommand, type MilestoneRow, type MilestoneState, type VariationCommand, type VariationLine, type VariationState } from '@bw/domain';
 import { count, iso, many, one, type Sql } from '../db/database.js';
 import { type Services } from '../http/route.js';
-import { badRequest, conflict, forbidden, notify, publish, sha256, unprocessable } from '../platform/platform.js';
+import { auditAs, badRequest, conflict, forbidden, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { notifyOrg, orderSide, type OrderSide } from './parties.js';
 import { json, type Row } from './rows.js';
-import { act, allow, chars, expected, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, OK, orderRef, pick, ref, required, routes, rowOr404, trimmed } from './shared.js';
+import { allow, chars, expected, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, OK, orderRef, pick, ref, required, routes, rowOr404, trimmed } from './shared.js';
 
 /** Milestones, variations and award revisions (spec §9.5, §9.6, §10.5 steps 6–7, §14.1). */
 
@@ -145,7 +145,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
     }
     await tellOther(sql, side, 'Payment milestones set', `${orderRef(o)}: ${parsed.length} milestone${parsed.length === 1 ? '' : 's'} added.`);
     await publish(sql, 'MilestonesSet', { orderId: o.id, count: parsed.length });
-    await act(sql, user.id, 'milestones.added', 'Order', o.id, { metadata: { ids } });
+    await auditAs(sql, user.id, 'milestones.added', 'Order', o.id, { ids });
     return { ids };
   });
 
@@ -175,7 +175,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
     const title = ({ claim: 'A milestone is ready for sign-off', accept: 'A milestone was signed off', reject: 'A milestone was sent back', dispute: 'A milestone is disputed', block: 'A milestone is blocked', cancel: 'A milestone was cancelled' } as Partial<Record<MilestoneCommand, string>>)[cmd];
     if (title) await tellOther(sql, side, title, `${orderRef(side.o)}: ${m.title}${body.reason ? `: ${body.reason}` : ''}`);
     await publish(sql, 'MilestoneChanged', { orderId: m.order_id, milestoneId: m.id, from: m.state, to });
-    await act(sql, user.id, `milestone.${cmd}`, 'Milestone', m.id, { reason: body.reason ?? null });
+    await auditAs(sql, user.id, `milestone.${cmd}`, 'Milestone', m.id, undefined, body.reason ?? null);
     return { state: to, orderState: await syncContract(sql, m.order_id) };
   });
 
@@ -229,7 +229,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
     for (const e of events) await variationEvent(sql, id, o, { ...e, cost, time, note: e.command === 'propose' ? body.reason : null, userId: user.id, side: side.side });
     await tellOther(sql, side, state === 'under_review' ? 'A variation needs your decision' : 'A variation was proposed', `${orderRef(o)}: ${body.title}`);
     await publish(sql, 'VariationSubmitted', { orderId: o.id, variationId: id, state });
-    await act(sql, user.id, 'variation.proposed', 'Variation', id, { metadata: { orderId: o.id, costImpactMinor: minorOrNull(cost), timeImpactDays: time, state } });
+    await auditAs(sql, user.id, 'variation.proposed', 'Variation', id, { orderId: o.id, costImpactMinor: minorOrNull(cost), timeImpactDays: time, state });
     return { id, number: n, state };
   });
 
@@ -287,7 +287,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
       reject: 'A variation was rejected', withdraw: 'A variation was withdrawn', instruct: 'A variation was instructed', execute: 'A variation was carried out',
     } as Partial<Record<VariationCommand, string>>)[cmd];
     if (title) await tellOther(sql, side, title, `${orderRef(o)}: ${v.title}${body.note ? `: ${body.note}` : ''}`);
-    await act(sql, user.id, `variation.${cmd}`, 'Variation', v.id, { reason: body.note ?? null, metadata: { costImpactMinor: minorOrNull(cost), timeImpactDays: time, revisionId } });
+    await auditAs(sql, user.id, `variation.${cmd}`, 'Variation', v.id, { costImpactMinor: minorOrNull(cost), timeImpactDays: time, revisionId }, body.note ?? null);
     return { state: to, revisionId };
   });
 }

@@ -5,10 +5,10 @@ import {
   type Brief, type ProjectAction, type ProjectRole, STAFF_ACCESS } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { type Actor, type Services } from '../http/route.js';
-import { badRequest, conflict, forbidden, notFound, notify, publish } from '../platform/platform.js';
+import { auditAs, badRequest, conflict, forbidden, notFound, notify, publish } from '../platform/platform.js';
 import { actingOrg } from './identity.js';
 import { json, type Row } from './rows.js';
-import { act, chars, OK, pick, routes, rowOr404, staff, trimmed } from './shared.js';
+import { chars, OK, pick, routes, rowOr404, staff, trimmed } from './shared.js';
 
 /** Projects, membership, invitations and staff access (spec §7, §10.1). */
 
@@ -106,7 +106,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
       [id, org.id, name, buildingUse ?? null, areaCode ?? null, area?.region.code ?? null, JSON.stringify(rest), s.pack.currency, user.id]);
     await sql.query(`insert into project_members (project_id, user_id, role, added_by) values ($1, $2, 'owner', $2)`, [id, user.id]);
     await publish(sql, 'ProjectCreated', { projectId: id, orgId: org.id });
-    await act(sql, user.id, 'project.created', 'Project', id);
+    await auditAs(sql, user.id, 'project.created', 'Project', id);
     return { id };
   });
 
@@ -141,7 +141,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
     const a = await projectAccess(sql, user, params.id, 'members.manage');
     if (a.role !== 'owner') throw forbidden('Only the project owner can archive it.');
     await sql.query(`update projects set status = 'archived', updated_at = now() where id = $1`, [params.id]);
-    await act(sql, user.id, 'project.archived', 'Project', params.id);
+    await auditAs(sql, user.id, 'project.archived', 'Project', params.id);
     return { status: 'archived' };
   });
 
@@ -172,7 +172,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
     // The SMS goes out right after commit from the outbox (system context, counted against the daily SMS caps);
     // past a cap the invitation still waits for them when they sign in.
     await publish(sql, 'ProjectInvitationSent', { invitationId: id, projectId: params.id, phone, projectName: p.name });
-    await act(sql, user.id, 'project.invited', 'Project', params.id, { metadata: { role: body.role } });
+    await auditAs(sql, user.id, 'project.invited', 'Project', params.id, { role: body.role });
     return { id };
   });
 
@@ -191,7 +191,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
   api('POST', '/v1/project-invitations/:id/respond', { ...OK, body: z.object({ accept: z.boolean() }) }, async ({ sql, params, body, user }) => {
     const r = await one<{ project_id: string | null }>(sql, `select respond_project_invitation($1, $2) as project_id`, [params.id, body.accept]);
     if (!r?.project_id) throw notFound('Invitation');
-    await act(sql, user.id, body.accept ? 'project.invitation_accepted' : 'project.invitation_declined', 'Project', r.project_id);
+    await auditAs(sql, user.id, body.accept ? 'project.invitation_accepted' : 'project.invitation_declined', 'Project', r.project_id);
     return { projectId: body.accept ? r.project_id : null };
   });
 
@@ -205,7 +205,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
     if (role === 'owner' || role === 'reviewer' || !grantable.includes(body.role) || !grantable.includes(role)) throw forbidden("You can't change this person's role.");
     await sql.query(`update project_members set role = $3 where project_id = $1 and user_id = $2`, [params.id, params.userId, body.role]);
     await publish(sql, 'MembershipChanged', { projectId: params.id, userId: params.userId, role: body.role });
-    await act(sql, user.id, 'project.member_role_changed', 'Project', params.id, { metadata: { userId: params.userId, from: role, to: body.role } });
+    await auditAs(sql, user.id, 'project.member_role_changed', 'Project', params.id, { userId: params.userId, from: role, to: body.role });
     return { role: body.role };
   });
 
@@ -217,7 +217,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
     if (!self && (role === 'reviewer' || !grantableRoles(a.role).includes(role))) throw forbidden("You can't remove this person.");
     await sql.query(`delete from project_members where project_id = $1 and user_id = $2`, [params.id, params.userId]);
     await publish(sql, 'MembershipChanged', { projectId: params.id, userId: params.userId, role: null });
-    await act(sql, user.id, 'project.member_removed', 'Project', params.id, { metadata: { userId: params.userId } });
+    await auditAs(sql, user.id, 'project.member_removed', 'Project', params.id, { userId: params.userId });
     return { removed: true };
   });
 
@@ -230,7 +230,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
     const id = uuidv7();
     await sql.query(`insert into staff_access_sessions (id, user_id, project_id, reason_code, ticket, expires_at) values ($1, $2, $3, $4, $5, now() + make_interval(hours => $6))`,
       [id, user.id, body.projectId, body.reasonCode, body.ticket, s.pack.projects.staffAccessHours]);
-    await act(sql, user.id, 'staff.project_access', 'Project', body.projectId, { reason: body.reasonCode, metadata: { ticket: body.ticket } });
+    await auditAs(sql, user.id, 'staff.project_access', 'Project', body.projectId, { ticket: body.ticket }, body.reasonCode);
     const owners = await many<{ user_id: string }>(sql, `select user_id from project_members where project_id = $1 and role = 'owner'`, [p.id]);
     await notify(sql, owners.map((o) => o.user_id), { kind: 'staff_access', title: 'Kọ́léNest staff opened your project', body: `Reason: ${body.reasonCode.replace(/_/g, ' ')} (${body.ticket}). Access ends automatically.`, link: `/projects/${p.id}` });
     return { id, expiresInHours: s.pack.projects.staffAccessHours };

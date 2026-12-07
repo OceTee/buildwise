@@ -3,10 +3,10 @@ import { z } from 'zod';
 import { counterpartVisible, findArea, overallRating, ratingProblems, REVIEW_DIMENSIONS, REVIEW_REMOVAL_KEYS, REVIEW_REMOVAL_REASONS, reviewEligibilityFor, scanText, TRANSACTION_REVIEW_NOTICE, uuidv7, type OrderState, type ReviewRemovalReason, type ReviewSide, STAFF_ACCESS } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { type Services } from '../http/route.js';
-import { conflict, forbidden, notify, publish, unprocessable } from '../platform/platform.js';
+import { auditAs, conflict, forbidden, notify, publish, unprocessable } from '../platform/platform.js';
 import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { json, type Row } from './rows.js';
-import { act, insert, OK, pick, routes, rowOr404, staff, trimmed } from './shared.js';
+import { insert, OK, pick, routes, rowOr404, staff, trimmed } from './shared.js';
 
 /** Transaction reviews (spec §13.4): once per side, hidden until both reviewed or the window closes; one reply. */
 
@@ -78,7 +78,7 @@ export function registerTransactionReviews(app: FastifyInstance, s: Services) {
     if (side.side === 'client') await notifyOrg(sql, o.provider_org_id, { ...n, link: `/provider/orders/${o.id}#reviews` });
     else await notify(sql, [o.awarded_by], { ...n, link: `/projects/${o.project_id}/orders/${o.id}#reviews` });
     await publish(sql, 'TransactionReviewSubmitted', { reviewId: id, orderId: o.id, orgId: o.provider_org_id, side: side.side, held: status === 'pending' });
-    await act(sql, user.id, 'transaction_review.created', 'TransactionReview', id, { metadata: { orderId: o.id, side: side.side, held: status === 'pending', findings: findings.map((f) => f.code) } });
+    await auditAs(sql, user.id, 'transaction_review.created', 'TransactionReview', id, { orderId: o.id, side: side.side, held: status === 'pending', findings: findings.map((f) => f.code) });
     return {
       id, status,
       message: status === 'pending' ? 'Thanks. Your review mentions contact or payment details, so a moderator checks it before it is shown.' : 'Thanks. Your review is saved.',
@@ -93,7 +93,7 @@ export function registerTransactionReviews(app: FastifyInstance, s: Services) {
     if (r.status !== 'published') throw conflict('NOT_PUBLISHED', 'You can reply once the review is published.');
     if (r.reply_body) throw conflict('ALREADY_REPLIED', 'You can reply to a review once.');
     await sql.query(`update transaction_reviews set reply_body = $2, reply_by = $3, reply_at = now() where id = $1`, [r.id, body.body, user.id]);
-    await act(sql, user.id, 'transaction_review.replied', 'TransactionReview', r.id);
+    await auditAs(sql, user.id, 'transaction_review.replied', 'TransactionReview', r.id);
     return { ok: true };
   });
 
@@ -132,13 +132,13 @@ export async function decideTransactionReview(sql: Sql, r: Row, staffId: string,
     if (r.status === 'removed') throw conflict('REMOVED', 'This review was removed.');
     await sql.query(`update transaction_reviews set status = 'published', decided_by = $2, decided_at = now() where id = $1`, [r.id, staffId]);
     if (r.status === 'pending') await publish(sql, 'TransactionReviewPublished', { reviewId: r.id, orgId: r.provider_org_id });
-    await act(sql, staffId, 'transaction_review.published', 'TransactionReview', r.id, { reason: note });
+    await auditAs(sql, staffId, 'transaction_review.published', 'TransactionReview', r.id, undefined, note);
     return { status: 'published' };
   }
   await sql.query(`update transaction_reviews set status = 'removed', removed_reason = $2, removed_note = $3, decided_by = $4, decided_at = now() where id = $1`, [r.id, removeFor, note, staffId]);
   await notify(sql, [r.author_user_id], { kind: 'review', title: 'Your review was removed', body: `${REVIEW_REMOVAL_REASONS[removeFor]}. ${note}`, link: null });
   await publish(sql, 'TransactionReviewRemoved', { reviewId: r.id, orgId: r.provider_org_id, reason: removeFor });
-  await act(sql, staffId, 'transaction_review.removed', 'TransactionReview', r.id, { reason: note, metadata: { policyReason: removeFor } });
+  await auditAs(sql, staffId, 'transaction_review.removed', 'TransactionReview', r.id, { policyReason: removeFor }, note);
   return { status: 'removed' };
 }
 

@@ -3,10 +3,10 @@ import { z } from 'zod';
 import { listEntryProblems, relatedGroups, SOURCING_MODE_LABELS, SUPPLIER_LIST_KINDS, SUPPLIER_LIST_LABELS, uuidv7, type ConflictFacts, type ProviderCandidate, type SourcingPolicy, type SupplierListEntry, type SupplierListKind } from '@bw/domain';
 import { count, iso, many, one, type Sql } from '../db/database.js';
 import { type Services } from '../http/route.js';
-import { conflict, forbidden, unprocessable } from '../platform/platform.js';
+import { auditAs, conflict, forbidden, unprocessable } from '../platform/platform.js';
 import { projectAccess } from './projects.js';
 import { today, type Row } from './rows.js';
-import { act, chars, column, insert, invalid, manages, OK, oneOr404, pick, routes, trimmed } from './shared.js';
+import { chars, column, insert, invalid, manages, OK, oneOr404, pick, routes, trimmed } from './shared.js';
 
 /** Client supplier lists (spec §13.1.5). Entries are never edited, only removed with a reason, so sourcing stays traceable. */
 
@@ -91,7 +91,7 @@ export function registerSupplierLists(app: FastifyInstance, s: Services) {
       id, owner_org_id: p.owner_org_id, provider_org_id: org.id, kind: body.kind, category_slugs: body.categorySlugs,
       valid_from: body.validFrom, valid_until: validUntil, reason: body.reason, created_by: user.id,
     });
-    await act(sql, user.id, `supplier_list.${body.kind}_added`, 'Organization', org.id, { reason: body.reason ?? null, metadata: { ownerOrgId: p.owner_org_id, entryId: id, categorySlugs: body.categorySlugs, validUntil } });
+    await auditAs(sql, user.id, `supplier_list.${body.kind}_added`, 'Organization', org.id, { ownerOrgId: p.owner_org_id, entryId: id, categorySlugs: body.categorySlugs, validUntil }, body.reason ?? null);
     return { id };
   });
 
@@ -103,7 +103,7 @@ export function registerSupplierLists(app: FastifyInstance, s: Services) {
     if (a.viaStaffSession) throw forbidden();
     const e = await oneOr404(sql, `select l.* from supplier_lists l join projects p on p.owner_org_id = l.owner_org_id where l.id = $1 and p.id = $2 and l.removed_at is null`, [params.id, body.projectId], 'List entry');
     await sql.query(`update supplier_lists set removed_at = now(), removed_by = $2, removed_reason = $3 where id = $1`, [e.id, user.id, body.reason]);
-    await act(sql, user.id, `supplier_list.${e.kind}_removed`, 'Organization', e.provider_org_id, { reason: body.reason, metadata: { entryId: e.id } });
+    await auditAs(sql, user.id, `supplier_list.${e.kind}_removed`, 'Organization', e.provider_org_id, { entryId: e.id }, body.reason);
     return { removed: true };
   });
 }

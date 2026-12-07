@@ -3,10 +3,10 @@ import { z } from 'zod';
 import { calibrate, can, formatDec, measure, TakeoffError, uuidv7, type Calibration, type ProjectAction } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { clientOf, type Actor, type Services } from '../http/route.js';
-import { ApiError, badRequest, conflict, forbidden, loadSharp, notFound, notify, publish, sha256, signFileToken, sniffType, unprocessable, verifyFileToken } from '../platform/platform.js';
+import { ApiError, auditAs, badRequest, conflict, forbidden, loadSharp, notFound, notify, publish, sha256, signFileToken, sniffType, unprocessable, verifyFileToken } from '../platform/platform.js';
 import { projectAccess, type ProjectAccess } from './projects.js';
 import { day, json, type Row } from './rows.js';
-import { act, chars, column, insert, invalid, nextNumber, OK, oneOr404, pick, routes, rowOr404, trimmed } from './shared.js';
+import { chars, column, insert, invalid, nextNumber, OK, oneOr404, pick, routes, rowOr404, trimmed } from './shared.js';
 import { inBackground } from '../platform/background.js';
 // Background work lives in platform/background.ts; re-exported for existing callers.
 export { drainBackground } from '../platform/background.js';
@@ -227,7 +227,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
       id: docId, project_id: params.id, doc_type: body.docType, ...pick(body, 'discipline number title restricted'), created_by: user.id,
     });
     await insert(sql, 'document_revisions', newRevision(revId, docId, params.id, body, user.id));
-    await act(sql, user.id, 'document.created', 'Document', docId, { metadata: { projectId: params.id } });
+    await auditAs(sql, user.id, 'document.created', 'Document', docId, { projectId: params.id });
     return { documentId: docId, revisionId: revId, upload: await uploadTarget(s, revId) };
   });
 
@@ -304,7 +304,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     const { r, a } = await revisionFor(sql, user, params.id, 'documents.read');
     if (r.state !== 'available') throw conflict('NOT_AVAILABLE', 'This file is not available yet.');
     const link = downloadLink(s, r.id, r.detected_type, body.disposition === 'attachment' ? r.original_name : undefined);
-    if (a.viaStaffSession) await act(sql, user.id, 'staff.document_viewed', 'DocumentRevision', r.id);
+    if (a.viaStaffSession) await auditAs(sql, user.id, 'staff.document_viewed', 'DocumentRevision', r.id);
     return link;
   });
 
@@ -327,7 +327,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     const { r } = await revisionFor(sql, user, params.id, 'documents.set_status');
     if (!s.pack.projects.documentStatuses.some((x) => x.code === body.status)) throw badRequest('VALIDATION_FAILED', 'Choose a status.');
     await sql.query(`update document_revisions set status_label = $2, status_set_by = $3, status_basis = $4 where id = $1`, [r.id, body.status, user.id, body.basis]);
-    await act(sql, user.id, 'document.status_set', 'DocumentRevision', r.id, { reason: body.basis, metadata: { status: body.status } });
+    await auditAs(sql, user.id, 'document.status_set', 'DocumentRevision', r.id, { status: body.status }, body.basis);
     return { status: body.status };
   });
 
@@ -395,7 +395,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     const m = await oneOr404(sql, `select * from measurements where id = $1 and deleted_at is null`, [params.id], 'Measurement');
     await projectAccess(sql, user, m.project_id, 'estimate.review');
     await sql.query(`update measurements set confirmed = true, potentially_affected = false where id = $1`, [m.id]);
-    await act(sql, user.id, 'measurement.confirmed', 'Measurement', m.id);
+    await auditAs(sql, user.id, 'measurement.confirmed', 'Measurement', m.id);
     return { confirmed: true };
   });
 

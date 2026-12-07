@@ -3,13 +3,13 @@ import { z } from 'zod';
 import { BILLED_INVOICE_STATES, canonicalJson, caseTypeForDiscrepancy, canScheduleDelivery, closeBlockers, DELIVERY_ACTOR, deliveryMachine, DISCREPANCY_ACTOR, DISCREPANCY_KINDS, DISCREPANCY_LABEL, discrepancyMachine, dispatchProblems, formatDec, fulfilmentCommand, fulfilmentProgress, INVOICE_ACTOR, invoiceMachine, invoiceProblems, inspectionOutcome, matchCommand, orderDeliveryTerms, orderLinesFromTerms, orderMachine, parseDec, parseMajor, paymentPosition, podProblems, RECEIPT_NOTICE, RECORD_ONLY_PAYMENT_NOTICE, RESOLUTION_LABEL, RESOLUTIONS, RETURN_ACTOR, returnMachine, returnProblems, scheduleProblems, slotProblems, threeWayMatch, unitLabel, uuidv7, VARIANCE_LABEL, type DeliveryCommand, type DeliveryRecord, type DiscrepancyKind, type FulfilmentActor, type InvoiceInput, type InvoiceState, type OrderState, type PriorInvoice, type ReturnCommand, type ReturnRecord, type ThreeWayMatch } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { type Actor, type Services } from '../http/route.js';
-import { badRequest, conflict, forbidden, notFound, notify, publish, sha256, unprocessable } from '../platform/platform.js';
+import { auditAs, badRequest, conflict, forbidden, notFound, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { openCase } from './cases.js';
 import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { milestonePaymentCheck } from './contracts.js';
 import { orderFilesOf } from './order-files.js';
 import { dec, json, q3, today, type Row } from './rows.js';
-import { act, allow, chars, expected, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, OK, oneOr404, orderRef, pick, ref, required, routes, rowOr404, totalStrings, trimmed } from './shared.js';
+import { allow, chars, expected, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, OK, oneOr404, orderRef, pick, ref, required, routes, rowOr404, totalStrings, trimmed } from './shared.js';
 
 /** Fulfilment (spec §9.4, §10.4 steps 7–9, §14.1, §22.6): deliveries, inspection, returns, three-way match, payments. */
 
@@ -270,7 +270,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     }
     await tellProvider(sql, o, 'Delivery booked', `${ref('PO', o.number)} ${ref('DEL', n)}: ${body.date}, ${slotLabel(body.slot)}.`);
     await publish(sql, 'DeliveryScheduled', { orderId: o.id, deliveryId: id, ...pick(body, 'date slot') });
-    await act(sql, user.id, 'delivery.scheduled', 'Delivery', id, { metadata: { orderId: o.id, ...pick(body, 'date slot') } });
+    await auditAs(sql, user.id, 'delivery.scheduled', 'Delivery', id, { orderId: o.id, ...pick(body, 'date slot') });
     return { id, number: n, reference: ref('DEL', n) };
   });
 
@@ -284,7 +284,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     await sql.query(`update deliveries set scheduled_date = $2, slot_code = $3, reschedule_count = reschedule_count + 1, version = version + 1, updated_at = now() where id = $1`, [d.id, body.date, body.slot]);
     await tellOther(sql, side, 'moved a delivery', `${ref('DEL', d.number)} moved to ${body.date}, ${slotLabel(body.slot)}: ${body.reason}`);
     await publish(sql, 'DeliveryRescheduled', { orderId: o.id, deliveryId: d.id, ...pick(body, 'date slot'), by: side.side });
-    await act(sql, user.id, 'delivery.rescheduled', 'Delivery', d.id, { reason: body.reason });
+    await auditAs(sql, user.id, 'delivery.rescheduled', 'Delivery', d.id, undefined, body.reason);
     return { state: d.state };
   });
 
@@ -294,7 +294,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     await sql.query(`update deliveries set state = 'cancelled', cancelled_at = now(), cancel_reason = $2, version = version + 1, updated_at = now() where id = $1`, [d.id, body.reason]);
     await tellOther(sql, side, 'cancelled a delivery', `${ref('DEL', d.number)}: ${body.reason}`);
     await publish(sql, 'DeliveryCancelled', { orderId: o.id, deliveryId: d.id, by: side.side });
-    await act(sql, user.id, 'delivery.cancelled', 'Delivery', d.id, { reason: body.reason });
+    await auditAs(sql, user.id, 'delivery.cancelled', 'Delivery', d.id, undefined, body.reason);
     return { state: 'cancelled' };
   });
 
@@ -321,7 +321,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
       [d.id, deliveryMachine.next(d.state, 'dispatch'), body.consignmentRef, body.vehicle ?? null, body.driverName ?? null, body.notes ?? null, user.id]);
     await tellClient(sql, o, 'Delivery on the way', `${ref('DEL', d.number)} left with consignment ${body.consignmentRef}. Record what arrives, then inspect it.`);
     await publish(sql, 'DeliveryDispatched', { orderId: o.id, deliveryId: d.id, consignmentRef: body.consignmentRef });
-    await act(sql, user.id, 'delivery.dispatched', 'Delivery', d.id, { metadata: { consignmentRef: body.consignmentRef } });
+    await auditAs(sql, user.id, 'delivery.dispatched', 'Delivery', d.id, { consignmentRef: body.consignmentRef });
     return { state: 'dispatched' };
   });
 
@@ -359,7 +359,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
       [d.id, deliveryMachine.next(d.state, 'receive'), body.receivedBy, receivedAt, user.id, body.notes ?? null, body.proofRevisionId ?? null, hash]);
     await tellProvider(sql, o, 'Delivery received (not yet inspected)', `${ref('PO', o.number)} ${ref('DEL', d.number)} was received by ${body.receivedBy}. The client will inspect it.`);
     await publish(sql, 'DeliveryReceived', { orderId: o.id, deliveryId: d.id, podHash: hash });
-    await act(sql, user.id, 'delivery.received', 'Delivery', d.id, { metadata: { podHash: hash } });
+    await auditAs(sql, user.id, 'delivery.received', 'Delivery', d.id, { podHash: hash });
     const after = await syncOrder(sql, s, o.id);
     return { state: 'received', podHash: hash, orderState: after.state, notice: RECEIPT_NOTICE };
   });
@@ -395,7 +395,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
       const list = out.discrepancies.map((x) => `${names[x.lineKey]} ${formatDec(x.quantity, 3)} ${DISCREPANCY_LABEL[x.kind].toLowerCase()}`).join('; ');
       await tellProvider(sql, o, 'Discrepancy raised on a delivery', `${which}: ${list}. Acknowledge or contest it.`);
     } else await tellProvider(sql, o, 'Delivery inspected and accepted', `${which} passed inspection.`);
-    await act(sql, user.id, 'delivery.inspected', 'Delivery', d.id, { metadata: { outcome: out.command, discrepancies: out.discrepancies.length } });
+    await auditAs(sql, user.id, 'delivery.inspected', 'Delivery', d.id, { outcome: out.command, discrepancies: out.discrepancies.length });
     const after = await syncOrder(sql, s, o.id);
     return { state: to, discrepancies: out.discrepancies.length, orderState: after.state };
   });
@@ -417,7 +417,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     await sql.query(`update delivery_discrepancies set state = $2, supplier_response = $3, responded_by = $4, responded_at = now(), version = version + 1 where id = $1`, [x.id, to, body.note, user.id]);
     await tellClient(sql, o, body.action === 'acknowledge' ? 'The supplier acknowledged a discrepancy' : 'The supplier contests a discrepancy', `${ref('DEL', d.number)}: ${body.note}`);
     await publish(sql, 'DiscrepancyAnswered', { orderId: o.id, discrepancyId: x.id, action: body.action });
-    await act(sql, user.id, `discrepancy.${body.action}`, 'Discrepancy', x.id, { reason: body.note });
+    await auditAs(sql, user.id, `discrepancy.${body.action}`, 'Discrepancy', x.id, undefined, body.note);
     // A contested discrepancy becomes a supplier case (§13.3).
     const kind = x.kind as DiscrepancyKind;
     const opened = body.action === 'contest'
@@ -442,7 +442,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     if (!open && deliveryMachine.can(d.state, 'resolve')) await sql.query(`update deliveries set state = 'resolved', resolved_at = now(), version = version + 1, updated_at = now() where id = $1`, [d.id]);
     await tellProvider(sql, o, 'Discrepancy resolved', `${ref('DEL', d.number)}: ${RESOLUTION_LABEL[body.resolution]}${body.note ? ` (${body.note})` : ''}.`);
     await publish(sql, 'DiscrepancyResolved', { orderId: o.id, discrepancyId: x.id, resolution: body.resolution });
-    await act(sql, user.id, 'discrepancy.resolved', 'Discrepancy', x.id, { metadata: { resolution: body.resolution } });
+    await auditAs(sql, user.id, 'discrepancy.resolved', 'Discrepancy', x.id, { resolution: body.resolution });
     const after = await syncOrder(sql, s, o.id);
     return { state: 'resolved', deliveryState: open ? d.state : 'resolved', orderState: after.state };
   });
@@ -476,7 +476,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     }
     await tellProvider(sql, o, 'Return requested', `${ref('PO', o.number)} ${ref('RET', n)}: ${body.reason}. Approve or reject it.`);
     await publish(sql, 'ReturnRequested', { orderId: o.id, returnId: id, discrepancyId: disc?.id ?? null });
-    await act(sql, user.id, 'return.requested', 'ReturnRequest', id, { reason: body.reason });
+    await auditAs(sql, user.id, 'return.requested', 'ReturnRequest', id, undefined, body.reason);
     return { id, number: n, reference: ref('RET', n) };
   });
 
@@ -503,7 +503,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     if (side.side === 'provider') await tellClient(sql, o, cmd === 'approve' ? 'Return approved' : cmd === 'reject' ? 'Return rejected' : 'Return collected', text);
     else await tellProvider(sql, o, cmd === 'cancel' ? 'Return cancelled' : 'Return collected', text);
     await publish(sql, cmd === 'collect' ? 'ReturnCollected' : 'ReturnDecided', { orderId: o.id, returnId: r.id, state: to });
-    await act(sql, user.id, `return.${cmd}`, 'ReturnRequest', r.id, { reason: body.note ?? null });
+    await auditAs(sql, user.id, `return.${cmd}`, 'ReturnRequest', r.id, undefined, body.note ?? null);
     const after = await syncOrder(sql, s, o.id);
     return { state: to, orderState: after.state };
   });
@@ -561,7 +561,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     await tellClient(sql, o, matched ? 'Invoice received and matched' : 'Invoice received: variance needs approval',
       `${ref('PO', o.number)} invoice ${body.invoiceNumber}: ${matched ? 'it matches the order and what was received.' : m.variances.map((v) => v.message).join(' ')}`);
     await publish(sql, 'SupplierInvoiceSubmitted', { orderId: o.id, invoiceId: id, status: m.status });
-    await act(sql, user.id, 'invoice.submitted', 'SupplierInvoice', id, { metadata: { snapshotHash: hash, match: m.status, variances: m.variances.map((v) => v.kind) } });
+    await auditAs(sql, user.id, 'invoice.submitted', 'SupplierInvoice', id, { snapshotHash: hash, match: m.status, variances: m.variances.map((v) => v.kind) });
     return { id, state, match: { status: m.status, variances: m.variances.map((v) => pick(v, 'kind message')) } };
   });
 
@@ -584,7 +584,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     if (side.side === 'provider') await tellClient(sql, o, 'The supplier withdrew an invoice', text);
     else await tellProvider(sql, o, cmd === 'approve' ? 'Invoice variance approved' : 'Invoice rejected', text);
     await publish(sql, cmd === 'withdraw' ? 'SupplierInvoiceWithdrawn' : 'SupplierInvoiceDecided', { orderId: o.id, invoiceId: inv.id, state: to });
-    await act(sql, user.id, `invoice.${cmd}`, 'SupplierInvoice', inv.id, { reason: body.reason, metadata: { variances: json<Row>(inv.match).variances?.map((v: Row) => v.kind) ?? [] } });
+    await auditAs(sql, user.id, `invoice.${cmd}`, 'SupplierInvoice', inv.id, { variances: json<Row>(inv.match).variances?.map((v: Row) => v.kind) ?? [] }, body.reason);
       await syncOrder(sql, s, o.id);
     return { state: to };
   });
@@ -617,7 +617,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     });
     await tellProvider(sql, o, 'The client recorded a payment', `${ref('PO', o.number)}: ${money(minor, o.currency).display} on ${body.paidOn}. Confirm when you have received it.`);
     await publish(sql, 'PaymentRecorded', { projectId: o.project_id, orderId: o.id, paymentRecordId: id });
-    await act(sql, user.id, 'payment.recorded', 'PaymentRecord', id, { metadata: { orderId: o.id, invoiceId: inv?.id ?? null, milestoneId: ms?.id ?? null } });
+    await auditAs(sql, user.id, 'payment.recorded', 'PaymentRecord', id, { orderId: o.id, invoiceId: inv?.id ?? null, milestoneId: ms?.id ?? null });
     return { id, notice: RECORD_ONLY_PAYMENT_NOTICE };
   });
 
@@ -629,7 +629,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     if (!ok) throw conflict('ALREADY_ACKNOWLEDGED', 'This payment is already confirmed or was voided.');
     await tellClient(sql, side.o, 'The supplier confirmed a payment', `${ref('PO', side.o.number)}: payment of ${money(p.amount_minor, p.currency).display} received.`);
     await publish(sql, 'PaymentAcknowledged', { orderId: side.o.id, paymentRecordId: p.id });
-    await act(sql, user.id, 'payment.supplier_acknowledged', 'PaymentRecord', p.id);
+    await auditAs(sql, user.id, 'payment.supplier_acknowledged', 'PaymentRecord', p.id);
     return { acknowledged: true };
   });
 }

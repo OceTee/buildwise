@@ -3,10 +3,10 @@ import { z } from 'zod';
 import { calcLine, canonicalJson, minorDigits, comparablePrice, estimateMachine, ESTIMATE_ACTOR, formatDec, indicativeRange, MATURITY, parseDec, parseMajor, parseQuantityCsv, pickRate, RATE_COMPONENTS, runQa, SOURCE_CLASSES, SOURCE_LABELS, totals, uuidv7, versionDelta, type EstimateCommand, type LineInput, type Maturity, type RateObservation, type SourceClass, STAFF_ACCESS } from '@bw/domain';
 import { count, iso, many, one, type Sql } from '../db/database.js';
 import { type Actor, type Services } from '../http/route.js';
-import { badRequest, conflict, forbidden, notFound, notify, publish, sha256, unprocessable } from '../platform/platform.js';
+import { auditAs, badRequest, conflict, forbidden, notFound, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { projectAccess, projectRow } from './projects.js';
 import { dec, json, type Row } from './rows.js';
-import { act, allow, chars, column, insert, invalid, moneyOf, nextNumber, OK, oneOr404, pick, routes, rowOr404, staff, trimmed } from './shared.js';
+import { allow, chars, column, insert, invalid, moneyOf, nextNumber, OK, oneOr404, pick, routes, rowOr404, staff, trimmed } from './shared.js';
 
 /** Estimates, review, catalog and rates, record-only payments (spec §9.1, §10.3, §11, §14.1). */
 
@@ -211,7 +211,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       id: vid, estimate_id: eid, project_id: params.id, number: 1, state: 'draft', currency: p.currency,
       contingency_pct: body.maturity === 'reviewed_cost_plan' ? cfg.review.minContingencyPct : 0, jurisdiction_pack_version: s.pack.id, created_by: user.id,
     });
-    await act(sql, user.id, 'estimate.created', 'Estimate', eid, { metadata: { maturity: body.maturity } });
+    await auditAs(sql, user.id, 'estimate.created', 'Estimate', eid, { maturity: body.maturity });
     return { estimateId: eid, versionId: vid };
   });
 
@@ -441,7 +441,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
         await sql.query(`update review_assignments set status = 'completed', completed_at = now() where version_id = $1 and status = 'active'`, [v.id]);
         await notify(sql, await owners(), { kind: 'estimate', title: 'Your reviewed estimate is ready', body: `${v.title}, version ${v.number}`, link: `/projects/${v.project_id}/estimates/${v.estimate_id}` });
         await publish(sql, 'EstimateIssued', { projectId: v.project_id, versionId: v.id });
-        await act(sql, user.id, 'estimate.issued', 'EstimateVersion', v.id);
+        await auditAs(sql, user.id, 'estimate.issued', 'EstimateVersion', v.id);
         return { state: 'issued' };
       }
     }
@@ -452,7 +452,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     }
     await sql.query(`update estimate_versions set state = $2${extra.map((x) => `, ${x}`).join('')}, version = version + 1, updated_at = now() where id = $1`, [v.id, to, ...xp]);
     if (cmd === 'withdraw') await sql.query(`update review_assignments set status = 'released' where version_id = $1 and status = 'active'`, [v.id]);
-    await act(sql, user.id, `estimate.${cmd}`, 'EstimateVersion', v.id, { reason: body.message ?? null });
+    await auditAs(sql, user.id, `estimate.${cmd}`, 'EstimateVersion', v.id, undefined, body.message ?? null);
     return { state: to };
   });
 
@@ -477,7 +477,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     if (!['under_review', 'reviewed'].includes(v.state)) throw conflict('INVALID_TRANSITION', 'The estimate is not in review.');
     await sql.query(`update estimate_versions set second_review_done = $2, second_reviewer_user_id = $3, updated_at = now() where id = $1`, [v.id, body.approve, user.id]);
     await sql.query(`update review_assignments set status = 'completed', completed_at = now() where version_id = $1 and reviewer_user_id = $2 and kind = 'second'`, [v.id, user.id]);
-    await act(sql, user.id, body.approve ? 'estimate.second_review_approved' : 'estimate.second_review_rejected', 'EstimateVersion', v.id, { reason: body.note });
+    await auditAs(sql, user.id, body.approve ? 'estimate.second_review_approved' : 'estimate.second_review_rejected', 'EstimateVersion', v.id, undefined, body.note);
     return { secondReviewDone: body.approve };
   });
 
@@ -553,7 +553,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     await sql.query(`insert into project_members (project_id, user_id, role, added_by) values ($1, $2, 'reviewer', $3) on conflict (project_id, user_id) do nothing`, [v.project_id, reviewer.id, user.id]);
     await notify(sql, [reviewer.id], { kind: 'review', title: body.kind === 'primary' ? 'Estimate assigned to you' : 'Second review assigned to you', body: v.title, link: `/projects/${v.project_id}/estimates/${v.estimate_id}` });
     await publish(sql, 'EstimateReviewAssigned', { projectId: v.project_id, versionId: v.id, reviewerUserId: reviewer.id, kind: body.kind });
-    await act(sql, user.id, 'estimate.assigned', 'EstimateVersion', v.id, { metadata: { reviewer: reviewer.id, kind: body.kind } });
+    await auditAs(sql, user.id, 'estimate.assigned', 'EstimateVersion', v.id, { reviewer: reviewer.id, kind: body.kind });
     return { assigned: true };
   });
 
@@ -572,7 +572,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     await insert(sql, 'reviewer_qualifications', {
       id, user_id: body.userId, class_code: body.classCode, credential: body.credential, valid_until: body.validUntil, recorded_by: user.id,
     });
-    await act(sql, user.id, 'reviewer.qualification_recorded', 'User', body.userId, { metadata: { classCode: body.classCode } });
+    await auditAs(sql, user.id, 'reviewer.qualification_recorded', 'User', body.userId, { classCode: body.classCode });
     return { id };
   });
 
@@ -618,7 +618,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       id, ...pick(body, 'code name section unit'),
       rate_category: body.rateCategory, specification: body.specification, created_by: user.id,
     });
-    await act(sql, user.id, 'catalog.item_created', 'CatalogItem', id);
+    await auditAs(sql, user.id, 'catalog.item_created', 'CatalogItem', id);
     return { id };
   });
 
@@ -706,7 +706,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       paid_on: body.paidOn, ...pick(body, 'method reference'), proof_revision_id: body.proofRevisionId, recorded_by: user.id,
     });
     await publish(sql, 'PaymentRecorded', { projectId: params.id, paymentRecordId: id });
-    await act(sql, user.id, 'payment.recorded', 'PaymentRecord', id);
+    await auditAs(sql, user.id, 'payment.recorded', 'PaymentRecord', id);
     return { id };
   });
 
@@ -726,7 +726,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       if (!body.reason) throw badRequest('REASON_REQUIRED', 'Say why this record is void.');
       await sql.query(`update payment_records set voided_at = now(), void_reason = $2 where id = $1`, [r.id, body.reason]);
     }
-    await act(sql, user.id, `payment.${params.action}`, 'PaymentRecord', r.id, { reason: body.reason ?? null });
+    await auditAs(sql, user.id, `payment.${params.action}`, 'PaymentRecord', r.id, undefined, body.reason ?? null);
     return { ok: true };
   });
 }

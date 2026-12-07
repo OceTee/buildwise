@@ -32,9 +32,6 @@ export const OK = { successStatus: 200 } as const;
 /** Options of a staff route: who may call it, in system context. */
 export const staff = (staffRoles: readonly StaffRole[]) => ({ auth: 'staff' as const, staffRoles, systemContext: true });
 
-/** An audit entry by `actor` on one target. */
-export const act = (sql: Sql, actor: string | null, action: string, targetType: string, targetId: string, more: { reason?: string | null; metadata?: Record<string, unknown> } = {}) =>
-  audit(sql, { actorUserId: actor, action, targetType, targetId, ...more });
 
 const AS: Record<string, (v: any) => unknown> = { iso, day, json, q3, num: Number, str: String, big: BigInt };
 /**

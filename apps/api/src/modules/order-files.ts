@@ -3,10 +3,10 @@ import { z } from 'zod';
 import { uuidv7 } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { type Services } from '../http/route.js';
-import { conflict, forbidden, unprocessable } from '../platform/platform.js';
+import { auditAs, conflict, forbidden, unprocessable } from '../platform/platform.js';
 import { downloadLink, markUploaded, quarantined, uploadTarget } from './documents.js';
 import { orderSide, type OrderSide } from './parties.js';
-import { act, OK, oneOr404, pick, ref, routes, rowOr404, trimmed } from './shared.js';
+import { OK, oneOr404, pick, ref, routes, rowOr404, trimmed } from './shared.js';
 
 /** Supplier uploads (POD photo, invoice PDF): `supplier_file_create` (security definer) since suppliers are not project members. */
 
@@ -57,7 +57,7 @@ export function registerOrderFiles(app: FastifyInstance, s: Services) {
     const ok = (await one<{ ok: boolean }>(sql, `select supplier_file_create($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) as ok`,
       [fid, did, rid, o.id, body.purpose, body.deliveryId ?? null, body.invoiceId ?? null, body.fileName, body.bytes, title]))!.ok;
     if (!ok) throw conflict('CANNOT_ATTACH', body.purpose === 'pod_photo' ? 'Photos go on a delivery that has been dispatched.' : 'That invoice is not open on this order.');
-    await act(sql, user.id, 'order_file.created', 'Order', o.id, { metadata: { fileId: fid, purpose: body.purpose, revisionId: rid } });
+    await auditAs(sql, user.id, 'order_file.created', 'Order', o.id, { fileId: fid, purpose: body.purpose, revisionId: rid });
     return { fileId: fid, revisionId: rid, upload: { ...(await uploadTarget(s, rid)), complete: `/v1/order-files/${fid}/complete` } };
   });
 
@@ -78,7 +78,7 @@ export function registerOrderFiles(app: FastifyInstance, s: Services) {
     const side = await orderSide(sql, user, f.order_id);
     if (f.state !== 'available' || !PURPOSE[f.purpose as Purpose].accept(f.detected_type)) throw conflict('NOT_AVAILABLE', 'This file is not available.');
     const link = downloadLink(s, f.revision_id, f.detected_type);
-    if (side.side === 'client' && side.access.viaStaffSession) await act(sql, user.id, 'staff.document_viewed', 'DocumentRevision', f.revision_id);
+    if (side.side === 'client' && side.access.viaStaffSession) await auditAs(sql, user.id, 'staff.document_viewed', 'DocumentRevision', f.revision_id);
     return link;
   });
 }

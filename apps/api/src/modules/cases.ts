@@ -3,10 +3,10 @@ import { z } from 'zod';
 import { appealProblems, CASE_ACTOR, CASE_OUTCOME_KEYS, CASE_OUTCOMES, CASE_STATE_LABEL, CASE_TYPE_KEYS, caseClock, caseMachine, caseQueueOrder, caseTypeLabel, defaultSeverity, DISCREPANCY_LABEL, isSafetyCase, OPEN_CASE_STATES, responseDueAt, SEVERITIES, SEVERITY_LABEL, staffConflict, STAFF_CASE_COMMANDS, standingOutcome, uuidv7, type CaseCommand, type CaseOutcome, type CaseSide, type CaseSource, type CaseState, type CaseType, type DiscrepancyKind, type Severity, STAFF_ACCESS } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { type Actor, type Services } from '../http/route.js';
-import { badRequest, conflict, forbidden, notFound, notify, publish, unprocessable } from '../platform/platform.js';
+import { auditAs, badRequest, conflict, forbidden, notFound, notify, publish, unprocessable } from '../platform/platform.js';
 import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { type Row } from './rows.js';
-import { act, allow, column, expected, fresh, insert, OK, oneOr404, pick, ref, required, routes, rowOr404, staff, trimmed } from './shared.js';
+import { allow, column, expected, fresh, insert, OK, oneOr404, pick, ref, required, routes, rowOr404, staff, trimmed } from './shared.js';
 
 /** Supplier cases (spec §9.10, §13.3): one appeal, decided by someone else; safety cases (S1) skip triage and page on-call. */
 
@@ -73,7 +73,7 @@ export async function openCase(sql: Sql, s: Services, i: OpenCaseInput): Promise
   const other: CaseSide = i.raisedSide === 'client' ? 'provider' : 'client';
   await tellSide(sql, row, other, `A case was opened on ${ref('PO', i.order.number)}`, `${caseRef(row.number)}: ${caseTypeLabel(i.type)}. Kọ́léNest staff will review it; you can add your side on the order page.`);
   await publish(sql, 'CaseOpened', { caseId: id, orderId: i.order.id, orgId: i.order.provider_org_id, severity, ...pick(i, 'type source') });
-  await act(sql, i.raisedBy, 'case.opened', 'Case', id, { reason: i.summary, metadata: { orderId: i.order.id, ...pick(i, 'discrepancyId? type'), severity, safety, source: i.source } });
+  await auditAs(sql, i.raisedBy, 'case.opened', 'Case', id, { orderId: i.order.id, ...pick(i, 'discrepancyId? type'), severity, safety, source: i.source }, i.summary);
   return { id, number: row.number, reference: caseRef(row.number), created: true, safety, emergencyMessage: safety ? cfg.emergencyMessage : null };
 }
 
@@ -199,7 +199,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
     const assignee = c.assigned_to ?? c.triaged_by;
     if (assignee) await notify(sql, [assignee], { kind: 'case', title: `New message on ${caseRef(c.number)}`, body: body.body.slice(0, 200), link: `/moderation/cases/${c.id}` });
     await publish(sql, 'CaseUpdated', { caseId: c.id, by: side.side, kind: 'message' });
-    await act(sql, user.id, 'case.message', 'Case', c.id, { metadata: { side: side.side, stateFrom: c.state, stateTo: state } });
+    await auditAs(sql, user.id, 'case.message', 'Case', c.id, { side: side.side, stateFrom: c.state, stateTo: state });
     return { state };
   });
 
@@ -218,7 +218,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
     });
     await logMessage(sql, c, { author: null, role: 'system', body: `The client attached evidence: ${r.original_name}.` });
     await sql.query(`update cases set updated_at = now() where id = $1`, [c.id]);
-    await act(sql, user.id, 'case.evidence_added', 'Case', c.id, { metadata: { revisionId: r.id, sha256: r.sha256 } });
+    await auditAs(sql, user.id, 'case.evidence_added', 'Case', c.id, { revisionId: r.id, sha256: r.sha256 });
     return { id };
   });
 
@@ -239,7 +239,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
     const reviewers = (await staffUsers(sql, ['moderator', 'ops_admin'])).filter((u) => u !== c.decided_by);
     await notify(sql, reviewers, { kind: 'case', title: `Appeal on ${caseRef(c.number)}`, body: body.statement.slice(0, 200), link: `/moderation/cases/${c.id}` });
     await publish(sql, 'CaseAppealed', { caseId: c.id, by: side.side });
-    await act(sql, user.id, 'case.appealed', 'Case', c.id, { reason: body.statement, metadata: { side: side.side } });
+    await auditAs(sql, user.id, 'case.appealed', 'Case', c.id, { side: side.side }, body.statement);
     return { state: to };
   });
 
@@ -299,7 +299,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
       await sql.query(`update cases set first_response_at = coalesce(first_response_at, now()), updated_at = now() where id = $1`, [c.id]);
       await tellSide(sql, c, 'both', `Kọ́léNest replied on ${caseRef(c.number)}`, body.body.slice(0, 200));
     }
-    await act(sql, user.id, body.internal ? 'case.note' : 'case.staff_message', 'Case', c.id);
+    await auditAs(sql, user.id, body.internal ? 'case.note' : 'case.staff_message', 'Case', c.id);
     return { ok: true };
   });
 
@@ -390,7 +390,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
     if (partyText) await logMessage(sql, c, { author: user.id, role: 'staff', body: partyText });
     if (partyText && tell) await tellSide(sql, c, tell, `${caseRef(c.number)}: ${CASE_STATE_LABEL[to]}`, partyText.slice(0, 240));
     await publish(sql, event, { caseId: c.id, orderId: c.order_id, orgId: c.provider_org_id, command: cmd, state: to });
-    await act(sql, user.id, `case.${cmd}`, 'Case', c.id, { reason: body.note ?? body.resolution ?? null, metadata: { from: c.state, to, ...pick(body, 'severity? type? outcome? appealOutcome? side?') } });
+    await auditAs(sql, user.id, `case.${cmd}`, 'Case', c.id, { from: c.state, to, ...pick(body, 'severity? type? outcome? appealOutcome? side?') }, body.note ?? body.resolution ?? null);
     return { state: to };
   });
 }
@@ -404,7 +404,7 @@ export async function runCaseTimers(sql: Sql, s: Services): Promise<{ finalized:
   for (const c of finals) {
     await logMessage(sql, c, { author: null, role: 'system', body: `No appeal within ${cfg.appealWindowDays} days: the decision is final.` });
     await publish(sql, 'CaseFinal', { caseId: c.id, orderId: c.order_id, orgId: c.provider_org_id, command: 'close', state: 'final' });
-    await act(sql, null, 'case.close', 'Case', c.id, { metadata: { from: 'resolved', to: 'final' } });
+    await auditAs(sql, null, 'case.close', 'Case', c.id, { from: 'resolved', to: 'final' });
   }
   const late = await many(sql, `update cases set response_reminded_at = now() where first_response_at is null and response_reminded_at is null and response_due_at < now()
       and state = any($1::text[]) returning *`, [OPEN]);

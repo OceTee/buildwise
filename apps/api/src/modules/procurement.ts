@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { CASE_TYPE_KEYS, type CaseType, awardBlockers, canonicalJson, checkLabel, compareQuotes, distanceKm, estimateCanFeedRfq, findArea, formatDec, invitationMachine, LIVE_QUOTE_STATES, matchProviders, quoteStateAt, rfqStateAt, MATURITY, orderMachine, ORDER_ACTOR, parseMajor, quoteMachine, quoteTotals, quoteLineAmount, RECORD_ONLY_PAYMENT_NOTICE, rfqChanges, rfqLineFromQuoteRequest, rfqLinesFromEstimate, rfqMachine, rfqScopeLabel, rfqTypeFor, REVIEW_DIMENSIONS, TRANSACTION_REVIEW_NOTICE, unitLabel, UNITS, uuidv7, VERIFICATION_STATEMENT, EMPTY_TENDER_RESPONSE, pricesSealed, responseNotes, responseProblems, SOURCING_MODE_LABELS, SOURCING_MODES, sourcingScreen, withdrawalBlocker, type SealState, type SourcingMode, type TenderResponse, type CheckRecord, type CheckType, type ComparisonQuote, type Maturity, type MatchResult, type OrderCommand, type ProviderCandidate, type QuoteLineInput, type QuoteTerms, type RfqCommand, type RfqLine, STAFF_ACCESS, quoteProblems } from '@bw/domain';
 import { count, iso, many, one, type Sql } from '../db/database.js';
 import { type Actor, type Services } from '../http/route.js';
-import { badRequest, conflict, forbidden, notFound, notify, publish, sha256, unprocessable } from '../platform/platform.js';
+import { auditAs, badRequest, conflict, forbidden, notFound, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { categoryDef } from './listings.js';
 import { projectAccess, projectRow, type ProjectAccess } from './projects.js';
 import { clientAccess, myOrgIds, notifyOrg, orderSide, providerOrg } from './parties.js';
@@ -14,7 +14,7 @@ import { clientPolicy } from './supplier-lists.js';
 import { contractCloseCheck, createFirstRevision } from './contracts.js';
 import { createPackage, packageOf, packageInput, openTender, tenderClientExtras, tenderComparisonExtras, tenderProviderExtras, type PackageBody } from './tenders.js';
 import { day, dec, json, today, type Row } from './rows.js';
-import { act, allow, chars, column, expected, fresh, insert, invalid, manages, moneyOf, nextNumber, OK, oneOr404, orderRef, pick, ref, required, routes, rowOr404, staff, totalDisplays, totalStrings, trimmed } from './shared.js';
+import { allow, chars, column, expected, fresh, insert, invalid, manages, moneyOf, nextNumber, OK, oneOr404, orderRef, pick, ref, required, routes, rowOr404, staff, totalDisplays, totalStrings, trimmed } from './shared.js';
 import { toLine } from './estimates.js';
 
 /** Structured procurement (spec §3.17, §9.2–§9.4, §10.4 steps 1–7, §13.1, §13.5, §14.1). */
@@ -501,7 +501,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     await insertLines(sql, id, params.id, vid, lines);
     if (tender) await createPackage(sql, s, { id, project_id: params.id }, body.package as PackageBody, user.id);
     await publish(sql, tender ? 'TenderCreated' : 'RfqCreated', { rfqId: id, projectId: params.id });
-    await act(sql, user.id, 'rfq.created', 'Rfq', id, { metadata: { scope: scope.maturity, lines: lines.length, quoteRequestId: qr?.id ?? null } });
+    await auditAs(sql, user.id, 'rfq.created', 'Rfq', id, { scope: scope.maturity, lines: lines.length, quoteRequestId: qr?.id ?? null });
     return { id, number: n };
   });
 
@@ -565,7 +565,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     const r = await openForManager(sql, user, params.id, 'Invitations can only be added before the request closes.');
     const { invited, refused } = await invite(sql, s, r, user, body.providerOrgIds, 'matched');
     if (r.state === 'published') await notifyInvited(sql, r, invited, 'New request for quotes', r.title);
-    await act(sql, user.id, 'rfq.invited', 'Rfq', r.id, { metadata: { invited, refused: refused.map((x) => x.orgId) } });
+    await auditAs(sql, user.id, 'rfq.invited', 'Rfq', r.id, { invited, refused: refused.map((x) => x.orgId) });
     return { invited, refused };
   });
 
@@ -573,7 +573,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     const r = await openForManager(sql, user, params.id, 'This request is no longer open.');
     await sql.query(`update rfqs set assisted_sourcing_requested_at = coalesce(assisted_sourcing_requested_at, now()), assisted_sourcing_note = $2, updated_at = now() where id = $1`, [r.id, body.note ?? null]);
     await publish(sql, 'AssistedSourcingRequested', { rfqId: r.id, projectId: r.project_id });
-    await act(sql, user.id, 'rfq.assisted_sourcing_requested', 'Rfq', r.id);
+    await auditAs(sql, user.id, 'rfq.assisted_sourcing_requested', 'Rfq', r.id);
     return { requested: true, message: 'Our operations team will look for more suppliers and add any that pass the same checks. You stay in control of who is invited and who is awarded.' };
   });
 
@@ -623,7 +623,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       await sql.query(`update rfqs set state = $2, published_at = now(), version = version + 1, updated_at = now() where id = $1`, [r.id, to]);
       await notifyInvited(sql, r, all, r.kind === 'tender' ? 'Invitation to tender' : 'New request for quotes', `${r.title}: respond by ${new Date(String(r.deadline)).toLocaleDateString('en-GB')}`);
       await publish(sql, 'RfqPublished', { rfqId: r.id, projectId: r.project_id, invited: all.length });
-      await act(sql, user.id, 'rfq.published', 'Rfq', r.id, { metadata: { invited: all, refused: refused.map((x) => x.orgId) } });
+      await auditAs(sql, user.id, 'rfq.published', 'Rfq', r.id, { invited: all, refused: refused.map((x) => x.orgId) });
       return { state: to, invited: all.length, refused, assistedSourcing: run.result.assistedSourcing };
     }
     if (cmd === 'close') {
@@ -631,7 +631,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       if (r.sealed && !deadlinePassed(r)) throw conflict('SEALED_UNTIL_DEADLINE', 'Quotes are sealed until the deadline, so this request closes then.');
       await sql.query(`update rfqs set state = $2, closed_at = now(), close_reason = $3, version = version + 1, updated_at = now() where id = $1`, [r.id, to, body.reason ?? 'Closed by the client']);
       await publish(sql, 'RfqClosed', { rfqId: r.id });
-      await act(sql, user.id, 'rfq.closed', 'Rfq', r.id);
+      await auditAs(sql, user.id, 'rfq.closed', 'Rfq', r.id);
       return { state: to };
     }
     if (!body.reason) throw required('reason');
@@ -644,7 +644,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     const title = cmd === 'cancel' ? 'Request for quotes cancelled' : 'Request closed without an award';
     for (const o of await invitedOrgs(sql, r.id)) await tellBidder(sql, o, r.id, title, `${r.title}: ${body.reason}`);
     await publish(sql, cmd === 'cancel' ? 'RfqCancelled' : 'RfqNoAward', { rfqId: r.id, reason: body.reason });
-    await act(sql, user.id, `rfq.${cmd}`, 'Rfq', r.id, { reason: body.reason });
+    await auditAs(sql, user.id, `rfq.${cmd}`, 'Rfq', r.id, undefined, body.reason);
     return { state: to };
   });
 
@@ -684,7 +684,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       await tellBidder(sql, o, r.id, 'A request for quotes changed', `${r.title}: ${body.changeReason}. Review the changes and re-quote.`);
     }
     await publish(sql, 'RfqRevised', { rfqId: r.id, version: number, quotesNeedingRevision: marked });
-    await act(sql, user.id, 'rfq.revised', 'Rfq', r.id, { reason: body.changeReason, metadata: { version: number, changes } });
+    await auditAs(sql, user.id, 'rfq.revised', 'Rfq', r.id, { version: number, changes }, body.changeReason);
     return { versionNumber: number, changes, quotesNeedingRevision: marked };
   });
 
@@ -778,7 +778,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     await sql.query(`update rfqs set state = $2, awarded_quote_version_id = $3, order_id = $4, version = version + 1, updated_at = now() where id = $1`, [r.id, rfqMachine.next(r.state, 'award'), v.id, orderId]);
     await notifyOrg(sql, v.provider_org_id, { kind: 'order', title: tender ? 'You have been awarded the contract' : 'You have been awarded an order', body: `${r.title}: confirm the ${tender ? 'award' : 'order'} to proceed.`, link: `/provider/orders/${orderId}` });
     await publish(sql, 'AwardMade', { rfqId: r.id, quoteVersionId: v.id, orderId, orgId: v.provider_org_id });
-    await act(sql, user.id, 'rfq.awarded', 'Rfq', r.id, { reason: body.reason ?? null, metadata: { quoteVersionId: v.id, orderId, termsHash: v.snapshot_hash } });
+    await auditAs(sql, user.id, 'rfq.awarded', 'Rfq', r.id, { quoteVersionId: v.id, orderId, termsHash: v.snapshot_hash }, body.reason ?? null);
     return { orderId, number: n, paymentNotice: RECORD_ONLY_PAYMENT_NOTICE };
   });
 
@@ -966,7 +966,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     if (invitationMachine.can(inv.state, 'quote')) await sql.query(`update rfq_invitations set state = 'quoted', responded_at = coalesce(responded_at, now()) where id = $1`, [inv.id]);
     await tellRfqOwner(sql, r, v.number > 1 ? 'A supplier revised their quote' : 'New quote received', `${org?.name ?? 'A supplier'} for ${r.title}`);
     await publish(sql, 'QuoteSubmitted', { rfqId: r.id, quoteId: v.quote_id, versionId: v.id, orgId: v.provider_org_id, number: v.number });
-    await act(sql, user.id, 'quote.submitted', 'QuoteVersion', v.id, { metadata: { snapshotHash: hash } });
+    await auditAs(sql, user.id, 'quote.submitted', 'QuoteVersion', v.id, { snapshotHash: hash });
     return { state: 'submitted', snapshotHash: hash, total: money(t.grossMinor, v.currency) };
   });
 
@@ -1054,7 +1054,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     else await notifyOrg(sql, o.provider_org_id, { kind: 'order', title: `Order ${verb} by the client`, body: body.reason ? `${r.title}: ${body.reason}` : r.title, link: `/provider/orders/${o.id}` });
     const event = ({ confirm: 'OrderConfirmed', cancel: 'OrderCancelled', dispute: 'OrderDisputed', close: 'OrderClosed', resume: 'OrderResumed' } as const)[params.command];
     await publish(sql, event, { orderId: o.id, orgId: o.provider_org_id });
-    await act(sql, user.id, `order.${cmd}`, 'Order', o.id, { reason: body.reason ?? null });
+    await auditAs(sql, user.id, `order.${cmd}`, 'Order', o.id, undefined, body.reason ?? null);
     // A resumed order catches up with what was delivered while it was disputed.
     const after = cmd === 'resume' ? await syncOrder(sql, s, o.id) : null;
     // A disputed order becomes a supplier case (§13.3); staff triage it in the moderation area.
@@ -1114,7 +1114,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     await providerOrg(sql, user, body.orgId);
     await sql.query(`insert into provider_profiles (org_id, accepts_rfqs, capacity_note, updated_by) values ($1, $2, $3, $4)
       on conflict (org_id) do update set accepts_rfqs = excluded.accepts_rfqs, capacity_note = excluded.capacity_note, updated_by = excluded.updated_by, updated_at = now()`, [body.orgId, body.acceptsRfqs, body.capacityNote ?? null, user.id]);
-    await act(sql, user.id, 'provider.profile_updated', 'Organization', body.orgId, { metadata: { acceptsRfqs: body.acceptsRfqs } });
+    await auditAs(sql, user.id, 'provider.profile_updated', 'Organization', body.orgId, { acceptsRfqs: body.acceptsRfqs });
     return { ok: true };
   });
 }
