@@ -2,20 +2,19 @@ import { median } from './performance';
 import { HOUR_MS, r1 } from './num';
 
 /**
- * Marketplace liquidity, the Release 3 exit gate (spec §25): the share of requests for quotes that got at least
- * `minComparableResponses` comparable (like-for-like) responses within `windowHours` of publishing, in at least
- * `targetPct` of RFQs. Broken down by category, area and week. Pure: the API decides which quotes are like-for-like
- * with the same `compareQuotes` rule the comparison page uses, and passes them in.
+ * Marketplace liquidity, the R3 exit gate (spec §25): at least `targetPct` of RFQs get `minComparableResponses`
+ * like-for-like responses within `windowHours` of publishing, by category, area and week. The API decides
+ * like-for-like with the comparison page's `compareQuotes` rule.
  */
 
 export interface LiquidityConfig {
   minComparableResponses: number;
   windowHours: number;
-  /** Exit-gate target, per cent of RFQs [Proposed, validate in R0]. */
+  /** Per cent of RFQs [Proposed, validate in R0]. */
   targetPct: number;
-  /** A breakdown cell with fewer decided RFQs than this is shown as a count, not a share. */
+  /** Fewer decided RFQs in a cell and it shows a count, not a share. */
   minRfqsPerCell: number;
-  /** How many weeks back the dashboard looks. */
+  /** How far back the dashboard looks. */
   weeks: number;
 }
 export const DEFAULT_LIQUIDITY_CONFIG: LiquidityConfig = { minComparableResponses: 3, windowHours: 72, targetPct: 80, minRfqsPerCell: 5, weeks: 12 };
@@ -33,12 +32,12 @@ export interface RfqLiquidity {
   id: string;
   /** Distinct providers with a like-for-like response inside the window. */
   comparable: number;
-  /** All responses inside the window, comparable or not. */
+  /** Distinct providers with any response inside the window. */
   responses: number;
-  /** true / false once decided; null while the window is still open and the target is not reached yet. */
+  /** null while the window is open and the target not reached yet. */
   met: boolean | null;
   windowEndsAt: string;
-  /** Hours from publishing to the response that reached the target. */
+  /** From publishing to the response that reached the target. */
   hoursToTarget: number | null;
 }
 
@@ -46,16 +45,13 @@ export function rfqLiquidity(r: LiquidityRfq, cfg: Pick<LiquidityConfig, 'minCom
   const start = new Date(r.publishedAt).getTime();
   const end = start + cfg.windowHours * HOUR_MS;
   const inWindow = r.responses.filter((x) => { const t = new Date(x.submittedAt).getTime(); return t >= start && t <= end; });
-  // First like-for-like response per provider, in time order.
-  const firstByProvider = new Map<string, number>();
-  for (const x of inWindow.filter((x) => x.likeForLike)) {
-    firstByProvider.set(x.providerOrgId, Math.min(firstByProvider.get(x.providerOrgId) ?? Infinity, new Date(x.submittedAt).getTime()));
-  }
-  const times = [...firstByProvider.values()].sort((a, b) => a - b);
+  // Each provider's first like-for-like response, in time order.
+  const first = new Map<string, number>();
+  for (const x of inWindow) if (x.likeForLike) first.set(x.providerOrgId, Math.min(first.get(x.providerOrgId) ?? Infinity, new Date(x.submittedAt).getTime()));
+  const times = [...first.values()].sort((a, b) => a - b);
   const reached = times.length >= cfg.minComparableResponses ? times[cfg.minComparableResponses - 1]! : null;
-  const met = reached != null ? true : now.getTime() > end ? false : null;
   return {
-    id: r.id, comparable: times.length, responses: new Set(inWindow.map((x) => x.providerOrgId)).size, met,
+    id: r.id, comparable: times.length, responses: new Set(inWindow.map((x) => x.providerOrgId)).size, met: reached != null ? true : now.getTime() > end ? false : null,
     windowEndsAt: new Date(end).toISOString(), hoursToTarget: reached != null ? r1((reached - start) / HOUR_MS) : null,
   };
 }
@@ -63,11 +59,11 @@ export function rfqLiquidity(r: LiquidityRfq, cfg: Pick<LiquidityConfig, 'minCom
 export interface LiquidityCell {
   key: string;
   label: string;
-  /** RFQs whose outcome is known (met, or window closed). */
+  /** Met, or window closed. */
   decided: number;
   met: number;
   pending: number;
-  /** Per cent of decided RFQs that met the target; null when fewer than `minRfqsPerCell` are decided. */
+  /** Per cent of decided RFQs that met the target; null below `minRfqsPerCell`. */
   sharePct: number | null;
   enough: boolean;
   medianComparable: number | null;
@@ -80,11 +76,10 @@ export interface LiquidityReport {
   byCategory: LiquidityCell[];
   byArea: LiquidityCell[];
   byWeek: LiquidityCell[];
-  /** The exit gate: overall share at or above the target, on enough RFQs. */
   gate: { met: boolean; text: string };
 }
 
-/** Monday (UTC) of the week an instant falls in, as YYYY-MM-DD. */
+/** Monday (UTC) of an instant's week, YYYY-MM-DD. */
 export function weekOf(at: string): string {
   const d = new Date(at);
   const day = (d.getUTCDay() + 6) % 7;
@@ -108,21 +103,23 @@ function groupBy(items: { r: LiquidityRfq; l: RfqLiquidity }[], key: (r: Liquidi
     const [k, label] = key(x.r);
     (groups.get(k) ?? groups.set(k, { label, items: [] }).get(k)!).items.push(x);
   }
-  return [...groups.entries()].map(([k, g]) => cell(k, g.label, g.items, cfg));
+  return [...groups].map(([k, g]) => cell(k, g.label, g.items, cfg));
 }
 
 export function liquidityReport(rfqs: LiquidityRfq[], cfg: LiquidityConfig, now: Date): LiquidityReport {
   const items = rfqs.map((r) => ({ r, l: rfqLiquidity(r, cfg, now) }));
   const overall = cell('all', 'All requests for quotes', items, cfg);
   const byDecided = (a: LiquidityCell, b: LiquidityCell) => b.decided - a.decided || a.label.localeCompare(b.label);
-  const text = overall.sharePct == null
-    ? `Not enough decided requests yet (${overall.decided} of ${cfg.minRfqsPerCell} needed) to judge the exit gate.`
-    : `${overall.sharePct}% of requests got ${cfg.minComparableResponses} or more comparable responses within ${cfg.windowHours} hours (target ${cfg.targetPct}%).`;
   return {
     config: cfg, overall,
     byCategory: groupBy(items, (r) => [r.categorySlug, r.categoryName], cfg).sort(byDecided),
     byArea: groupBy(items, (r) => [r.areaCode, r.areaLabel], cfg).sort(byDecided),
     byWeek: groupBy(items, (r) => { const w = weekOf(r.publishedAt); return [w, `Week of ${w}`]; }, cfg).sort((a, b) => a.key.localeCompare(b.key)),
-    gate: { met: overall.meetsTarget === true, text },
+    gate: {
+      met: overall.meetsTarget === true,
+      text: overall.sharePct == null
+        ? `Not enough decided requests yet (${overall.decided} of ${cfg.minRfqsPerCell} needed) to judge the exit gate.`
+        : `${overall.sharePct}% of requests got ${cfg.minComparableResponses} or more comparable responses within ${cfg.windowHours} hours (target ${cfg.targetPct}%).`,
+    },
   };
 }
