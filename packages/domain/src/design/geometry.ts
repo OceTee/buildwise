@@ -62,7 +62,8 @@ export function edges({ x, y, w, d }: Rect): Edge[] {
   ];
 }
 
-const OUTWARD: Record<Side, [number, number]> = { front: [0, -1], rear: [0, 1], left: [-1, 0], right: [1, 0] };
+/** Which way each side faces out along its axis. */
+const OUTWARD: Record<Side, number> = { front: -1, rear: 1, left: -1, right: 1 };
 
 /** The parts of a room's edges with open air beyond them. */
 export function outsidePieces(r: Room, rooms: Room[]): Edge[] {
@@ -74,9 +75,8 @@ export function outsidePieces(r: Room, rooms: Room[]): Edge[] {
       for (const v of e.dir === 'h' ? [o.x, o.x + o.w] : [o.y, o.y + o.d]) if (v > e.from && v < e.to) cuts.add(key(v));
     }
     const ks = [...cuts].sort((p, q) => p - q).map((k) => k / 1000);
-    const [nx, ny] = OUTWARD[e.side];
     // Only rooms across the probe line near the span can hold a probe (`within` decides).
-    const line = e.dir === 'h' ? e.at + ny * PROBE : e.at + nx * PROBE;
+    const line = e.at + OUTWARD[e.side] * PROBE;
     const across = others.filter((o) => (e.dir === 'h'
       ? line > o.y + 1e-4 && line < o.y + o.d - 1e-4 && o.x + o.w > e.from - 0.01 && o.x < e.to + 0.01
       : line > o.x + 1e-4 && line < o.x + o.w - 1e-4 && o.y + o.d > e.from - 0.01 && o.y < e.to + 0.01));

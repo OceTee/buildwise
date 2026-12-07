@@ -41,8 +41,8 @@ export function roofForm(d: Design): RoofForm | null {
     const s = g[0]!.storeys; const z = s * d.storeyHeightM;
     const big = g.map((b) => ({ x0: b.x - o, x1: b.x + b.w + o, y0: b.y - o, y1: b.y + b.d + o }));
     const walls = d.blocks.filter((b) => b.storeys > s);
-    const xs = uniq([...big.flatMap((r) => [r.x0, r.x1]), ...g.flatMap((b) => [b.x, b.x + b.w]), ...walls.flatMap((b) => [b.x, b.x + b.w])]);
-    const ys = uniq([...big.flatMap((r) => [r.y0, r.y1]), ...g.flatMap((b) => [b.y, b.y + b.d]), ...walls.flatMap((b) => [b.y, b.y + b.d])]);
+    const xs = uniq([...big.flatMap((r) => [r.x0, r.x1]), ...[...g, ...walls].flatMap((b) => [b.x, b.x + b.w])]);
+    const ys = uniq([...big.flatMap((r) => [r.y0, r.y1]), ...[...g, ...walls].flatMap((b) => [b.y, b.y + b.d])]);
     const nx = xs.length - 1, ny = ys.length - 1;
     const mid = (v: number[], i: number) => (v[i]! + v[i + 1]!) / 2;
     const inside = (bs: Block[]) => (x: number, y: number) => bs.some((b) => x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.d);
@@ -50,7 +50,7 @@ export function roofForm(d: Design): RoofForm | null {
     const on = Array.from({ length: nx }, (_, i) => Array.from({ length: ny }, (_, j) => { const x = mid(xs, i), y = mid(ys, j); return !tall(x, y) && big.some((r) => x > r.x0 && x < r.x1 && y > r.y0 && y < r.y1); }));
     const at = (i: number, j: number) => i >= 0 && j >= 0 && i < nx && j < ny && on[i]![j]!;
     // Every rectangle of cells that cannot grow on any side.
-    const full = (i0: number, i1: number, j0: number, j1: number) => { if (i0 < 0 || j0 < 0 || i1 >= nx || j1 >= ny) return false; for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) if (!on[i]![j]) return false; return true; };
+    const full = (i0: number, i1: number, j0: number, j1: number) => { for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) if (!at(i, j)) return false; return true; };
     for (let i0 = 0; i0 < nx; i0++) for (let j0 = 0; j0 < ny; j0++) {
       if (!on[i0]![j0]) continue;
       for (let i1 = i0; i1 < nx && on[i1]![j0]; i1++) for (let j1 = j0; j1 < ny && full(i0, i1, j0, j1); j1++) {
