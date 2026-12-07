@@ -62,7 +62,7 @@ const oneOf = <T extends string>(xs: readonly T[], v: unknown, d: T) => xs.find(
 
 export function normaliseProject(x: Partial<ProjectRecord> | null | undefined): ProjectRecord {
   const p = { ...DEFAULT_PROJECT, ...(x ?? {}) };
-  const num = (v: unknown, d: number, lo = 0, hi = 1e15) => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : d);
+  const num = (v: unknown, d: number, hi = 1e15, lo = 0) => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : d);
   const text = (v: unknown, max: number) => String(v ?? '').slice(0, max);
   const list = <T>(v: T[], max: number) => (Array.isArray(v) ? v.slice(-max) : []);
   const { location: l, occupants: o, budget: b, systems: s } = p;
@@ -70,7 +70,7 @@ export function normaliseProject(x: Partial<ProjectRecord> | null | undefined): 
     version: 1,
     name: text(p.name || 'My home', 80),
     location: { country: text(l?.country, 60), state: text(l?.state, 60), city: text(l?.city, 60) },
-    occupants: { adults: num(o?.adults, 2, 1, 20), children: num(o?.children, 0, 0, 20), elders: num(o?.elders, 0, 0, 10), staff: num(o?.staff, 0, 0, 10) },
+    occupants: { adults: num(o?.adults, 2, 20, 1), children: num(o?.children, 0, 20), elders: num(o?.elders, 0, 10), staff: num(o?.staff, 0, 10) },
     lifestyle: text(p.lifestyle, 600),
     preferences: normalisePreferences(p.preferences),
     budget: {
@@ -79,7 +79,7 @@ export function normaliseProject(x: Partial<ProjectRecord> | null | undefined): 
     },
     systems: {
       airConditioning: s?.airConditioning !== false, kitchenAc: !!s?.kitchenAc, borehole: s?.borehole !== false, hotWater: s?.hotWater !== false,
-      solar: { enabled: !!s?.solar?.enabled, cover: oneOf(COVERS, s?.solar?.cover, 'most'), autonomyDays: num(s?.solar?.autonomyDays, 1, 0.5, 3) },
+      solar: { enabled: !!s?.solar?.enabled, cover: oneOf(COVERS, s?.solar?.cover, 'most'), autonomyDays: num(s?.solar?.autonomyDays, 1, 3, 0.5) },
       loads: Array.isArray(s?.loads) ? s.loads.slice(0, 80) : null,
       site: normaliseSite(s?.site),
     },

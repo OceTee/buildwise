@@ -194,9 +194,8 @@ export function readPreferences(text: string): PreferenceReading {
   const out: PreferenceReading = { priorities: [], chooseForMe: false, plotUnknown: false, future: false };
   const not = (re: RegExp) => new RegExp(`\\b(?:not|no longer|isn'?t|instead of|rather than)(?: for)?(?: (?:my|our|the|a))?\\s*(?:${re.source})`).test(t);
   const says = (re: RegExp, end = '\\b') => new RegExp(`\\b${re.source}${end}`).test(t);
-  const fam = says(FAMILY) && !not(FAMILY);
-  const ten = says(TENANTS) && !not(TENANTS);
-  const own = says(OWN) && !not(OWN);
+  const yes = (re: RegExp) => says(re) && !not(re);
+  const fam = yes(FAMILY), ten = yes(TENANTS), own = yes(OWN);
   const both = /\b(live (?:in )?(?:upstairs|downstairs|one|part|the top|the ground)[^.]*\b(?:rent|let)|rent[^.]*\band live\b|family and tenants|tenants and (?:my|our) family|part for (?:us|me)[^.]*part (?:for|to) (?:rent|tenants))/.test(t);
   const purpose = both || (fam && ten) || (own && ten) ? 'both' : ten ? 'tenants' : fam ? 'family' : says(COMMUNITY) ? 'community' : own ? 'own' : says(EXPLORE, '') ? 'exploring' : null;
   if (purpose) out.purpose = purpose;

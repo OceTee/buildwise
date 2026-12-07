@@ -66,17 +66,12 @@ export function trainIntentModel(examples: TrainingExample[], trainedAt = new Da
 export function classifyIntent(model: IntentModel, text: string): { intent: AssistantIntent; confidence: number; scores: Record<string, number> } {
   const f = features(text);
   const V = model.vocab.length + 1;
-  const logs: Record<string, number> = {};
-  for (const l of model.labels) {
-    // Uniform priors: class sizes in the training data must not decide a short message (a bare "hi").
-    let lp = -Math.log(model.labels.length);
-    for (const x of f) lp += Math.log(((model.counts[l]?.[x] ?? 0) + 1) / ((model.totals[l] ?? 0) + V));
-    logs[l] = lp;
-  }
-  const max = Math.max(...Object.values(logs));
-  const exp = Object.fromEntries(Object.entries(logs).map(([k, v]) => [k, Math.exp(v - max)]));
-  const sum = Object.values(exp).reduce((a, b) => a + b, 0);
-  const scores = Object.fromEntries(Object.entries(exp).map(([k, v]) => [k, v / sum]));
+  // Uniform priors: class sizes in the training data must not decide a short message (a bare "hi").
+  const logs = model.labels.map((l) => [l, f.reduce((lp, x) => lp + Math.log(((model.counts[l]?.[x] ?? 0) + 1) / ((model.totals[l] ?? 0) + V)), -Math.log(model.labels.length))] as const);
+  const max = Math.max(...logs.map(([, v]) => v));
+  const exp = logs.map(([k, v]) => [k, Math.exp(v - max)] as const);
+  const sum = exp.reduce((a, [, v]) => a + v, 0);
+  const scores = Object.fromEntries(exp.map(([k, v]) => [k, v / sum]));
   const intent = (Object.entries(scores).sort((a, b) => b[1] - a[1])[0]![0]) as AssistantIntent;
   return { intent, confidence: scores[intent]!, scores };
 }
