@@ -16,22 +16,24 @@ export interface HomeRoom {
   garden?: number;
 }
 
+const room = (label: string, blurb: string, group: HomeRoomGroup, max: number, kind: RoomKind, name: string, more?: Partial<HomeRoom>): HomeRoom =>
+  ({ label, blurb, group, max, kind, name, ...more });
 export const HOME_ROOMS: Record<HomeRoomKey, HomeRoom> = {
-  study: { label: 'Study or home office', blurb: 'A quiet desk of your own. Ask for one each if two people work from home.', group: 'work', max: 4, kind: 'study', name: 'Study', garden: 8 },
-  meeting: { label: 'Client meeting room', blurb: 'Near the front door, so visitors do not walk through the house.', group: 'work', max: 1, kind: 'meeting', name: 'Meeting room', targetM2: 12, minM2: 10, minDimM: 3, garden: 6 },
-  studio: { label: 'Content or podcast studio', blurb: 'A quiet room for filming, recording and calls.', group: 'work', max: 2, kind: 'study', name: 'Studio', targetM2: 12, minM2: 9, minDimM: 2.7, garden: 3 },
-  library: { label: 'Home library', blurb: 'Books, reading and quiet work.', group: 'work', max: 1, kind: 'study', name: 'Library', targetM2: 12, minM2: 9, minDimM: 2.7, garden: 7 },
-  workshop: { label: 'Workshop or craft room', blurb: 'Sewing, making, repairs or a small business.', group: 'work', max: 2, kind: 'study', name: 'Workshop', targetM2: 13, minM2: 10, minDimM: 2.7, garden: 1 },
-  'family-lounge': { label: 'Family lounge', blurb: 'A second, private sitting room.', group: 'family', max: 2, kind: 'lounge', name: 'Family lounge' },
-  'visitors-lounge': { label: "Visitors' lounge", blurb: 'An ante room by the entrance for guests you do not bring into the living room.', group: 'family', max: 1, kind: 'lounge', name: "Visitors' lounge" },
-  playroom: { label: "Children's playroom", blurb: 'Space to play and do homework.', group: 'family', max: 1, kind: 'lounge', name: 'Playroom' },
-  gaming: { label: 'Gaming room', blurb: 'Games, consoles and a big screen.', group: 'family', max: 1, kind: 'gaming', name: 'Gaming room', garden: 5 },
-  cinema: { label: 'Home cinema', blurb: 'A dark room for films.', group: 'family', max: 1, kind: 'cinema', name: 'Home cinema', garden: 4 },
-  gym: { label: 'Gym', blurb: 'A room for exercise equipment.', group: 'family', max: 1, kind: 'gym', name: 'Gym', garden: 2 },
-  prayer: { label: 'Prayer room', blurb: 'A quiet room for prayer.', group: 'family', max: 1, kind: 'prayer', name: 'Prayer room', garden: 9 },
-  store: { label: 'Store room', blurb: 'General storage.', group: 'service', max: 3, kind: 'store', name: 'Store' },
-  pantry: { label: 'Pantry', blurb: 'Food storage by the kitchen.', group: 'service', max: 1, kind: 'store', name: 'Pantry' },
-  laundry: { label: 'Laundry', blurb: 'Washing machine, dryer and ironing.', group: 'service', max: 1, kind: 'laundry', name: 'Laundry' },
+  study: room('Study or home office', 'A quiet desk of your own. Ask for one each if two people work from home.', 'work', 4, 'study', 'Study', { garden: 8 }),
+  meeting: room('Client meeting room', 'Near the front door, so visitors do not walk through the house.', 'work', 1, 'meeting', 'Meeting room', { targetM2: 12, minM2: 10, minDimM: 3, garden: 6 }),
+  studio: room('Content or podcast studio', 'A quiet room for filming, recording and calls.', 'work', 2, 'study', 'Studio', { targetM2: 12, minM2: 9, minDimM: 2.7, garden: 3 }),
+  library: room('Home library', 'Books, reading and quiet work.', 'work', 1, 'study', 'Library', { targetM2: 12, minM2: 9, minDimM: 2.7, garden: 7 }),
+  workshop: room('Workshop or craft room', 'Sewing, making, repairs or a small business.', 'work', 2, 'study', 'Workshop', { targetM2: 13, minM2: 10, minDimM: 2.7, garden: 1 }),
+  'family-lounge': room('Family lounge', 'A second, private sitting room.', 'family', 2, 'lounge', 'Family lounge'),
+  'visitors-lounge': room("Visitors' lounge", 'An ante room by the entrance for guests you do not bring into the living room.', 'family', 1, 'lounge', "Visitors' lounge"),
+  playroom: room("Children's playroom", 'Space to play and do homework.', 'family', 1, 'lounge', 'Playroom'),
+  gaming: room('Gaming room', 'Games, consoles and a big screen.', 'family', 1, 'gaming', 'Gaming room', { garden: 5 }),
+  cinema: room('Home cinema', 'A dark room for films.', 'family', 1, 'cinema', 'Home cinema', { garden: 4 }),
+  gym: room('Gym', 'A room for exercise equipment.', 'family', 1, 'gym', 'Gym', { garden: 2 }),
+  prayer: room('Prayer room', 'A quiet room for prayer.', 'family', 1, 'prayer', 'Prayer room', { garden: 9 }),
+  store: room('Store room', 'General storage.', 'service', 3, 'store', 'Store'),
+  pantry: room('Pantry', 'Food storage by the kitchen.', 'service', 1, 'store', 'Pantry'),
+  laundry: room('Laundry', 'Washing machine, dryer and ironing.', 'service', 1, 'laundry', 'Laundry'),
 };
 export const HOME_ROOM_KEYS = Object.keys(HOME_ROOMS) as HomeRoomKey[];
 export const HOME_ROOM_GROUPS: Record<HomeRoomGroup, string> = { work: 'Work from home', family: 'Family and leisure', service: 'Service' };
@@ -51,13 +53,11 @@ export function cleanCounts(raw: unknown): RoomCounts {
   return out;
 }
 /** Every extra room asked for, named as on the plan ("Study", "Study 2"). */
-export function askedRooms(b: Asked): { key: HomeRoomKey; n: number; name: string }[] {
-  return HOME_ROOM_KEYS.flatMap((key) => Array.from({ length: roomCount(b, key) }, (_, i) => ({ key, n: i, name: i ? `${HOME_ROOMS[key].name} ${i + 1}` : HOME_ROOMS[key].name })));
-}
+export const askedRooms = (b: Asked): { key: HomeRoomKey; n: number; name: string }[] =>
+  HOME_ROOM_KEYS.flatMap((key) => Array.from({ length: roomCount(b, key) }, (_, i) => ({ key, n: i, name: i ? `${HOME_ROOMS[key].name} ${i + 1}` : HOME_ROOMS[key].name })));
 const last = (x: { key: HomeRoomKey; n: number }) => (x.key === 'study' && x.n === 0 ? 1 : 0);
 /** The asked rooms that may stand in the garden, those that mind it least first (the first study last of all). */
-export function gardenRooms(b: Asked): ReturnType<typeof askedRooms> {
-  return askedRooms(b).filter((x) => HOME_ROOMS[x.key].garden).sort((p, q) => last(p) - last(q) || HOME_ROOMS[p.key].garden! - HOME_ROOMS[q.key].garden! || q.n - p.n);
-}
+export const gardenRooms = (b: Asked): ReturnType<typeof askedRooms> =>
+  askedRooms(b).filter((x) => HOME_ROOMS[x.key].garden).sort((p, q) => last(p) - last(q) || HOME_ROOMS[p.key].garden! - HOME_ROOMS[q.key].garden! || q.n - p.n);
 /** How many rooms to try moving out: few steps, so a full house is found quickly. */
 export const outdoorSteps = (b: Asked): number[] => { const n = gardenRooms(b).length; return [1, 2, 3, 5, 8, 12].filter((k) => k < n).concat(n ? [n] : []); };
