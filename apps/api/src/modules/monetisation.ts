@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
@@ -9,15 +8,13 @@ import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Actor, type Services } from '../http/route.js';
 import { auditAs, badRequest, conflict, notFound, notify, publish, unprocessable } from '../platform/platform.js';
 import type { CheckoutEvent } from '../platform/providers.js';
-import { canPay, devCheckout, nextInvoiceNumber } from './promotions.js';
+import { canPay, devCheckout, newCheckoutRef, settlePurchase, startCheckout } from './promotions.js';
+import { date, type Row } from './rows.js';
 
 /**
- * Phase 5 payment hooks: Kọ́léNest's own products beyond promotions (the full materials list, the "Get quotes" pool, a
- * verified profile, per-lead fees). All off in the public beta: a product is for sale only when payments are on
- * (`PAYMENTS_ENABLED`), its flag is on (`PAID_PRODUCTS`) and its price is approved in the market pack. Until a price is
- * approved, no number is shown ("Price published before launch"). Checkout follows the promotions pattern: a hosted
- * checkout (Paystack; bank transfer is one of its channels), and only the provider's signed webhook marks a purchase
- * paid and grants the entitlement. Kọ́léNest never takes payment for goods between buyers and sellers.
+ * Kọ́léNest's own products beyond promotions (materials list, quotes pool, verified profile, lead fees). For sale only
+ * with payments on, the product's flag on (`PAID_PRODUCTS`) and its price approved in the pack; no number is shown
+ * before then. Checkout as for promotions: only the signed webhook marks a purchase paid. Never payment for goods.
  */
 
 export function productStateOf(s: Services, code: PaidProductCode): ProductState {
@@ -41,9 +38,8 @@ export function requireOpen(s: Services, code: PaidProductCode) {
 /** An entitlement running now for this product and subject, held by the user or one of the given organizations. */
 export async function hasEntitlement(sql: Sql, want: { product: PaidProductCode; subject: string; userId?: string | null; orgIds?: string[] }): Promise<boolean> {
   if (!want.userId && !want.orgIds?.length) return false;
-  const r = await one(sql, `select 1 from entitlements where product_code = $1 and subject = $2 and starts_at <= now() and (ends_at is null or ends_at > now())
-      and (user_id = $3::uuid or org_id = any($4::uuid[])) limit 1`, [want.product, want.subject, want.userId ?? null, want.orgIds ?? []]);
-  return !!r;
+  return !!(await one(sql, `select 1 from entitlements where product_code = $1 and subject = $2 and starts_at <= now() and (ends_at is null or ends_at > now())
+      and (user_id = $3::uuid or org_id = any($4::uuid[])) limit 1`, [want.product, want.subject, want.userId ?? null, want.orgIds ?? []]));
 }
 
 /** The person's own personal organization (a customer's purchases are billed to it). */
@@ -65,7 +61,7 @@ export async function recordLeadCharge(sql: Sql, s: Services, q: { quoteRequestI
 
 /** A pending checkout of either kind (promotion or product), for the hosted checkout page and the development stand-in. */
 export async function checkoutByRef(sql: Sql, s: Services, ref: string): Promise<{ status: string; gross_minor: string; currency: string; created_at: unknown; productName: string; title: string } | null> {
-  const p = await one<Record<string, any>>(sql, `select p.status, p.gross_minor, p.currency, p.created_at, p.product_code, p.price_key from product_purchases p where p.checkout_ref = $1`, [ref]);
+  const p = await one<Row>(sql, `select p.status, p.gross_minor, p.currency, p.created_at, p.product_code, p.price_key from product_purchases p where p.checkout_ref = $1`, [ref]);
   if (!p) return null;
   const def = s.pack.monetisation.products[p.product_code as PaidProductCode];
   return { status: p.status, gross_minor: String(p.gross_minor), currency: p.currency, created_at: p.created_at, productName: def?.name ?? p.product_code, title: def?.prices.find((x) => x.key === p.price_key)?.label ?? '' };
@@ -73,22 +69,11 @@ export async function checkoutByRef(sql: Sql, s: Services, ref: string): Promise
 
 /** Applies a verified provider event to a product purchase (the webhook has already recorded the event id). */
 export async function applyProductEvent(sql: Sql, s: Services, evt: CheckoutEvent): Promise<string | null> {
-  const p = await one<Record<string, any>>(sql, `select * from product_purchases where checkout_ref = $1 for update`, [evt.data.ref]);
+  const p = await one<Row>(sql, `select * from product_purchases where checkout_ref = $1 for update`, [evt.data.ref]);
   if (!p) return null;
-  if (p.status !== 'pending_payment') return 'not_pending';
-  if (evt.type === 'checkout.failed') {
-    await sql.query(`update product_purchases set status = 'cancelled' where id = $1`, [p.id]);
-    return 'failed';
-  }
-  if (String(evt.data.amountMinor) !== String(p.gross_minor) || evt.data.currency !== p.currency) {
-    await auditAs(sql, null, 'payment.amount_mismatch', 'ProductPurchase', p.id, { expected: String(p.gross_minor), got: evt.data.amountMinor, currency: evt.data.currency });
-    return 'amount_mismatch';
-  }
-  const code = p.product_code as PaidProductCode, def = s.pack.monetisation.products[code];
-  await sql.query(`update product_purchases set status = 'paid', paid_at = now() where id = $1`, [p.id]);
-  const invoice = await nextInvoiceNumber(sql);
-  await sql.query(`insert into platform_fees (id, product_purchase_id, org_id, invoice_number, net_minor, tax_minor, gross_minor, currency, tax_code, tax_rate_percent) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-    [uuidv7(), p.id, p.org_id, invoice, p.net_minor, p.tax_minor, p.gross_minor, p.currency, s.pack.tax.code, s.pack.tax.ratePercent]);
+  const r = await settlePurchase(sql, s, evt, p, 'product_purchases', 'ProductPurchase', 'product_purchase_id');
+  if ('outcome' in r) return r.outcome;
+  const code = p.product_code as PaidProductCode, def = s.pack.monetisation.products[code], { invoice } = r;
   if (code === 'lead_fee') {
     await sql.query(`update lead_charges set status = 'paid', purchase_id = $2 where id = $1 and status = 'due'`, [p.subject, p.id]);
   } else {
@@ -134,8 +119,8 @@ export function registerMonetisation(app: FastifyInstance, s: Services) {
   route(app, s, {
     method: 'GET', url: '/v1/me/entitlements', auth: 'user',
     handler: async ({ sql, user }) => {
-      const rows = await many<Record<string, any>>(sql, `select * from entitlements where user_id = $1 or org_id in (select org_id from org_members where user_id = $1) order by created_at desc limit 200`, [user.id]);
-      return { items: rows.map((r) => ({ id: r.id, product: r.product_code, subject: r.subject, orgId: r.org_id, startsAt: iso(r.starts_at), endsAt: iso(r.ends_at), active: (!r.ends_at || new Date(String(r.ends_at)).getTime() > Date.now()) })) };
+      const rows = await many<Row>(sql, `select * from entitlements where user_id = $1 or org_id in (select org_id from org_members where user_id = $1) order by created_at desc limit 200`, [user.id]);
+      return { items: rows.map((r) => ({ id: r.id, product: r.product_code, subject: r.subject, orgId: r.org_id, startsAt: iso(r.starts_at), endsAt: iso(r.ends_at), active: (!r.ends_at || date(r.ends_at).getTime() > Date.now()) })) };
     },
   });
 
@@ -169,16 +154,12 @@ export function registerMonetisation(app: FastifyInstance, s: Services) {
       }
       const arm = experimentArm(user.id, s.pack.monetisation.experimentId), at = priceFor(def, priceKey, arm);
       if (!at) throw badRequest('VALIDATION_FAILED', 'Choose a price.');
-      const net = at.minor, tax = taxOn(net, s.pack.tax.ratePercent), id = uuidv7(), ref = `chk_${randomBytes(12).toString('hex')}`;
+      const net = at.minor, tax = taxOn(net, s.pack.tax.ratePercent), id = uuidv7(), ref = newCheckoutRef();
       await sql.query(`insert into product_purchases (id, product_code, price_key, buyer_user_id, org_id, subject, experiment_id, price_level, net_minor, tax_minor, gross_minor, currency, checkout_ref)
                        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
         [id, code, priceKey, user.id, orgId, body.subject, s.pack.monetisation.experimentId, at.level, net, tax, net + tax, s.pack.currency, ref]);
       await auditAs(sql, user.id, 'product.checkout_started', 'ProductPurchase', id, { product: code, priceKey, level: at.level });
-      const buyer = await one<{ email: string | null }>(sql, `select email from users where id = $1`, [user.id]), { url } = await s.payments.start({
-        ref, amountMinor: BigInt(net + tax), currency: s.pack.currency, returnUrl: `${s.config.publicWebUrl}/checkout/${ref}`,
-        email: buyer?.email ?? `u-${user.id}@${s.config.providers.receiptEmailDomain}`, description: `${def.name}: ${at.price.label}`.slice(0, 200),
-      });
-      return { id, checkoutRef: ref, checkoutUrl: url, priceLevel: at.level, gross: { amountMinor: String(net + tax), currency: s.pack.currency, display: formatted(s, net + tax) } };
+      return { id, checkoutRef: ref, checkoutUrl: await startCheckout(sql, s, user.id, ref, net + tax, `${def.name}: ${at.price.label}`), priceLevel: at.level, gross: { amountMinor: String(net + tax), currency: s.pack.currency, display: formatted(s, net + tax) } };
     },
   });
 }
