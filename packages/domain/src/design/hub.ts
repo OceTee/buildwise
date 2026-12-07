@@ -141,27 +141,24 @@ export function hubPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, v: Hu
     // the ground floor under them) would only hold filler rooms.
     if (v.pavilion && upBeds < 4) return null;
     twoRows = !v.pavilion && upBeds <= 3 && social.length + study.length + g.length + loud.length <= 1 && !loud.length;
-    const fr = dining.length ? dining : [social.length ? social.shift()! : item(cfg, 'lounge', 'Family lounge')];
+    const head = { fl: living, fr: dining.length ? dining : [social.length ? social.shift()! : item(cfg, 'lounge', 'Family lounge')], hub: 'hall' as const };
     if (twoRows) {
       // Without a guest suite the middle-left cell holds a study (asked for or not) and the guest WC.
       const first = [...study, ...social, ...g].slice(0, 1);
       const ml = guestBed.length ? guestBed : (first.length ? first : [item(cfg, 'study', 'Study')]).concat(wc.splice(0));
-      cells.push({ fl: living, fr, ml, mlSuite: guestBed.length > 0, mr: [...kitchen, ...service], bl: [], br: [], hub: 'hall' });
+      cells.push({ ...head, ml, mlSuite: guestBed.length > 0, mr: [...kitchen, ...service], bl: [], br: [] });
     } else if (loud.length) {
       // The guest suite in the middle row, the family room behind it, the noisy rooms behind the kitchen.
       cells.push({
-        fl: living, fr, ml: guestBed.length ? guestBed : [...study], mlSuite: guestBed.length > 0, mlOuter: true,
-        mr: [...kitchen, ...loud.slice(1), ...service],
-        bl: social.length ? [social.shift()!] : [item(cfg, 'lounge', 'Family room')], br: loud.slice(0, 1), hub: 'hall',
+        ...head, ml: guestBed.length ? guestBed : [...study], mlSuite: guestBed.length > 0, mlOuter: true, mr: [...kitchen, ...loud.slice(1), ...service],
+        bl: social.length ? [social.shift()!] : [item(cfg, 'lounge', 'Family room')], br: loud.slice(0, 1),
       });
     } else {
       cells.push({
-        fl: living, fr,
-        ml: [...wc.splice(0).map((w) => ({ ...w, lobby: true })), ...(study.length ? study : [item(cfg, 'study', 'Study')])], mr: [...kitchen, ...service],
+        ...head, ml: [...wc.splice(0).map((w) => ({ ...w, lobby: true })), ...(study.length ? study : [item(cfg, 'study', 'Study')])], mr: [...kitchen, ...service],
         bl: social.length ? [social.shift()!] : [item(cfg, 'lounge', 'Family room')],
         // Never a bedroom the brief did not ask for (it would change the count): a guest lounge fills the cell.
         br: guestBed.length ? guestBed : social.length ? [social.shift()!] : [item(cfg, 'lounge', 'Guest lounge')],
-        hub: 'hall',
       });
     }
     const unplacedStudy = guestBed.length && (twoRows || loud.length) ? study : [];
