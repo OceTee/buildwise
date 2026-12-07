@@ -13,6 +13,8 @@ export class ApiError extends Error {
   }
 }
 export const notFound = (what = 'Resource') => new ApiError(404, 'NOT_FOUND', `${what} not found.`);
+/** The row, or a 404 naming `what` when there is none. */
+export const found = <T>(row: T | null | undefined, what?: string): T => { if (!row) throw notFound(what); return row; };
 export const forbidden = (m = 'You do not have permission for this action.') => new ApiError(403, 'FORBIDDEN', m);
 export const unauthorized = () => new ApiError(401, 'UNAUTHENTICATED', 'Sign in to continue.');
 export const badRequest = (code: string, m: string, fieldErrors?: { path: string; message: string }[]) => new ApiError(400, code, m, undefined, fieldErrors);
