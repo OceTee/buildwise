@@ -1,10 +1,9 @@
 import { defineMachine } from './core';
 import type { MarketPack } from './market';
-import { DAY_MS } from './num';
+import { DAY_MS, unique } from './num';
 import { median } from './performance';
 
-// ---------- Phone numbers (§3.11) ----------
-/** Normalizes local or international input to E.164 for the pack's allowed calling codes; null if not valid. */
+/** Local or international input as E.164 in one of the pack's calling codes; null if not valid (§3.11). */
 export function normalizePhone(input: string, pack: Pick<MarketPack, 'phone'>): string | null {
   const raw = input.replace(/[\s().-]/g, '');
   const { defaultCallingCode, allowedCallingCodes, nationalDigits } = pack.phone;
@@ -14,25 +13,23 @@ export function normalizePhone(input: string, pack: Pick<MarketPack, 'phone'>): 
   return cc && digits >= nationalDigits[0] && digits <= nationalDigits[1] ? e164 : null;
 }
 
-export function maskPhone(e164: string): string {
-  return `${e164.slice(0, 4)} ••• ••• ${e164.slice(-3)}`;
-}
+export const maskPhone = (e164: string) => `${e164.slice(0, 4)} ••• ••• ${e164.slice(-3)}`;
 
-// ---------- Reputation: measured values only (§3.12) ----------
+/** Reputation shows measured values only (§3.12). */
 export interface ThreadStat { startedAt: Date; firstSellerReplyAt: Date | null }
 
 export function replyMetrics(threads: ThreadStat[], now: Date, windowDays: number, replyWindowHours: number, minThreads: number):
   { threads: number; replyRatePct: number | null; medianReplyMinutes: number | null; enoughData: boolean } {
   const since = now.getTime() - windowDays * DAY_MS;
-  const inWindow = threads.filter((t) => t.startedAt.getTime() >= since);
-  if (inWindow.length < minThreads) return { threads: inWindow.length, replyRatePct: null, medianReplyMinutes: null, enoughData: false };
+  const inWindow = threads.filter((t) => t.startedAt.getTime() >= since), n = inWindow.length;
+  if (n < minThreads) return { threads: n, replyRatePct: null, medianReplyMinutes: null, enoughData: false };
   const delays = inWindow.filter((t) => t.firstSellerReplyAt).map((t) => (t.firstSellerReplyAt!.getTime() - t.startedAt.getTime()) / 60_000);
   const inTime = delays.filter((m) => m <= replyWindowHours * 60).length;
   const mid = median(delays);
-  return { threads: inWindow.length, replyRatePct: Math.round((inTime / inWindow.length) * 100), medianReplyMinutes: mid == null ? null : Math.round(mid), enoughData: true };
+  return { threads: n, replyRatePct: Math.round((inTime / n) * 100), medianReplyMinutes: mid == null ? null : Math.round(mid), enoughData: true };
 }
 
-// ---------- Reviews: interaction gate (§3.12) ----------
+/** Reviews need a real interaction first (§3.12). */
 export interface InteractionEvidence {
   chatWithBothSides: boolean;
   answeredQuoteRequest: boolean;
@@ -43,16 +40,14 @@ export interface InteractionEvidence {
 
 export function reviewEligibility(e: InteractionEvidence, now: Date, cooldownDays: number): { ok: true } | { ok: false; reason: string } {
   if (e.sameOrganization) return { ok: false, reason: 'You cannot review a seller from your own organization.' };
-  if (!e.chatWithBothSides && !e.answeredQuoteRequest && !e.confirmedAfterReveal) {
+  if (!e.chatWithBothSides && !e.answeredQuoteRequest && !e.confirmedAfterReveal)
     return { ok: false, reason: 'You can review a seller after you have dealt with them: a chat where you both replied, a quote request they answered, or a confirmed contact.' };
-  }
-  if (e.lastReviewOfSellerAt && now.getTime() - e.lastReviewOfSellerAt.getTime() < cooldownDays * 86_400_000) {
+  if (e.lastReviewOfSellerAt && now.getTime() - e.lastReviewOfSellerAt.getTime() < cooldownDays * DAY_MS)
     return { ok: false, reason: `You can review the same seller once every ${cooldownDays} days.` };
-  }
   return { ok: true };
 }
 
-// ---------- Quote requests (§3.10) ----------
+// Quote requests (§3.10).
 export type QuoteRequestState = 'sent' | 'viewed' | 'answered' | 'declined' | 'expired' | 'listing_unavailable';
 export const quoteRequestMachine = defineMachine<QuoteRequestState, 'view' | 'answer' | 'decline' | 'expire' | 'listing_gone'>('QuoteRequest',
   ['sent', 'viewed', 'answered', 'declined', 'expired', 'listing_unavailable'], [
@@ -63,7 +58,7 @@ export const quoteRequestMachine = defineMachine<QuoteRequestState, 'view' | 'an
     ['listing_gone', ['sent', 'viewed'], 'listing_unavailable'],
   ]);
 
-// ---------- Promotions (§3.13) ----------
+/** Promotions (§3.13). */
 export type PromotionState = 'pending_payment' | 'paid' | 'active' | 'paused' | 'expired' | 'cancelled' | 'refunded' | 'credited' | 'forfeited';
 export type PromotionCommand = 'pay' | 'activate' | 'pause' | 'resume' | 'expire' | 'cancel' | 'refund' | 'credit' | 'forfeit';
 
@@ -81,9 +76,8 @@ export const promotionMachine = defineMachine<PromotionState, PromotionCommand>(
   ]);
 
 /** Remaining promoted time is tracked in seconds so a pause never consumes paid time (§3.13). */
-export function remainingAfterPause(activeSince: Date, remainingSeconds: number, pausedAt: Date): number {
-  return Math.max(0, remainingSeconds - Math.floor((pausedAt.getTime() - activeSince.getTime()) / 1000));
-}
+export const remainingAfterPause = (activeSince: Date, remainingSeconds: number, pausedAt: Date) =>
+  Math.max(0, remainingSeconds - Math.floor((pausedAt.getTime() - activeSince.getTime()) / 1000));
 
 /** What happens to a running promotion when its listing leaves `live` (§3.13). */
 export function promotionOnListingChange(to: string, reason?: string | null): 'pause' | 'credit' | 'forfeit' | 'none' {
@@ -94,9 +88,8 @@ export function promotionOnListingChange(to: string, reason?: string | null): 'p
 }
 
 /**
- * Places promoted listings into labelled slots: up to `topPerPage` top slots, then one promoted slot every
- * `everyN` organic results. Promoted items must already be eligible (live, in category and area); rotation is
- * deterministic per `seed` with share proportional to weight. Promoted items never appear unlabelled (§3.7).
+ * Labelled slots (§3.7): up to `topPerPage` top slots, then a promoted one every `everyN` organic results; items must
+ * already be eligible, and rotation is deterministic per `seed` with share by weight.
  */
 export function placeSlots<T extends { id: string }>(
   organic: T[], top: (T & { weight: number })[], promoted: (T & { weight: number })[],
@@ -104,14 +97,8 @@ export function placeSlots<T extends { id: string }>(
 ): { item: T; slot: 'top' | 'promoted' | 'organic' }[] {
   const rotate = <U extends { id: string; weight: number }>(xs: U[]): U[] => {
     const tickets = xs.flatMap((x) => Array.from({ length: Math.max(1, Math.round(x.weight)) }, () => x));
-    if (!tickets.length) return [];
-    const start = opts.seed % tickets.length;
-    const out: U[] = [];
-    for (let i = 0; i < tickets.length && out.length < xs.length; i++) {
-      const t = tickets[(start + i) % tickets.length]!;
-      if (!out.includes(t)) out.push(t);
-    }
-    return out;
+    const start = opts.seed % tickets.length; // the seed is a whole hour count, never negative
+    return unique([...tickets.slice(start), ...tickets.slice(0, start)]).slice(0, xs.length);
   };
   const used = new Set<string>();
   const result: { item: T; slot: 'top' | 'promoted' | 'organic' }[] = [];
@@ -124,24 +111,16 @@ export function placeSlots<T extends { id: string }>(
   for (const o of organic) {
     if (used.has(o.id)) continue;
     result.push({ item: o, slot: 'organic' });
-    n += 1;
-    if (n % opts.everyN === 0 && promos.length) result.push({ item: promos.shift()!, slot: 'promoted' });
+    if (++n % opts.everyN === 0 && promos.length) result.push({ item: promos.shift()!, slot: 'promoted' });
   }
   return result;
 }
 
-// ---------- Perceptual hashes (§3.8 reused photos) ----------
-/** Hamming distance between two 64-bit difference hashes as 16-char hex strings. */
-export function hammingHex(a: string, b: string): number {
-  let x = BigInt(`0x${a}`) ^ BigInt(`0x${b}`);
-  let d = 0;
-  while (x) { d += Number(x & 1n); x >>= 1n; }
-  return d;
-}
+/** Hamming distance between two 64-bit difference hashes in hex (§3.8 reused photos). */
+export const hammingHex = (a: string, b: string) => (BigInt(`0x${a}`) ^ BigInt(`0x${b}`)).toString(2).replace(/0/g, '').length;
 
 export const PHASH_MATCH_DISTANCE = 6;
 
-// ---------- Seller restrictions and appeals (§3.9) ----------
 export const RESTRICTION_KINDS = ['posting_limit', 'chat_limit', 'listing_suspension', 'account_suspension'] as const;
 
 export const REPORT_REASONS = {
