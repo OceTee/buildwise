@@ -1,16 +1,17 @@
 import { can } from '@bw/domain';
-import { many, one, type Sql } from '../db/database.js';
+import { one, type Sql } from '../db/database.js';
 import type { Actor } from '../http/route.js';
 import { forbidden, notFound, notify } from '../platform/platform.js';
 import { projectAccess, type ProjectAccess } from './projects.js';
 import { type Row } from './rows.js';
+import { column } from './shared.js';
 
 
 const ACTING = `role in ('owner', 'admin', 'member')`;
 
 /** The orgs the user acts for as a provider (owner, admin or member). */
 export async function myOrgIds(sql: Sql, user: Actor): Promise<string[]> {
-  return (await many<{ org_id: string }>(sql, `select org_id from org_members where user_id = $1 and ${ACTING}`, [user.id])).map((r) => r.org_id);
+  return column(sql, `select org_id from org_members where user_id = $1 and ${ACTING}`, [user.id]);
 }
 
 export async function providerOrg(sql: Sql, user: Actor, orgId: string) {
@@ -18,7 +19,7 @@ export async function providerOrg(sql: Sql, user: Actor, orgId: string) {
 }
 
 export async function orgUsers(sql: Sql, orgId: string) {
-  return (await many<{ user_id: string }>(sql, `select user_id from org_members where org_id = $1 and ${ACTING}`, [orgId])).map((r) => r.user_id);
+  return column(sql, `select user_id from org_members where org_id = $1 and ${ACTING}`, [orgId]);
 }
 
 export async function notifyOrg(sql: Sql, orgId: string, n: Parameters<typeof notify>[2]) {

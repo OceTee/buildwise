@@ -6,7 +6,7 @@ import { type Actor, type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notFound, notify, publish, unprocessable } from '../platform/platform.js';
 import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { type Row } from './rows.js';
-import { act, allow, fresh, insert, oneOr404, pick, ref, required, routes, rowOr404, staff } from './shared.js';
+import { act, allow, column, fresh, insert, oneOr404, pick, ref, required, routes, rowOr404, staff } from './shared.js';
 
 /** Supplier cases (spec §9.10, §13.3): one appeal, decided by someone else; safety cases (S1) skip triage and page on-call. */
 
@@ -24,7 +24,7 @@ async function clientUsers(sql: Sql, orderId: string) {
   return [o?.awarded_by, o?.created_by].filter(Boolean) as string[];
 }
 async function staffUsers(sql: Sql, roles: string[]) {
-  return (await many<{ id: string }>(sql, `select id from users where is_staff and staff_role = any($1::text[]) and status = 'active'`, [roles])).map((u) => u.id);
+  return column(sql, `select id from users where is_staff and staff_role = any($1::text[]) and status = 'active'`, [roles]);
 }
 const partyLink = (c: Row, side: CaseSide) => (side === 'client' ? `/projects/${c.project_id}/orders/${c.order_id}#cases` : `/provider/orders/${c.order_id}#cases`);
 async function tellSide(sql: Sql, c: Row, side: 'client' | 'provider' | 'both', title: string, body: string) {

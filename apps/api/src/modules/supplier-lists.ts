@@ -6,7 +6,7 @@ import { type Services } from '../http/route.js';
 import { conflict, forbidden, unprocessable } from '../platform/platform.js';
 import { projectAccess } from './projects.js';
 import { today, type Row } from './rows.js';
-import { act, insert, invalid, manages, oneOr404, pick, routes } from './shared.js';
+import { act, column, insert, invalid, manages, oneOr404, pick, routes } from './shared.js';
 
 /** Client supplier lists (spec §13.1.5). Entries are never edited, only removed with a reason, so sourcing stays traceable. */
 
@@ -23,7 +23,7 @@ export async function clientPolicy(sql: Sql, rfq: Row, candidates: Pick<Provider
   const members = orgIds.length ? await many<{ org_id: string; user_id: string }>(sql, `select org_id, user_id from org_members where org_id = any($1::uuid[]) and role in ('owner', 'admin', 'member')`, [orgIds]) : [];
   const team = await many<{ user_id: string; display_name: string }>(sql, `select m.user_id, u.display_name from project_members m join users u on u.id = m.user_id where m.project_id = $1`, [rfq.project_id]);
   const reviewers = rfq.source_estimate_version_id
-    ? (await many<{ reviewer_user_id: string }>(sql, `select reviewer_user_id from review_assignments where version_id = $1`, [rfq.source_estimate_version_id])).map((r) => r.reviewer_user_id)
+    ? await column(sql, `select reviewer_user_id from review_assignments where version_id = $1`, [rfq.source_estimate_version_id])
     : [];
   const related = relatedGroups(members.map((m) => pick(m, 'org_id user_id')));
   const name = new Map(candidates.map((c) => [c.orgId, c.name]));

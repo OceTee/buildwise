@@ -6,7 +6,7 @@ import { type Actor, type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notFound, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { projectAccess, projectRow } from './projects.js';
 import { dec, json, type Row } from './rows.js';
-import { act, allow, insert, invalid, moneyOf, nextNumber, oneOr404, pick, routes, rowOr404, staff } from './shared.js';
+import { act, allow, column, insert, invalid, moneyOf, nextNumber, oneOr404, pick, routes, rowOr404, staff } from './shared.js';
 
 /** Estimates, review, catalog and rates, record-only payments (spec §9.1, §10.3, §11, §14.1). */
 
@@ -400,7 +400,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       const need = cmd === 'accept' ? 'estimate.accept' : 'estimate.request_review';
       await projectAccess(sql, user, v.project_id, need);
     }
-    const owners = async () => (await many<{ user_id: string }>(sql, `select user_id from project_members where project_id = $1 and role in ('owner', 'manager')`, [v.project_id])).map((x) => x.user_id);
+    const owners = () => column(sql, `select user_id from project_members where project_id = $1 and role in ('owner', 'manager')`, [v.project_id]);
     const to = estimateMachine.next(v.state, cmd);
     const extra: string[] = []; const xp: unknown[] = [];
 

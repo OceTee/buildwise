@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { ZodType } from 'zod';
 import { formatMoney, orderMachine, type OrderCommand, type StaffRole } from '@bw/domain';
-import { count, iso, one, type Sql } from '../db/database.js';
+import { count, iso, many, one, type Sql } from '../db/database.js';
 import { idParams, route, type RouteDef, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, notFound, publish } from '../platform/platform.js';
 import { day, json, q3, type Row } from './rows.js';
@@ -40,6 +40,9 @@ export async function insert(sql: Sql, table: string, row: Record<string, unknow
   const values = cols.map(([, cast], i) => `$${i + 1}${cast ? `::${cast}` : ''}`);
   await sql.query(`insert into ${table} (${cols.map(([c]) => c).join(', ')}) values (${values.join(', ')})`, Object.values(row).map((v) => v ?? null));
 }
+
+/** The first column of every row. */
+export const column = async (sql: Sql, text: string, params: unknown[]) => (await many(sql, text, params)).map((r) => Object.values(r)[0] as string);
 
 /** The query's first row, or a 404 naming `what`. */
 export async function oneOr404(sql: Sql, text: string, params: unknown[], what: string): Promise<Row> {

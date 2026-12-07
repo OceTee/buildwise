@@ -6,7 +6,7 @@ import { clientOf, type Actor, type Services } from '../http/route.js';
 import { ApiError, badRequest, conflict, forbidden, loadSharp, notFound, notify, publish, sha256, signFileToken, sniffType, unprocessable, verifyFileToken } from '../platform/platform.js';
 import { projectAccess, type ProjectAccess } from './projects.js';
 import { day, json, type Row } from './rows.js';
-import { act, insert, invalid, nextNumber, oneOr404, pick, routes, rowOr404 } from './shared.js';
+import { act, column, insert, invalid, nextNumber, oneOr404, pick, routes, rowOr404 } from './shared.js';
 import { inBackground } from '../platform/background.js';
 // Background work lives in platform/background.ts; re-exported for existing callers.
 export { drainBackground } from '../platform/background.js';
@@ -167,8 +167,8 @@ async function finishRevision(sql: Sql, revisionId: string) {
     const n = (await sql.query(`update measurements set potentially_affected = true where revision_id = $1 and deleted_at is null returning id`, [r.supersedes_revision_id])).rows.length;
     await publish(sql, 'DocumentRevisionSuperseded', { ...pick(r, 'project_id document_id'), oldRevisionId: r.supersedes_revision_id, newRevisionId: revisionId, affectedMeasurements: n });
     if (n) {
-      const reviewers = await many<{ user_id: string }>(sql, `select user_id from project_members where project_id = $1 and role in ('owner', 'manager', 'reviewer')`, [r.project_id]);
-      await notify(sql, reviewers.map((x) => x.user_id), { kind: 'revision_superseded', title: 'A drawing was revised', body: `${n} measurement(s) on the previous revision may be affected.`, link: `/projects/${r.project_id}/documents/${r.document_id}` });
+      const reviewers = await column(sql, `select user_id from project_members where project_id = $1 and role in ('owner', 'manager', 'reviewer')`, [r.project_id]);
+      await notify(sql, reviewers, { kind: 'revision_superseded', title: 'A drawing was revised', body: `${n} measurement(s) on the previous revision may be affected.`, link: `/projects/${r.project_id}/documents/${r.document_id}` });
     }
   }
   await publish(sql, 'DocumentRevisionIssued', { ...pick(r, 'project_id document_id'), revisionId });
@@ -429,7 +429,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
       assignee_user_id: body.assigneeUserId, due_date: body.dueDate, created_by: user.id,
     });
     await insert(sql, 'rfi_entries', { id: uuidv7(), rfi_id: id, project_id: params.id, kind: 'question', body: body.question, author: user.id });
-    const notifyIds = body.assigneeUserId ? [body.assigneeUserId] : (await many<{ user_id: string }>(sql, `select user_id from project_members where project_id = $1 and role in ('owner', 'manager') and user_id <> $2`, [params.id, user.id])).map((x) => x.user_id);
+    const notifyIds = body.assigneeUserId ? [body.assigneeUserId] : await column(sql, `select user_id from project_members where project_id = $1 and role in ('owner', 'manager') and user_id <> $2`, [params.id, user.id]);
     await notify(sql, notifyIds, { kind: 'rfi', title: `RFI ${n}: ${body.subject}`, body: body.question.slice(0, 160), link: `/projects/${params.id}/rfis/${id}` });
     await publish(sql, 'RfiRaised', { projectId: params.id, rfiId: id });
     return { id, number: n };

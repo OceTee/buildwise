@@ -14,7 +14,7 @@ import { clientPolicy } from './supplier-lists.js';
 import { contractCloseCheck, createFirstRevision } from './contracts.js';
 import { createPackage, packageOf, packageInput, openTender, tenderClientExtras, tenderComparisonExtras, tenderProviderExtras, type PackageBody } from './tenders.js';
 import { day, dec, json, today, type Row } from './rows.js';
-import { act, allow, fresh, insert, invalid, manages, moneyOf, nextNumber, oneOr404, orderRef, pick, ref, required, routes, rowOr404, staff, totalDisplays, totalStrings } from './shared.js';
+import { act, allow, column, fresh, insert, invalid, manages, moneyOf, nextNumber, oneOr404, orderRef, pick, ref, required, routes, rowOr404, staff, totalDisplays, totalStrings } from './shared.js';
 import { toLine } from './estimates.js';
 
 /** Structured procurement (spec §3.17, §9.2–§9.4, §10.4 steps 1–7, §13.1, §13.5, §14.1). */
@@ -111,8 +111,7 @@ export const tellRfqOwner = (sql: Sql, r: Row, title: string, body: string) =>
 const linesHash = (lines: RfqLine[], deadline: string, notes: string | null) => sha256(canonicalJson({ lines: lines.map((l) => ({ ...l, quantity: formatDec(l.quantity) })), deadline, notes }));
 
 export async function invitedOrgs(sql: Sql, rfqId: string, exceptDeclined = false) {
-  return (await many<{ provider_org_id: string }>(sql, `select provider_org_id from rfq_invitations where rfq_id = $1 and state not in ('revoked'${exceptDeclined ? `, 'declined'` : ''})`, [rfqId]))
-    .map((x) => x.provider_org_id);
+  return column(sql, `select provider_org_id from rfq_invitations where rfq_id = $1 and state not in ('revoked'${exceptDeclined ? `, 'declined'` : ''})`, [rfqId]);
 }
 
 type Side = { side: 'client'; access: ProjectAccess } | { side: 'provider'; orgId: string; invitation: Row };
@@ -130,7 +129,7 @@ export async function sideOf(sql: Sql, user: Actor, rfq: Row): Promise<Side> {
 async function categoryInfo(sql: Sql, slug: string) {
   const def = await categoryDef(sql, slug).catch(() => null);
   if (!def) throw invalid('Choose a marketplace category.', 'categorySlug', 'Unknown category.');
-  const children = (await many<{ slug: string }>(sql, `select slug from categories where parent_slug = $1 and status = 'active'`, [slug])).map((r) => r.slug);
+  const children = await column(sql, `select slug from categories where parent_slug = $1 and status = 'active'`, [slug]);
   return { slug, ...pick(def, 'name listingType'), slugs: [slug, ...children], rfqType: rfqTypeFor(slug, def.listingType) };
 }
 
