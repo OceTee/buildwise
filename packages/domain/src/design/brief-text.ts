@@ -5,7 +5,7 @@ import { cleanCounts, type HomeRoomKey, type RoomCounts } from '../home-rooms';
 import { parsePlotSize } from './brief';
 import type { DesignBrief, Plot, RoofFinish, RoofKind } from './types';
 
-/** Extra rooms in a person's own words, beyond those read as features of any building. */
+/** Extra rooms in a person's own words. */
 const HOME_WORDS: [FeatureKey, RegExp][] = [
   ['studio', /(?:podcast|content|recording|photo|youtube|music) (?:studio|room)/], ['workshop', /workshop|craft room|sewing room|hobby room/],
   ['playroom', /play ?room|kids'? room/], ['visitors-lounge', /ante ?-?room|visitors'? ?(?:lounge|parlou?r|sitting room)/], ['pantry', /pantry/],
@@ -25,26 +25,24 @@ const NUMBER_WORDS: Record<string, number> = {
 };
 const NUM = `(\\d+|${Object.keys(NUMBER_WORDS).join('|')})`;
 
-/** "All ensuite", "every room with its own toilet", "one bathroom per room": a bathroom for each bedroom. */
+/** "All ensuite", "one bathroom per room": a bathroom for each bedroom. */
 const EVERY_ROOM_ENSUITE = [
   /\b(?:all|every|each)(?: the| of the)?(?: (?:bed)?rooms?)?(?: (?:is|are|be|to be|should be|must be|being|get|gets|has|have|having|with))?(?: (?:its|their|his|her) own)? (?:en-?suites?|en suite)\b/,
   /\ben-?suites? (?:all through|throughout|for (?:all|every|each))\b/,
   /\b(?:all|every|each) (?:bed)?rooms? (?:with|has|have|having|get|gets|to have|should have|must have)(?: (?:its|their|an?|his|her))?(?: own)? (?:toilets?|bathrooms?|baths?)\b/,
   /\b(?:one|1|a) (?:toilet|bathroom|bath)s? (?:per|for each|for every|in each|in every) (?:bed)?rooms?\b/,
 ];
-/** Bathrooms to share, or only the master ensuite. */
 const SHARED_BATHROOMS = [
   /\bshar(?:e|ed|ing) (?:an? |one |the |\d )?(?:bath ?rooms?|toilets?|baths?)\b/,
   /\bonly (?:the )?(?:master|main)(?: bed ?room)? (?:is |to be |should be )?(?:an? )?(?:en-?suite|self[- ]contained)\b/,
   /\b(?:en-?suite|toilet|bath ?room) (?:for|in) (?:the )?(?:master|main)(?: bed ?room)? only\b/,
 ];
-/** A kitchen behind its own walls. */
 const CLOSED_KITCHEN = [
   /\b(?:closed|enclosed|separate|walled)(?:[- ]off)? kitchen\b/,
   /\bkitchen (?:closed off|behind (?:its own )?walls?|separate(?:d)? from|with (?:its own )?(?:walls?|door))/,
 ];
 
-/** Building types recognised in plain words, most specific first. */
+/** Most specific first. */
 const TYPE_WORDS: [BuildingType, RegExp][] = [
   ['mixed-use', /\b(mixed[- ]use|shops? (?:below|downstairs|on the ground floor)|(?:flats|apartments|offices) (?:above|upstairs|on top of) (?:the )?shops)\b/],
   ['hotel', /\b(hotel|guest ?house|motel|hostel|lodge|inn|short[- ]let)\b/],
@@ -59,7 +57,7 @@ const TYPE_WORDS: [BuildingType, RegExp][] = [
   ['apartments', /\b(block of (?:flats|apartments)|apartment (?:block|building|complex)|blocks? of \d+ flats|\d+ flats|apartments|\d+ units)\b/],
 ];
 
-/** What the units of each type are called, and whether a total is shared between floors. */
+/** What each type's units are called, and whether a total is shared between floors. */
 const UNIT_WORDS: Partial<Record<BuildingType, [string, boolean]>> = {
   hotel: ['(?:guest )?rooms?|keys|suites', true], apartments: ['flats|apartments|units', true], shops: ['shops|stores|lock[- ]?ups|stalls', true],
   'mixed-use': ['shops|stores|lock[- ]?ups', false], school: ['classrooms?', true], clinic: ['consulting rooms?|wards?', false],
@@ -75,12 +73,11 @@ const FEATURE_WORDS: [FeatureKey, RegExp][] = [
   ['lab', /\b(lab|labs|laboratory)\b/], ['pharmacy', /\bpharmacy\b/], ['upper-offices', /\boffices (?:above|upstairs)\b/],
 ];
 
-/** A rule-based reading of what someone typed (no AI, or as a cross-check): it fills only what the words clearly say. */
+/** A rule-based reading of what someone typed: only what the words clearly say. */
 export function readBriefText(text: string): BriefReading {
   const t = ` ${text.toLowerCase().replace(/[‐–—]/g, '-')} `;
   const brief: Partial<DesignBrief> = {};
   const has = (re: RegExp) => re.test(t);
-  /** The value of the first row whose words appear. */
   const firstOf = <T>(rows: [RegExp, T][]) => rows.find(([re]) => has(re))?.[1];
   const without = (what: string) => has(new RegExp(`\\b${DROP_WORDS} (?:the |a |an )?(?:${what})\\b`));
   const num = (s: string) => NUMBER_WORDS[s] ?? Number(s);
@@ -96,7 +93,6 @@ export function readBriefText(text: string): BriefReading {
   // "5 toilets" counts them all: the ensuites and the guest toilet first, the rest shared.
   const baths = t.match(/(\d|one|two|three|four)\s*-?\s*bath(?:room)?s?\b(?! (?:per|for each|for every|in each|in every))/);
   const toilets = t.match(/(\d|one|two|three|four|five|six)\s*-?\s*(?:toilets?|wcs?)\b(?! (?:per|for each|for every|in each|in every|down|up))/);
-  // Fewer bathrooms than bedrooms, or bathrooms to share, says that not every bedroom has its own.
   if (baths && !everyRoom) {
     const n = num(baths[1]!);
     if (brief.bedrooms && n >= brief.bedrooms) { brief.allEnsuite = true; brief.ensuite = true; }
@@ -117,7 +113,6 @@ export function readBriefText(text: string): BriefReading {
   else if (has(/\b(bungalow|single[- ]stor(?:e)?y)\b/)) brief.storeys = 1;
   if (!type && has(/\bbungalow\b/)) brief.type = 'bungalow';
   if (!type && has(/\bduplex\b/)) brief.type = 'duplex';
-  // How big: rooms, flats, shops, classrooms, seats or floor area, as the type counts it.
   const count = (re: string) => { const m = t.match(new RegExp(`\\b${NUM}\\s*-?\\s*(?:${re})\\b`)); return m ? num(m[1]!) : undefined; };
   const [words, shared] = (type && UNIT_WORDS[type]) || [];
   let units = words === undefined ? undefined : count(words);
@@ -129,14 +124,12 @@ export function readBriefText(text: string): BriefReading {
   const dropped = (what: string) => has(new RegExp(`\\b${DROP_WORDS} (?:the |a |an |any )?(?:${what})`));
   for (const [k, re] of HOME_WORDS) if (has(re) && !dropped(re.source)) found.push(k);
   if (found.length) brief.features = [...new Set(found)];
-  // "Two studies", "3 home offices": how many, when more than one.
   const counts: RoomCounts = {};
   for (const [k, words] of COUNT_WORDS) { const n = count(words) ?? 0; if (n > 1) counts[k] = n; }
   if (Object.keys(counts).length) brief.counts = cleanCounts(counts);
   if (counts.store || has(/\bstore ?rooms?\b/)) brief.store = true;
   if (has(/\bopen[- ]plan\b/)) brief.kitchen = 'open';
   else if (CLOSED_KITCHEN.some(has)) { brief.kitchen = 'closed'; brief.kitchenWalls = true; }
-  // "Remove the study", "no study", "we don't need a study" take it out; otherwise naming it asks for one.
   if (without('study|home office')) brief.study = false;
   else if (has(/\b(study|studies|home offices?)\b/) || (!type && has(/\boffice\b/))) brief.study = true;
   if (SHARED_BATHROOMS.some(has) && !everyRoom) brief.allEnsuite = false;
@@ -158,7 +151,8 @@ export function readBriefText(text: string): BriefReading {
   if (cars) brief.parking = num(cars[1]!);
   else if (has(/\b(garage|parking|car port|carport)\b/)) brief.parking = 1;
   const style = firstOf<DesignBrief['style']>([
-    [/\b(modern|contemporary|minimalist)\b/, 'modern'], [/\b(classic|traditional|colonial)\b/, 'classic'], [/\b(tropical|veranda|verandah|breezy)\b/, 'tropical'],
+    [/\b(modern|contemporary|minimalist)\b/, 'modern'], [/\b(classic|traditional|colonial)\b/, 'classic'],
+    [/\b(tropical|veranda|verandah|breezy)\b/, 'tropical'],
   ]);
   if (style) brief.style = style;
   const plot = parsePlotSize(t);

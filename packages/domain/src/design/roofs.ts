@@ -1,18 +1,16 @@
-/** Roofs: each block's roof planes in 3D, joined into L- and T-shaped roofs where wings meet. */
-
 import { lap } from '../geom';
 import type { Block, Design, Rect, Roof } from './types';
 
 type Ends = { x0: boolean; x1: boolean; y0: boolean; y1: boolean };
 export type RoofPlane = [number, number, number][];
 
-/** True for an upright face (a gable end or an infill wall under a roof), as opposed to a roof slope. */
+/** True for an upright face (a gable end or infill wall), not a slope. */
 export function isVerticalPlane(p: RoofPlane): boolean {
   const n = normal(p);
   return Math.abs(n[2]) < 1e-6 * Math.max(1, Math.hypot(n[0], n[1]));
 }
 function normal(p: RoofPlane): [number, number, number] {
-  // Newell's method: robust for any planar polygon.
+  // Newell's method.
   let nx = 0, ny = 0, nz = 0;
   for (let i = 0; i < p.length; i++) {
     const [x1, y1, z1] = p[i]!; const [x2, y2, z2] = p[(i + 1) % p.length]!;
@@ -20,19 +18,14 @@ function normal(p: RoofPlane): [number, number, number] {
   }
   return [nx, ny, nz];
 }
-/** Area of a planar polygon in 3D. */
 export function planeArea(p: RoofPlane): number { const n = normal(p); return Math.hypot(n[0], n[1], n[2]) / 2; }
 
-/** Effective pitch of a roof: shed and butterfly roofs stay shallow. */
+/** Shed and butterfly roofs stay shallow. */
 export function roofPitchDeg(r: Pick<Roof, 'kind' | 'pitchDeg'>): number {
   return r.kind === 'shed' || r.kind === 'butterfly' ? Math.min(r.pitchDeg, 12) : r.pitchDeg;
 }
 
-/**
- * Roof planes per block, each a list of 3D points (x, y plan; z up). Where two wings meet, the one whose ridge runs into
- * the join carries on into the other roof as far as its ridge line (an L- or T-shaped roof, meeting in a valley).
- * Upright faces (gable ends, infill walls under shed and butterfly roofs) are included: see `isVerticalPlane`.
- */
+/** Roof planes per block (x, y plan; z up), upright faces included. Where wings meet, one roof runs on into the other (a valley). */
 export function roofParts(d: Design): { blockId: string; planes: RoofPlane[] }[] {
   if (d.roof.kind === 'flat') return [];
   const span = (b: Block) => (b.ridge === 'x' ? b.d : b.w);
@@ -51,7 +44,7 @@ export function roofParts(d: Design): { blockId: string; planes: RoofPlane[] }[]
       }
       const yJoin = (y0 || y1) && alongX, xJoin = (x0 || x1) && alongY;
       if (!yJoin && !xJoin) continue;
-      // The wing whose ridge runs into the join carries on into the other roof; if both or neither do, the narrower.
+      // The wing whose ridge runs into the join carries on; if both or neither do, the narrower.
       const endOn = (k: Block) => (yJoin ? k.ridge === 'y' : k.ridge === 'x');
       const extends_ = endOn(b) !== endOn(o) ? endOn(b) : span(b) < span(o) - 1e-6 || (Math.abs(span(b) - span(o)) < 1e-6 && b.id > o.id);
       if (!extends_ || d.roof.kind === 'hidden') continue; // a concealed roof stays inside its own parapets
@@ -65,15 +58,11 @@ export function roofParts(d: Design): { blockId: string; planes: RoofPlane[] }[]
   });
 }
 
-/** Every roof plane, all blocks together. */
 export function roofPlanes(d: Design): RoofPlane[] { return roofParts(d).flatMap((p) => p.planes); }
 
 const overlaps = (a: number, la: number, b: number, lb: number) => lap(a, a + la, b, b + lb) > 0.3;
 
-/**
- * One block's roof, built in a local frame (u along the ridge, v across it). `fp` is the roofed rectangle (it may run on
- * into a neighbouring wing), `wall` the block's own walls; ends marked inner sit inside another roof (no overhang).
- */
+/** One block's roof in a local frame (u along the ridge): `fp` the roofed rectangle, `wall` its walls; inner ends get no overhang. */
 function blockRoof(fp: Rect, wall: Rect, ridge: 'x' | 'y', z: number, roof: Roof, inner: Ends): RoofPlane[] {
   const kind = roof.kind;
   const o = kind === 'hidden' ? 0 : roof.overhangM;
@@ -97,9 +86,7 @@ function blockRoof(fp: Rect, wall: Rect, ridge: 'x' | 'y', z: number, roof: Roof
     ];
   };
   const zr = z + half * t;
-  // An upright wall at v along the block's own walls, up to the roof slope `at`.
   const side = (v: number, at: (v: number) => number): RoofPlane => [P(wu0, v, z), P(wu1, v, z), P(wu1, v, at(v)), P(wu0, v, at(v))];
-  // The two eaves and the two ends, each with the inward step `s` from it.
   const eaves = (d: number) => [[v0, d], [v1, -d]] as const, ends = (d: number) => [[u0, d], [u1, -d]] as const;
   switch (kind) {
     case 'flat': return [];
@@ -107,11 +94,12 @@ function blockRoof(fp: Rect, wall: Rect, ridge: 'x' | 'y', z: number, roof: Roof
     case 'hip': case 'hidden':
       return hip(u0, u1, v0, v1, z, t);
     case 'dutch': {
-      // A hip cut halfway up, with a small upright gable (gablet) above the cut at each end.
+      // A hip cut halfway up, with a gablet above the cut at each end.
       const fh = half * 0.5; const zf = z + fh * t;
       if (u1 - u0 < 2 * fh + 0.6) return hip(u0, u1, v0, v1, z, t);
       return [
-        ...eaves(fh).map(([v, s]): RoofPlane => [P(u0, v, z), P(u1, v, z), P(u1 - fh, v + s, zf), P(u1 - fh, vm, zr), P(u0 + fh, vm, zr), P(u0 + fh, v + s, zf)]),
+        ...eaves(fh).map(([v, s]): RoofPlane => [
+          P(u0, v, z), P(u1, v, z), P(u1 - fh, v + s, zf), P(u1 - fh, vm, zr), P(u0 + fh, vm, zr), P(u0 + fh, v + s, zf)]),
         ...ends(fh).map(([u, s]): RoofPlane => [P(u, v0, z), P(u, v1, z), P(u + s, v1 - fh, zf), P(u + s, v0 + fh, zf)]),
         ...ends(fh).map(([u, s]): RoofPlane => [P(u + s, v0 + fh, zf), P(u + s, v1 - fh, zf), P(u + s, vm, zr)]),
       ];
@@ -127,7 +115,6 @@ function blockRoof(fp: Rect, wall: Rect, ridge: 'x' | 'y', z: number, roof: Roof
       ];
     }
     case 'shed': {
-      // One slope rising across the span; the walls under it are built up to meet it.
       const at = (v: number) => z + (v - v0) * t;
       return [
         [P(u0, v0, z), P(u1, v0, z), P(u1, v1, at(v1)), P(u0, v1, at(v1))],
@@ -136,7 +123,7 @@ function blockRoof(fp: Rect, wall: Rect, ridge: 'x' | 'y', z: number, roof: Roof
       ];
     }
     case 'butterfly': {
-      // Two slopes falling to a central valley gutter; the walls rise to meet the high outer edges.
+      // Two slopes falling to a central valley gutter.
       const at = (v: number) => z + Math.abs(v - vm) * t; const zh = z + half * t;
       return [
         ...[v0, v1].map((v): RoofPlane => [P(u0, v, zh), P(u1, v, zh), P(u1, vm, z), P(u0, vm, z)]),

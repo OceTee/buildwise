@@ -1,5 +1,3 @@
-/** Where a building may stand: the building lines, the ground the person chose, and room sizes scaled to it. */
-
 import { isHouse } from '../building';
 import { r2, r3 } from '../num';
 import { parkingDepthFor } from '../parking';
@@ -7,7 +5,6 @@ import { normaliseBrief } from './brief';
 import { programme, type Item } from './programme';
 import { DEFAULT_DESIGN_CONFIG, HABITABLE, type DesignBrief, type DesignConfig, type Plot, type Rect, type RoomKind } from './types';
 
-/** The land that may be built on, inside the setbacks. */
 export function buildingLines(plot: Plot, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): Rect {
   const sb = cfg.setbacksM;
   return { x: sb.side, y: sb.front, w: plot.widthM - 2 * sb.side, d: plot.depthM - sb.front - sb.rear };
@@ -18,7 +15,6 @@ export function sizedConfig(plot: Plot, brief: DesignBrief, cfg: DesignConfig, f
   // Without a chosen area, the rooms follow the brief's own room scale (a floor-area range, a resize, the ladder).
   if (!brief.site) return brief.roomScale ? scaleRooms(cfg, brief.roomScale) : cfg;
   const zone = siteFrame(plot, brief, cfg).envelope; if (zone.w < 4 || zone.d < 4) return cfg;
-  // What the programme takes on its largest floor, with walls, halls and the stair.
   const floorArea = (f: { front: Item[]; rear: Item[] }) =>
     [...f.front, ...f.rear].reduce((s, i) => s + (i.fixedW ? i.fixedW * cfg.stair.minRunM : i.target), 0);
   const natural = Math.max(...programme(cfg, brief).map(floorArea)) * 1.24;
@@ -26,7 +22,7 @@ export function sizedConfig(plot: Plot, brief: DesignBrief, cfg: DesignConfig, f
   return Math.abs(k - 1) < 0.04 ? { ...cfg, sizeScale: 1 } : scaleRooms(cfg, k);
 }
 
-/** The rules with every room `k` times its usual size (never under its minimum); halls grow a little with them. */
+/** Every room `k` times its usual size (never under its minimum); halls grow a little. */
 export function scaleRooms(cfg: DesignConfig, k: number): DesignConfig {
   const s = k > 1 ? Math.sqrt(k) : 1;
   const rooms = Object.fromEntries(Object.entries(cfg.rooms).map(([kind, r]) => {
@@ -46,7 +42,6 @@ export function siteFrame(plot: Plot, brief: DesignBrief, cfg: DesignConfig) {
   const front = pos === 'front' || pos === 'under' || (pos === 'auto' && brief.parking <= 4);
   const parkDepth = !brief.parking || !front ? 0
     : brief.parking <= 2 ? cfg.parking.depthM + 0.5 : parkingDepthFor(brief.parking, envelope.w, cfg.parking);
-  // The building lines cut to the box from (x0, y0) to (x1, y1).
   const clip = (x0: number, y0: number, x1: number, y1: number): Rect => {
     const x = r2(Math.max(envelope.x, x0)), y = r2(Math.max(envelope.y, y0));
     return { x, y, w: r2(Math.min(envelope.x + envelope.w, x1) - x), d: r2(Math.min(envelope.y + envelope.d, y1) - y) };
@@ -66,7 +61,6 @@ export function siteFrame(plot: Plot, brief: DesignBrief, cfg: DesignConfig) {
   return { envelope, fy0: r2(Math.max(envelope.y, parkDepth)) };
 }
 
-/** The buildable area inside the setbacks, and the front depth kept for parking. */
 export function siteLimits(
   plot: Plot, brief: Partial<DesignBrief>, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG,
 ): { envelope: Rect; forecourtY: number } {
