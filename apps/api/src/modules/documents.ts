@@ -236,7 +236,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     const docId = uuidv7(); const revId = uuidv7();
     await insert(sql, 'documents', {
       id: docId, project_id: params.id, doc_type: body.docType, discipline: body.discipline,
-      number: body.number ?? null, title: body.title, restricted: body.restricted, created_by: user.id,
+      number: body.number, title: body.title, restricted: body.restricted, created_by: user.id,
     });
     await insert(sql, 'document_revisions', newRevision(revId, docId, params.id, body, user.id));
     await act(sql, user.id, 'document.created', 'Document', docId, { metadata: { projectId: params.id } });
@@ -389,7 +389,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     await insert(sql, 'measurements', {
       id, project_id: r.project_id, revision_id: r.id, ...pick(body, 'page kind label layer'),
       'geometry::jsonb': JSON.stringify({ points: body.points, count: body.count ?? null, depth: body.depth ?? null }),
-      value: formatDec(res.value), unit: res.unit, derivation: res.derivation, calibration_id: c?.id ?? null, author: user.id,
+      value: formatDec(res.value), unit: res.unit, derivation: res.derivation, calibration_id: c?.id, author: user.id,
     });
     const m = (await one(sql, `select m.*, u.display_name from measurements m join users u on u.id = m.author where m.id = $1`, [id]))!;
     return measurementView(m);
@@ -439,9 +439,9 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     const n = await nextNumber(sql, 'rfis', 'project_id', params.id);
     const id = uuidv7();
     await insert(sql, 'rfis', {
-      id, project_id: params.id, number: n, subject: body.subject, revision_id: body.revisionId ?? null,
-      page: body.page ?? null, measurement_id: body.measurementId ?? null, estimate_line_id: body.estimateLineId ?? null,
-      assignee_user_id: body.assigneeUserId ?? null, due_date: body.dueDate ?? null, created_by: user.id,
+      id, project_id: params.id, number: n, subject: body.subject, revision_id: body.revisionId,
+      page: body.page, measurement_id: body.measurementId, estimate_line_id: body.estimateLineId,
+      assignee_user_id: body.assigneeUserId, due_date: body.dueDate, created_by: user.id,
     });
     await insert(sql, 'rfi_entries', { id: uuidv7(), rfi_id: id, project_id: params.id, kind: 'question', body: body.question, author: user.id });
     const notifyIds = body.assigneeUserId ? [body.assigneeUserId] : (await many<{ user_id: string }>(sql, `select user_id from project_members where project_id = $1 and role in ('owner', 'manager') and user_id <> $2`, [params.id, user.id])).map((x) => x.user_id);

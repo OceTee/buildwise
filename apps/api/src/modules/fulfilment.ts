@@ -52,7 +52,7 @@ type Loaded = Awaited<ReturnType<typeof loadFulfilment>>;
 function invoiceInput(inv: Row, ilRows: Row[]): InvoiceInput {
   return {
     lines: ilRows.filter((l) => l.invoice_id === inv.id).map((l) => ({ ...pick(l, 'line_key description unit'), quantity: dec(l.quantity), unitPriceMinor: BigInt(l.unit_price_minor), taxRatePct: Number(l.tax_rate_pct) })),
-    deliveryMinor: BigInt(inv.delivery_minor), deliveryTaxRatePct: Number(inv.delivery_tax_rate_pct), statedTotalMinor: BigInt(inv.stated_total_minor),
+    ...pick(inv, 'delivery_minor:big delivery_tax_rate_pct:num stated_total_minor:big'),
   };
 }
 /** Invoices billed before this one (submission order), which its quantities and delivery charge add to. */
@@ -64,11 +64,10 @@ function priorInvoices(f: Loaded, inv: Row | null): PriorInvoice[] {
 /** The stored form of a match: quantities as decimals, money as minor-unit strings. */
 function matchJson(m: ThreeWayMatch) {
   return {
-    status: m.status, notes: m.notes, expectedMinor: String(m.expectedMinor), statedTotalMinor: String(m.statedTotalMinor), totals: totalStrings(m.totals),
+    ...pick(m, 'status notes expectedMinor:str statedTotalMinor:str'), totals: totalStrings(m.totals),
     lines: m.lines.map((l) => ({
-      ...pick(l, 'lineKey description unit'), ordered: q3(l.ordered), received: q3(l.received), accepted: q3(l.accepted), awaitingInspection: q3(l.awaitingInspection),
-      previouslyInvoiced: q3(l.previouslyInvoiced), invoiced: q3(l.invoiced), orderUnitPriceMinor: l.orderUnitPriceMinor == null ? null : String(l.orderUnitPriceMinor),
-      invoiceUnitPriceMinor: String(l.invoiceUnitPriceMinor), amountMinor: String(l.amountMinor), variances: l.variances,
+      ...pick(l, 'lineKey description unit ordered:q3 received:q3 accepted:q3 awaitingInspection:q3 previouslyInvoiced:q3 invoiced:q3'), orderUnitPriceMinor: l.orderUnitPriceMinor == null ? null : String(l.orderUnitPriceMinor),
+      ...pick(l, 'invoiceUnitPriceMinor:str amountMinor:str variances'),
     })),
     variances: m.variances.map((v) => ({ ...v, impactMinor: String(v.impactMinor), label: VARIANCE_LABEL[v.kind] })),
   };
@@ -220,9 +219,7 @@ function fulfilmentView(s: Services, side: OrderSide, f: Loaded, payments: Row[]
     inspectionWindowHours: cfg.inspectionWindowHours, returnWindowDays: cfg.returnWindowDays,
     progress: {
       lines: p.lines.map((l) => ({
-        ...pick(l, 'lineKey description unit'), unitLabel: unitLabel(l.unit), priced: l.priced,
-        ordered: q3(l.ordered), inTransit: q3(l.inTransit), received: q3(l.received), awaitingInspection: q3(l.awaitingInspection), accepted: q3(l.accepted), rejected: q3(l.rejected),
-        returned: q3(l.returned), returnPending: q3(l.returnPending), waived: q3(l.waived), netAccepted: q3(l.netAccepted), outstanding: q3(l.outstanding), complete: l.complete,
+        ...pick(l, 'lineKey description unit'), unitLabel: unitLabel(l.unit), ...pick(l, 'priced ordered:q3 inTransit:q3 received:q3 awaitingInspection:q3 accepted:q3 rejected:q3 returned:q3 returnPending:q3 waived:q3 netAccepted:q3 outstanding:q3 complete'),
       })),
       ...pick(p, 'complete anyReceived openDeliveries awaitingInspection openDiscrepancies openReturns'),
     },
@@ -275,7 +272,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     const n = await nextNumber(sql, 'deliveries', 'order_id', o.id);
     const own = { order_id: o.id, project_id: o.project_id, provider_org_id: o.provider_org_id };
     await insert(sql, 'deliveries', {
-      id, ...own, number: n, scheduled_date: body.date, slot_code: body.slot, instructions: body.instructions ?? null, scheduled_by: user.id,
+      id, ...own, number: n, scheduled_date: body.date, slot_code: body.slot, instructions: body.instructions, scheduled_by: user.id,
     });
     let position = 0;
     for (const l of lines) {
@@ -483,7 +480,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     const n = await nextNumber(sql, 'return_requests', 'order_id', o.id);
     const own = { order_id: o.id, project_id: o.project_id, provider_org_id: o.provider_org_id };
     await insert(sql, 'return_requests', {
-      id, ...own, number: n, delivery_id: disc?.deliveryId ?? null, discrepancy_id: disc?.id ?? null, reason: body.reason, requested_by: user.id,
+      id, ...own, number: n, delivery_id: disc?.deliveryId, discrepancy_id: disc?.id, reason: body.reason, requested_by: user.id,
     });
     for (const l of lines) {
       const ol = lineOf(f, l.lineKey)!;
@@ -558,16 +555,15 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     const m = matchOf(s, f, input, null);
     const id = uuidv7();
     const hash = sha256(canonicalJson({
-      kind: 'SupplierInvoice', orderId: o.id, number: body.invoiceNumber, issuedOn: body.issuedOn, dueOn: body.dueOn ?? null, currency: o.currency, statedTotalMinor: String(input.statedTotalMinor),
-      deliveryMinor: String(input.deliveryMinor), deliveryTaxRatePct: input.deliveryTaxRatePct, lines: input.lines.map((l) => ({ ...l, quantity: formatDec(l.quantity), unitPriceMinor: String(l.unitPriceMinor) })),
+      kind: 'SupplierInvoice', orderId: o.id, number: body.invoiceNumber, issuedOn: body.issuedOn, dueOn: body.dueOn ?? null, currency: o.currency, ...pick(input, 'statedTotalMinor:str deliveryMinor:str deliveryTaxRatePct'), lines: input.lines.map((l) => ({ ...l, quantity: formatDec(l.quantity), unitPriceMinor: String(l.unitPriceMinor) })),
     }));
     const state = invoiceMachine.next('submitted', matchCommand('submitted', m)!);
     const own = { order_id: o.id, project_id: o.project_id, provider_org_id: o.provider_org_id };
     await insert(sql, 'supplier_invoices', {
-      id, ...own, invoice_number: body.invoiceNumber, issued_on: body.issuedOn, due_on: body.dueOn ?? null, currency: o.currency,
+      id, ...own, invoice_number: body.invoiceNumber, issued_on: body.issuedOn, due_on: body.dueOn, currency: o.currency,
       delivery_minor: String(input.deliveryMinor), delivery_tax_rate_pct: input.deliveryTaxRatePct, stated_total_minor: String(input.statedTotalMinor),
       'totals::jsonb': JSON.stringify(totalStrings(m.totals)), 'match::jsonb': JSON.stringify(matchJson(m)), match_status: m.status, state,
-      notes: body.notes ?? null, snapshot_hash: hash, submitted_by: user.id,
+      notes: body.notes, snapshot_hash: hash, submitted_by: user.id,
     });
     let position = 0;
     for (const l of input.lines) {
@@ -632,8 +628,8 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     await insert(sql, 'payment_records', {
       id, project_id: o.project_id, payee: org?.name ?? 'Supplier',
       description: `${orderRef(o)}${inv ? `, invoice ${inv.invoice_number}` : ''}${ms ? `, milestone ${ms.title}` : ''}`, amount_minor: String(minor),
-      currency: o.currency, paid_on: body.paidOn, method: body.method, reference: body.reference ?? null, proof_revision_id: body.proofRevisionId ?? null,
-      recorded_by: user.id, order_id: o.id, supplier_invoice_id: inv?.id ?? null, milestone_id: ms?.id ?? null,
+      currency: o.currency, paid_on: body.paidOn, method: body.method, reference: body.reference, proof_revision_id: body.proofRevisionId,
+      recorded_by: user.id, order_id: o.id, supplier_invoice_id: inv?.id, milestone_id: ms?.id,
     });
     await tellProvider(sql, o, 'The client recorded a payment', `${ref('PO', o.number)}: ${money(minor, o.currency).display} on ${body.paidOn}. Confirm when you have received it.`);
     await publish(sql, 'PaymentRecorded', { projectId: o.project_id, orderId: o.id, paymentRecordId: id });

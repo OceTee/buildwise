@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { CASE_TYPE_KEYS, type CaseType, awardBlockers, canonicalJson, checkLabel, compareQuotes, distanceKm, estimateCanFeedRfq, findArea, formatDec, invitationMachine, LIVE_QUOTE_STATES, matchProviders, quoteStateAt, rfqStateAt, MATURITY, orderMachine, ORDER_ACTOR, parseMajor, quoteMachine, quoteTotals, quoteLineAmount, RECORD_ONLY_PAYMENT_NOTICE, rfqChanges, rfqLineFromQuoteRequest, rfqLinesFromEstimate, rfqMachine, rfqScopeLabel, rfqTypeFor, REVIEW_DIMENSIONS, TRANSACTION_REVIEW_NOTICE, unitLabel, UNITS, uuidv7, VERIFICATION_STATEMENT, EMPTY_TENDER_RESPONSE, pricesSealed, responseNotes, responseProblems, SOURCING_MODE_LABELS, SOURCING_MODES, sourcingScreen, withdrawalBlocker, type SealState, type SourcingMode, type TenderResponse, type CheckRecord, type CheckType, type ComparisonQuote, type Maturity, type MatchResult, type OrderCommand, type ProviderCandidate, type QuoteLineInput, type QuoteTerms, type RfqCommand, type RfqLine, STAFF_ACCESS, quoteProblems } from '@bw/domain';
-import { iso, many, one, type Sql } from '../db/database.js';
+import { count, iso, many, one, type Sql } from '../db/database.js';
 import { type Actor, type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notFound, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { categoryDef } from './listings.js';
@@ -112,7 +112,7 @@ async function insertLines(sql: Sql, rfqId: string, projectId: string, versionId
   for (const l of lines) {
     await insert(sql, 'rfq_lines', {
       id: uuidv7(), rfq_version_id: versionId, rfq_id: rfqId, project_id: projectId, line_key: l.lineKey, ...pick(l, 'position section description specification unit'), quantity: formatDec(l.quantity),
-      pack_value: l.pack?.value ?? null, pack_unit: l.pack?.unit ?? null, 'provenance::jsonb': JSON.stringify(l.provenance),
+      pack_value: l.pack?.value, pack_unit: l.pack?.unit, 'provenance::jsonb': JSON.stringify(l.provenance),
     });
   }
 }
@@ -359,7 +359,7 @@ export function qvDomain(v: Row, lines: Row[]): { terms: QuoteTerms; lines: Quot
     },
     lines: lines.map((l) => ({
       ...pick(l, 'rfq_line_key status offered is_substitution substitution_note unit'),
-      quantity: dec(l.quantity), pack: packOf(l), unitPriceMinor: BigInt(l.unit_price_minor), ...pick(l, 'tax_rate_pct:num availability lead_time_days'),
+      quantity: dec(l.quantity), pack: packOf(l), ...pick(l, 'unit_price_minor:big tax_rate_pct:num availability lead_time_days'),
     })),
   };
 }
@@ -517,9 +517,9 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     await insert(sql, 'rfqs', {
       id, project_id: params.id, number: n, title: body.title, rfq_type: tender ? 'trade' : cat.rfqType, category_slug: cat.slug,
       area_code: p.area_code, region_code: p.region_code ?? findArea(s.pack, p.area_code)?.region.code, sourcing_mode: body.sourcingMode,
-      sealed: tender || cfg.sealedByDefault[body.sourcingMode], deadline: at, needed_by: body.neededBy ?? null, notes,
-      scope_maturity: scope.maturity, source_estimate_id: source.estimateId ?? null, source_estimate_version_id: source.versionId ?? null,
-      source_quote_request_id: qr?.id ?? null, currency: p.currency, current_version_id: vid, created_by: user.id, kind: body.kind,
+      sealed: tender || cfg.sealedByDefault[body.sourcingMode], deadline: at, needed_by: body.neededBy, notes,
+      scope_maturity: scope.maturity, source_estimate_id: source.estimateId, source_estimate_version_id: source.versionId,
+      source_quote_request_id: qr?.id, currency: p.currency, current_version_id: vid, created_by: user.id, kind: body.kind,
     });
     await insert(sql, 'rfq_versions', {
       id: vid, rfq_id: id, project_id: params.id, number: 1, change_reason: null,
@@ -707,7 +707,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     });
     await insertLines(sql, r.id, r.project_id, vid, next);
     await sql.query(`update rfqs set current_version_id = $2, current_version_number = $3, deadline = $4, notes = $5, version = version + 1, updated_at = now() where id = $1`, [r.id, vid, number, at, notes]);
-    const marked = (await one<{ n: number }>(sql, `select rfq_mark_needs_revision($1) as n`, [r.id]))!.n;
+    const marked = await count(sql, `select rfq_mark_needs_revision($1) as n`, [r.id]);
     for (const o of await invitedOrgs(sql, r.id, true)) {
       await notifyOrg(sql, o, { kind: 'rfq', title: 'A request for quotes changed', body: `${r.title}: ${body.changeReason}. Review the changes and re-quote.`, link: `/provider/rfqs/${r.id}` });
     }
@@ -800,7 +800,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     await insert(sql, 'orders', {
       id: orderId, project_id: r.project_id, number: n, rfq_id: r.id, quote_id: q.id, quote_version_id: v.id,
       provider_org_id: v.provider_org_id, currency: v.currency, total_minor: gross,
-      'terms::jsonb': JSON.stringify(json<Row>(v.snapshot)), terms_hash: v.snapshot_hash, award_reason: body.reason ?? null,
+      'terms::jsonb': JSON.stringify(json<Row>(v.snapshot)), terms_hash: v.snapshot_hash, award_reason: body.reason,
       awarded_by: user.id, kind: tender ? 'contract' : 'supply', retention_pct: pkg?.retentionPct ?? 0, contract_value_minor: gross,
     });
     await createFirstRevision(sql, { orderId, projectId: r.project_id, providerOrgId: v.provider_org_id, valueMinor: BigInt(gross!), termsHash: v.snapshot_hash, completionDate: pkg?.finishDate ?? null, userId: user.id });
@@ -870,8 +870,8 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       number: (prev?.number ?? 0) + 1, rfq_version_number: r.current_version_number, currency: r.currency,
       delivery_minor: prev?.delivery_minor ?? 0, delivery_tax_rate_pct: prev?.delivery_tax_rate_pct ?? tax,
       valid_until: new Date(Date.now() + cfg.defaultQuoteValidityDays * DAY).toISOString().slice(0, 10),
-      payment_terms: prev?.payment_terms ?? null, warranty: prev?.warranty ?? null, lead_time_days: prev?.lead_time_days ?? null,
-      'exclusions::jsonb': JSON.stringify(prev ? json(prev.exclusions) : []), notes: prev?.notes ?? null, created_by: user.id,
+      payment_terms: prev?.payment_terms, warranty: prev?.warranty, lead_time_days: prev?.lead_time_days,
+      'exclusions::jsonb': JSON.stringify(prev ? json(prev.exclusions) : []), notes: prev?.notes, created_by: user.id,
       'tender_response::jsonb': r.kind === 'tender' ? JSON.stringify(prev?.tender_response ? json(prev.tender_response) : EMPTY_TENDER_RESPONSE) : null,
     });
     let position = 0;
@@ -879,11 +879,11 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       const p = prevLines.find((x) => x.rfq_line_key === l.lineKey);
       await insert(sql, 'quote_lines', {
         id: uuidv7(), quote_version_id: vid, quote_id: quoteId, project_id: r.project_id, provider_org_id: side.orgId,
-        rfq_line_key: l.lineKey, position: ++position, status: p?.status ?? 'priced', offered: p?.offered ?? null,
-        is_substitution: p?.is_substitution ?? false, substitution_note: p?.substitution_note ?? null, unit: p?.unit ?? l.unit,
-        quantity: p && p.unit !== l.unit ? String(p.quantity) : formatDec(l.quantity), pack_value: p?.pack_value ?? l.pack?.value ?? null,
-        pack_unit: p?.pack_unit ?? l.pack?.unit ?? null, unit_price_minor: p?.unit_price_minor ?? 0, tax_rate_pct: p?.tax_rate_pct ?? tax,
-        availability: p?.availability ?? null, lead_time_days: p?.lead_time_days ?? null,
+        rfq_line_key: l.lineKey, position: ++position, status: p?.status ?? 'priced', offered: p?.offered,
+        is_substitution: p?.is_substitution ?? false, substitution_note: p?.substitution_note, unit: p?.unit ?? l.unit,
+        quantity: p && p.unit !== l.unit ? String(p.quantity) : formatDec(l.quantity), pack_value: p?.pack_value ?? l.pack?.value,
+        pack_unit: p?.pack_unit ?? l.pack?.unit, unit_price_minor: p?.unit_price_minor ?? 0, tax_rate_pct: p?.tax_rate_pct ?? tax,
+        availability: p?.availability, lead_time_days: p?.lead_time_days,
       });
     }
     return { quoteId, versionId: vid };
@@ -949,9 +949,9 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     for (const l of parsed) {
       await insert(sql, 'quote_lines', {
         id: uuidv7(), quote_version_id: v.id, quote_id: v.quote_id, project_id: v.project_id, provider_org_id: v.provider_org_id,
-        rfq_line_key: l.rfqLineKey, position: ++position, status: l.status, offered: l.offered ?? null, is_substitution: l.isSubstitution,
-        substitution_note: l.substitutionNote ?? null, unit: l.unit, quantity: l.quantity, pack_value: l.packValue ?? null, pack_unit: l.packUnit ?? null,
-        unit_price_minor: String(l.price), tax_rate_pct: l.taxRatePct, availability: l.availability ?? null, lead_time_days: l.leadTimeDays ?? null,
+        rfq_line_key: l.rfqLineKey, position: ++position, status: l.status, offered: l.offered, is_substitution: l.isSubstitution,
+        substitution_note: l.substitutionNote, unit: l.unit, quantity: l.quantity, pack_value: l.packValue, pack_unit: l.packUnit,
+        unit_price_minor: String(l.price), tax_rate_pct: l.taxRatePct, availability: l.availability, lead_time_days: l.leadTimeDays,
       });
     }
     const response = r.kind === 'tender' ? JSON.stringify({ ...EMPTY_TENDER_RESPONSE, ...(json<TenderResponse>(v.tender_response) ?? {}), ...(body.tenderResponse ?? {}) }) : null;

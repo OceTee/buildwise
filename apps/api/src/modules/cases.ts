@@ -227,7 +227,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
     const id = uuidv7();
     await insert(sql, 'case_evidence', {
       id, case_id: c.id, project_id: c.project_id, provider_org_id: c.provider_org_id, document_revision_id: r.id, document_title: r.title,
-      revision_label: r.revision_label, file_name: r.original_name, sha256: r.sha256, added_by: user.id, added_side: 'client', note: body.note ?? null,
+      revision_label: r.revision_label, file_name: r.original_name, sha256: r.sha256, added_by: user.id, added_side: 'client', note: body.note,
     });
     await logMessage(sql, c, { author: null, role: 'system', body: `The client attached evidence: ${r.original_name}.` });
     await sql.query(`update cases set updated_at = now() where id = $1`, [c.id]);

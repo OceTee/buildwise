@@ -1,11 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { approvalBlockers, can, canonicalJson, contractCloseBlockers, contractFulfilmentCommand, formatMoney, MILESTONE_ACTOR, MILESTONE_NEEDS_REASON, milestoneMachine, milestonePayable, milestoneProblems, nextRevision, OPEN_VARIATION_STATES, parseMajor, RECORD_ONLY_PAYMENT_NOTICE, retentionOf, milestoneScheduleProblems, scheduleSummary, uuidv7, VARIATION_ACTOR, variationLinesTotal, variationMachine, variationProblems, type AwardRevision, type MilestoneCommand, type MilestoneRow, type MilestoneState, type VariationCommand, type VariationLine, type VariationState } from '@bw/domain';
-import { iso, many, one, type Sql } from '../db/database.js';
+import { count, iso, many, one, type Sql } from '../db/database.js';
 import { type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { notifyOrg, orderSide, type OrderSide } from './parties.js';
-import { day, json, type Row } from './rows.js';
+import { json, type Row } from './rows.js';
 import { act, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, orderRef, pick, ref, required, routes, rowOr404 } from './shared.js';
 
 /**
@@ -25,17 +25,17 @@ export async function createFirstRevision(sql: Sql, a: { orderId: string; projec
 
 async function milestonesOf(sql: Sql, orderId: string): Promise<(MilestoneRow & Row)[]> {
   const rows = await many(sql, `select m.*, coalesce((select sum(p.amount_minor) from payment_records p where p.milestone_id = m.id and p.voided_at is null), 0) as paid from order_milestones m where m.order_id = $1 order by m.position`, [orderId]);
-  return rows.map((m) => ({ ...m, id: m.id, title: m.title, amountMinor: BigInt(m.amount_minor), dueDate: day(m.due_date), state: m.state as MilestoneState, paidMinor: BigInt(m.paid) }));
+  return rows.map((m) => ({ ...m, ...pick(m, 'id title amount_minor:big due_date:day'), state: m.state as MilestoneState, paidMinor: BigInt(m.paid) }));
 }
 
 async function currentRevision(sql: Sql, orderId: string): Promise<AwardRevision & { id: string; snapshotHash: string }> {
   const r = (await one(sql, `select * from award_revisions where order_id = $1 order by number desc limit 1`, [orderId]))!;
-  return { id: r.id, number: r.number, valueMinor: BigInt(r.value_minor), ...pick(r, 'time_days completion_date:day variation_id reason snapshot_hash') };
+  return pick(r, 'id number value_minor:big time_days completion_date:day variation_id reason snapshot_hash');
 }
 
 export async function contractCloseCheck(sql: Sql, o: Row) {
   const ms = await milestonesOf(sql, o.id);
-  const open = (await one<{ n: number }>(sql, `select count(*)::int as n from variations where order_id = $1 and state = any($2::text[])`, [o.id, OPEN_VARIATION_STATES]))!.n;
+  const open = await count(sql, `select count(*)::int as n from variations where order_id = $1 and state = any($2::text[])`, [o.id, OPEN_VARIATION_STATES]);
   return { blockers: contractCloseBlockers(o.state, ms, open) };
 }
 
@@ -141,8 +141,8 @@ export function registerContracts(app: FastifyInstance, s: Services) {
     for (const m of parsed) {
       const id = uuidv7(); ids.push(id);
       await insert(sql, 'order_milestones', {
-        id, ...owner(o), position: ++position, title: m.title, description: m.description ?? null,
-        amount_minor: String(m.minor), due_date: m.dueDate ?? null, created_by: user.id,
+        id, ...owner(o), position: ++position, title: m.title, description: m.description,
+        amount_minor: String(m.minor), due_date: m.dueDate, created_by: user.id,
       });
       await insert(sql, 'milestone_events', {
         id: uuidv7(), milestone_id: id, ...owner(o), command: 'create', from_state: null,
@@ -176,7 +176,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
       [m.id, to, body.evidenceNote ?? null, cmd === 'claim', cmd === 'accept', user.id]);
     await insert(sql, 'milestone_events', {
       id: uuidv7(), milestone_id: m.id, order_id: m.order_id, project_id: m.project_id, provider_org_id: m.provider_org_id, command: cmd,
-      from_state: m.state, to_state: to, reason: body.reason ?? body.evidenceNote ?? null, actor_user_id: user.id, actor_side: side.side,
+      from_state: m.state, to_state: to, reason: body.reason ?? body.evidenceNote, actor_user_id: user.id, actor_side: side.side,
     });
     const title = ({ claim: 'A milestone is ready for sign-off', accept: 'A milestone was signed off', reject: 'A milestone was sent back', dispute: 'A milestone is disputed', block: 'A milestone is blocked', cancel: 'A milestone was cancelled' } as Partial<Record<MilestoneCommand, string>>)[cmd];
     if (title) await tellOther(sql, side, title, `${orderRef(side.o)}: ${m.title}${body.reason ? `: ${body.reason}` : ''}`);
@@ -272,7 +272,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
       if (blockers.length) throw conflict('APPROVAL_BLOCKED', blockers[0]!, { blockers });
       const next = nextRevision(rev, { id: v.id, title: v.title, costImpactMinor: cost!, timeImpactDays: time! });
       const snapshot = {
-        kind: 'AwardRevision', orderId: o.id, number: next.number, valueMinor: String(next.valueMinor), timeDays: next.timeDays, completionDate: next.completionDate,
+        kind: 'AwardRevision', orderId: o.id, ...pick(next, 'number valueMinor:str timeDays completionDate'),
         variation: { ...pick(v, 'id number title'), costImpactMinor: String(cost), timeImpactDays: time }, previousHash: rev.snapshotHash, reason: next.reason,
       };
       revisionId = uuidv7();

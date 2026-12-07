@@ -1,10 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import type { ZodType } from 'zod';
 import { formatMoney, orderMachine, type OrderCommand } from '@bw/domain';
-import { iso, one, type Sql } from '../db/database.js';
+import { count, iso, one, type Sql } from '../db/database.js';
 import { idParams, route, type RouteDef, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, notFound, publish } from '../platform/platform.js';
-import { day, json, type Row } from './rows.js';
+import { day, json, q3, type Row } from './rows.js';
 
 /** Small helpers shared by the project, estimate, procurement, fulfilment and trust modules. */
 
@@ -24,18 +24,18 @@ export const routes = (app: FastifyInstance, s: Services) =>
 export const act = (sql: Sql, actor: string | null, action: string, targetType: string, targetId: string, more: { reason?: string | null; metadata?: Record<string, unknown> } = {}) =>
   audit(sql, { actorUserId: actor, action, targetType, targetId, ...more });
 
-const AS: Record<string, (v: unknown) => unknown> = { iso, day, json, num: Number };
+const AS: Record<string, (v: any) => unknown> = { iso, day, json, q3, num: Number, str: String, big: BigInt };
 /** Row columns under camelCase keys, in order: `pick(r, 'id created_at:iso')` is `{ id: r.id, createdAt: iso(r.created_at) }`. */
 export const pick = (r: Row, cols: string): any => Object.fromEntries(cols.split(' ').map((c) => {
   const [col, as] = c.split(':') as [string, string?];
   return [col.replace(/_(\w)/g, (_, x: string) => x.toUpperCase()), as ? AS[as]!(r[col]) : r[col]];
 }));
 
-/** `insert into table (…) values (…)` from a column → value map; a `::type` suffix on a column casts its parameter. */
+/** `insert into table (…) values (…)` from a column → value map; a `::type` suffix on a column casts its parameter; undefined is null. */
 export async function insert(sql: Sql, table: string, row: Record<string, unknown>) {
   const cols = Object.keys(row).map((k) => k.split('::'));
   const values = cols.map(([, cast], i) => `$${i + 1}${cast ? `::${cast}` : ''}`);
-  await sql.query(`insert into ${table} (${cols.map(([c]) => c).join(', ')}) values (${values.join(', ')})`, Object.values(row));
+  await sql.query(`insert into ${table} (${cols.map(([c]) => c).join(', ')}) values (${values.join(', ')})`, Object.values(row).map((v) => v ?? null));
 }
 
 /** The row with this id, or a 404 naming `what`. */
@@ -47,7 +47,7 @@ export async function rowOr404(sql: Sql, table: string, id: string, what: string
 
 /** The next number of a sequence kept per parent (RFQ-001, DEL-002, …). */
 export async function nextNumber(sql: Sql, table: string, parentColumn: string, parentId: string) {
-  return (await one<{ n: number }>(sql, `select coalesce(max(number), 0)::int + 1 as n from ${table} where ${parentColumn} = $1`, [parentId]))!.n;
+  return await count(sql, `select coalesce(max(number), 0)::int + 1 as n from ${table} where ${parentColumn} = $1`, [parentId]);
 }
 
 export const ref = (prefix: string, n: number, width = 3) => `${prefix}-${String(n).padStart(width, '0')}`;

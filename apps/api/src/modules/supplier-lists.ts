@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { listEntryProblems, relatedGroups, SOURCING_MODE_LABELS, SUPPLIER_LIST_KINDS, SUPPLIER_LIST_LABELS, uuidv7, type ConflictFacts, type ProviderCandidate, type SourcingPolicy, type SupplierListEntry, type SupplierListKind } from '@bw/domain';
-import { iso, many, one, type Sql } from '../db/database.js';
+import { count, iso, many, one, type Sql } from '../db/database.js';
 import { type Services } from '../http/route.js';
 import { conflict, forbidden, notFound, unprocessable } from '../platform/platform.js';
 import { projectAccess } from './projects.js';
@@ -86,8 +86,8 @@ export function registerSupplierLists(app: FastifyInstance, s: Services) {
     const entry = { kind: body.kind, reason: body.reason ?? null, validFrom: body.validFrom ?? null, validUntil, categorySlugs: body.categorySlugs };
     const problems = listEntryProblems(entry, today());
     if (problems.length) throw unprocessable('LIST_ENTRY_INVALID', problems[0]!, { problems });
-    const count = (await one<{ n: number }>(sql, `select count(*)::int as n from supplier_lists where owner_org_id = $1 and removed_at is null`, [p.owner_org_id]))!.n;
-    if (count >= cfg.maxListEntries) throw conflict('TOO_MANY_ENTRIES', `Your lists can hold ${cfg.maxListEntries} entries.`);
+    const entries = await count(sql, `select count(*)::int as n from supplier_lists where owner_org_id = $1 and removed_at is null`, [p.owner_org_id]);
+    if (entries >= cfg.maxListEntries) throw conflict('TOO_MANY_ENTRIES', `Your lists can hold ${cfg.maxListEntries} entries.`);
     const clash = await many(sql, `select kind from supplier_lists where owner_org_id = $1 and provider_org_id = $2 and removed_at is null`, [p.owner_org_id, org.id]);
     if (clash.some((c) => c.kind === body.kind)) throw conflict('ALREADY_LISTED', `${org.name} is already on that list. Remove the entry first to change it.`);
     const positive = ['preferred', 'approved'];
@@ -97,7 +97,7 @@ export function registerSupplierLists(app: FastifyInstance, s: Services) {
     const id = uuidv7();
     await insert(sql, 'supplier_lists', {
       id, owner_org_id: p.owner_org_id, provider_org_id: org.id, kind: body.kind, category_slugs: body.categorySlugs,
-      valid_from: body.validFrom ?? null, valid_until: validUntil, reason: body.reason ?? null, created_by: user.id,
+      valid_from: body.validFrom, valid_until: validUntil, reason: body.reason, created_by: user.id,
     });
     await act(sql, user.id, `supplier_list.${body.kind}_added`, 'Organization', org.id, { reason: body.reason ?? null, metadata: { ownerOrgId: p.owner_org_id, entryId: id, categorySlugs: body.categorySlugs, validUntil } });
     return { id };

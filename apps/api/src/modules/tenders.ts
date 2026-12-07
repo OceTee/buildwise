@@ -286,7 +286,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
     if (body.conflict && (!body.details || body.details.length < 5)) throw required('details', 'Describe the conflict of interest.');
     if (await one(sql, `select 1 from tender_declarations where rfq_id = $1 and user_id = $2`, [r.id, user.id])) throw conflict('ALREADY_DECLARED', 'You have already declared your interests for this tender.');
     await insert(sql, 'tender_declarations', {
-      id: uuidv7(), rfq_id: r.id, project_id: r.project_id, user_id: user.id, conflict: body.conflict, details: body.details ?? null,
+      id: uuidv7(), rfq_id: r.id, project_id: r.project_id, user_id: user.id, conflict: body.conflict, details: body.details,
     });
     await act(sql, user.id, body.conflict ? 'tender.conflict_declared' : 'tender.no_conflict_declared', 'Rfq', r.id, { reason: body.details ?? null });
     return { declared: true, canScore: !body.conflict };

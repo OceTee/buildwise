@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { calcLine, canonicalJson, minorDigits, comparablePrice, estimateMachine, ESTIMATE_ACTOR, formatDec, indicativeRange, MATURITY, parseDec, parseMajor, parseQuantityCsv, pickRate, RATE_COMPONENTS, runQa, SOURCE_CLASSES, SOURCE_LABELS, totals, uuidv7, versionDelta, type EstimateCommand, type LineInput, type Maturity, type RateObservation, type SourceClass, STAFF_ACCESS } from '@bw/domain';
-import { iso, many, one, type Sql } from '../db/database.js';
+import { count, iso, many, one, type Sql } from '../db/database.js';
 import { type Actor, type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notFound, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { projectAccess, projectRow } from './projects.js';
@@ -255,14 +255,14 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     const v = await editableVersion(sql, user, params.id);
     const f = await applyLineFields(sql, v, body, null);
     const id = uuidv7();
-    const pos = (await one<{ n: number }>(sql, `select coalesce(max(position), 0)::int + 1 as n from estimate_lines where version_id = $1`, [v.id]))!.n;
+    const pos = await count(sql, `select coalesce(max(position), 0)::int + 1 as n from estimate_lines where version_id = $1`, [v.id]);
     await insert(sql, 'estimate_lines', {
       id, version_id: v.id, project_id: v.project_id, line_key: uuidv7(), position: pos, section: body.section, description: body.description,
-      specification: body.specification ?? null, unit: f.unit, gross: formatDec(f.gross), deductions: formatDec(f.deductions),
+      specification: body.specification, unit: f.unit, gross: formatDec(f.gross), deductions: formatDec(f.deductions),
       waste_pct: body.wastePct ?? 0, 'rates::jsonb': JSON.stringify(f.rates), tax_rate_pct: s.pack.tax.ratePercent,
       status: body.status ?? (v.maturity === 'client_specified' ? 'provisional' : 'measured'), quantity_source: f.quantitySource,
       'rate_source::jsonb': f.manualRateChanged ? JSON.stringify({ sourceClass: 'manual_estimate', reference: 'Entered manually', observedAt: new Date().toISOString(), validUntil: null }) : null,
-      rate_category: body.rateCategory ?? 'general', 'measurement_ids::uuid[]': f.measurementIds, notes: body.notes ?? null, updated_by: user.id,
+      rate_category: body.rateCategory ?? 'general', 'measurement_ids::uuid[]': f.measurementIds, notes: body.notes, updated_by: user.id,
     });
     return lineAfter(sql, id);
   });
@@ -327,7 +327,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     const v = await editableVersion(sql, user, params.id);
     const { rows, errors } = parseQuantityCsv(body.csv, body.defaultSection);
     const known = new Set(cfg.workSections.map((w) => w.code));
-    let pos = (await one<{ n: number }>(sql, `select coalesce(max(position), 0)::int as n from estimate_lines where version_id = $1`, [v.id]))!.n;
+    let pos = await count(sql, `select coalesce(max(position), 0)::int as n from estimate_lines where version_id = $1`, [v.id]);
     for (const r of rows) {
       pos += 1;
       await insert(sql, 'estimate_lines', {
@@ -418,7 +418,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       const n = await nextNumber(sql, 'rfis', 'project_id', v.project_id);
       const rfiId = uuidv7();
       const subject = cmd === 'request_information' ? 'Information needed for your estimate' : 'Changes needed for your estimate';
-      await insert(sql, 'rfis', { id: rfiId, project_id: v.project_id, number: n, subject, estimate_line_id: body.lineId ?? null, created_by: user.id });
+      await insert(sql, 'rfis', { id: rfiId, project_id: v.project_id, number: n, subject, estimate_line_id: body.lineId, created_by: user.id });
       await insert(sql, 'rfi_entries', { id: uuidv7(), rfi_id: rfiId, project_id: v.project_id, kind: 'question', body: body.message, author: user.id });
       await notify(sql, await owners(), { kind: 'estimate', title: cmd === 'request_information' ? 'Your reviewer needs information' : 'Your reviewer asked for changes', body: body.message.slice(0, 160), link: `/projects/${v.project_id}/rfis/${rfiId}` });
       await publish(sql, 'EstimateInformationRequired', { projectId: v.project_id, versionId: v.id, rfiId });
@@ -578,7 +578,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     if (!s.pack.projects.classes.some((c) => c.code === body.classCode)) throw badRequest('VALIDATION_FAILED', 'Unknown project class.');
     const id = uuidv7();
     await insert(sql, 'reviewer_qualifications', {
-      id, user_id: body.userId, class_code: body.classCode, credential: body.credential, valid_until: body.validUntil ?? null, recorded_by: user.id,
+      id, user_id: body.userId, class_code: body.classCode, credential: body.credential, valid_until: body.validUntil, recorded_by: user.id,
     });
     await act(sql, user.id, 'reviewer.qualification_recorded', 'User', body.userId, { metadata: { classCode: body.classCode } });
     return { id };
@@ -626,7 +626,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     const id = uuidv7();
     await insert(sql, 'catalog_items', {
       id, ...pick(body, 'code name section unit'),
-      rate_category: body.rateCategory, specification: body.specification ?? null, created_by: user.id,
+      rate_category: body.rateCategory, specification: body.specification, created_by: user.id,
     });
     await act(sql, user.id, 'catalog.item_created', 'CatalogItem', id);
     return { id };
@@ -650,7 +650,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     const id = uuidv7();
     await insert(sql, 'rate_observations', {
       id, catalog_item_id: item.id, region_code: body.regionCode, unit: item.unit, source_class: body.sourceClass,
-      rate_minor: String(minor), currency: s.pack.currency, observed_at: body.observedAt, valid_until: body.validUntil ?? null,
+      rate_minor: String(minor), currency: s.pack.currency, observed_at: body.observedAt, valid_until: body.validUntil,
       includes_delivery: body.includesDelivery, includes_tax: body.includesTax, reference: body.reference, recorded_by: user.id,
     });
     await publish(sql, 'RateObserved', { catalogItemId: item.id, observationId: id, sourceClass: body.sourceClass });
@@ -717,7 +717,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     const id = uuidv7();
     await insert(sql, 'payment_records', {
       id, project_id: params.id, payee: body.payee, description: body.description, amount_minor: String(minor), currency: s.pack.currency,
-      paid_on: body.paidOn, method: body.method, reference: body.reference ?? null, proof_revision_id: body.proofRevisionId ?? null, recorded_by: user.id,
+      paid_on: body.paidOn, method: body.method, reference: body.reference, proof_revision_id: body.proofRevisionId, recorded_by: user.id,
     });
     await publish(sql, 'PaymentRecorded', { projectId: params.id, paymentRecordId: id });
     await act(sql, user.id, 'payment.recorded', 'PaymentRecord', id);
