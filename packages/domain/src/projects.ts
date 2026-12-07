@@ -102,9 +102,7 @@ export const intakeMissing = (b: Brief) => INTAKE.filter(([field]) => !b[field])
 
 export function classFor(b: Brief, cfg: ProjectConfig): ProjectClassDef | null {
   const use = cfg.buildingUses.find((u) => u.code === b.buildingUse);
-  if (!use) return null;
-  const floors = b.floors ?? 1;
-  return cfg.classes.find((c) => use.classCodes.includes(c.code) && c.enabled && floors <= c.maxFloors) ?? null;
+  return (use && cfg.classes.find((c) => use.classCodes.includes(c.code) && c.enabled && (b.floors ?? 1) <= c.maxFloors)) ?? null;
 }
 
 export type ReadinessOutcome = 'can_proceed' | 'needs_professional' | 'cannot_estimate';

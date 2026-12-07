@@ -16,6 +16,7 @@ const dist = (p: Pt, q: Pt) => Math.hypot(q.x - p.x, q.y - p.y);
 const toMetres = (v: string, unit: 'm' | 'mm') => { const d = parseDec(v); return d == null || d <= 0n ? null : Number(d) / 1e6 / (unit === 'mm' ? 1000 : 1); };
 
 export class TakeoffError extends Error { constructor(public code: string, message: string) { super(message); } }
+function invalid(message: string): never { throw new TakeoffError('INVALID_MEASUREMENT', message); }
 
 type Known = { a: Pt; b: Pt; knownLength: string; knownUnit: 'm' | 'mm' };
 
@@ -72,27 +73,27 @@ export function measure(m: MeasureInput, cal: Calibration | null): MeasureResult
   switch (m.kind) {
     case 'count': {
       const n = m.count ?? pts.length;
-      if (!(n >= 1)) throw new TakeoffError('INVALID_MEASUREMENT', 'Place at least one marker.');
+      if (!(n >= 1)) invalid('Place at least one marker.');
       return { value: BigInt(n) * SCALE, unit: 'piece', derivation: `${n} counted` };
     }
     case 'manual': {
       const v = parseDec(m.manualValue ?? '');
-      if (v == null || v < 0n || !m.manualUnit) throw new TakeoffError('INVALID_MEASUREMENT', 'Enter a value and unit.');
+      if (v == null || v < 0n || !m.manualUnit) invalid('Enter a value and unit.');
       if (!m.formula?.trim()) throw new TakeoffError('FORMULA_REQUIRED', 'Record how the value was worked out.');
       return { value: v, unit: m.manualUnit, derivation: `manual: ${m.formula.trim()}` };
     }
   }
   if (!cal) throw new TakeoffError('NOT_CALIBRATED', 'Calibrate this page before measuring lengths or areas.');
   if (m.kind === 'linear' || m.kind === 'perimeter') {
-    if (pts.length < 2) throw new TakeoffError('INVALID_MEASUREMENT', 'Draw at least two points.');
+    if (pts.length < 2) invalid('Draw at least two points.');
     const len = polylineLength(pts, m.kind === 'perimeter') * cal.metresPerUnit;
     return { value: decFromNumber(len), unit: 'm', derivation: `${m.kind === 'perimeter' ? 'perimeter' : 'length'} of ${pts.length} points × scale = ${r3(len)} m` };
   }
-  if (pts.length < 3) throw new TakeoffError('INVALID_MEASUREMENT', 'Draw at least three points.');
+  if (pts.length < 3) invalid('Draw at least three points.');
   const area = polygonArea(pts) * cal.metresPerUnit ** 2;
   if (m.kind === 'area') return { value: decFromNumber(area), unit: 'm2', derivation: `area of ${pts.length}-point outline × scale² = ${r3(area)} m²` };
   const depth = parseDec(m.depth ?? '');
-  if (depth == null || depth <= 0n) throw new TakeoffError('INVALID_MEASUREMENT', 'Enter the depth or thickness in metres.');
+  if (depth == null || depth <= 0n) invalid('Enter the depth or thickness in metres.');
   const vol = decFromNumber(area) * depth / SCALE;
   return { value: vol, unit: 'm3', derivation: `area ${r3(area)} m² × depth ${formatDec(depth)} m = ${formatDec(vol, 3)} m³` };
 }
