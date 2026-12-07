@@ -6,33 +6,32 @@ import { HABITABLE, WET, loggias, type Design, type Opening, type Room, type Roo
 import { BUILDING_TYPES, isHouse } from './building';
 import { DEFAULT_MEP_CONFIG, DEFAULT_PLANNING_CONFIG, type Calc, type CompassPoint, type FixtureKind, type MepConfig, type PlanningConfig, type RoomServices, type WaterPlan } from './planning';
 import type { StructurePlan } from './structure';
-import { areaOf as area, bump, listed, plural, pushTo, r1, r2, step, sumOf as sum, unique } from './num';
+import { areaOf as area, bump, failing, listed, plural, pushTo, r1, r2, step, sumOf as sum, unique } from './num';
 import { houseBlocks, lap } from './geom';
 
 const r0 = Math.round;
-/** The first row big enough, or the largest. */
 const row = <T>(rows: readonly T[], size: (x: T) => number, need: number): T => rows.find((x) => size(x) >= need - 1e-9) ?? rows.at(-1)!;
 const pick = (sizes: readonly number[], need: number) => row(sizes, (s) => s, need);
 const mepOf = (cfg: PlanningConfig): MepConfig => cfg.mep ?? DEFAULT_MEP_CONFIG;
 const ENGINEER = (who: string) => `These are concept sizes: a licensed ${who} must confirm them before anything is bought or built.`;
 
-// ---------------------------------------------------------------- formulas
+// --- formulas
 
 /** Voltage drop, %: mV/A/m × amps × metres; three phase is 0.866 of the single-phase drop, a ring (two legs) a quarter. */
 export const voltDropPct = (mvAm: number, amps: number, metres: number, phases: 1 | 3 = 1, ring = false, v = { phase: 230, line: 400 }): number =>
   ((mvAm * (phases === 3 ? 0.866 : 1) * amps * metres * (ring ? 0.25 : 1)) / 1000 / (phases === 3 ? v.line : v.phase)) * 100;
 export const loadAmps = (watts: number, phases: 1 | 3 = 1, pf = 1, v = { phase: 230, line: 400 }) => watts / pf / (phases === 3 ? v.line * Math.sqrt(3) : v.phase);
-/** Bore (mm) that keeps a flow (L/s) at or below a speed (m/s). */
+/** Bore (mm) keeping a flow (L/s) at or under a speed (m/s). */
 export const pipeBoreMm = (lps: number, ms: number) => Math.sqrt((4 * lps) / 1000 / (Math.PI * ms)) * 1000;
 export const pipeSpeedMs = (lps: number, boreMm: number) => lps / 1000 / ((Math.PI * (boreMm / 1000) ** 2) / 4);
-/** Round duct (mm) for an airflow (L/s) at a friction rate (Pa/m) and a speed limit: Darcy, friction factor 0.018. */
+/** Round duct (mm) for L/s at a friction rate (Pa/m) and speed limit: Darcy, friction factor 0.018. */
 export function ductDiameterMm(lps: number, paPerM: number, maxMs: number): number {
   const q = lps / 1000;
   return Math.max(((8 * 0.018 * 1.2 * q * q) / (Math.PI ** 2 * paPerM)) ** 0.2, Math.sqrt((4 * q) / (Math.PI * maxMs))) * 1000;
 }
 /** Round duct with the same friction as a rectangular one. */
 export const equivalentDiameterMm = (a: number, b: number) => (1.3 * (a * b) ** 0.625) / (a + b) ** 0.25;
-/** Straight-line reading between the points of an ascending table; past the last point it keeps the last ratio. */
+/** Reads an ascending table in straight lines; past the end it keeps the last ratio. */
 export function interpolate(table: readonly [number, number][], x: number): number {
   const first = table[0]!; const last = table.at(-1)!;
   if (x <= first[0]) return first[1];
@@ -41,10 +40,9 @@ export function interpolate(table: readonly [number, number][], x: number): numb
   const [x0, y0] = table[i - 1]!; const [x1, y1] = table[i]!;
   return y0 + ((y1 - y0) * (x - x0)) / (x1 - x0);
 }
-/** Light fittings by the lumen method. */
 export const lumenFittings = (lux: number, areaM2: number, lumens: number, uf: number, mf: number) => (lux * areaM2) / (lumens * uf * mf);
 
-// ---------------------------------------------------------------- geometry
+// --- geometry
 
 export type PlanSide = 'front' | 'rear' | 'left' | 'right';
 const COMPASS: CompassPoint[] = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'];
@@ -57,15 +55,15 @@ const cx = (r: Room) => r.x + r.w / 2;
 const cy = (r: Room) => r.y + r.d / 2;
 type Box = { x: number; y: number; w: number; d: number };
 const overlap = (a: Box, b: Box) => lap(a.x, a.x + a.w, b.x, b.x + b.w) * lap(a.y, a.y + a.d, b.y, b.y + b.d);
-/** How far a run along `dir` overlaps a rectangle. */
 const runLap = (from: number, to: number, r: Box, dir: 'h' | 'v') => (dir === 'h' ? lap(from, to, r.x, r.x + r.w) : lap(from, to, r.y, r.y + r.d));
+const midOf = (o: Opening): [number, number] => (o.dir === 'h' ? [(o.from + o.to) / 2, o.at] : [o.at, (o.from + o.to) / 2]);
 const toRect = (r: Room, x: number, y: number) => Math.hypot(Math.max(r.x - x, 0, x - r.x - r.w), Math.max(r.y - y, 0, y - r.y - r.d));
 const sideOf = (r: Room, dir: 'h' | 'v', at: number): PlanSide | null =>
   dir === 'h' ? (near(at, r.y) ? 'front' : near(at, r.y + r.d) ? 'rear' : null) : near(at, r.x) ? 'left' : near(at, r.x + r.w) ? 'right' : null;
 
 interface Envelope { walls: Partial<Record<PlanSide, number>>; windows: { o: Opening; side: PlanSide; areaM2: number; sun: number }[]; doorsM2: Partial<Record<PlanSide, number>>; roofM2: number; houseBlock: boolean }
 
-/** Each room's outside: wall lengths by side, windows with the share of sun past the shade, and the roof over it. */
+/** Each room's outside walls by side, its windows with the share of sun past the shade, and the roof over it. */
 function envelopes(d: Design, m: MepConfig): Map<string, Envelope> {
   const houseIds = new Set(houseBlocks(d).map((b) => b.id));
   const blocks = new Map(d.blocks.map((b) => [b.id, b]));
@@ -93,7 +91,7 @@ function envelopes(d: Design, m: MepConfig): Map<string, Envelope> {
         if (!side) continue;
         const a = (o.to - o.from) * (o.headM - o.sillM);
         if (o.kind === 'door') { env.doorsM2[side] = (env.doorsM2[side] ?? 0) + a; continue; }
-        // Shade: how far something projects over the window, against the window's height below it.
+        // Shade: what projects over the window against the window's height below it.
         const tall = o.headM - o.sillM + 0.4;
         let out1 = blocks.get(r.block)?.storeys === s + 1 ? eaves : 0;
         let screen = 1;
@@ -114,10 +112,12 @@ function envelopes(d: Design, m: MepConfig): Map<string, Envelope> {
 
 const servicesOf = (m: MepConfig, kind: RoomKind): RoomServices => m.rooms[kind] ?? m.defaultRoom;
 const CENTRAL: ReadonlySet<string> = new Set(['vrf', 'ducted', 'chilled-water']);
+/** People by the type's floor area per person. */
+const occupancy = (d: Design) => d.metrics.grossFloorM2 / (BUILDING_TYPES[d.brief.type]?.m2PerPerson ?? 30);
 const isHome = (d: Design) => (BUILDING_TYPES[d.brief.type]?.family ?? 'home') === 'home';
 const HOME_ROOMS: ReadonlySet<RoomKind> = new Set(['living', 'living-kitchen', 'dining', 'lounge', 'kitchen', 'master', 'bedroom', 'study', 'flat', 'gaming', 'cinema', 'prayer']);
 
-/** People in a room at its busiest: seats for a main hall, else by area. */
+/** People at the busiest: seats for a main hall, else by area. */
 function peopleIn(d: Design, r: Room, m: MepConfig, m2 = servicesOf(m, r.kind).m2PerPerson): number {
   const v = servicesOf(m, r.kind);
   if (v.people === 0) return 0;
@@ -126,15 +126,15 @@ function peopleIn(d: Design, r: Room, m: MepConfig, m2 = servicesOf(m, r.kind).m
   return Math.max(v.people, r0(area(r) / m2));
 }
 
-// ---------------------------------------------------------------- cooling and ventilation
+// --- cooling and ventilation
 
-export interface HvacOptions { airConditioning: boolean; kitchenAc: boolean; roofInsulation: boolean; frontFaces: CompassPoint | null; /** Cool classrooms and other rooms that normally rely on fans. */ coolAll: boolean }
+export interface HvacOptions { airConditioning: boolean; kitchenAc: boolean; roofInsulation: boolean; frontFaces: CompassPoint | null; /** Also rooms that normally rely on fans. */ coolAll: boolean }
 export interface AcUnits { btu: number; units: number }
 export interface HvacGains { wallW: number; roofW: number; glassW: number; sunW: number; peopleW: number; lightW: number; equipmentW: number; freshAirW: number }
 export interface HvacRoom {
   roomId: string; name: string; kind: RoomKind; storey: number; areaM2: number; people: number; conditioned: boolean;
   sensibleW: number; latentW: number; totalW: number; btu: number; shr: number; wPerM2: number; supplyLps: number; freshLps: number;
-  gains: HvacGains; /** Unit sizes; empty when the room has none. */ ac: AcUnits[];
+  gains: HvacGains; ac: AcUnits[];
   natural: { openablePct: number; cross: boolean; ok: boolean } | null;
 }
 export interface DuctSize { serves: string; qty: number; lps: number; roundMm: number; rectMm: [number, number] }
@@ -150,7 +150,7 @@ export interface HvacResult {
 }
 export type HvacPlan = Calc<HvacResult>;
 
-/** A duct for an airflow: round, and a rectangular one of the same friction that fits the height allowed. */
+/** A round duct, and a rectangular one of the same friction within the height allowed. */
 export function ductFor(serves: string, lps: number, m: MepConfig = DEFAULT_MEP_CONFIG, qty = 1): DuctSize {
   const d = ductDiameterMm(lps, m.duct.frictionPaPerM, m.duct.mainMs);
   const roundMm = pick(m.duct.roundMm, d);
@@ -160,7 +160,7 @@ export function ductFor(serves: string, lps: number, m: MepConfig = DEFAULT_MEP_
   return { serves, qty, lps: r0(lps), roundMm, rectMm: [w, h] };
 }
 
-/** Room-by-room heat gains from the real walls, glass, roof, people and air, and the system that suits them. */
+/** Heat gains room by room from the real walls, glass, roof, people and air, and the system that suits them. */
 export function hvacPlan(d: Design, opts: Partial<HvacOptions> = {}, cfg: PlanningConfig = DEFAULT_PLANNING_CONFIG): HvacPlan {
   const m = mepOf(cfg);
   const o: HvacOptions = { airConditioning: true, kitchenAc: false, roofInsulation: false, frontFaces: null, coolAll: false, ...opts };
@@ -177,10 +177,8 @@ export function hvacPlan(d: Design, opts: Partial<HvacOptions> = {}, cfg: Planni
   const sunBySide: Record<PlanSide, number> = { front: 0, rear: 0, left: 0, right: 0 };
 
   for (const r of d.rooms) {
-    const v = servicesOf(m, r.kind);
-    if (!(HABITABLE.has(r.kind) || v.cooled || r.kind === 'warehouse' || r.kind === 'laundry')) continue;
-    const e = env.get(r.id);
-    if (!e) continue;
+    const v = servicesOf(m, r.kind); const e = env.get(r.id);
+    if (!e || !(HABITABLE.has(r.kind) || v.cooled || r.kind === 'warehouse' || r.kind === 'laundry')) continue;
     const a = area(r); const people = peopleIn(d, r, m); const pw = m.personW[v.activity];
     let wallW = 0, glassW = 0, sunW = 0;
     for (const side of Object.keys(e.walls) as PlanSide[]) {
@@ -205,7 +203,7 @@ export function hvacPlan(d: Design, opts: Partial<HvacOptions> = {}, cfg: Planni
     rooms.push({
       roomId: r.id, name: r.name, kind: r.kind, storey: r.storey, areaM2: r1(a), people, conditioned,
       sensibleW: r0(sensible), latentW: r0(latent), totalW: r0(total), btu: r0(total * 3.412), shr: r2(total ? sensible / total : 1), wPerM2: r0(total / a),
-      // Air moved over the coil: the room's own sensible heat (fresh air is cooled at the unit).
+      // Air over the coil carries the room's own sensible heat (fresh air is cooled at the unit).
       supplyLps: r0((sensible - freshS) / (1.21 * m.supplyDeltaK)), freshLps: r1(freshLps),
       gains: { wallW: r0(wallW), roofW: r0(roofW), glassW: r0(glassW), sunW: r0(sunW), peopleW: r0(people * (pw.sensible + pw.latent)), lightW: r0(lightW), equipmentW: r0(equipmentW), freshAirW: r0(freshS + freshL) },
       ac: conditioned ? unitsFor(d, r, total * 3.412, cfg, m) : [], natural,
@@ -215,7 +213,7 @@ export function hvacPlan(d: Design, opts: Partial<HvacOptions> = {}, cfg: Planni
   const cooled = rooms.filter((r) => r.conditioned);
   const sumW = sum(cooled, (r) => r.totalW); const sunTotal = sum(cooled, (r) => r.gains.sunW); const conditionedM2 = r1(sum(cooled, (r) => r.areaM2));
   const wPerM2 = conditionedM2 ? r0(sumW / conditionedM2) : 0; const freshLps = r0(sum(cooled, (r) => r.freshLps));
-  // Morning, noon and afternoon sun by facade: the sides never all peak together.
+  // Morning, noon and afternoon sun by facade: sides never all peak together.
   const hour: [number, number, number] = [0, 0, 0];
   if (o.frontFaces) for (const side of Object.keys(sunBySide) as PlanSide[]) {
     const f = facingOf(side, o.frontFaces);
@@ -249,11 +247,12 @@ export function hvacPlan(d: Design, opts: Partial<HvacOptions> = {}, cfg: Planni
   const outdoor = outdoorUnits(d, cooled, env, system.kind);
   const nat = rooms.filter((r) => r.natural);
   const poor = nat.filter((r) => !r.natural!.ok).map((r) => r.name);
-  const warnings: string[] = [];
   const hot = cooled.filter((r) => r.wPerM2 > 300 && !['hall', 'restaurant', 'gym', 'meeting', 'cinema', 'stage', 'lobby'].includes(r.kind));
-  if (hot.length) warnings.push(`${listed(hot.map((r) => r.name), 5)}: over 300 W/m². Shade the glass, reduce it, or insulate the roof above before buying bigger units.`);
-  if (poor.length) warnings.push(`Windows that open cover less than ${m.naturalVent.minPctOfFloor}% of the floor in ${listed(poor, 5)}: these rooms need bigger opening windows or mechanical fresh air.`);
-  if (outdoor.unplaced.length) warnings.push(`${listed(outdoor.unplaced, 5)}: no clear outside wall for an outdoor unit; plan a ledge, the roof or a longer pipe run.`);
+  const warnings = failing([
+    [!!hot.length, `${listed(hot.map((r) => r.name), 5)}: over 300 W/m². Shade the glass, reduce it, or insulate the roof above before buying bigger units.`],
+    [!!poor.length, `Windows that open cover less than ${m.naturalVent.minPctOfFloor}% of the floor in ${listed(poor, 5)}: these rooms need bigger opening windows or mechanical fresh air.`],
+    [!!outdoor.unplaced.length, `${listed(outdoor.unplaced, 5)}: no clear outside wall for an outdoor unit; plan a ledge, the roof or a longer pipe run.`],
+  ]);
   return {
     result: {
       frontFaces: o.frontFaces, rooms, conditionedM2, sumW, blockW, tons: r1(blockW / 3517), wPerM2, freshLps, system,
@@ -282,7 +281,7 @@ export function hvacPlan(d: Design, opts: Partial<HvacOptions> = {}, cfg: Planni
 
 const acCount = (r: HvacRoom) => sum(r.ac, (u) => u.units);
 
-/** Standard units for a room: a flat gets one in the living room (about 40% of the load) and one per bedroom. */
+/** A flat gets one unit in the living room (about 40% of the load) and one per bedroom. */
 function unitsFor(d: Design, r: Room, btu: number, cfg: PlanningConfig, m: MepConfig): AcUnits[] {
   const sizes = [...cfg.cooling.acSizesBtu, ...m.largeAcBtu].sort((a, b) => a - b);
   const max = btu > 2 * m.maxSplitBtu && !HOME_ROOMS.has(r.kind) ? sizes.at(-1)! : m.maxSplitBtu;
@@ -305,7 +304,7 @@ function chooseSystem(d: Design, cooled: HvacRoom[], blockKw: number, m: MepConf
     : sys('split', 'Inverter split units', `${kw} over ${plural(cooled.length, 'room')}: splits are the simplest to buy and maintain; add a small fresh air fan to busy rooms.`);
 }
 
-/** Extract fans: hoods, bathrooms, toilets, stores and plant, with a duct at the target speed. Flats and guest rooms count their own. */
+/** Extract fans and their ducts. Flats and guest rooms count their own. */
 function extractSchedule(d: Design, m: MepConfig, ceiling: number): ExtractLine[] {
   const lines = new Map<string, ExtractLine>();
   const add = (what: string, room: string, lps: number, ms: number, how: string, qty = 1) => {
@@ -326,7 +325,7 @@ function extractSchedule(d: Design, m: MepConfig, ceiling: number): ExtractLine[
   return [...lines.values()];
 }
 
-/** Where the outdoor units go: the room's own outside wall, away from bedroom windows, rear or side before the front. */
+/** Outdoor units on the room's own outside wall, clear of bedroom windows, rear or side before the front. */
 function outdoorUnits(d: Design, cooled: HvacRoom[], env: Map<string, Envelope>, system: HvacSystem): HvacResult['outdoor'] {
   if (!cooled.length) return { count: 0, positions: [], unplaced: [], note: 'No outdoor units.' };
   const units = sum(cooled, acCount);
@@ -347,11 +346,11 @@ function outdoorUnits(d: Design, cooled: HvacRoom[], env: Map<string, Envelope>,
   return { count: units, positions: [...tally].map(([side, qty]) => ({ side, qty })), unplaced, note: 'Keep outdoor units at least 1 m from bedroom windows, with clear air in front, on brackets or a ledge that can be reached for service; screen any on the street side.' };
 }
 
-// ---------------------------------------------------------------- fixtures
+// --- fixtures
 
 export interface FixtureCount { kind: FixtureKind; qty: number }
 
-/** Water fixtures in a room. Flats, guest rooms and terrace floors hold their own bathrooms and kitchens (drawn as one room). */
+/** Flats, guest rooms and terrace floors hold their own bathrooms and kitchens (drawn as one room). */
 export function roomFixtures(d: Design, r: Room): FixtureCount[] {
   const has = (k: RoomKind) => d.rooms.some((x) => x.kind === k);
   const beds = Math.max(1, d.brief.bedrooms ?? 1); const terrace = d.brief.type === 'terrace';
@@ -373,7 +372,7 @@ const loadingOf = (d: Design, r: Room, m: MepConfig) => sum(roomFixtures(d, r), 
 const capital = (t: string) => t.slice(0, 1).toUpperCase() + t.slice(1);
 const floorName = (s: number) => (s === 0 ? 'ground floor' : `floor ${s}`);
 
-// ---------------------------------------------------------------- water supply
+// --- water supply
 
 export interface PlumbingOptions { occupants: number; hotWater: boolean; storageL: number }
 export interface PipeLine { what: string; units: number; lps: number; mm: number; speedMs: number; qty: number }
@@ -394,11 +393,11 @@ const pumpOf = (lps: number, headM: number, cfg: PlanningConfig) => {
   return { lps: r2(lps), headM: r1(headM), kw: r2(hp * 0.746), hp };
 };
 
-/** Water: fixtures to loading units to probable flow, pipe sizes, pressure on each floor, boosting and hot water. */
+/** Fixtures to loading units to probable flow, pipe sizes, pressure on each floor, boosting and hot water. */
 export function plumbingPlan(d: Design, opts: Partial<PlumbingOptions> = {}, cfg: PlanningConfig = DEFAULT_PLANNING_CONFIG): PlumbingPlan {
   const m = mepOf(cfg); const p = m.plumbing;
   const house = isHouse(d.brief.type);
-  const people = Math.max(1, opts.occupants ?? r0(d.metrics.grossFloorM2 / (BUILDING_TYPES[d.brief.type]?.m2PerPerson ?? 30)));
+  const people = Math.max(1, opts.occupants ?? r0(occupancy(d)));
   const storageL = opts.storageL ?? people * cfg.water.litresPerPersonDay * cfg.water.storageDays;
   const wet = d.rooms.map((r) => ({ r, fx: roomFixtures(d, r), lu: loadingOf(d, r, m) })).filter((x) => x.fx.length);
   const fixtures = { wc: 0, basin: 0, shower: 0, sink: 0, washer: 0, tap: house ? 2 : 4 } as Record<FixtureKind, number>;
@@ -420,7 +419,7 @@ export function plumbingPlan(d: Design, opts: Partial<PlumbingOptions> = {}, cfg
   }
   pipes.push({ what: 'Drop to each tap, cistern or shower', units: 1, lps: 0.15, mm: 20, speedMs: r2(pipeSpeedMs(0.15, p.pipes[0]!.boreMm)), qty: sum(Object.values(fixtures), (x) => x) });
 
-  // Pressure: water in the tank down to a shower head on each floor, less friction along the run.
+  // Head from the tank to a shower on each floor, less friction.
   const roofTank = d.storeys >= 3 || (!house && d.brief.type !== 'terrace' && d.storeys > 1);
   const heightM = roofTank ? d.storeys * d.storeyHeightM + 2 : Math.max(cfg.water.tankHeightM, 0);
   const across = (d.footprint.w + d.footprint.d) / 2;
@@ -436,7 +435,7 @@ export function plumbingPlan(d: Design, opts: Partial<PlumbingOptions> = {}, cfg
   const transfer = roofTank ? pumpOf(Math.max(0.3, storageL / 3 / 3600), heightM * 1.2, cfg) : null;
   const pressureZones = Math.max(1, Math.ceil(Math.max(...heads.map((h) => h.staticM)) / p.maxHeadM));
 
-  // Hot water: a heater per bathroom, or a central plant for many guest rooms and wards.
+  // A heater per bathroom, or a central plant for many guest rooms.
   const guests = d.rooms.filter((r) => r.kind === 'guest-room').length;
   const hot = opts.hotWater ?? true;
   const central = hot && guests >= p.centralHotRooms;
@@ -470,14 +469,14 @@ export function plumbingPlan(d: Design, opts: Partial<PlumbingOptions> = {}, cfg
   };
 }
 
-// ---------------------------------------------------------------- drainage
+// --- drainage
 
 export interface WetStack { x: number; y: number; rooms: Room[]; top: number; storeys: number[] }
 
-/** Rooms drawn as one that hold their own bathrooms: no more than two a floor share a stack. */
+/** Rooms holding their own bathrooms: at most two a floor share a stack. */
 const HOLDS_BATHS: ReadonlySet<RoomKind> = new Set(['flat', 'guest-room', 'ward', 'bedroom', 'living-kitchen']);
 
-/** Groups wet rooms into soil stacks: the corner that reaches the most rooms within a branch length, again until all are served. */
+/** Soil stacks: the corner reaching most wet rooms within a branch length, again until all are served. */
 export function wetStacks(d: Design, wetRooms: Room[] = d.rooms.filter((r) => roomFixtures(d, r).length > 0), m: MepConfig = DEFAULT_MEP_CONFIG): WetStack[] {
   const out: WetStack[] = [];
   const seen = new Map<string, [number, number]>();
@@ -513,10 +512,10 @@ export interface DrainageResult {
 }
 export type DrainagePlan = Calc<DrainageResult>;
 
-/** Foul and rain water: branches, stacks, drains and falls, the septic tank and soakaway, gutters and downpipes. */
+/** Foul and rain water: stacks, drains, septic tank and soakaway, gutters and downpipes. */
 export function drainagePlan(d: Design, opts: Partial<DrainageOptions> = {}, cfg: PlanningConfig = DEFAULT_PLANNING_CONFIG): DrainagePlan {
   const m = mepOf(cfg); const c = m.drainage;
-  const persons = Math.max(2, r0(opts.occupants ?? d.metrics.grossFloorM2 / (BUILDING_TYPES[d.brief.type]?.m2PerPerson ?? 30)));
+  const persons = Math.max(2, r0(opts.occupants ?? occupancy(d)));
   const du = (r: Room) => sum(roomFixtures(d, r), (f) => f.qty * c.discharge[f.kind]);
   const wet = d.rooms.filter((r) => roomFixtures(d, r).length > 0);
   const t = d.brief.type;
@@ -528,12 +527,11 @@ export function drainagePlan(d: Design, opts: Partial<DrainageOptions> = {}, cfg
   const stacks: DrainageStack[] = groups.filter((g) => g.top > 0).map((g, i) => {
     const units = sum(g.rooms, du); const lps = flow(units, least(g.rooms)); const s = row(c.stacks, (x) => x.maxLps, lps);
     const hasWc = g.rooms.some((r) => roomFixtures(d, r).some((f) => f.kind === 'wc'));
-    // Rooms below that the stack would come down through.
     const through = Array.from({ length: g.top }, (_, k) => d.rooms.find((r) => r.storey === k && g.x > r.x + 0.4 && g.x < r.x + r.w - 0.4 && g.y > r.y + 0.4 && g.y < r.y + r.d - 0.4))
       .filter((r) => r && !WET.has(r.kind) && !['store', 'plant', 'laundry', 'corridor'].includes(r.kind)).map((r) => r!.name);
     return { id: `S${i + 1}`, x: g.x, y: g.y, rooms: g.rooms.map((r) => r.name), storeys: g.storeys, dischargeUnits: r1(units), lps: r2(lps), mm: hasWc ? s.mm : Math.max(75, s.mm === 110 ? 75 : s.mm), ventMm: g.top >= 5 || lps > 0.8 * s.maxLps ? 75 : null, through };
   });
-  // Upper wet rooms on their own, with nothing wet under or beside them.
+  // Upper wet rooms with nothing wet under or beside them.
   const apart = groups.filter((g) => g.top > 0 && g.rooms.every((r) => r.storey > 0) && g.rooms.length <= d.storeys - 1 && !groups.some((h) => h !== g && Math.hypot(h.x - g.x, h.y - g.y) < 2)).flatMap((g) => g.rooms.map((r) => r.name));
   const units = sum(wet, du); const lps = wet.length ? flow(units, least(wet)) : 0;
   const drain = row(c.drains, (x) => x.maxLps, lps);
@@ -544,7 +542,7 @@ export function drainagePlan(d: Design, opts: Partial<DrainageOptions> = {}, cfg
   const soakawayM2 = r0(persons * c.percolationSPerMm * c.soakawayFactor);
   const openGroundM2 = Math.max(0, r0(d.metrics.plotM2 - d.metrics.footprintM2 - sum(d.parking, area)));
 
-  // Rain: each block's roof, with the eaves, at the design intensity.
+  // Rain on each block's roof and eaves.
   const pitched = d.roof.kind !== 'flat' && d.roof.kind !== 'hidden'; const eave = pitched ? d.roof.overhangM : 0;
   const rain = (m2: number, run = 1) => (m2 * run * c.rainMmPerHour) / 3600;
   const perBlock = d.blocks.map((b) => {
@@ -595,7 +593,7 @@ export function drainagePlan(d: Design, opts: Partial<DrainageOptions> = {}, cfg
   };
 }
 
-// ---------------------------------------------------------------- electrical
+// --- electrical
 
 const fittingFor = (kind: RoomKind, m: MepConfig) => m.lighting.fittings.find((f) => f.kinds.includes(kind)) ?? m.lighting.fittings[m.lighting.fittings.length - 1]!;
 
@@ -613,7 +611,7 @@ export interface ElectricalResult {
 }
 export type ElectricalPlan = Calc<ElectricalResult>;
 
-/** The smallest copper cable that carries the breaker in a warm place and keeps the voltage drop within the limit. */
+/** The smallest copper cable that carries the breaker in a warm place within the voltage drop limit. */
 export function cableFor(breakerA: number, designA: number, runM: number, limitPct: number, o: { phases?: 1 | 3; ring?: boolean; minMm2?: number } = {}, e: MepConfig['electrical'] = DEFAULT_MEP_CONFIG.electrical) {
   // Each leg of a ring must carry a good share of the breaker (20 A of a 32 A ring).
   const need = o.ring ? breakerA * 0.625 : breakerA;
@@ -625,7 +623,7 @@ export function cableFor(breakerA: number, designA: number, runM: number, limitP
 
 interface BoardSpec { name: string; qty: number; rooms: Room[]; tenant: boolean; landlord: boolean; storey: number }
 
-/** How the building is split into boards: one per house, flat or letting (typical ones counted once), else one per floor. */
+/** Boards: one per house, flat or letting (typical ones counted once), else one per floor. */
 function boardSpecs(d: Design): BoardSpec[] {
   const t = d.brief.type; const out: BoardSpec[] = [];
   const spec = (name: string, rooms: Room[], qty: number, tenant: boolean, landlord: boolean): BoardSpec => ({ name, rooms, qty, tenant, landlord, storey: Math.min(...rooms.map((r) => r.storey)) });
@@ -644,7 +642,7 @@ function boardSpecs(d: Design): BoardSpec[] {
     else out[0]!.landlord = t !== 'terrace';
     return out;
   }
-  // One board per floor; floors with the same rooms are one typical board.
+  // Floors with the same rooms share one typical board.
   const floors = new Map<string, { rooms: Room[]; storeys: number[] }>();
   for (let s = 0; s < d.storeys; s++) {
     const rooms = d.rooms.filter((r) => r.storey === s);
@@ -657,7 +655,7 @@ function boardSpecs(d: Design): BoardSpec[] {
   return out;
 }
 
-/** A dry place for the board: a store, plant room, lobby or hall near the entrance and the middle of the load; in a flat or shop, by its door. */
+/** A dry place near the entrance and the middle of the load; in a flat or shop, by its door. */
 function boardPosition(d: Design, b: BoardSpec): { x: number; y: number; text: string } {
   if (b.tenant && b.rooms.length === 1) { const r = b.rooms[0]!; return { x: r.x + r.w / 2, y: r.y, text: 'inside by the entrance door, at eye level, away from the kitchen and bathrooms' }; }
   const here = b.rooms.filter((r) => r.storey === b.storey);
@@ -665,19 +663,21 @@ function boardPosition(d: Design, b: BoardSpec): { x: number; y: number; text: s
   const pool = dry.length ? dry : here.filter((r) => !WET.has(r.kind) && r.kind !== 'kitchen');
   const a = sum(here, area) || 1; const mx = sum(here, (r) => cx(r) * area(r)) / a; const my = sum(here, (r) => cy(r) * area(r)) / a;
   const entry = d.openings.find((o) => o.storey === b.storey && o.kind === 'door' && o.external && here.some((r) => r.id === o.roomId && !WET.has(r.kind) && r.kind !== 'kitchen'));
-  const [ex, ey] = entry ? (entry.dir === 'h' ? [(entry.from + entry.to) / 2, entry.at] : [entry.at, (entry.from + entry.to) / 2]) : [mx, my];
+  const [ex, ey] = entry ? midOf(entry) : [mx, my];
   const prefer: Partial<Record<RoomKind, number>> = { plant: -3, store: -2, corridor: -1.5, lobby: -1, laundry: 1, stair: 1, 'living-kitchen': 3, study: 1 };
   const score = (r: Room) => Math.abs(cx(r) - mx) + Math.abs(cy(r) - my) + toRect(r, ex!, ey!) + (prefer[r.kind] ?? 0) + here.filter((w) => WET.has(w.kind) && toRect(w, cx(r), cy(r)) < Math.max(r.w, r.d) / 2 + 0.2).length;
   const best = [...pool].sort((p, q) => score(p) - score(q))[0] ?? here[0]!;
   return { x: cx(best), y: cy(best), text: `${best.name} (dry, close to the entrance and the load); on a wall with no water pipes behind it` };
 }
 
-/** Lighting, sockets, circuits, boards, demand, phases and the incoming supply. */
 export function electricalPlan(d: Design, opts: Partial<ElectricalOptions> = {}, cfg: PlanningConfig = DEFAULT_PLANNING_CONFIG): ElectricalPlan {
   const m = mepOf(cfg); const e = m.electrical;
   const o: ElectricalOptions = { electricCooking: true, hvac: null, water: null, plumbing: null, generatorKva: null, ...opts };
   const home = isHome(d); const house = isHouse(d.brief.type);
   const v = { phase: e.phaseV, line: e.lineV };
+  const amp = (w: number, ph: 1 | 3, pf = e.powerFactor) => loadAmps(w, ph, pf, v);
+  // Three phase when something needs it or one phase would carry too much.
+  const supply = (kw: number, forced: boolean) => { const phases: 1 | 3 = forced || amp(kw * 1000, 1) > e.maxSinglePhaseA ? 3 : 1; return [phases, amp(kw * 1000, phases)] as const; };
   const acByRoom = new Map((o.hvac?.result.rooms ?? []).map((r) => [r.roomId, r.ac]));
   const acCentral = !!o.hvac && CENTRAL.has(o.hvac.result.system.kind);
   const pointHeaters = o.plumbing ? o.plumbing.result.hotWater.kind === 'point' : o.water ? o.water.result.heaters > 0 : true;
@@ -692,7 +692,7 @@ export function electricalPlan(d: Design, opts: Partial<ElectricalOptions> = {},
   const specs = boardSpecs(d);
   const main = specs.find((b) => b.landlord) ?? specs[0]!;
   const intake = boardPosition(d, main);
-  let connected = 0; let tenants = 0; let tenantKw = 0; let otherKw = 0;
+  let connected = 0, tenants = 0, tenantKw = 0, otherKw = 0;
   const phaseItems: number[] = [];
 
   for (const b of specs) {
@@ -703,13 +703,13 @@ export function electricalPlan(d: Design, opts: Partial<ElectricalOptions> = {},
     const g = b.rooms.filter((r) => r.storey === b.storey).slice(0, 1);
     const add = (name: string, kind: CircuitKind, rs: Room[], loadW: number, x: CircuitOpts) => {
       const phases = x.phases ?? 1;
-      const designA = x.designA ?? loadAmps(loadW, phases, kind === 'cooker' || kind === 'heater' ? 1 : e.powerFactor, v);
+      const designA = x.designA ?? amp(loadW, phases, kind === 'cooker' || kind === 'heater' ? 1 : e.powerFactor);
       const breakerA = x.breakerA ?? pick(e.breakersA, Math.max(x.minA ?? 0, designA * (kind === 'motor' || kind === 'lift' || kind === 'ac' ? 1.25 : 1)));
       const runM = run(rs.length ? rs : g);
       const c = cableFor(breakerA, designA, runM, kind === 'lighting' ? e.dropPct.lighting : e.dropPct.power, { phases, ring: x.ring, minMm2: x.minMm2 ?? (kind === 'lighting' ? 1.5 : 2.5) }, e);
       mine.push({ board: b.name, name, kind, phases, serves: x.serves ?? rs.map((r) => r.name), loadW: r0(loadW), designA: r1(designA), breakerA, mm2: c.mm2, ring: !!x.ring, runM, dropPct: r2(c.dropPct), rcd: x.rcd });
     };
-    // Lights and sockets, floor by floor, in homes; by count on a floor or landlord board.
+    // Homes floor by floor; other boards by count.
     for (const s of dwelling ? [...new Set(b.rooms.map((r) => r.storey))].sort((p, q) => p - q) : [b.storey]) {
       const floor = dwelling ? b.rooms.filter((r) => r.storey === s) : b.rooms;
       const tag = house && d.storeys > 1 || (b.tenant && b.rooms.length > 1) ? `, ${floorName(s)}` : '';
@@ -719,24 +719,24 @@ export function electricalPlan(d: Design, opts: Partial<ElectricalOptions> = {},
         const last = packs.at(-1);
         if (last && last.n + x.n <= m.lighting.pointsPerCircuit && last.w + x.w <= m.lighting.wattsPerCircuit) { last.n += x.n; last.w += x.w; if (!last.rooms.includes(x.room)) last.rooms.push(x.room); } else packs.push({ rooms: [x.room], w: x.w, n: x.n });
       }
-      packs.forEach((p, i) => add(`Lighting ${i + 1}${tag}`, 'lighting', p.rooms, p.w, { breakerA: pick(e.breakersA, Math.max(10, loadAmps(p.w, 1, e.powerFactor, v))), rcd: dwelling }));
+      packs.forEach((p, i) => add(`Lighting ${i + 1}${tag}`, 'lighting', p.rooms, p.w, { breakerA: pick(e.breakersA, Math.max(10, amp(p.w, 1))), rcd: dwelling }));
       const kitchens = floor.filter((r) => ['kitchen', 'living-kitchen', 'flat'].includes(r.kind));
-      const general = floor.filter((r) => !kitchens.includes(r) || r.kind !== 'kitchen').filter((r) => byId.get(r.id)!.sockets);
+      const general = floor.filter((r) => r.kind !== 'kitchen' && byId.get(r.id)!.sockets);
       if (dwelling) {
-        const ga = sum(general, area); const n = general.length ? Math.max(1, Math.ceil(ga / e.ringAreaM2)) : 0;
-        chunk(general, n).forEach((rs, i) => add(`Socket ring ${i + 1}${tag}`, 'sockets', rs, sum(rs, area) * e.smallPowerWPerM2.home, RING));
+        chunk(general, general.length ? Math.max(1, Math.ceil(sum(general, area) / e.ringAreaM2)) : 0).forEach((rs, i) => add(`Socket ring ${i + 1}${tag}`, 'sockets', rs, sum(rs, area) * e.smallPowerWPerM2.home, RING));
         if (kitchens.length) add(`Kitchen socket ring${tag}`, 'sockets', kitchens, 3000, RING);
       } else {
         const flats = floor.filter((r) => r.kind === 'flat');
         if (flats.length) for (const name of ['Socket ring', 'Kitchen socket ring']) add(name, 'sockets', flats, name === 'Socket ring' ? sum(flats, area) * e.smallPowerWPerM2.home : 3000, RING);
-        const points = sum(general.filter((r) => r.kind !== 'flat'), (r) => byId.get(r.id)!.sockets); const n = Math.ceil(points / e.socketsPerRadial);
         const ord = general.filter((r) => r.kind !== 'flat');
-        for (let i = 0; i < n; i++) { const rs = socketShare(ord, byId, i, e.socketsPerRadial); add(`Sockets ${i + 1}${tag}`, 'sockets', rs, (sum(ord, area) * Math.min(e.smallPowerWPerM2.other, sum(ord, (r) => servicesOf(m, r.kind).equipWPerM2 * area(r)) / Math.max(1, sum(ord, area)) + 5)) / n, { breakerA: 20, designA: 16, rcd: true }); }
+        const n = Math.ceil(sum(ord, (r) => byId.get(r.id)!.sockets) / e.socketsPerRadial);
+        const load = (sum(ord, area) * Math.min(e.smallPowerWPerM2.other, sum(ord, (r) => servicesOf(m, r.kind).equipWPerM2 * area(r)) / Math.max(1, sum(ord, area)) + 5)) / n;
+        for (let i = 0; i < n; i++) add(`Sockets ${i + 1}${tag}`, 'sockets', socketShare(ord, byId, i, e.socketsPerRadial), load, { breakerA: 20, designA: 16, rcd: true });
       }
     }
     for (const r of b.rooms) {
       const ac = (acByRoom.get(r.id) ?? []).flatMap((u) => Array.from({ length: u.units }, () => u.btu));
-      if (!acCentral) for (const [i, btu] of ac.entries()) { const w = (btu / 3412 / cfg.cooling.cop) * 1000; const three = w > 5000; add(`Air conditioner, ${r.name}${ac.length > 1 ? ` ${i + 1}` : ''}`, 'ac', [r], w, { phases: three ? 3 : 1, minA: 16, rcd: false }); }
+      if (!acCentral) for (const [i, btu] of ac.entries()) { const w = (btu / 3412 / cfg.cooling.cop) * 1000; add(`Air conditioner, ${r.name}${ac.length > 1 ? ` ${i + 1}` : ''}`, 'ac', [r], w, { phases: w > 5000 ? 3 : 1, minA: 16, rcd: false }); }
       if (['kitchen', 'living-kitchen', 'flat'].includes(r.kind) && (home || r.kind === 'flat') && o.electricCooking) add(`Cooker, ${r.name}`, 'cooker', [r], e.cookerKw * 1000, { breakerA: 32, minMm2: 6, rcd: false });
       else if (r.kind === 'kitchen' && !home) add(`Kitchen equipment, ${r.name}`, 'cooker', [r], 20000, { phases: 3, minA: 40, rcd: true });
       const baths = showers(d, r);
@@ -744,32 +744,27 @@ export function electricalPlan(d: Design, opts: Partial<ElectricalOptions> = {},
     }
     if (b.landlord) {
       add('Outside lights, gate and cameras', 'common', g, house ? 500 : 1200, { minA: 10, minMm2: 2.5, rcd: true, serves: ['Outside'] });
-      const motors: [string, number][] = [];
-      if (o.water?.result.pump) motors.push(['Borehole pump', o.water.result.pump.kw]);
-      if (o.plumbing?.result.booster) motors.push(['Water booster pump', o.plumbing.result.booster.kw]);
-      if (o.plumbing?.result.transfer) motors.push(['Water transfer pump', o.plumbing.result.transfer.kw]);
-      for (const [name, kw] of motors) add(name, 'motor', g, (kw * 1000) / 0.8, { phases: kw > 2.3 ? 3 : 1, minA: 16, rcd: true, serves: ['Pump'] });
-      const shafts = new Set(d.rooms.filter((r) => r.kind === 'lift').map((r) => `${r.x},${r.y}`)).size;
-      for (let i = 0; i < shafts; i++) add(`Lift ${shafts > 1 ? i + 1 : ''}`.trim(), 'lift', d.rooms.filter((r) => r.kind === 'lift').slice(-1), e.liftKw * (d.storeys <= 3 ? 500 : 1000), { phases: 3, rcd: false, serves: ['Lift machine'] });
+      const pumps = [['Borehole pump', o.water?.result.pump], ['Water booster pump', o.plumbing?.result.booster], ['Water transfer pump', o.plumbing?.result.transfer]] as const;
+      for (const [name, p] of pumps) if (p) add(name, 'motor', g, (p.kw * 1000) / 0.8, { phases: p.kw > 2.3 ? 3 : 1, minA: 16, rcd: true, serves: ['Pump'] });
+      const lifts = d.rooms.filter((r) => r.kind === 'lift');
+      const shafts = new Set(lifts.map((r) => `${r.x},${r.y}`)).size;
+      for (let i = 0; i < shafts; i++) add(`Lift ${shafts > 1 ? i + 1 : ''}`.trim(), 'lift', lifts.slice(-1), e.liftKw * (d.storeys <= 3 ? 500 : 1000), { phases: 3, rcd: false, serves: ['Lift machine'] });
       if (acCentral && o.hvac) { const n = Math.max(1, o.hvac.result.outdoor.count); for (let i = 0; i < n; i++) add(`Cooling plant ${i + 1}`, 'ac', g, (o.hvac.result.inputKw * 1000) / n, { phases: 3, rcd: false, serves: ['Outdoor units'] }); }
       if (o.plumbing?.result.hotWater.kind === 'central') add('Central hot water', 'heater', g, o.plumbing.result.hotWater.kw * 1000, { phases: 3, rcd: false, serves: ['Plant'] });
       if (!home || d.storeys > 3) add('Fire alarm panel', 'common', g, 200, { minA: 10, minMm2: 2.5, rcd: false, serves: ['Panel'] });
     }
     circuits.push(...mine);
-    // Demand after diversity.
     const w = (k: CircuitKind) => sum(mine.filter((c) => c.kind === k), (c) => c.loadW);
     const dv = e.diversity; const smallPower = dwelling || b.rooms.some((r) => r.kind === 'flat') ? 0.6 : 0.7;
     const kw = (w('lighting') * (dwelling ? dv.lightingHome : dv.lightingOther) + w('sockets') * smallPower + w('ac') * (acCentral ? 1 : dv.cooling) + w('cooker') * dv.cooker + w('heater') * dv.heaters + (w('motor') + w('lift')) * dv.motors + w('common')) / 1000;
     connected += (sum(mine, (c) => c.loadW) / 1000) * b.qty;
-    const forced = mine.some((c) => c.phases === 3) || (!dwelling && mine.length > 12);
-    const single = loadAmps(kw * 1000, 1, e.powerFactor, v);
-    const phases: 1 | 3 = forced || single > e.maxSinglePhaseA ? 3 : 1;
-    const amps = loadAmps(kw * 1000, phases, e.powerFactor, v);
+    const [phases, amps] = supply(kw, mine.some((c) => c.phases === 3) || (!dwelling && mine.length > 12));
     const mainA = pick(e.breakersA, Math.max(b.tenant ? 32 : 40, amps));
     const feederM = r1(b === main ? 10 : 8 + Math.abs(pos.x - intake.x) * (b.tenant ? 0.5 : 1) + Math.abs(pos.y - intake.y) * (b.tenant ? 0.5 : 1) + Math.max(b.storey, b.qty > 1 && !b.tenant ? d.storeys - 1 : 0, b.tenant && d.brief.type !== 'terrace' ? d.storeys - 1 : 0) * d.storeyHeightM);
     const feed = cableFor(mainA, amps, feederM, 2, { phases, minMm2: 10 }, e);
     const ways = phases === 3 ? Math.ceil((sum(mine, (c) => c.phases) * (1 + e.spareWaysPct / 100)) / 3) : mine.length * (1 + e.spareWaysPct / 100);
-    boards.push({ name: b.name, qty: b.qty, storey: b.storey, position: pos.text, circuits: mine.length, ways: pick(e.boardWays, ways) < ways ? Math.ceil(ways / 4) * 4 : pick(e.boardWays, ways), phases, demandKw: r1(kw), mainA, feederMm2: feed.mm2, feederM, feederDropPct: r2(feed.dropPct) });
+    const std = pick(e.boardWays, ways);
+    boards.push({ name: b.name, qty: b.qty, storey: b.storey, position: pos.text, circuits: mine.length, ways: std < ways ? Math.ceil(ways / 4) * 4 : std, phases, demandKw: r1(kw), mainA, feederMm2: feed.mm2, feederM, feederDropPct: r2(feed.dropPct) });
     if (b.tenant) { tenants += b.qty; tenantKw += kw * b.qty; } else otherKw += kw * b.qty;
     // Three-phase circuits count negative: they are spread over the phases.
     const items = phases === 1 ? (b.qty === 1 && specs.length === 1 ? mine.map((c) => c.loadW / 1000) : [kw]) : mine.map((c) => (c.phases === 3 ? -c.loadW : c.loadW) / 1000);
@@ -777,14 +772,12 @@ export function electricalPlan(d: Design, opts: Partial<ElectricalOptions> = {},
   }
 
   const demandKw = tenantKw * interpolateDown(e.coincidence, tenants) + otherKw * (specs.filter((b) => !b.tenant).length > 2 || otherKw > 150 ? 0.9 : 1);
-  const single = loadAmps(demandKw * 1000, 1, e.powerFactor, v);
-  const phases: 1 | 3 = boards.some((b) => b.phases === 3) || single > e.maxSinglePhaseA ? 3 : 1;
-  const amps = loadAmps(demandKw * 1000, phases, e.powerFactor, v);
+  const [phases, amps] = supply(demandKw, boards.some((b) => b.phases === 3));
   const breakerA = pick(e.breakersA, Math.max(40, amps));
   const perPhase = Math.max(1, Math.ceil(breakerA / 350));
   const cable = cableFor(breakerA / perPhase, amps / perPhase, 25, 2, { phases, minMm2: 16 }, e);
   const kva = demandKw / e.powerFactor;
-  // Balance: heaviest first onto the lightest phase; three-phase loads spread evenly.
+  // Heaviest first onto the lightest phase.
   const ph: [number, number, number] = [0, 0, 0];
   for (const kw of [...phaseItems].sort((a, b) => Math.abs(b) - Math.abs(a))) { if (kw < 0) for (let i = 0; i < 3; i++) ph[i]! += -kw / 3; else ph[ph.indexOf(Math.min(...ph))]! += kw; }
   const total = ph[0] + ph[1] + ph[2] || 1; const mean = total / 3;
@@ -835,17 +828,17 @@ function splitRoom(room: Room, e: RoomElectrical, m: MepConfig): { room: Room; n
   while (left > 0) { const n = Math.min(left, most); out.push({ room, n, w: n * each }); left -= n; }
   return out;
 }
-/** The rooms whose sockets fall on the i-th radial when they are counted off in order. */
+/** Rooms whose sockets fall on the i-th radial, counted off in order. */
 function socketShare(rooms: Room[], byId: Map<string, RoomElectrical>, i: number, per: number): Room[] {
   let at = 0; const out: Room[] = [];
   for (const r of rooms) { const n = byId.get(r.id)!.sockets; if (at + n > i * per && at < (i + 1) * per) out.push(r); at += n; }
   return out.length ? out : rooms.slice(-1);
 }
 function chunk<T>(xs: T[], n: number): T[][] { const size = Math.max(1, Math.ceil(xs.length / Math.max(1, n))); return Array.from({ length: Math.ceil(xs.length / size) }, (_, i) => xs.slice(i * size, (i + 1) * size)); }
-/** Coincidence for a count of similar users: read between the table's points, flat past the end. */
+/** Coincidence for n similar users, flat past the table's end. */
 function interpolateDown(table: readonly [number, number][], n: number): number { const last = table.at(-1)!; return n <= 1 ? 1 : n >= last[0] ? last[1] : interpolate(table, n); }
 
-// ---------------------------------------------------------------- fire
+// --- fire
 
 export interface FireFloor { storey: number; people: number; stairs: number; stairsNeeded: number; exits: number; travelM: number; limitM: number; ok: boolean }
 export interface FireResult {
@@ -856,40 +849,41 @@ export interface FireResult {
 }
 export type FirePlan = Calc<FireResult>;
 
-/** Escape, detection and fire fighting at concept: people, stairs, exits, travel, detectors, extinguishers, risers and tank. */
+/** Escape, detection and fire fighting at concept. */
 export function firePlan(d: Design, cfg: PlanningConfig = DEFAULT_PLANNING_CONFIG): FirePlan {
   const m = mepOf(cfg); const f = m.fire; const home = isHome(d); const t = d.brief.type; const house = isHouse(t);
+  const own = house || t === 'terrace';
   const escape = (r: Room) => (r.kind === 'restaurant' || !f.m2PerPerson[r.kind] ? peopleIn(d, r, m) : peopleIn(d, r, m, f.m2PerPerson[r.kind]!));
-  // In a home people move between rooms: count sleepers, not every seat.
-  const homePeople = (rs: Room[]) => sum(rs, (r) => (r.kind === 'flat' ? d.brief.bedrooms + 1 : r.kind === 'master' ? 2 : r.kind === 'bedroom' ? Math.max(1, r0(area(r) / 12)) : 0));
   const floorsOf = Array.from({ length: Math.max(1, d.storeys) }, (_, s) => d.rooms.filter((r) => r.storey === s));
-  const peopleOn = (rs: Room[]) => (home ? homePeople(rs) : sum(rs.filter((r) => !WET.has(r.kind)), escape));
-  // Doors to outside that people would use: not out of a bathroom or store, and not over 1 m up.
+  // In a home people move between rooms: count sleepers, not every seat.
+  const peopleOn = (rs: Room[]) => (home ? sum(rs, (r) => (r.kind === 'flat' ? d.brief.bedrooms + 1 : r.kind === 'master' ? 2 : r.kind === 'bedroom' ? Math.max(1, r0(area(r) / 12)) : 0))
+    : sum(rs.filter((r) => !WET.has(r.kind)), escape));
+  // Doors out that people would use: not from a bathroom or store.
   const mainIds = new Set(houseBlocks(d).map((b) => b.id));
   const roomOf = new Map(d.rooms.map((r) => [r.id, r]));
   const doors = d.openings.filter((o) => { const r = roomOf.get(o.roomId); return o.kind === 'door' && o.external && o.storey === 0 && r && mainIds.has(r.block) && !WET.has(r.kind) && r.kind !== 'store' && r.kind !== 'plant'; });
-  const doorAt = doors.map((o) => (o.dir === 'h' ? [(o.from + o.to) / 2, o.at] : [o.at, (o.from + o.to) / 2]) as [number, number]);
+  const doorAt = doors.map(midOf);
   const floors: FireFloor[] = floorsOf.map((rs, s) => {
     const inside = rs.filter((r) => mainIds.has(r.block)); const people = peopleOn(inside);
     const stairs = inside.filter((r) => r.kind === 'stair');
     const targets: [number, number][] = s === 0 && doorAt.length ? doorAt : stairs.map((r) => [cx(r), cy(r)]);
     const travel = targets.length ? Math.max(0, ...inside.filter((r) => r.kind !== 'stair' && r.kind !== 'lift').map((r) => Math.min(...targets.map(([x, y]) => Math.abs(cx(r) - x) + Math.abs(cy(r) - y))) + Math.hypot(r.w, r.d) / 4)) : 0;
-    const stairsNeeded = s === 0 ? 0 : house || t === 'terrace' ? 1 : d.storeys >= f.twoStairStoreys || people > f.oneStairPeople ? (people > 600 ? 3 : 2) : 1;
+    const stairsNeeded = s === 0 ? 0 : own ? 1 : d.storeys >= f.twoStairStoreys || people > f.oneStairPeople ? (people > 600 ? 3 : 2) : 1;
     const limitM = s > 0 && stairs.length < 2 || s === 0 && doorAt.length < 2 ? f.onewayTravelM : f.travelM;
     return { storey: s, people, stairs: stairs.length, stairsNeeded, exits: s === 0 ? doors.length : stairs.length, travelM: r1(travel), limitM, ok: (s === 0 || stairs.length >= stairsNeeded) && travel <= limitM };
   });
   const people = sum(floors, (x) => x.people);
-  const ground = floors[0]!.people; const upper = Math.max(0, ...floors.slice(1).map((x) => x.people));
-  const need = house || t === 'terrace' ? 1 : ground + upper <= 60 && d.storeys < f.twoStairStoreys ? 1 : ground + upper <= 600 ? 2 : ground + upper <= 1000 ? 3 : 4;
-  const widthM = sum(doors, (o) => o.to - o.from); const widthNeededM = house ? 0.8 : Math.max(0.8 * need, ((ground + upper) * f.exitMmPerPerson) / 1000);
+  // The ground floor and the busiest floor above leaving at once.
+  const crowd = floors[0]!.people + Math.max(0, ...floors.slice(1).map((x) => x.people));
+  const need = own ? 1 : crowd <= 60 && d.storeys < f.twoStairStoreys ? 1 : crowd <= 600 ? 2 : crowd <= 1000 ? 3 : 4;
+  const widthM = sum(doors, (o) => o.to - o.from); const widthNeededM = house ? 0.8 : Math.max(0.8 * need, (crowd * f.exitMmPerPerson) / 1000);
   const detRooms: FireResult['detectors']['rooms'] = [];
   for (const r of d.rooms) {
     if (WET.has(r.kind) || r.kind === 'lift') continue;
-    const heat = r.kind === 'kitchen' || r.kind === 'living-kitchen' || r.kind === 'plant' || r.kind === 'laundry';
-    const per = heat ? f.detectorM2.heat : f.detectorM2.smoke;
-    // Houses: escape routes, living rooms and kitchens; everywhere else every dry room, and a hall and kitchen head in each flat.
+    const heat = ['kitchen', 'living-kitchen', 'plant', 'laundry'].includes(r.kind);
+    // Houses: escape routes, living rooms and kitchens; elsewhere every dry room, and a kitchen head in each flat.
     if (house && !['corridor', 'stair', 'living', 'lounge', 'living-kitchen', 'kitchen', 'plant', 'cinema'].includes(r.kind)) continue;
-    detRooms.push({ name: r.name, kind: heat ? 'heat' : 'smoke', qty: Math.max(1, Math.ceil(area(r) / per)) });
+    detRooms.push({ name: r.name, kind: heat ? 'heat' : 'smoke', qty: Math.max(1, Math.ceil(area(r) / (heat ? f.detectorM2.heat : f.detectorM2.smoke))) });
     if (r.kind === 'flat') detRooms.push({ name: `${r.name} kitchen`, kind: 'heat', qty: 1 });
   }
   const count = (k: 'smoke' | 'heat') => sum(detRooms.filter((x) => x.kind === k), (x) => x.qty);
@@ -897,8 +891,8 @@ export function firePlan(d: Design, cfg: PlanningConfig = DEFAULT_PLANNING_CONFI
   const kitchens = d.rooms.filter((r) => ['kitchen', 'flat'].includes(r.kind) || (r.kind === 'living-kitchen' && r.storey === 0)).length;
   const water = house ? 1 : sum(floorM2, (a) => (a > 0 ? Math.max(2, Math.ceil(a / f.extinguisherM2)) : 0));
   const heightM = (d.storeys - 1) * d.storeyHeightM;
-  const emergencyLights = house || t === 'terrace' ? 0 : sum(d.rooms, (r) => (r.kind === 'stair' ? 1 : r.kind === 'corridor' || r.kind === 'lobby' ? Math.max(1, Math.ceil(Math.max(r.w, r.d) / 10)) : ['hall', 'open-office', 'restaurant', 'warehouse', 'classroom', 'library', 'toilets'].includes(r.kind) && area(r) > 30 ? Math.ceil(area(r) / f.emergencyM2 / 2) : 0)) + doors.length;
-  const hoseReels = house || t === 'terrace' || (d.storeys < 3 && d.metrics.grossFloorM2 < 500) ? 0 : sum(floorM2, (a) => (a > 0 ? Math.max(1, Math.ceil(a / f.hoseReelM2)) : 0));
+  const emergencyLights = own ? 0 : sum(d.rooms, (r) => (r.kind === 'stair' ? 1 : r.kind === 'corridor' || r.kind === 'lobby' ? Math.max(1, Math.ceil(Math.max(r.w, r.d) / 10)) : ['hall', 'open-office', 'restaurant', 'warehouse', 'classroom', 'library', 'toilets'].includes(r.kind) && area(r) > 30 ? Math.ceil(area(r) / f.emergencyM2 / 2) : 0)) + doors.length;
+  const hoseReels = own || (d.storeys < 3 && d.metrics.grossFloorM2 < 500) ? 0 : sum(floorM2, (a) => (a > 0 ? Math.max(1, Math.ceil(a / f.hoseReelM2)) : 0));
   const riser = heightM > f.wetRiserM ? 'wet' : heightM > f.dryRiserM ? 'dry' : 'none';
   const sprinklers = heightM > f.wetRiserM || (['warehouse', 'shops', 'event-hall', 'hotel'].includes(t) && Math.max(...floorM2) > f.sprinklerM2);
   const tankL = riser === 'wet' ? f.wetRiserTankL : hoseReels ? f.hoseReelTankL : 0;
@@ -926,29 +920,28 @@ export function firePlan(d: Design, cfg: PlanningConfig = DEFAULT_PLANNING_CONFI
     warnings: [
       ...bad.filter((x) => x.storey > 0 && x.stairs < x.stairsNeeded).slice(0, 1).map((x) => `${capital(floorName(x.storey))} has about ${x.people} people and ${plural(x.stairs, 'stair')}: plan ${x.stairsNeeded}, apart from each other.`),
       ...[...new Set(bad.filter((x) => x.travelM > x.limitM).map((x) => `${x.travelM}|${x.limitM}`))].slice(0, 3).map((k) => { const xs = bad.filter((x) => `${x.travelM}|${x.limitM}` === k); return `${capital(xs.length > 1 ? `floors ${xs.map((x) => (x.storey === 0 ? 'G' : x.storey)).join(', ')}` : floorName(xs[0]!.storey))}: about ${xs[0]!.travelM} m to the nearest way out, over the ${xs[0]!.limitM} m to aim for. Add an exit or stair nearer.`; }),
-      ...(doors.length < need || widthM < widthNeededM - 0.05 ? [`About ${ground + upper} people could leave through the ground floor at once: plan at least ${plural(need, 'exit')} with ${r1(widthNeededM)} m of clear door width in all (the plan shows ${doors.length} with ${r1(widthM)} m).`] : []),
+      ...(doors.length < need || widthM < widthNeededM - 0.05 ? [`About ${crowd} people could leave through the ground floor at once: plan at least ${plural(need, 'exit')} with ${r1(widthNeededM)} m of clear door width in all (the plan shows ${doors.length} with ${r1(widthM)} m).`] : []),
       ...(sprinklers ? ['This height or size usually calls for sprinklers: ask the fire engineer at the start, for the tank and pump room.'] : []),
     ],
   };
 }
 
-// ---------------------------------------------------------------- coordination
+// --- coordination
 
 export interface CoordinationCheck { level: 'info' | 'warn' | 'action'; topic: string; text: string }
 export interface EngineeringPlans { hvac?: HvacPlan | null; electrical?: ElectricalPlan | null; plumbing?: PlumbingPlan | null; drainage?: DrainagePlan | null; fire?: FirePlan | null; structure?: StructurePlan | null }
 
-/** Where the services, the rooms and the structure meet: what clashes, what lines up well and the space to leave. */
+/** Where services, rooms and structure meet: clashes, what lines up and the space to leave. */
 export function coordinationChecks(d: Design, plans: EngineeringPlans = {}, cfg: PlanningConfig = DEFAULT_PLANNING_CONFIG): CoordinationCheck[] {
   const m = mepOf(cfg); const out: CoordinationCheck[] = [];
   const add = (level: CoordinationCheck['level'], topic: string, text: string) => out.push({ level, topic, text });
   const t = d.brief.type; const house = isHouse(t);
 
-  // Wet rooms over wet rooms.
   const wetUp = d.rooms.filter((r) => WET.has(r.kind) && r.storey > 0);
   const below = (r: Room) => d.rooms.filter((x) => x.storey === r.storey - 1 && overlap(x, r) > Math.max(0.3, area(r) * 0.1));
   const offStack = wetUp.filter((r) => !d.rooms.some((x) => x.storey === r.storey - 1 && (roomFixtures(d, x).length > 0 || x.kind === 'store' || x.kind === 'plant') && gapBetween(x, r) < 0.5));
   if (wetUp.length && !offStack.length) add('info', 'Wet rooms', 'Every upstairs wet room sits over or beside a wet room or store below, so pipes can run straight down.');
-  if (offStack.length) add('warn', 'Wet rooms', `${listed([...new Set(offStack.map((r) => r.name))], 5)}: no wet room, kitchen or store directly below. Allow a boxed stack and a lowered ceiling for the pipes, or line them up.`);
+  if (offStack.length) add('warn', 'Wet rooms', `${listed(unique(offStack.map((r) => r.name)), 5)}: no wet room, kitchen or store directly below. Allow a boxed stack and a lowered ceiling for the pipes, or line them up.`);
   for (const [kinds, level, topic, then] of [
     [['kitchen', 'dining', 'restaurant', 'living-kitchen'], 'warn', 'Wet over food', ': waterproof the floor, keep every joint outside the room below and box the pipes.'],
     [['plant'], 'action', 'Wet over electrical', ': never run water over switchgear. Move one of them.'],
@@ -961,31 +954,25 @@ export function coordinationChecks(d: Design, plans: EngineeringPlans = {}, cfg:
   if (dbRoom) add('action', 'Boards', `${dbRoom.name} falls in a wet room: move it to a dry hall or store.`);
   for (const s of plans.drainage?.result.stacks.filter((x) => x.through.length).slice(0, 3) ?? []) add('warn', 'Stacks', `Stack ${s.id} comes down inside ${listed(s.through, 2)}: move it to a wall, or box it in.`);
 
-  // Shafts and risers.
   const hosts = (s: number) => d.rooms.filter((r) => r.storey === s && ['store', 'plant', 'lobby', 'lift', 'laundry'].includes(r.kind)).map((r) => r.name);
   if (d.storeys > 2 && !house && t !== 'terrace') {
     const plate = Math.max(...Array.from({ length: d.storeys }, (_, s) => sum(d.rooms.filter((r) => r.storey === s), area)));
     const shaft = r1(Math.max(1, (plate * m.plant.shaftPctOfFloor) / 100 + (plans.hvac?.result.system.kind === 'ducted' || plans.hvac?.result.system.kind === 'chilled-water' ? plate * 0.01 : 0)));
     const bare = Array.from({ length: d.storeys - 1 }, (_, i) => i + 1).filter((s) => !hosts(s).length);
-    add(bare.length ? 'action' : 'info', 'Risers', `Leave about ${shaft} m² of shaft on each floor (power, water, data and fire in separate parts)${bare.length ? `; ${bare.length === d.storeys - 1 ? 'no upper floor has' : `floors ${bare.join(', ')} have no`} store, plant room or lift to host it, so take it out of the corridor beside the stair.` : `, beside the lift or store (${listed([...new Set(hosts(1))], 2)}).`}`);
+    add(bare.length ? 'action' : 'info', 'Risers', `Leave about ${shaft} m² of shaft on each floor (power, water, data and fire in separate parts)${bare.length ? `; ${bare.length === d.storeys - 1 ? 'no upper floor has' : `floors ${bare.join(', ')} have no`} store, plant room or lift to host it, so take it out of the corridor beside the stair.` : `, beside the lift or store (${listed(unique(hosts(1)), 2)}).`}`);
   }
-  // Ceiling void.
   const deep = Math.max(0, ...(plans.hvac?.result.ducts ?? []).map((x) => x.rectMm[1]));
   if (deep) {
     const beam = (plans.structure?.result.beams.depthMm ?? 450) / 1000; const clear = d.storeyHeightM - beam - deep / 1000 - 0.15;
     const need = ['event-hall', 'worship'].includes(t) ? 3 : 2.4;
     add(clear < need ? 'action' : 'info', 'Ceiling void', `Ducts up to ${deep} mm deep under ${r0(beam * 1000)} mm beams leave about ${r1(clear)} m of ceiling height${clear < need ? `: less than ${need} m, so raise the storey, run ducts between beams, or split the main into two.` : '.'}`);
   }
-  // Plant space.
-  const tall = d.storeys >= 4 || (!house && d.metrics.grossFloorM2 > 800);
-  if (tall) {
+  if (d.storeys >= 4 || (!house && d.metrics.grossFloorM2 > 800)) {
     const have = d.rooms.filter((r) => r.kind === 'plant'); const scale = Math.min(3, Math.max(1, d.metrics.grossFloorM2 / 2500));
     const need: [string, number][] = [['pump room', r0(m.plant.pumpM2 * scale)], ['electrical room', r0(m.plant.electricalM2 * scale)], ['generator yard', r0(m.plant.generatorM2 * scale)]];
     if (plans.electrical?.result.supply.transformerKva) need.push(['transformer space', 16]);
-    const total = sum(need, (x) => x[1]);
-    add(sum(have, area) >= total ? 'info' : 'action', 'Plant space', `Allow ${need.map(([n, a]) => `${n} ${a} m²`).join(', ')}${have.length ? ` (the plan has ${listed(have.map((r) => r.name), 2)}, ${r0(sum(have, area))} m²)` : ': the plan has no plant room, so set it at the rear of the site or the ground floor'}. The generator goes outside.`);
+    add(sum(have, area) >= sum(need, (x) => x[1]) ? 'info' : 'action', 'Plant space', `Allow ${need.map(([n, a]) => `${n} ${a} m²`).join(', ')}${have.length ? ` (the plan has ${listed(have.map((r) => r.name), 2)}, ${r0(sum(have, area))} m²)` : ': the plan has no plant room, so set it at the rear of the site or the ground floor'}. The generator goes outside.`);
   }
-  // Outdoor units, tanks, lifts and roof.
   const oud = plans.hvac?.result.outdoor;
   if (oud?.unplaced.length) add(d.storeys > 3 ? 'action' : 'warn', 'Outdoor AC units', `${listed(oud.unplaced, 5)} have no clear outside wall: agree ledges or roof space now, with sleeves and drains in the structure.`);
   else if (oud?.count) add('info', 'Outdoor AC units', `${plural(oud.count, 'outdoor unit')}: ${oud.positions.map((p) => `${p.qty} ${p.side === 'plant area' ? 'in the' : p.side === 'ledge or roof' ? 'on a' : 'on the'} ${p.side}`).join(', ')}. ${oud.note}`);
@@ -1000,7 +987,7 @@ export function coordinationChecks(d: Design, plans: EngineeringPlans = {}, cfg:
   return out;
 }
 
-/** Gap between two rectangles in plan, m (0 when they overlap or touch). */
+/** Gap between two rectangles (0 when they touch). */
 function gapBetween(a: { x: number; y: number; w: number; d: number }, b: { x: number; y: number; w: number; d: number }): number {
   return Math.hypot(Math.max(0, a.x - b.x - b.w, b.x - a.x - a.w), Math.max(0, a.y - b.y - b.d, b.y - a.y - a.d));
 }
