@@ -25,7 +25,7 @@ export async function clientPolicy(sql: Sql, rfq: Row, candidates: Pick<Provider
   const reviewers = rfq.source_estimate_version_id
     ? (await many<{ reviewer_user_id: string }>(sql, `select reviewer_user_id from review_assignments where version_id = $1`, [rfq.source_estimate_version_id])).map((r) => r.reviewer_user_id)
     : [];
-  const related = relatedGroups(members.map((m) => ({ orgId: m.org_id, userId: m.user_id })));
+  const related = relatedGroups(members.map((m) => pick(m, 'org_id user_id')));
   const name = new Map(candidates.map((c) => [c.orgId, c.name]));
   const conflicts: Record<string, ConflictFacts> = {};
   for (const id of orgIds) {

@@ -81,8 +81,8 @@ export async function projectSummary(sql: Sql, s: Services, p: Row, access: Proj
   const area = p.area_code ? findArea(s.pack, p.area_code) : null;
   return {
     ...pick(p, 'id name status currency version created_at:iso updated_at:iso'),
-    brief, area: area ? { code: area.code, label: area.label, region: area.region.label } : null,
-    role: access.role, viaStaffSession: access.viaStaffSession, allowed: roleActions(access.role).filter((a) => !access.viaStaffSession || a.endsWith('.read')),
+    brief, area: area ? { ...pick(area, 'code label'), region: area.region.label } : null,
+    ...pick(access, 'role viaStaffSession'), allowed: roleActions(access.role).filter((a) => !access.viaStaffSession || a.endsWith('.read')),
     missing: intakeMissing(brief), readiness: ready,
     indicative: indicativeRange(brief, s.pack, new Date()),
     counts,
@@ -93,7 +93,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
   const api = routes(app, s);
   api('GET', '/v1/project-config', {}, async () => {
     const c = s.pack.projects;
-    return { classes: c.classes.filter((x) => x.enabled).map((x) => ({ code: x.code, label: x.label })), ...pick(c, 'buildingUses finishBands designStages siteStatuses disciplines documentTypes documentStatuses workSections maxUploadBytes maxPdfPages'), currency: s.pack.currency, illustrative: s.pack.illustrative };
+    return { classes: c.classes.filter((x) => x.enabled).map((x) => pick(x, 'code label')), ...pick(c, 'buildingUses finishBands designStages siteStatuses disciplines documentTypes documentStatuses workSections maxUploadBytes maxPdfPages'), currency: s.pack.currency, illustrative: s.pack.illustrative };
   });
 
   api('POST', '/v1/projects', { body: briefSchema.extend({ name: z.string().trim().min(2).max(120), orgId: z.uuid().optional() }) }, async ({ sql, body, user }) => {
@@ -152,7 +152,7 @@ export function registerProjects(app: FastifyInstance, s: Services) {
     const invites = can(a.role, 'members.manage') ? await many(sql, `select * from project_invitations where project_id = $1 and status = 'pending' and expires_at > now() order by created_at`, [params.id]) : [];
     return {
       members: members.map((m) => ({ userId: m.user_id, name: m.display_name, role: m.role, you: m.user_id === user.id, since: iso(m.created_at) })),
-      invitations: invites.map((i) => ({ id: i.id, phoneMasked: `${i.phone_e164.slice(0, 4)}••••${i.phone_e164.slice(-3)}`, role: i.role, expiresAt: iso(i.expires_at) })),
+      invitations: invites.map((i) => ({ id: i.id, phoneMasked: `${i.phone_e164.slice(0, 4)}••••${i.phone_e164.slice(-3)}`, ...pick(i, 'role expires_at:iso') })),
       grantable: grantableRoles(a.role),
     };
   });

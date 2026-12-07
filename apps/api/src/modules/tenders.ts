@@ -35,12 +35,12 @@ async function documentsFor(sql: Sql, projectId: string, ids: string[]): Promise
   const bad = rows.find((r) => r.state !== 'available');
   if (bad) throw unprocessable('DOCUMENT_NOT_READY', `${bad.title} is still being processed. Attach it when it is available.`);
   if (rows.some((r) => r.restricted)) throw unprocessable('DOCUMENT_RESTRICTED', 'A restricted document cannot be issued to bidders.');
-  return ids.map((id) => rows.find((r) => r.id === id)!).map((r) => ({ revisionId: r.id, documentId: r.document_id, title: r.title, revision: r.revision_label, sha256: r.sha256, type: r.detected_type, fileName: r.original_name }));
+  return ids.map((id) => rows.find((r) => r.id === id)!).map((r) => ({ revisionId: r.id, ...pick(r, 'document_id title'), revision: r.revision_label, sha256: r.sha256, type: r.detected_type, fileName: r.original_name }));
 }
 
 function packageFrom(s: Services, b: PackageBody, documents: TenderDocument[]): TenderPackage {
   return {
-    scope: b.scope, siteVisitRequired: b.siteVisitRequired, siteVisitNote: b.siteVisitNote ?? null, startDate: b.startDate ?? null, finishDate: b.finishDate ?? null,
+    ...pick(b, 'scope siteVisitRequired'), siteVisitNote: b.siteVisitNote ?? null, startDate: b.startDate ?? null, finishDate: b.finishDate ?? null,
     conditions: b.conditions ?? null, requiredChecks: b.requiredChecks as CheckType[], retentionPct: b.retentionPct ?? s.pack.tenders.defaultRetentionPct,
     responseFields: b.responseFields ?? s.pack.tenders.defaultResponseFields, documents,
   };
@@ -125,7 +125,7 @@ export async function tenderComparisonExtras(sql: Sql, s: Services, r: Row, colu
       return { ...pick(c, 'quoteId versionId providerName'), response: tr, notes: tr ? responseNotes(pkg, tr) : [] };
     }),
     evaluation: { ...ev, ...pick(cfg, 'priceWeight criteria scoreScale') },
-    declarations: decl.map((d) => ({ name: d.display_name, conflict: d.conflict, details: d.details, at: iso(d.created_at), mine: d.user_id === user.id })),
+    declarations: decl.map((d) => ({ name: d.display_name, ...pick(d, 'conflict details'), at: iso(d.created_at), mine: d.user_id === user.id })),
     myDeclaration: mine ? { conflict: mine.conflict } : null,
     myScores: scores.filter((x) => x.evaluator_id === user.id).map((x) => pick(x, 'quote_id criterion score:num')),
     canEvaluate: manages(access) && r.state === 'closed',
@@ -154,7 +154,7 @@ export async function openTender(sql: Sql, s: Services, r: Row, userId: string |
     id: uuidv7(), rfq_id: r.id, project_id: r.project_id, opened_at: openedAt, opened_by: userId, 'record::jsonb': JSON.stringify(record), record_hash: hash,
   });
   await publish(sql, 'TenderOpened', { rfqId: r.id, projectId: r.project_id, bids: record.bids.length, recordHash: hash });
-  await act(sql, userId, 'tender.opened', 'Rfq', r.id, { metadata: { bids: record.bids.map((b) => ({ quoteVersionId: b.quoteVersionId, snapshotHash: b.snapshotHash })), recordHash: hash, competition: record.competition } });
+  await act(sql, userId, 'tender.opened', 'Rfq', r.id, { metadata: { bids: record.bids.map((b) => pick(b, 'quoteVersionId snapshotHash')), recordHash: hash, competition: record.competition } });
   await tellRfqOwner(sql, r, 'Tender bids opened', `${r.title}: ${record.note}`);
   for (const b of record.bids) await notifyOrg(sql, b.providerOrgId, { kind: 'rfq', title: 'Tender bids opened', body: `${r.title}: the bids were opened together at the deadline.`, link: `/provider/rfqs/${r.id}` });
   return { record, recordHash: hash };
@@ -275,7 +275,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
     if (body.conflict && (!body.details || body.details.length < 5)) throw required('details', 'Describe the conflict of interest.');
     if (await one(sql, `select 1 from tender_declarations where rfq_id = $1 and user_id = $2`, [r.id, user.id])) throw conflict('ALREADY_DECLARED', 'You have already declared your interests for this tender.');
     await insert(sql, 'tender_declarations', {
-      id: uuidv7(), rfq_id: r.id, project_id: r.project_id, user_id: user.id, conflict: body.conflict, details: body.details,
+      id: uuidv7(), rfq_id: r.id, project_id: r.project_id, user_id: user.id, ...pick(body, 'conflict details'),
     });
     await act(sql, user.id, body.conflict ? 'tender.conflict_declared' : 'tender.no_conflict_declared', 'Rfq', r.id, { reason: body.details ?? null });
     return { declared: true, canScore: !body.conflict };

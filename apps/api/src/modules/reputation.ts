@@ -2,6 +2,7 @@ import { EMPTY_PERFORMANCE, overallRating, providerPerformance, reviewSummary, t
 import { many, type Sql } from '../db/database.js';
 import type { Services } from '../http/route.js';
 import { json, type Row } from './rows.js';
+import { pick } from './shared.js';
 
 /** Provider reputation from completed orders and client reviews, for profiles and matching. */
 
@@ -15,7 +16,7 @@ export async function performanceFor(sql: Sql, s: Services, orgIds: string[]): P
   for (const r of rows) {
     const inputs: PerformanceInputs = {
       deliveries: arr<Row>(r.deliveries).map((d) => ({ scheduledDate: String(d.scheduledDate).slice(0, 10), state: d.state, arrivedAt: isoOf(d.arrivedAt), inspected: !!d.inspected, discrepancies: Number(d.discrepancies ?? 0) })),
-      invoices: arr<Row>(r.invoices).map((i) => ({ state: i.state, matchStatus: i.matchStatus })),
+      invoices: arr<Row>(r.invoices).map((i) => pick(i, 'state matchStatus')),
       invitations: arr<Row>(r.invitations).map((i) => ({ invitedAt: isoOf(i.invitedAt)!, respondedAt: isoOf(i.respondedAt), state: i.state })),
       quotes: arr<Row>(r.quotes).map((q) => ({ state: q.state, withdrawn: !!q.withdrawn, validUntil: q.validUntil ? String(q.validUntil).slice(0, 10) : null, rfqDeadline: isoOf(q.rfqDeadline)! })),
     };

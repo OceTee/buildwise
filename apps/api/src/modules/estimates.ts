@@ -168,7 +168,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     return {
       items: rows.map((e) => ({
         ...pick(e, 'id title maturity'), label: MATURITY[e.maturity as Maturity].label, ...pick(e, 'version_id number state'),
-        gross: e.totals ? json<Row>(e.totals).gross : null, indicative: e.indicative ? json(e.indicative) : null, validUntil: iso(e.valid_until), issuedAt: iso(e.issued_at),
+        gross: e.totals ? json<Row>(e.totals).gross : null, indicative: e.indicative ? json(e.indicative) : null, ...pick(e, 'valid_until:iso issued_at:iso'),
       })),
     };
   });
@@ -206,7 +206,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     const p = await projectRow(sql, params.id);
     const eid = uuidv7(); const vid = uuidv7();
     await insert(sql, 'estimates', {
-      id: eid, project_id: params.id, maturity: body.maturity, title: body.title, current_version_id: vid, created_by: user.id,
+      id: eid, project_id: params.id, ...pick(body, 'maturity title'), current_version_id: vid, created_by: user.id,
     });
     await insert(sql, 'estimate_versions', {
       id: vid, estimate_id: eid, project_id: params.id, number: 1, state: 'draft', currency: p.currency,
@@ -223,7 +223,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     const current = await versionView(sql, s, await loadVersion(sql, e.current_version_id), { role: a.role, userId: user.id });
     return {
       ...pick(e, 'id project_id title maturity'), role: a.role, current,
-      versions: versions.map((v) => ({ ...pick(v, 'id number state'), gross: v.totals ? json<Row>(v.totals).gross : null, issuedAt: iso(v.issued_at), createdAt: iso(v.created_at) })),
+      versions: versions.map((v) => ({ ...pick(v, 'id number state'), gross: v.totals ? json<Row>(v.totals).gross : null, ...pick(v, 'issued_at:iso created_at:iso') })),
       canNewVersion: SETTLED.includes(current.state) && managerRole(a.role) && !a.viaStaffSession,
     };
   });
@@ -256,8 +256,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     const id = uuidv7();
     const pos = await count(sql, `select coalesce(max(position), 0)::int + 1 as n from estimate_lines where version_id = $1`, [v.id]);
     await insert(sql, 'estimate_lines', {
-      id, version_id: v.id, project_id: v.project_id, line_key: uuidv7(), position: pos, section: body.section, description: body.description,
-      specification: body.specification, unit: f.unit, gross: formatDec(f.gross), deductions: formatDec(f.deductions),
+      id, version_id: v.id, project_id: v.project_id, line_key: uuidv7(), position: pos, ...pick(body, 'section description specification'), unit: f.unit, gross: formatDec(f.gross), deductions: formatDec(f.deductions),
       waste_pct: body.wastePct ?? 0, 'rates::jsonb': JSON.stringify(f.rates), tax_rate_pct: s.pack.tax.ratePercent,
       status: body.status ?? (v.maturity === 'client_specified' ? 'provisional' : 'measured'), quantity_source: f.quantitySource,
       'rate_source::jsonb': f.manualRateChanged ? JSON.stringify({ sourceClass: 'manual_estimate', reference: 'Entered manually', observedAt: new Date().toISOString(), validUntil: null }) : null,
@@ -380,7 +379,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     if (o.estimate_id !== v.estimate_id) throw badRequest('INVALID_REFERENCE', 'Compare versions of the same estimate.');
     const d = versionDelta((await linesOf(sql, o.id)).map(toLine), (await linesOf(sql, v.id)).map(toLine));
     const m = (x: bigint) => money(x, v.currency);
-    return { against: { id: o.id, number: o.number }, before: m(d.beforeMinor), after: m(d.afterMinor), change: m(d.afterMinor - d.beforeMinor), rows: d.rows.map((r) => ({ ...r, before: r.before && { ...r.before, amount: m(BigInt(r.before.amountMinor)) }, after: r.after && { ...r.after, amount: m(BigInt(r.after.amountMinor)) } })), changeReason: v.change_reason };
+    return { against: pick(o, 'id number'), before: m(d.beforeMinor), after: m(d.afterMinor), change: m(d.afterMinor - d.beforeMinor), rows: d.rows.map((r) => ({ ...r, before: r.before && { ...r.before, amount: m(BigInt(r.before.amountMinor)) }, after: r.after && { ...r.after, amount: m(BigInt(r.after.amountMinor)) } })), changeReason: v.change_reason };
   });
 
   // reviewed estimate workflow (§9.1)
@@ -605,7 +604,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
       item: pick(item, 'id code name unit rate_category'),
       observations: obs.map(toObservation(item.rate_category)).map((o) => {
         const exp = new Date(new Date(o.observedAt).getTime() + cfg.rateFreshnessDays[o.rateCategory] * 86_400_000);
-        return { id: o.id, region: o.regionCode, unit: o.unit, sourceClass: o.sourceClass, sourceLabel: SOURCE_LABELS[o.sourceClass], rate: money(divMinor(o.rateMinor), s.pack.currency), observedAt: o.observedAt, validUntil: o.validUntil, fresh: exp > now && (!o.validUntil || new Date(o.validUntil) > now), ...pick(o, 'includesDelivery includesTax reference') };
+        return { id: o.id, region: o.regionCode, ...pick(o, 'unit sourceClass'), sourceLabel: SOURCE_LABELS[o.sourceClass], rate: money(divMinor(o.rateMinor), s.pack.currency), ...pick(o, 'observedAt validUntil'), fresh: exp > now && (!o.validUntil || new Date(o.validUntil) > now), ...pick(o, 'includesDelivery includesTax reference') };
       }),
     };
   });
@@ -705,8 +704,8 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     if (body.proofRevisionId && !(await one(sql, `select 1 from document_revisions where id = $1 and project_id = $2`, [body.proofRevisionId, params.id]))) throw badRequest('INVALID_REFERENCE', 'That proof is not in this project.');
     const id = uuidv7();
     await insert(sql, 'payment_records', {
-      id, project_id: params.id, payee: body.payee, description: body.description, amount_minor: String(minor), currency: s.pack.currency,
-      paid_on: body.paidOn, method: body.method, reference: body.reference, proof_revision_id: body.proofRevisionId, recorded_by: user.id,
+      id, project_id: params.id, ...pick(body, 'payee description'), amount_minor: String(minor), currency: s.pack.currency,
+      paid_on: body.paidOn, ...pick(body, 'method reference'), proof_revision_id: body.proofRevisionId, recorded_by: user.id,
     });
     await publish(sql, 'PaymentRecorded', { projectId: params.id, paymentRecordId: id });
     await act(sql, user.id, 'payment.recorded', 'PaymentRecord', id);

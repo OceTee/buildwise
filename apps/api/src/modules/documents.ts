@@ -29,12 +29,12 @@ const DOWNLOAD_TTL = 5 * 60;
 
 function revisionView(r: Row) {
   return {
-    id: r.id, documentId: r.document_id, revision: r.revision_label, issuedDate: day(r.issued_date),
+    ...pick(r, 'id document_id'), revision: r.revision_label, issuedDate: day(r.issued_date),
     status: r.status_label ? { code: r.status_label, setBy: r.status_by_name ?? null, basis: r.status_basis } : null,
     fileName: r.original_name, type: r.detected_type, typeLabel: r.detected_type ? ALLOWED_TYPES[r.detected_type]?.label ?? r.detected_type : null,
     preview: r.detected_type ? ALLOWED_TYPES[r.detected_type]?.preview ?? 'none' : 'none',
     bytes: r.bytes == null ? null : Number(r.bytes), ...pick(r, 'pages page_sizes sha256 state state_detail'), superseded: !!r.superseded_by_revision_id, supersedesRevisionId: r.supersedes_revision_id,
-    uploadedBy: r.uploader_name ?? null, createdAt: iso(r.created_at), availableAt: iso(r.available_at),
+    uploadedBy: r.uploader_name ?? null, ...pick(r, 'created_at:iso available_at:iso'),
   };
 }
 
@@ -166,13 +166,13 @@ async function finishRevision(sql: Sql, revisionId: string) {
   if (r.supersedes_revision_id) {
     await sql.query(`update document_revisions set superseded_by_revision_id = $2 where id = $1`, [r.supersedes_revision_id, revisionId]);
     const n = (await sql.query(`update measurements set potentially_affected = true where revision_id = $1 and deleted_at is null returning id`, [r.supersedes_revision_id])).rows.length;
-    await publish(sql, 'DocumentRevisionSuperseded', { projectId: r.project_id, documentId: r.document_id, oldRevisionId: r.supersedes_revision_id, newRevisionId: revisionId, affectedMeasurements: n });
+    await publish(sql, 'DocumentRevisionSuperseded', { ...pick(r, 'project_id document_id'), oldRevisionId: r.supersedes_revision_id, newRevisionId: revisionId, affectedMeasurements: n });
     if (n) {
       const reviewers = await many<{ user_id: string }>(sql, `select user_id from project_members where project_id = $1 and role in ('owner', 'manager', 'reviewer')`, [r.project_id]);
       await notify(sql, reviewers.map((x) => x.user_id), { kind: 'revision_superseded', title: 'A drawing was revised', body: `${n} measurement(s) on the previous revision may be affected.`, link: `/projects/${r.project_id}/documents/${r.document_id}` });
     }
   }
-  await publish(sql, 'DocumentRevisionIssued', { projectId: r.project_id, documentId: r.document_id, revisionId });
+  await publish(sql, 'DocumentRevisionIssued', { ...pick(r, 'project_id document_id'), revisionId });
 }
 
 const newRevision = (id: string, documentId: string, projectId: string, b: { revisionLabel: string; issuedDate?: string; fileName: string; bytes: number }, userId: string) => ({
@@ -199,9 +199,9 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     const visible = rows.filter((d) => !d.restricted || ['owner', 'manager'].includes(a.role));
     return {
       items: visible.map((d) => ({
-        ...pick(d, 'id title number'), type: d.doc_type, discipline: d.discipline, restricted: d.restricted,
-        current: d.rev_id ? { id: d.rev_id, revision: d.revision_label, state: d.state, stateDetail: d.state_detail, status: d.status_label, pages: d.pages, type: d.detected_type, at: iso(d.rev_at) } : null,
-        revisionCount: d.revision_count, pendingRevisionId: d.pending_revision_id,
+        ...pick(d, 'id title number'), type: d.doc_type, ...pick(d, 'discipline restricted'),
+        current: d.rev_id ? { id: d.rev_id, revision: d.revision_label, ...pick(d, 'state state_detail'), status: d.status_label, pages: d.pages, type: d.detected_type, at: iso(d.rev_at) } : null,
+        ...pick(d, 'revision_count pending_revision_id'),
       })),
       canUpload: can(a.role, 'documents.upload') && !a.viaStaffSession,
     };
@@ -225,8 +225,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     }
     const docId = uuidv7(); const revId = uuidv7();
     await insert(sql, 'documents', {
-      id: docId, project_id: params.id, doc_type: body.docType, discipline: body.discipline,
-      number: body.number, title: body.title, restricted: body.restricted, created_by: user.id,
+      id: docId, project_id: params.id, doc_type: body.docType, ...pick(body, 'discipline number title restricted'), created_by: user.id,
     });
     await insert(sql, 'document_revisions', newRevision(revId, docId, params.id, body, user.id));
     await act(sql, user.id, 'document.created', 'Document', docId, { metadata: { projectId: params.id } });
@@ -340,7 +339,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     const ms = await many(sql, `select m.*, u.display_name from measurements m join users u on u.id = m.author where m.revision_id = $1 and m.deleted_at is null order by m.created_at`, [r.id]);
     return {
       revision: revisionView(r), superseded: !!r.superseded_by_revision_id,
-      calibrations: cals.map((c) => ({ id: c.id, page: c.page, ...json<Row>(c.data), at: iso(c.created_at) })),
+      calibrations: cals.map((c) => ({ ...pick(c, 'id page'), ...json<Row>(c.data), at: iso(c.created_at) })),
       measurements: ms.map(measurementView),
       canMeasure: canMeasure(a) && !r.superseded_by_revision_id,
     };
@@ -378,7 +377,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     await insert(sql, 'measurements', {
       id, project_id: r.project_id, revision_id: r.id, ...pick(body, 'page kind label layer'),
       'geometry::jsonb': JSON.stringify({ points: body.points, count: body.count ?? null, depth: body.depth ?? null }),
-      value: formatDec(res.value), unit: res.unit, derivation: res.derivation, calibration_id: c?.id, author: user.id,
+      value: formatDec(res.value), ...pick(res, 'unit derivation'), calibration_id: c?.id, author: user.id,
     });
     const m = (await one(sql, `select m.*, u.display_name from measurements m join users u on u.id = m.author where m.id = $1`, [id]))!;
     return measurementView(m);
@@ -456,7 +455,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     const r = await rowOr404(sql, 'rfis', params.id, 'RFI');
     await projectAccess(sql, user, r.project_id, 'rfi.respond');
     if (r.status === 'closed') throw conflict('RFI_CLOSED', 'This RFI is closed.');
-    await insert(sql, 'rfi_entries', { id: uuidv7(), rfi_id: r.id, project_id: r.project_id, kind: body.kind, body: body.body, author: user.id });
+    await insert(sql, 'rfi_entries', { id: uuidv7(), rfi_id: r.id, project_id: r.project_id, ...pick(body, 'kind body'), author: user.id });
     const status = body.close ? 'closed' : body.kind === 'response' || body.kind === 'decision' ? 'answered' : body.kind === 'question' ? 'open' : r.status;
     await sql.query(`update rfis set status = $2 where id = $1`, [r.id, status]);
     if (body.kind === 'response' || body.kind === 'decision') {
@@ -481,7 +480,7 @@ async function measurable(sql: Sql, user: Actor, revisionId: string) {
 function measurementView(m: Row) {
   const g = json<Row>(m.geometry);
   return {
-    ...pick(m, 'id revision_id page kind label layer'), points: g.points ?? [], count: g.count, depth: g.depth,
+    ...pick(m, 'id revision_id page kind label layer'), points: g.points ?? [], ...pick(g, 'count depth'),
     value: formatDecString(m.value), ...pick(m, 'unit derivation potentially_affected confirmed'),
     author: m.display_name ?? null, at: iso(m.created_at),
   };

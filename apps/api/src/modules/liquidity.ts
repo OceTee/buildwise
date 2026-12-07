@@ -37,7 +37,7 @@ export async function liquidityInputs(sql: Sql, s: Services, since: Date): Promi
     const responses: LiquidityRfq['responses'] = [];
     for (const v of versionsOf.get(r.id) ?? []) {
       const d = qvDomain(v, qLinesOf.get(v.id) ?? []);
-      const c = compareQuotes(linesOf.get(v.rfq_version_id) ?? [], [{ quoteId: v.quote_id, versionId: v.id, versionNumber: v.number, providerOrgId: v.provider_org_id, providerName: '', state: 'submitted', terms: d.terms, lines: d.lines }]);
+      const c = compareQuotes(linesOf.get(v.rfq_version_id) ?? [], [{ quoteId: v.quote_id, versionId: v.id, versionNumber: v.number, providerOrgId: v.provider_org_id, providerName: '', state: 'submitted', ...pick(d, 'terms lines') }]);
       responses.push({ providerOrgId: v.provider_org_id, submittedAt: iso(v.submitted_at)!, likeForLike: !!c.columns[0]?.likeForLike });
     }
     out.push({ ...pick(r, 'id category_slug category_name area_code'), areaLabel: findArea(s.pack, r.area_code)?.label ?? r.area_code, publishedAt, responses });

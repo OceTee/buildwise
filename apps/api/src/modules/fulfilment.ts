@@ -35,7 +35,7 @@ export async function loadFulfilment(sql: Sql, o: Row) {
     lines: dlRows.filter((l) => l.delivery_id === d.id).map((l) => ({
       lineKey: l.line_key, scheduled: dec(l.scheduled_qty), dispatched: decOrNull(l.dispatched_qty), received: decOrNull(l.received_qty), accepted: decOrNull(l.accepted_qty), rejected: decOrNull(l.rejected_qty),
     })),
-    discrepancies: ddRows.filter((x) => x.delivery_id === d.id).map((x) => ({ id: x.id, deliveryId: d.id, lineKey: x.line_key, kind: x.kind, quantity: dec(x.quantity), state: x.state, resolution: x.resolution })),
+    discrepancies: ddRows.filter((x) => x.delivery_id === d.id).map((x) => ({ id: x.id, deliveryId: d.id, ...pick(x, 'line_key kind'), quantity: dec(x.quantity), ...pick(x, 'state resolution') })),
   }));
   const returns: ReturnRecord[] = rRows.map((r) => ({ ...pick(r, 'id state discrepancy_id'), lines: rlRows.filter((l) => l.return_id === r.id).map((l) => ({ lineKey: l.line_key, quantity: dec(l.quantity) })) }));
   const progress = fulfilmentProgress(lines, deliveries, returns);
@@ -45,14 +45,14 @@ type Loaded = Awaited<ReturnType<typeof loadFulfilment>>;
 
 function invoiceInput(inv: Row, ilRows: Row[]): InvoiceInput {
   return {
-    lines: ilRows.filter((l) => l.invoice_id === inv.id).map((l) => ({ ...pick(l, 'line_key description unit'), quantity: dec(l.quantity), unitPriceMinor: BigInt(l.unit_price_minor), taxRatePct: Number(l.tax_rate_pct) })),
+    lines: ilRows.filter((l) => l.invoice_id === inv.id).map((l) => ({ ...pick(l, 'line_key description unit'), quantity: dec(l.quantity), ...pick(l, 'unit_price_minor:big tax_rate_pct:num') })),
     ...pick(inv, 'delivery_minor:big delivery_tax_rate_pct:num stated_total_minor:big'),
   };
 }
 /** Invoices billed before this one, in submission order. */
 function priorInvoices(f: Loaded, inv: Row | null): PriorInvoice[] {
   const before = f.iRows.filter((x) => BILLED_INVOICE_STATES.includes(x.state) && (!inv || (x.id !== inv.id && (iso(x.created_at)! < iso(inv.created_at)! || (iso(x.created_at) === iso(inv.created_at) && x.id < inv.id)))));
-  return before.map((x) => { const i = invoiceInput(x, f.ilRows); return { lines: i.lines.map((l) => ({ lineKey: l.lineKey, quantity: l.quantity })), deliveryMinor: i.deliveryMinor }; });
+  return before.map((x) => { const i = invoiceInput(x, f.ilRows); return { lines: i.lines.map((l) => pick(l, 'lineKey quantity')), deliveryMinor: i.deliveryMinor }; });
 }
 
 /** The stored form of a match: quantities as decimals, money as minor-unit strings. */
@@ -154,8 +154,8 @@ function fulfilmentView(s: Services, side: OrderSide, f: Loaded, payments: Row[]
   const deliveries = f.dRows.map((d) => {
     const overdue = d.state === 'received' && d.received_at && now - new Date(String(d.received_at)).getTime() > cfg.inspectionWindowHours * 3_600_000;
     return {
-      id: d.id, number: d.number, reference: ref('DEL', d.number), ...pick(d, 'state version scheduled_date:day'), slot: slot(d.slot_code), instructions: d.instructions, rescheduleCount: d.reschedule_count,
-      consignment: d.dispatched_at ? { reference: d.consignment_ref, vehicle: d.vehicle, driverName: d.driver_name, notes: d.dispatch_notes, dispatchedAt: iso(d.dispatched_at) } : null,
+      ...pick(d, 'id number'), reference: ref('DEL', d.number), ...pick(d, 'state version scheduled_date:day'), slot: slot(d.slot_code), ...pick(d, 'instructions reschedule_count'),
+      consignment: d.dispatched_at ? { reference: d.consignment_ref, ...pick(d, 'vehicle driver_name'), notes: d.dispatch_notes, dispatchedAt: iso(d.dispatched_at) } : null,
       arrivedAt: iso(d.arrived_at),
       pod: d.received_at ? { receivedBy: d.received_by_name, receivedAt: iso(d.received_at), recordedAt: iso(d.pod_recorded_at), notes: d.pod_notes, proofRevisionId: d.pod_proof_revision_id, hash: d.pod_hash } : null,
       inspection: d.inspected_at ? { at: iso(d.inspected_at), notes: d.inspection_notes } : null,
@@ -165,8 +165,8 @@ function fulfilmentView(s: Services, side: OrderSide, f: Loaded, payments: Row[]
         scheduled: q3(dec(l.scheduled_qty)), dispatched: q3(decOrNull(l.dispatched_qty)), received: q3(decOrNull(l.received_qty)), accepted: q3(decOrNull(l.accepted_qty)), rejected: q3(decOrNull(l.rejected_qty)),
       })),
       discrepancies: f.ddRows.filter((x) => x.delivery_id === d.id).map((x) => ({
-        id: x.id, lineKey: x.line_key, description: lineOf(f, x.line_key)?.description ?? '', unitLabel: unitLabel(lineOf(f, x.line_key)?.unit ?? ''), kind: x.kind, kindLabel: DISCREPANCY_LABEL[x.kind as DiscrepancyKind],
-        quantity: q3(dec(x.quantity)), ...pick(x, 'note state supplier_response responded_at:iso resolution'), resolutionLabel: x.resolution ? RESOLUTION_LABEL[x.resolution as keyof typeof RESOLUTION_LABEL] : null, resolutionNote: x.resolution_note, resolvedAt: iso(x.resolved_at),
+        ...pick(x, 'id line_key'), description: lineOf(f, x.line_key)?.description ?? '', unitLabel: unitLabel(lineOf(f, x.line_key)?.unit ?? ''), kind: x.kind, kindLabel: DISCREPANCY_LABEL[x.kind as DiscrepancyKind],
+        quantity: q3(dec(x.quantity)), ...pick(x, 'note state supplier_response responded_at:iso resolution'), resolutionLabel: x.resolution ? RESOLUTION_LABEL[x.resolution as keyof typeof RESOLUTION_LABEL] : null, ...pick(x, 'resolution_note resolved_at:iso'),
         commands: orderOpen ? discrepancyMachine.commandsFrom(x.state).filter((c) => allowed(DISCREPANCY_ACTOR[c], side)) : [],
         returnable: x.kind !== 'shortage' && !f.rRows.some((r) => r.discrepancy_id === x.id && !['rejected', 'cancelled'].includes(r.state)),
       })),
@@ -174,9 +174,9 @@ function fulfilmentView(s: Services, side: OrderSide, f: Loaded, payments: Row[]
     };
   });
   const returns = f.rRows.map((r) => ({
-    id: r.id, number: r.number, reference: ref('RET', r.number), ...pick(r, 'state version reason supplier_note discrepancy_id'), delivery: r.delivery_id ? ref('DEL', f.dRows.find((d) => d.id === r.delivery_id)?.number ?? 0) : null,
+    ...pick(r, 'id number'), reference: ref('RET', r.number), ...pick(r, 'state version reason supplier_note discrepancy_id'), delivery: r.delivery_id ? ref('DEL', f.dRows.find((d) => d.id === r.delivery_id)?.number ?? 0) : null,
     ...pick(r, 'created_at:iso decided_at:iso collected_at:iso'),
-    lines: f.rlRows.filter((l) => l.return_id === r.id).map((l) => ({ lineKey: l.line_key, description: l.description, unitLabel: unitLabel(l.unit), quantity: q3(dec(l.quantity)) })),
+    lines: f.rlRows.filter((l) => l.return_id === r.id).map((l) => ({ ...pick(l, 'line_key description'), unitLabel: unitLabel(l.unit), quantity: q3(dec(l.quantity)) })),
     commands: orderOpen ? returnMachine.commandsFrom(r.state).filter((c) => allowed(RETURN_ACTOR[c], side)) : [],
   }));
   const invoices = f.iRows.map((i) => {
@@ -199,19 +199,19 @@ function fulfilmentView(s: Services, side: OrderSide, f: Loaded, payments: Row[]
   const close = closeBlockers(o.state, f.progress, f.iRows.map((i) => ({ state: i.state })));
   const p = f.progress;
   return {
-    orderId: o.id, reference: ref('PO', o.number), state: o.state, version: o.version, side: side.side, currency: o.currency,
-    canManage: side.canManage, canApprove: side.canApprove, canSchedule: side.canManage && canScheduleDelivery(o.state),
+    orderId: o.id, reference: ref('PO', o.number), ...pick(o, 'state version'), side: side.side, currency: o.currency,
+    ...pick(side, 'canManage canApprove'), canSchedule: side.canManage && canScheduleDelivery(o.state),
     canRequestReturn: side.canManage && orderOpen && p.lines.some((l) => l.netAccepted > l.returnPending),
     canInvoice: isProvider && ACTIVE.includes(o.state),
     slots: cfg.deliverySlots, receiptNotice: RECEIPT_NOTICE, paymentNotice: RECORD_ONLY_PAYMENT_NOTICE,
-    inspectionWindowHours: cfg.inspectionWindowHours, returnWindowDays: cfg.returnWindowDays,
+    ...pick(cfg, 'inspectionWindowHours returnWindowDays'),
     progress: {
       lines: p.lines.map((l) => ({
         ...pick(l, 'lineKey description unit'), unitLabel: unitLabel(l.unit), ...pick(l, 'priced ordered:q3 inTransit:q3 received:q3 awaitingInspection:q3 accepted:q3 rejected:q3 returned:q3 returnPending:q3 waived:q3 netAccepted:q3 outstanding:q3 complete'),
       })),
       ...pick(p, 'complete anyReceived openDeliveries awaitingInspection openDiscrepancies openReturns'),
     },
-    orderLines: f.lines.filter((l) => l.priced).map((l) => ({ ...pick(l, 'lineKey description unit'), unitLabel: unitLabel(l.unit), quantity: q3(l.quantity), unitPriceMinor: String(l.unitPriceMinor), unitPrice: money(l.unitPriceMinor, o.currency).display, taxRatePct: l.taxRatePct })),
+    orderLines: f.lines.filter((l) => l.priced).map((l) => ({ ...pick(l, 'lineKey description unit'), unitLabel: unitLabel(l.unit), ...pick(l, 'quantity:q3 unitPriceMinor:str'), unitPrice: money(l.unitPriceMinor, o.currency).display, taxRatePct: l.taxRatePct })),
     deliveryCharge: { minor: String(f.deliveryTerms.deliveryMinor), display: money(f.deliveryTerms.deliveryMinor, o.currency).display, taxRatePct: f.deliveryTerms.deliveryTaxRatePct },
     deliveries, returns, invoices,
     payments: {
@@ -254,7 +254,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     if (!canScheduleDelivery(o.state)) throw conflict('ORDER_NOT_ACTIVE', o.state === 'placed' ? 'The supplier has not confirmed this order yet.' : `A ${o.state.replace(/_/g, ' ')} order can't take new deliveries.`);
     const f = await loadFulfilment(sql, o);
     const lines = quantities(body.lines).filter((l) => l.quantity > 0n);
-    problemsOr('DELIVERY_INVALID', scheduleProblems(f.progress, { date: body.date, slot: body.slot, lines }, today(), cfg));
+    problemsOr('DELIVERY_INVALID', scheduleProblems(f.progress, { ...pick(body, 'date slot'), lines }, today(), cfg));
     const id = uuidv7();
     const n = await nextNumber(sql, 'deliveries', 'order_id', o.id);
     const own = { order_id: o.id, project_id: o.project_id, provider_org_id: o.provider_org_id };
@@ -266,12 +266,12 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
       const ol = lineOf(f, l.lineKey)!;
       await insert(sql, 'delivery_lines', {
         id: uuidv7(), delivery_id: id, ...own, line_key: l.lineKey, position: ++position,
-        description: ol.description, unit: ol.unit, scheduled_qty: formatDec(l.quantity),
+        ...pick(ol, 'description unit'), scheduled_qty: formatDec(l.quantity),
       });
     }
     await tellProvider(sql, o, 'Delivery booked', `${ref('PO', o.number)} ${ref('DEL', n)}: ${body.date}, ${slotLabel(body.slot)}.`);
-    await publish(sql, 'DeliveryScheduled', { orderId: o.id, deliveryId: id, date: body.date, slot: body.slot });
-    await act(sql, user.id, 'delivery.scheduled', 'Delivery', id, { metadata: { orderId: o.id, date: body.date, slot: body.slot } });
+    await publish(sql, 'DeliveryScheduled', { orderId: o.id, deliveryId: id, ...pick(body, 'date slot') });
+    await act(sql, user.id, 'delivery.scheduled', 'Delivery', id, { metadata: { orderId: o.id, ...pick(body, 'date slot') } });
     return { id, number: n, reference: ref('DEL', n) };
   });
 
@@ -284,7 +284,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     problemsOr('DELIVERY_INVALID', slotProblems(body.date, body.slot, today(), cfg));
     await sql.query(`update deliveries set scheduled_date = $2, slot_code = $3, reschedule_count = reschedule_count + 1, version = version + 1, updated_at = now() where id = $1`, [d.id, body.date, body.slot]);
     await tellOther(sql, side, 'moved a delivery', `${ref('DEL', d.number)} moved to ${body.date}, ${slotLabel(body.slot)}: ${body.reason}`);
-    await publish(sql, 'DeliveryRescheduled', { orderId: o.id, deliveryId: d.id, date: body.date, slot: body.slot, by: side.side });
+    await publish(sql, 'DeliveryRescheduled', { orderId: o.id, deliveryId: d.id, ...pick(body, 'date slot'), by: side.side });
     await act(sql, user.id, 'delivery.rescheduled', 'Delivery', d.id, { reason: body.reason });
     return { state: d.state };
   });
@@ -472,7 +472,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     for (const l of lines) {
       const ol = lineOf(f, l.lineKey)!;
       await insert(sql, 'return_lines', {
-        id: uuidv7(), return_id: id, ...own, line_key: l.lineKey, description: ol.description, unit: ol.unit, quantity: formatDec(l.quantity),
+        id: uuidv7(), return_id: id, ...own, line_key: l.lineKey, ...pick(ol, 'description unit'), quantity: formatDec(l.quantity),
       });
     }
     await tellProvider(sql, o, 'Return requested', `${ref('PO', o.number)} ${ref('RET', n)}: ${body.reason}. Approve or reject it.`);
@@ -555,8 +555,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     let position = 0;
     for (const l of input.lines) {
       await insert(sql, 'supplier_invoice_lines', {
-        id: uuidv7(), invoice_id: id, ...own, line_key: l.lineKey, position: ++position, description: l.description,
-        unit: l.unit, quantity: formatDec(l.quantity), unit_price_minor: String(l.unitPriceMinor), tax_rate_pct: l.taxRatePct,
+        id: uuidv7(), invoice_id: id, ...own, line_key: l.lineKey, position: ++position, ...pick(l, 'description unit'), quantity: formatDec(l.quantity), unit_price_minor: String(l.unitPriceMinor), tax_rate_pct: l.taxRatePct,
       });
     }
     const matched = m.status === 'matched';
@@ -564,7 +563,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
       `${ref('PO', o.number)} invoice ${body.invoiceNumber}: ${matched ? 'it matches the order and what was received.' : m.variances.map((v) => v.message).join(' ')}`);
     await publish(sql, 'SupplierInvoiceSubmitted', { orderId: o.id, invoiceId: id, status: m.status });
     await act(sql, user.id, 'invoice.submitted', 'SupplierInvoice', id, { metadata: { snapshotHash: hash, match: m.status, variances: m.variances.map((v) => v.kind) } });
-    return { id, state, match: { status: m.status, variances: m.variances.map((v) => ({ kind: v.kind, message: v.message })) } };
+    return { id, state, match: { status: m.status, variances: m.variances.map((v) => pick(v, 'kind message')) } };
   });
 
   api('POST', '/v1/invoices/:id/:action', {
@@ -614,7 +613,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     await insert(sql, 'payment_records', {
       id, project_id: o.project_id, payee: org?.name ?? 'Supplier',
       description: `${orderRef(o)}${inv ? `, invoice ${inv.invoice_number}` : ''}${ms ? `, milestone ${ms.title}` : ''}`, amount_minor: String(minor),
-      currency: o.currency, paid_on: body.paidOn, method: body.method, reference: body.reference, proof_revision_id: body.proofRevisionId,
+      currency: o.currency, paid_on: body.paidOn, ...pick(body, 'method reference'), proof_revision_id: body.proofRevisionId,
       recorded_by: user.id, order_id: o.id, supplier_invoice_id: inv?.id, milestone_id: ms?.id,
     });
     await tellProvider(sql, o, 'The client recorded a payment', `${ref('PO', o.number)}: ${money(minor, o.currency).display} on ${body.paidOn}. Confirm when you have received it.`);

@@ -80,7 +80,7 @@ async function expireQuotes(sql: Sql, rfqId?: string): Promise<number> {
      returning id, quote_id, rfq_id, provider_org_id`, rfqId ? [LIVE_QUOTE_STATES, rfqId] : [LIVE_QUOTE_STATES]);
   for (const v of expired) {
     if (!(await one(sql, `update quotes set status = 'expired', updated_at = now() where id = $1 and current_version_id = $2 returning 1`, [v.quote_id, v.id]))) continue;
-    await publish(sql, 'QuoteExpired', { rfqId: v.rfq_id, quoteId: v.quote_id, versionId: v.id, orgId: v.provider_org_id });
+    await publish(sql, 'QuoteExpired', { ...pick(v, 'rfq_id quote_id'), versionId: v.id, orgId: v.provider_org_id });
     await notifyOrg(sql, v.provider_org_id, { kind: 'rfq', title: 'Your quote has expired', body: 'Its validity date passed. Submit a new version if the request is still open.', link: `/provider/rfqs/${v.rfq_id}` });
   }
   return expired.length;
@@ -131,7 +131,7 @@ async function categoryInfo(sql: Sql, slug: string) {
   const def = await categoryDef(sql, slug).catch(() => null);
   if (!def) throw invalid('Choose a marketplace category.', 'categorySlug', 'Unknown category.');
   const children = (await many<{ slug: string }>(sql, `select slug from categories where parent_slug = $1 and status = 'active'`, [slug])).map((r) => r.slug);
-  return { slug, name: def.name, listingType: def.listingType, slugs: [slug, ...children], rfqType: rfqTypeFor(slug, def.listingType) };
+  return { slug, ...pick(def, 'name listingType'), slugs: [slug, ...children], rfqType: rfqTypeFor(slug, def.listingType) };
 }
 
 // matching inputs (§13.1)
@@ -173,9 +173,9 @@ async function candidatesFor(sql: Sql, s: Services, rfq: Row, lineText: string, 
       : o.suspensions ? 'Restricted by moderation.' : o.owners_active === false ? 'Account not active.' : null;
     const mine = listings.filter((l) => l.seller_org_id === o.id);
     return {
-      orgId: o.id, name: o.name, handle: o.handle, active: !inactiveReason, inactiveReason,
+      orgId: o.id, ...pick(o, 'name handle'), active: !inactiveReason, inactiveReason,
       listings: mine.map((l) => ({
-        areaCode: l.area_code, serviceAreas: l.service_areas ?? [], distanceKm: Math.round(distanceKm({ lat: Number(l.lat), lng: Number(l.lng) }, area) * 10) / 10,
+        areaCode: l.area_code, serviceAreas: l.service_areas ?? [], distanceKm: Math.round(distanceKm(pick(l, 'lat:num lng:num'), area) * 10) / 10,
         perBaseMinor: l.compare_key === mainKey && l.per_base_minor != null ? Number(l.per_base_minor) : null, matchesSpec: specMatch(json(l.attributes)),
       })),
       checks: checks.filter((c) => c.org_id === o.id).map((c): CheckRecord => ({ type: c.check_type, state: c.state, checkedAt: iso(c.checked_at)!, expiresAt: iso(c.expires_at) })),
@@ -244,7 +244,7 @@ export async function notifyInvited(sql: Sql, rfq: Row, orgIds: string[], title:
 }
 
 function lineView(l: RfqLine) {
-  return { ...pick(l, 'lineKey position section description specification unit'), unitLabel: unitLabel(l.unit), quantity: formatDec(l.quantity, 3), pack: l.pack, provenance: l.provenance };
+  return { ...pick(l, 'lineKey position section description specification unit'), unitLabel: unitLabel(l.unit), quantity: formatDec(l.quantity, 3), ...pick(l, 'pack provenance') };
 }
 
 const sourcingLabel = (r: Row) => SOURCING_MODE_LABELS[r.sourcing_mode as SourcingMode]?.label ?? r.sourcing_mode;
@@ -254,10 +254,9 @@ function rfqBase(s: Services, r: Row, categoryName: string) {
   const scope = MATURITY[r.scope_maturity as Maturity];
   const state = rfqStateAt(r);
   return {
-    ...pick(r, 'id project_id number'), reference: rfqRef(r), title: r.title, state, kind: r.kind as 'rfq' | 'tender', sourcingLabel: sourcingLabel(r), openedAt: iso(r.opened_at),
-    rfqType: r.rfq_type, category: { slug: r.category_slug, name: categoryName }, area: area ? { code: area.code, label: area.label, region: area.region.label } : { code: r.area_code, label: r.area_code, region: '' },
+    ...pick(r, 'id project_id number'), reference: rfqRef(r), title: r.title, state, kind: r.kind as 'rfq' | 'tender', sourcingLabel: sourcingLabel(r), ...pick(r, 'opened_at:iso rfq_type'), category: { slug: r.category_slug, name: categoryName }, area: area ? { ...pick(area, 'code label'), region: area.region.label } : { code: r.area_code, label: r.area_code, region: '' },
     ...pick(r, 'sourcing_mode sealed deadline:iso needed_by:day notes currency'),
-    scope: { maturity: r.scope_maturity, label: scope.label, notice: scope.notice }, versionNumber: r.current_version_number, version: r.version,
+    scope: { maturity: r.scope_maturity, ...pick(scope, 'label notice') }, versionNumber: r.current_version_number, version: r.version,
     acceptingQuotes: r.state === 'published' && !deadlinePassed(r), publishedAt: iso(r.published_at), closedAt: iso(r.closed_at) ?? (state !== r.state ? iso(r.deadline) : null), createdAt: iso(r.created_at),
     paymentNotice: RECORD_ONLY_PAYMENT_NOTICE,
   };
@@ -292,13 +291,13 @@ async function clientView(sql: Sql, s: Services, r: Row, access: ProjectAccess) 
     ...rfqBase(s, r, cat.name), side: 'client' as const, role: access.role, canManage: manage, canAward: access.role === 'owner' && !access.viaStaffSession, commands,
     lines: lines.map(lineView), versions: await versionsOf(sql, r.id),
     invitations: inv.map((i) => ({
-      id: i.id, providerOrgId: i.provider_org_id, providerName: i.name, ...pick(i, 'handle state source decline_reason'),
+      ...pick(i, 'id provider_org_id'), providerName: i.name, ...pick(i, 'handle state source decline_reason'),
       match: i.match ? json(i.match) : null, quote: i.quote_status && i.quote_status !== 'draft' ? { id: i.quote_id, status: i.quote_status, versionNumber: i.quote_version_number } : null,
     })),
     quotes: { count: Object.values(statuses).reduce((a, b) => a + b, 0), statuses, pricesOpen, sealedUntil: r.sealed ? iso(r.deadline) : null },
     sourcing: {
       mode: r.sourcing_mode, label: sourcingLabel(r),
-      nominated: nominated.length ? (await many(sql, `select id, name, handle from organizations where id = any($1::uuid[]) order by name`, [nominated])).map((o) => ({ orgId: o.id, name: o.name, handle: o.handle })) : [],
+      nominated: nominated.length ? (await many(sql, `select id, name, handle from organizations where id = any($1::uuid[]) order by name`, [nominated])).map((o) => ({ orgId: o.id, ...pick(o, 'name handle') })) : [],
     },
     tender: r.kind === 'tender' ? await tenderClientExtras(sql, s, r, access) : null,
     lastMatch: lastRun ? { ...json<MatchResult>(lastRun.result), ranAt: iso(lastRun.created_at) } : null,
@@ -370,7 +369,7 @@ async function providerView(sql: Sql, s: Services, r: Row, side: Extract<Side, {
     tender: r.kind === 'tender' ? await tenderProviderExtras(sql, s, r, side.orgId) : null,
     canDecline: base.acceptingQuotes && invitationMachine.can(inv.state, 'decline'),
     quote: q ? {
-      id: q.id, status: q.status, draftVersionId: versions.find((v) => v.state === 'draft')?.id ?? null,
+      ...pick(q, 'id status'), draftVersionId: versions.find((v) => v.state === 'draft')?.id ?? null,
       versions: versions.map((v) => ({ ...pick(v, 'id number state rfq_version_number'), gross: v.totals ? money(json<Record<string, string>>(v.totals).grossMinor ?? 0, v.currency) : null, submittedAt: iso(v.submitted_at) })),
       clarifications: await clarificationsOf(sql, q.id),
     } : null,
@@ -415,12 +414,12 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     const cats = await many(sql, `select slug, name, parent_slug from categories where status = 'active' order by sort, name`);
     const t = s.pack.tenders;
     return {
-      categories: cats.map((c) => ({ slug: c.slug, name: c.name, parent: c.parent_slug })),
+      categories: cats.map((c) => ({ ...pick(c, 'slug name'), parent: c.parent_slug })),
       sourcingModes: SOURCING_MODES.map((code) => ({ code, label: `${SOURCING_MODE_LABELS[code].label}${cfg.sealedByDefault[code] ? ' (sealed until the deadline)' : ''}`, help: SOURCING_MODE_LABELS[code].help, sealed: cfg.sealedByDefault[code] })),
       tenders: pick(t, 'minResponseDays maxResponseDays defaultRetentionPct maxRetentionPct defaultResponseFields questionCutoffHours'),
       minResponseMinutes: s.config.minResponseMinutes ?? null,
       ...pick(cfg, 'minResponseDays maxResponseDays defaultQuoteValidityDays targetEligibleProviders'), requiredChecks: Object.fromEntries(Object.entries(cfg.requiredChecks).map(([k, v]) => [k, v.map((type) => ({ type, label: checkLabel(type) }))])),
-      units: Object.values(UNITS).map((u) => ({ code: u.code, label: u.label })), taxRatePct: s.pack.tax.ratePercent, currency: s.pack.currency,
+      units: Object.values(UNITS).map((u) => pick(u, 'code label')), taxRatePct: s.pack.tax.ratePercent, currency: s.pack.currency,
       paymentNotice: RECORD_ONLY_PAYMENT_NOTICE, verificationStatement: VERIFICATION_STATEMENT,
     };
   });
@@ -438,7 +437,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
         const gate = estimateCanFeedRfq(v.maturity, v.state);
         return { estimateId: v.estimate_id, versionId: v.id, ...pick(v, 'title number state maturity'), label: MATURITY[v.maturity as Maturity]?.label ?? v.maturity, lines: v.lines, usable: gate.ok, reason: gate.ok ? null : gate.reason };
       }),
-      quoteRequests: qrs.map((q) => ({ id: q.id, listingTitle: q.title, categorySlug: q.category_slug, seller: q.seller, quantity: formatDec(dec(q.quantity), 3), ...pick(q, 'unit status created_at:iso') })),
+      quoteRequests: qrs.map((q) => ({ id: q.id, listingTitle: q.title, ...pick(q, 'category_slug seller'), quantity: formatDec(dec(q.quantity), 3), ...pick(q, 'unit status created_at:iso') })),
     };
   });
 
@@ -484,7 +483,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       if (!r.ok) throw unprocessable('SCOPE_NOT_ELIGIBLE', r.reason);
       lines = r.lines; source = { estimateId: v.estimate_id, versionId: v.id };
     } else if (qr) {
-      lines = [rfqLineFromQuoteRequest({ id: qr.id, listingTitle: qr.title, quantity: dec(qr.quantity), unit: qr.unit, notes: qr.notes }, uuidv7())];
+      lines = [rfqLineFromQuoteRequest({ id: qr.id, listingTitle: qr.title, quantity: dec(qr.quantity), ...pick(qr, 'unit notes') }, uuidv7())];
     } else {
       throw required('estimateVersionId', 'Choose the estimate lines to request quotes for.');
     }
@@ -518,8 +517,8 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       from rfqs r join categories c on c.slug = r.category_slug where r.project_id = $1 order by r.number desc`, [params.id]);
     const orders = await many(sql, `select o.id, o.number, o.state, o.kind, o.total_minor, o.currency, o.created_at, g.name as provider from orders o join organizations g on g.id = o.provider_org_id where o.project_id = $1 order by o.number desc`, [params.id]);
     return {
-      items: rows.map((r) => ({ ...rfqBase(s, r, r.category_name), invited: r.invited, quoted: r.quoted })),
-      orders: orders.map((o) => ({ ...pick(o, 'id number kind'), reference: orderRef(o), state: o.state, total: money(o.total_minor, o.currency), provider: o.provider, createdAt: iso(o.created_at) })),
+      items: rows.map((r) => ({ ...rfqBase(s, r, r.category_name), ...pick(r, 'invited quoted') })),
+      orders: orders.map((o) => ({ ...pick(o, 'id number kind'), reference: orderRef(o), state: o.state, total: money(o.total_minor, o.currency), ...pick(o, 'provider created_at:iso') })),
     };
   });
 
@@ -711,7 +710,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       if (!v) continue;
       const d = qvDomain(v, await qLines(sql, v.id));
       const state = v.state === 'needs_revision' || v.rfq_version_number !== r.current_version_number ? 'needs_revision' : v.state;
-      cq.push({ quoteId: q.id, versionId: v.id, versionNumber: v.number, providerOrgId: q.provider_org_id, providerName: q.name, state, terms: d.terms, lines: d.lines });
+      cq.push({ quoteId: q.id, versionId: v.id, versionNumber: v.number, providerOrgId: q.provider_org_id, providerName: q.name, state, ...pick(d, 'terms lines') });
     }
     const declined = await many(sql, `select i.provider_org_id, i.decline_reason, o.name from rfq_invitations i join organizations o on o.id = i.provider_org_id where i.rfq_id = $1 and i.state = 'declined'`, [r.id]);
     const waiting = await many(sql, `select o.name from rfq_invitations i join organizations o on o.id = i.provider_org_id left join quotes q on q.invitation_id = i.id where i.rfq_id = $1 and i.state in ('invited', 'viewed') and (q.id is null or q.status = 'draft')`, [r.id]);
@@ -730,7 +729,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       })),
       columns: c.columns.map((col) => {
         const v = cq.find((x) => x.versionId === col.versionId)!;
-        const blockers = awardBlockers({ state: v.state, validUntil: v.terms.validUntil, rfqVersionNumber: v.state === 'needs_revision' ? -1 : r.current_version_number }, { state: r.state, currentVersionNumber: r.current_version_number }, t);
+        const blockers = awardBlockers({ state: v.state, validUntil: v.terms.validUntil, rfqVersionNumber: v.state === 'needs_revision' ? -1 : r.current_version_number }, pick(r, 'state current_version_number'), t);
         return { ...col, display: totalDisplays(s, col.totals, r.currency), awardBlockers: access.role === 'owner' ? blockers : ['Only the project owner can award.'] };
       }),
       lowestTotal: c.lowestTotal ? { ...c.lowestTotal, display: show(c.lowestTotal.grossMinor) } : null,
@@ -753,7 +752,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     if (!v) throw notFound('Quote');
     const q = (await one(sql, `select * from quotes where id = $1`, [v.quote_id]))!;
     if (q.current_version_id !== v.id) throw conflict('NOT_CURRENT', 'This is not the supplier’s current quote version.');
-    const blockers = awardBlockers({ state: v.state, validUntil: day(v.valid_until) ?? '', rfqVersionNumber: v.rfq_version_number }, { state: r.state, currentVersionNumber: r.current_version_number }, today());
+    const blockers = awardBlockers({ state: v.state, validUntil: day(v.valid_until) ?? '', rfqVersionNumber: v.rfq_version_number }, pick(r, 'state current_version_number'), today());
     if (blockers.length) throw conflict('AWARD_BLOCKED', blockers[0]!, { blockers });
     if (cfg.blockAwardIfIneligible) {
       const { result } = await runMatch(sql, s, r, user, new Date().toISOString());
@@ -924,8 +923,8 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     for (const l of parsed) {
       await insert(sql, 'quote_lines', {
         id: uuidv7(), quote_version_id: v.id, quote_id: v.quote_id, project_id: v.project_id, provider_org_id: v.provider_org_id,
-        rfq_line_key: l.rfqLineKey, position: ++position, status: l.status, offered: l.offered, is_substitution: l.isSubstitution,
-        substitution_note: l.substitutionNote, unit: l.unit, quantity: l.quantity, pack_value: l.packValue, pack_unit: l.packUnit,
+        rfq_line_key: l.rfqLineKey, position: ++position, ...pick(l, 'status offered'), is_substitution: l.isSubstitution,
+        substitution_note: l.substitutionNote, ...pick(l, 'unit quantity'), pack_value: l.packValue, pack_unit: l.packUnit,
         unit_price_minor: String(l.price), tax_rate_pct: l.taxRatePct, availability: l.availability, lead_time_days: l.leadTimeDays,
       });
     }
@@ -1025,8 +1024,8 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     const org = await one(sql, `select name, handle from organizations where id = $1`, [o.provider_org_id]);
     const show = (minor: string) => money(minor, o.currency).display;
     return {
-      id: o.id, number: o.number, reference: orderRef(o), state: o.state, side, version: o.version, kind: o.kind,
-      contractValue: money(o.contract_value_minor, o.currency), revisionNumber: o.revision_number, retentionPct: Number(o.retention_pct),
+      ...pick(o, 'id number'), reference: orderRef(o), state: o.state, side, ...pick(o, 'version kind'),
+      contractValue: money(o.contract_value_minor, o.currency), ...pick(o, 'revision_number retention_pct:num'),
       projectId: side === 'client' ? o.project_id : null, rfq: { id: r.id, reference: ref('RFQ', r.number), title: r.title, area: findArea(s.pack, r.area_code)?.label ?? r.area_code },
       provider: { orgId: o.provider_org_id, name: org?.name, handle: org?.handle }, total: money(o.total_minor, o.currency),
       terms: { ...terms, lines: (terms.lines ?? []).map((l: Row) => ({ ...l, unitPriceDisplay: show(l.unitPriceMinor), amountDisplay: show(l.amountMinor), unitLabel: unitLabel(l.unit) })) },
@@ -1092,7 +1091,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
       // Verification history: every check, with its state and dates (§13.2). Evidence stays restricted.
       verification: checks.map((c) => {
         const expired = c.state === 'passed' && c.expires_at && new Date(String(c.expires_at)).getTime() < now;
-        return { type: c.check_type, label: checkLabel(c.check_type as CheckType), state: expired ? 'expired' : c.state, checkedAt: iso(c.checked_at), expiresAt: iso(c.expires_at) };
+        return { type: c.check_type, label: checkLabel(c.check_type as CheckType), state: expired ? 'expired' : c.state, ...pick(c, 'checked_at:iso expires_at:iso') };
       }),
       verificationStatement: VERIFICATION_STATEMENT,
       performance: {
@@ -1108,7 +1107,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
         overall: tx.summary.overall, dimensions: tx.summary.dimensions,
         items: recent.map((t) => ({
           ...pick(t, 'id overall:num body'), at: iso(t.created_at), category: t.category_name ?? t.category_slug, area: findArea(s.pack, t.area_code)?.label ?? t.area_code,
-          ratings: REVIEW_DIMENSIONS.client.map((d) => ({ key: d.key, label: d.label, value: (json<Record<string, number>>(t.ratings) ?? {})[d.key] ?? null })),
+          ratings: REVIEW_DIMENSIONS.client.map((d) => ({ ...pick(d, 'key label'), value: (json<Record<string, number>>(t.ratings) ?? {})[d.key] ?? null })),
           reply: t.reply_body ? { body: t.reply_body, at: iso(t.reply_at) } : null,
         })),
       },

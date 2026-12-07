@@ -6,7 +6,7 @@ import { type Services } from '../http/route.js';
 import { conflict, forbidden, notFound, unprocessable } from '../platform/platform.js';
 import { downloadLink, markUploaded, quarantined, uploadTarget } from './documents.js';
 import { orderSide, type OrderSide } from './parties.js';
-import { act, ref, routes, rowOr404 } from './shared.js';
+import { act, pick, ref, routes, rowOr404 } from './shared.js';
 
 /** Supplier uploads (POD photo, invoice PDF): `supplier_file_create` (security definer) since suppliers are not project members. */
 
@@ -25,7 +25,7 @@ export async function orderFilesOf(sql: Sql, side: OrderSide) {
       const p = PURPOSE[f.purpose as Purpose];
       const wrongType = f.state === 'available' && !p.accept(f.detected_type);
       return {
-        id: f.id, purpose: f.purpose, label: p.label, deliveryId: f.delivery_id, invoiceId: f.invoice_id, fileName: f.original_name, bytes: f.bytes == null ? null : Number(f.bytes),
+        ...pick(f, 'id purpose'), label: p.label, ...pick(f, 'delivery_id invoice_id'), fileName: f.original_name, bytes: f.bytes == null ? null : Number(f.bytes),
         state: wrongType ? 'rejected' : f.state, stateDetail: wrongType ? p.wrong : f.state_detail, type: f.detected_type, sha256: f.sha256, uploadedBy: f.display_name, at: iso(f.created_at),
         available: f.state === 'available' && !wrongType,
       };

@@ -55,7 +55,7 @@ export async function openCase(sql: Sql, s: Services, i: OpenCaseInput): Promise
   const existing = i.discrepancyId
     ? await one(sql, `select * from cases where discrepancy_id = $1`, [i.discrepancyId])
     : await one(sql, `select * from cases where order_id = $1 and source = 'order' and state = any($2::text[])`, [i.order.id, OPEN]);
-  if (existing) return { id: existing.id, number: existing.number, reference: caseRef(existing.number), created: false, safety: existing.safety, emergencyMessage: existing.safety ? cfg.emergencyMessage : null };
+  if (existing) return { ...pick(existing, 'id number'), reference: caseRef(existing.number), created: false, safety: existing.safety, emergencyMessage: existing.safety ? cfg.emergencyMessage : null };
   const severity = defaultSeverity(i.type);
   const safety = isSafetyCase(i.type, severity);
   const now = new Date();
@@ -72,7 +72,7 @@ export async function openCase(sql: Sql, s: Services, i: OpenCaseInput): Promise
   }
   const other: CaseSide = i.raisedSide === 'client' ? 'provider' : 'client';
   await tellSide(sql, row, other, `A case was opened on ${ref('PO', i.order.number)}`, `${caseRef(row.number)}: ${caseTypeLabel(i.type)}. Kọ́léNest staff will review it; you can add your side on the order page.`);
-  await publish(sql, 'CaseOpened', { caseId: id, orderId: i.order.id, orgId: i.order.provider_org_id, severity, type: i.type, source: i.source });
+  await publish(sql, 'CaseOpened', { caseId: id, orderId: i.order.id, orgId: i.order.provider_org_id, severity, ...pick(i, 'type source') });
   await act(sql, i.raisedBy, 'case.opened', 'Case', id, { reason: i.summary, metadata: { orderId: i.order.id, discrepancyId: i.discrepancyId ?? null, type: i.type, severity, safety, source: i.source } });
   return { id, number: row.number, reference: caseRef(row.number), created: true, safety, emergencyMessage: safety ? cfg.emergencyMessage : null };
 }
@@ -92,11 +92,11 @@ function base(s: Services, c: Row, o: Row) {
   const clock = caseClock(times(c), new Date(), s.pack.cases);
   const standing = standingOutcome(pick(c, 'outcome appeal_outcome appeal_new_outcome'));
   return {
-    id: c.id, number: c.number, reference: caseRef(c.number), type: c.type, typeLabel: caseTypeLabel(c.type), severity: c.severity, severityLabel: SEVERITY_LABEL[c.severity as Severity],
+    ...pick(c, 'id number'), reference: caseRef(c.number), type: c.type, typeLabel: caseTypeLabel(c.type), severity: c.severity, severityLabel: SEVERITY_LABEL[c.severity as Severity],
     state: c.state, stateLabel: CASE_STATE_LABEL[c.state as CaseState], ...pick(c, 'source summary raised_side safety'),
     emergencyMessage: c.safety ? s.pack.cases.emergencyMessage : null, version: c.version,
     order: { id: o.id, reference: ref('PO', o.number), state: o.state },
-    openedAt: iso(c.created_at), responseDueAt: iso(c.response_due_at), firstResponseAt: iso(c.first_response_at), responseOverdue: clock.responseOverdue,
+    openedAt: iso(c.created_at), ...pick(c, 'response_due_at:iso first_response_at:iso'), responseOverdue: clock.responseOverdue,
     awaitingSide: c.state === 'awaiting_party' ? c.awaiting_side : null,
     proposal: c.proposed_resolution ? { text: c.proposed_resolution, at: iso(c.proposed_at) } : null,
     decision: c.decided_at ? { outcome: c.outcome, label: CASE_OUTCOMES[c.outcome as CaseOutcome], note: c.decision_note, at: iso(c.decided_at) } : null,
@@ -112,11 +112,11 @@ function base(s: Services, c: Row, o: Row) {
 
 async function evidenceOf(sql: Sql, caseId: string) {
   return (await many(sql, `select * from case_evidence where case_id = $1 order by created_at`, [caseId]))
-    .map((e) => ({ id: e.id, revisionId: e.document_revision_id, documentTitle: e.document_title, revision: e.revision_label, fileName: e.file_name, sha256: e.sha256, side: e.added_side, note: e.note, at: iso(e.created_at) }));
+    .map((e) => ({ id: e.id, revisionId: e.document_revision_id, documentTitle: e.document_title, revision: e.revision_label, ...pick(e, 'file_name sha256'), side: e.added_side, note: e.note, at: iso(e.created_at) }));
 }
 async function messagesOf(sql: Sql, caseId: string, withInternal: boolean) {
   return (await many(sql, `select m.*, u.display_name from case_messages m left join users u on u.id = m.author_user_id where m.case_id = $1 and ($2 or not m.internal) order by m.created_at, m.id`, [caseId, withInternal]))
-    .map((m) => ({ id: m.id, role: m.author_role, author: m.author_role === 'staff' ? 'Kọ́léNest staff' : m.author_role === 'system' ? 'Kọ́léNest' : m.display_name, staffName: withInternal && m.author_role === 'staff' ? m.display_name : undefined, body: m.body, internal: m.internal, at: iso(m.created_at) }));
+    .map((m) => ({ id: m.id, role: m.author_role, author: m.author_role === 'staff' ? 'Kọ́léNest staff' : m.author_role === 'system' ? 'Kọ́léNest' : m.display_name, staffName: withInternal && m.author_role === 'staff' ? m.display_name : undefined, ...pick(m, 'body internal'), at: iso(m.created_at) }));
 }
 
 async function partyCase(sql: Sql, user: Actor, id: string): Promise<{ c: Row; side: OrderSide }> {
@@ -172,7 +172,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
     if (!canAct(side)) throw forbidden('Only the project owner or a manager can raise a case for the client.');
     if (unconfirmed(side.o)) throw conflict('NO_TRANSACTION', 'The supplier has not confirmed this order. Cancel it instead.');
     if (body.discrepancyId && !(await one(sql, `select 1 from delivery_discrepancies where id = $1 and order_id = $2`, [body.discrepancyId, side.o.id]))) throw notFound('Discrepancy');
-    const out = await openCase(sql, s, { order: side.o, source: body.discrepancyId ? 'discrepancy' : 'order', discrepancyId: body.discrepancyId ?? null, type: body.type, summary: body.summary, raisedBy: user.id, raisedSide: side.side });
+    const out = await openCase(sql, s, { order: side.o, source: body.discrepancyId ? 'discrepancy' : 'order', discrepancyId: body.discrepancyId ?? null, ...pick(body, 'type summary'), raisedBy: user.id, raisedSide: side.side });
     if (!out.created) throw conflict('CASE_EXISTS', `${out.reference} is already open for this. Add to it instead.`, { caseId: out.id });
     return out;
   });
@@ -280,8 +280,8 @@ export function registerCases(app: FastifyInstance, s: Services) {
       provider: { name: org?.name, handle: org?.handle }, project: project?.name, rfqTitle: o.rfq_title, orderTotalMinor: String(o.total_minor), currency: o.currency,
       people: { raisedBy: name(c.raised_by), triagedBy: name(c.triaged_by), decidedBy: name(c.decided_by), appealReviewer: name(c.appeal_reviewer), assignedTo: name(c.assigned_to) },
       messages: await messagesOf(sql, c.id, true), evidence: await evidenceOf(sql, c.id),
-      audit: trail.map((a) => ({ seq: Number(a.seq), action: a.action, actor: a.display_name, reason: a.reason, at: iso(a.created_at), hash: a.hash })),
-      commands: commands.map((cmd) => ({ command: cmd, blockedReason: staffConflict(cmd, user.id, { decidedBy: c.decided_by, appealReviewer: c.appeal_reviewer }) })),
+      audit: trail.map((a) => ({ ...pick(a, 'seq:num action'), actor: a.display_name, reason: a.reason, at: iso(a.created_at), hash: a.hash })),
+      commands: commands.map((cmd) => ({ command: cmd, blockedReason: staffConflict(cmd, user.id, pick(c, 'decided_by appeal_reviewer')) })),
       severities: SEVERITIES.map((x) => ({ value: x, label: SEVERITY_LABEL[x] })),
       types: CASE_TYPE_KEYS.map((t) => ({ value: t, label: caseTypeLabel(t) })),
       outcomes: CASE_OUTCOME_KEYS.map((k) => ({ value: k, label: CASE_OUTCOMES[k] })),
@@ -294,7 +294,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
     body: z.object({ body: z.string().trim().min(2).max(4000), internal: z.boolean().default(false) }),
   }, async ({ sql, params, body, user }) => {
     const c = await rowOr404(sql, 'cases', params.id, 'Case');
-    await logMessage(sql, c, { author: user.id, role: 'staff', body: body.body, internal: body.internal });
+    await logMessage(sql, c, { author: user.id, role: 'staff', ...pick(body, 'body internal') });
     if (!body.internal) {
       await sql.query(`update cases set first_response_at = coalesce(first_response_at, now()), updated_at = now() where id = $1`, [c.id]);
       await tellSide(sql, c, 'both', `Kọ́léNest replied on ${caseRef(c.number)}`, body.body.slice(0, 200));
@@ -325,7 +325,7 @@ export function registerCases(app: FastifyInstance, s: Services) {
     const cmd = params.command;
     fresh(c, body.expectedVersion, 'Someone else changed this case. Reload and try again.');
     if (!caseMachine.can(c.state, cmd)) throw conflict('INVALID_TRANSITION', `A case that is ${CASE_STATE_LABEL[c.state as CaseState].toLowerCase()} can't take "${cmd.replace(/_/g, ' ')}".`);
-    const clash = staffConflict(cmd, user.id, { decidedBy: c.decided_by, appealReviewer: c.appeal_reviewer });
+    const clash = staffConflict(cmd, user.id, pick(c, 'decided_by appeal_reviewer'));
     if (clash) throw forbidden(clash);
     const need = (v: unknown, field: string, message: string) => { if (v == null || v === '') throw required(field, message); };
     const to = caseMachine.next(c.state, cmd);

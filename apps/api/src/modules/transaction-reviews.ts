@@ -18,7 +18,7 @@ function reviewView(r: Row) {
   const ratings = json<Record<string, number>>(r.ratings);
   return {
     id: r.id, side: r.author_side, ...pick(r, 'status overall:num body'), at: iso(r.created_at),
-    ratings: REVIEW_DIMENSIONS[r.author_side as ReviewSide].map((d) => ({ key: d.key, label: d.label, value: ratings[d.key] ?? null })),
+    ratings: REVIEW_DIMENSIONS[r.author_side as ReviewSide].map((d) => ({ ...pick(d, 'key label'), value: ratings[d.key] ?? null })),
     held: r.status === 'pending', removed: r.status === 'removed' ? { reason: REVIEW_REMOVAL_REASONS[r.removed_reason as ReviewRemovalReason] } : null,
     reply: r.reply_body ? { body: r.reply_body, at: iso(r.reply_at) } : null,
   };
@@ -107,7 +107,7 @@ export function registerTransactionReviews(app: FastifyInstance, s: Services) {
     return {
       reasons: REVIEW_REMOVAL_KEYS.map((k) => ({ value: k, label: REVIEW_REMOVAL_REASONS[k] })),
       items: rows.map((t) => ({
-        ...reviewView(t), provider: t.provider, author: t.author, area: findArea(s.pack, t.area_code)?.label ?? t.area_code,
+        ...reviewView(t), ...pick(t, 'provider author'), area: findArea(s.pack, t.area_code)?.label ?? t.area_code,
         holdReasons: json<{ code: string; detail: string }[]>(t.hold_reasons).map((f) => f.detail), openReports: t.open_reports,
       })),
     };

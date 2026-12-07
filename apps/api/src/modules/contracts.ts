@@ -11,7 +11,7 @@ import { act, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, orderRef
 /** Milestones, variations and award revisions (spec §9.5, §9.6, §10.5 steps 6–7, §14.1). */
 
 export async function createFirstRevision(sql: Sql, a: { orderId: string; projectId: string; providerOrgId: string; valueMinor: bigint; termsHash: string; completionDate: string | null; userId: string }) {
-  const snapshot = { kind: 'AwardRevision', orderId: a.orderId, number: 1, valueMinor: String(a.valueMinor), timeDays: 0, completionDate: a.completionDate, termsHash: a.termsHash, reason: 'Award' };
+  const snapshot = { kind: 'AwardRevision', orderId: a.orderId, number: 1, valueMinor: String(a.valueMinor), timeDays: 0, ...pick(a, 'completionDate termsHash'), reason: 'Award' };
   await insert(sql, 'award_revisions', {
     id: uuidv7(), order_id: a.orderId, project_id: a.projectId, provider_org_id: a.providerOrgId, number: 1,
     value_minor: String(a.valueMinor), time_days: 0, completion_date: a.completionDate, reason: 'Award',
@@ -96,12 +96,11 @@ export function registerContracts(app: FastifyInstance, s: Services) {
       variations: vars.map((v) => {
         const st = v.state as VariationState;
         return {
-          id: v.id, number: v.number, reference: ref('VO', v.number, 2), ...pick(v, 'title description reason'), state: st, version: v.version,
-          proposedSide: v.proposed_side, proposedBy: v.proposer_name, cost: cost(v.cost_impact_minor), timeImpactDays: v.time_impact_days,
-          lines: json<Row[]>(v.lines).map((l) => ({ ...l, rate: money(l.rateMinor, o.currency) })), decisionNote: v.decision_note, decidedAt: iso(v.decided_at),
+          ...pick(v, 'id number'), reference: ref('VO', v.number, 2), ...pick(v, 'title description reason'), state: st, ...pick(v, 'version proposed_side'), proposedBy: v.proposer_name, cost: cost(v.cost_impact_minor), timeImpactDays: v.time_impact_days,
+          lines: json<Row[]>(v.lines).map((l) => ({ ...l, rate: money(l.rateMinor, o.currency) })), ...pick(v, 'decision_note decided_at:iso'),
           commands: active ? variationMachine.commandsFrom(st).filter((c) => (c === 'approve' || c === 'reject' ? canApprove : allowed(VARIATION_ACTOR[c], side, v.proposed_side))) : [],
           history: vev.filter((e) => e.variation_id === v.id).map((e) => ({
-            command: e.command, from: e.from_state, to: e.to_state, cost: cost(e.cost_impact_minor), timeImpactDays: e.time_impact_days, note: e.note, by: e.display_name, side: e.actor_side, at: iso(e.at),
+            command: e.command, from: e.from_state, to: e.to_state, cost: cost(e.cost_impact_minor), ...pick(e, 'time_impact_days note'), by: e.display_name, side: e.actor_side, at: iso(e.at),
           })),
         };
       }),
@@ -136,7 +135,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
     for (const m of parsed) {
       const id = uuidv7(); ids.push(id);
       await insert(sql, 'order_milestones', {
-        id, ...owner(o), position: ++position, title: m.title, description: m.description,
+        id, ...owner(o), position: ++position, ...pick(m, 'title description'),
         amount_minor: String(m.minor), due_date: m.dueDate, created_by: user.id,
       });
       await insert(sql, 'milestone_events', {
@@ -265,7 +264,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
       const rev = await currentRevision(sql, o.id);
       const blockers = approvalBlockers(o.state, rev, BigInt(o.total_minor), { costImpactMinor: cost, timeImpactDays: time }, cfg);
       if (blockers.length) throw conflict('APPROVAL_BLOCKED', blockers[0]!, { blockers });
-      const next = nextRevision(rev, { id: v.id, title: v.title, costImpactMinor: cost!, timeImpactDays: time! });
+      const next = nextRevision(rev, { ...pick(v, 'id title'), costImpactMinor: cost!, timeImpactDays: time! });
       const snapshot = {
         kind: 'AwardRevision', orderId: o.id, ...pick(next, 'number valueMinor:str timeDays completionDate'),
         variation: { ...pick(v, 'id number title'), costImpactMinor: String(cost), timeImpactDays: time }, previousHash: rev.snapshotHash, reason: next.reason,
