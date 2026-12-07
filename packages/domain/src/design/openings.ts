@@ -28,6 +28,11 @@ const centred = (from: number, to: number, w: number) => {
 };
 const doorOp = (storey: number, e: Pick<Edge, 'dir' | 'at'>, [from, to]: readonly [number, number], headM: number, external: boolean, roomId: string,
   label: string) => ({ storey, kind: 'door' as const, dir: e.dir, at: r3(e.at), from, to, sillM: 0, headM, external, roomId, label });
+/** `n` equal bays along an edge. */
+const bays = (g: Edge, n: number, each: (from: number, to: number, bay: number, k: number, n: number) => void) => {
+  const bay = lenOf(g) / n;
+  for (let k = 0; k < n; k++) each(g.from + bay * k, g.from + bay * (k + 1), bay, k, n);
+};
 const clearOf = (from: number, to: number, ops: Opening[], gap: number, min: number) => ops.reduce<Span[]>((free, o) =>
   free.flatMap(([p, q]) => [[p, Math.min(q, o.from - gap)], [Math.max(p, o.to + gap), q]] as Span[]).filter(([p, q]) => q - p >= min), [[from, to]]);
 
@@ -71,6 +76,9 @@ export function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], bri
   const longest = (es: Edge[]) => [...es].sort(longestFirst)[0];
   const streetward = (es: Edge[]) => es.filter((e) => e.side === 'front').sort((p, q) => p.at - q.at || longestFirst(p, q))[0];
   const outsideOf = new Map(rooms.map((r) => [r.id, outsidePieces(r, rooms)]));
+  // With an entry on the side, the longest side wall that takes the door; else the street side.
+  const entryEdge = (outside: Edge[], least: number) =>
+    (cfg.entrySide ? outside.filter((x) => x.dir === 'v' && lenOf(x) >= least).sort(longestFirst)[0] : undefined) ?? streetward(outside);
   const courtyard = house && rooms.some((r) => r.kind === 'corridor' && r.glazing === 'full-height');
 
   for (const r of rooms) {
@@ -80,22 +88,16 @@ export function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], bri
       if (house && r.glazing === 'full-height') {
         // A gallery: glass between piers, wide doors to the court or garden on its longest side.
         const doorsOn = e && lenOf(e) >= 3 ? e : undefined;
-        for (const g of outside) {
-          const L = lenOf(g); if (L < 1.4) continue;
-          const n = Math.max(1, Math.round(L / 2.5)); const bay = L / n;
-          for (let k = 0; k < n; k++) {
-            const way = g === doorsOn && k === Math.floor(n / 2) && !(r.name === 'Entrance hall' && g.side === 'front');
-            if (way) door(r, { ...g, from: g.from + bay * k, to: g.from + bay * (k + 1) }, Math.min(1.8, bay - 0.4), true, 'Garden doors');
-            else addWindow(r, g, centred(g.from + bay * k, g.from + bay * (k + 1), bay - 0.36), 0.05, glassHead, `${r.name} glazed wall`);
-          }
-        }
+        for (const g of outside) if (lenOf(g) >= 1.4) bays(g, Math.max(1, Math.round(lenOf(g) / 2.5)), (from, to, bay, k, n) => {
+          if (g === doorsOn && k === Math.floor(n / 2) && !(r.name === 'Entrance hall' && g.side === 'front')) {
+            door(r, { ...g, from, to }, Math.min(1.8, bay - 0.4), true, 'Garden doors');
+          } else addWindow(r, g, centred(from, to, bay - 0.36), 0.05, glassHead, `${r.name} glazed wall`);
+        });
       } else if (!house) {
         // Larger buildings: a window every few metres.
         for (const g of outside) {
-          const n = Math.floor(lenOf(g) / 2.4) || (lenOf(g) >= 1 ? 1 : 0); const bay = lenOf(g) / n;
-          for (let k = 0; k < n; k++) {
-            addWindow(r, g, centred(g.from + bay * k, g.from + bay * (k + 1), Math.min(1.5, bay - 0.4)), sill, head, `${r.name} window`);
-          }
+          bays(g, Math.floor(lenOf(g) / 2.4) || (lenOf(g) >= 1 ? 1 : 0),
+            (from, to, bay) => addWindow(r, g, centred(from, to, Math.min(1.5, bay - 0.4)), sill, head, `${r.name} window`));
         }
       } else if (Math.max(r.w, r.d) > 3 && e && lenOf(e) >= 0.9) {
         // No dark passages: a hall over 3 m long gets a window.
@@ -150,9 +152,7 @@ export function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], bri
       // An entrance hall on the street takes the front door: the visitor arrives in a hall, not the lounge.
       const entry = rooms.find((c) => c.kind === 'corridor' && c.storey === 0 && c.name === 'Entrance hall' && !!streetward(outsideOf.get(c.id)!));
       if (entry && !out.some((o) => o.label === 'Front door')) {
-        const side = cfg.entrySide
-          ? outsideOf.get(entry.id)!.filter((x) => x.dir === 'v' && lenOf(x) >= cfg.doorM.entrance + 0.4).sort(longestFirst)[0] : undefined;
-        const e = side ?? streetward(outsideOf.get(entry.id)!)!;
+        const e = entryEdge(outsideOf.get(entry.id)!, cfg.doorM.entrance + 0.4)!;
         door(entry, e, Math.min(cfg.doorM.entrance, lenOf(e) - 0.2), true, 'Front door');
       }
       // Else the living room's street side, its hall, a street hall elsewhere (a pavilion plan), any outside wall.
@@ -211,9 +211,10 @@ export function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], bri
       const want = needM2 > 0 ? Math.max(0.9, Math.ceil((needM2 / cfg.window.heightM) * 10 * 1.2) / 10) : 0.9;
       const g = out.some((o) => o.roomId === r.id && o.kind === 'window') ? 'standard' : r.glazing ?? 'standard';
       const len = span[1] - span[0];
-      const w = g === 'full-height' ? Math.min(len, Math.max(want, 2.4, round(len * 0.7, 1)))
-        : g === 'large' ? Math.min(len, Math.max(want, 1.8, round(len * 0.55, 1))) : Math.min(len, want);
-      const [sillM, headM] = g === 'full-height' ? [0.05, glassHead] : g === 'large' ? [0.6, 2.4] : [sill, head];
+      // Least width, share of the wall, sill and head.
+      const big = g === 'full-height' ? [2.4, 0.7, 0.05, glassHead] : g === 'large' ? [1.8, 0.55, 0.6, 2.4] : null;
+      const w = Math.min(len, big ? Math.max(want, big[0]!, round(len * big[1]!, 1)) : want);
+      const [sillM, headM] = big ? big.slice(2) as [number, number] : [sill, head];
       if (needM2 <= 0 && out.some((o) => o.roomId === r.id && o.kind === 'window' && onWall(o))) continue;
       addWindow(r, e, centred(span[0], span[1], w), sillM, headM, g === 'full-height' ? `${r.name} glazed wall` : `${r.name} window`);
       if (needM2 <= 0) crossDone = true;
@@ -231,8 +232,7 @@ export function openingsFor(rooms: Room[], cfg: DesignConfig, walls: Wall[], bri
       const r = rooms.find((x) => x.storey === 0 && x.kind === kind && mine(x));
       if (!r) continue;
       const outside = outsideOf.get(r.id)!;
-      const side = cfg.entrySide ? outside.filter((x) => x.dir === 'v' && lenOf(x) >= 1.4).sort(longestFirst)[0] : undefined;
-      const e = side ?? streetward(outside) ?? longest(outside);
+      const e = entryEdge(outside, 1.4) ?? longest(outside);
       if (e && lenOf(e) >= 1.2) { door(r, e, Math.min(1.8, lenOf(e) - 0.2), true, 'Main entrance'); break; }
     }
   }
@@ -295,14 +295,12 @@ function connect(rooms: Room[], out: Opening[], add: Add, cfg: DesignConfig, bri
   // Cached: doors are only ever added between passes.
   const acrossCache = new Map<Opening, Room | undefined>();
   const across = (o: Opening): Room | undefined => {
-    if (acrossCache.has(o)) return acrossCache.get(o);
     const r = byId.get(o.roomId);
-    const x = r && rooms.find((y) => {
+    if (!acrossCache.has(o)) acrossCache.set(o, r && rooms.find((y) => {
       const e = y.id !== r.id && y.storey === o.storey && shared(r, y);
       return !!e && sameLine(e, o, 1e-3) && Math.min(e.to, o.to) - Math.max(e.from, o.from) > 0.1;
-    });
-    acrossCache.set(o, x);
-    return x;
+    }));
+    return acrossCache.get(o);
   };
   // Links that need no door: open halls, stairs between floors and onto their hall.
   const fixedLinks = new Map<string, Room[]>(rooms.map((r) => [r.id, rooms.filter((x) => {
