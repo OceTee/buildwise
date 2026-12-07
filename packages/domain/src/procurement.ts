@@ -343,13 +343,13 @@ export function compareQuotes(rfqLines: RfqLine[], quotes: ComparisonQuote[], no
     // Key order follows taxedTotals: linesMinor, deliveryMinor, taxMinor, grossMinor.
     const t = quoteTotals(q.lines, q.terms);
     const count = (f: CellFlag) => rows.filter((r) => r.cells[qi]!.flags.includes(f)).length;
-    const flags = { partial: false, missingLines: count('missing'), excludedLines: count('excluded'), substitutions: count('substitution'), nonComparableLines: count('non_comparable_unit'),
-      quantityDiffers: count('quantity_differs'), needsRevision: q.state === 'needs_revision', exclusionsStated: q.terms.exclusions.length > 0 };
-    flags.partial = flags.missingLines + flags.excludedLines > 0;
+    const { validUntil, paymentTerms, warranty, leadTimeDays, exclusions, notes } = q.terms, missingLines = count('missing'), excludedLines = count('excluded');
+    const flags = { partial: missingLines + excludedLines > 0, missingLines, excludedLines, substitutions: count('substitution'), nonComparableLines: count('non_comparable_unit'),
+      quantityDiffers: count('quantity_differs'), needsRevision: q.state === 'needs_revision', exclusionsStated: exclusions.length > 0 };
     return {
       quoteId: q.quoteId, versionId: q.versionId, versionNumber: q.versionNumber, providerOrgId: q.providerOrgId, providerName: q.providerName, state: q.state,
       totals: Object.fromEntries(Object.entries(t).map(([k, v]) => [k, String(v)])) as ComparisonColumn['totals'],
-      terms: { validUntil: q.terms.validUntil, paymentTerms: q.terms.paymentTerms, warranty: q.terms.warranty, leadTimeDays: q.terms.leadTimeDays, exclusions: q.terms.exclusions, notes: q.terms.notes },
+      terms: { validUntil, paymentTerms, warranty, leadTimeDays, exclusions, notes },
       flags, likeForLike: !flags.partial && !flags.substitutions && !flags.nonComparableLines && !flags.quantityDiffers && !flags.needsRevision,
     };
   });
