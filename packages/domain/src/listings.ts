@@ -50,14 +50,11 @@ export function validateAttributes(cat: CategoryDef, values: AttributeValues): {
   const errors: { key: string; message: string }[] = [];
   const clean: AttributeValues = {};
   for (const a of cat.attributes) {
-    const v = values[a.key];
-    if (v == null || v === '') {
-      if (a.required) errors.push({ key: a.key, message: `${a.label} is required.` });
-      continue;
-    }
-    const err = checkAttr(a, v);
-    if (err) errors.push({ key: a.key, message: err });
-    else clean[a.key] = normalizeAttr(a, v);
+    const v = values[a.key], empty = v == null || v === '';
+    const message = empty ? (a.required ? `${a.label} is required.` : null) : checkAttr(a, v);
+    if (message) errors.push({ key: a.key, message });
+    else if (!empty) clean[a.key] = a.type === 'text' ? (v as string).trim() : a.type === 'number' ? Number(v)
+      : a.type === 'pack_size' ? { value: Number((v as PackSize).value), unit: (v as PackSize).unit } : v;
   }
   return errors.length ? { ok: false, errors } : { ok: true, clean };
 }
@@ -78,13 +75,6 @@ function checkAttr(a: CategoryAttribute, v: unknown): string | null {
   }
 }
 
-function normalizeAttr(a: CategoryAttribute, v: unknown): unknown {
-  if (a.type === 'text') return (v as string).trim();
-  if (a.type === 'number') return Number(v);
-  if (a.type === 'pack_size') return { value: Number((v as PackSize).value), unit: (v as PackSize).unit };
-  return v;
-}
-
 export function packSizeOf(cat: CategoryDef, attrs: AttributeValues): PackSize | null {
   const key = cat.attributes.find((a) => a.type === 'pack_size')?.key;
   const v = key ? (attrs[key] as PackSize | undefined) : undefined;
@@ -103,7 +93,7 @@ export function isMaterialEdit(before: ListingSnapshot, after: ListingSnapshot, 
     [before.title.trim() !== after.title.trim(), 'title'],
     [before.unit !== after.unit, 'unit'],
     [[...before.photoHashes].sort().join() !== [...after.photoHashes].sort().join(), 'photos'],
-    [(was == null) !== (now == null) || (was != null && now != null && was > 0n && Math.abs(Number(now - was)) / Number(was) * 100 > priceChangePct), 'price'],
+    [(was == null) !== (now == null) || ((was ?? 0n) > 0n && Math.abs(Number(now! - was!)) / Number(was) * 100 > priceChangePct), 'price'],
   ]);
   return { material: reasons.length > 0, reasons };
 }
@@ -119,13 +109,12 @@ export interface TextFinding { code: ReasonCode; detail: string }
 
 /** Contact details, links, payment instructions and scam phrases in free text (titles, descriptions, chat). */
 export function scanText(text: string, pack: Pick<MarketPack, 'scamPhrases' | 'prohibitedTerms' | 'restrictedTerms' | 'paymentTerms'>): TextFinding[] {
-  const out: TextFinding[] = [];
   const lower = text.toLowerCase();
   // Digits that are prices, sizes or quantities are fine; only phone-like runs count.
   const phone = PHONE_RE.exec(text.replace(/\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b/g, ' '));
-  if (phone && phone[0].replace(/\D/g, '').length >= 9) out.push({ code: 'contact_details_in_text', detail: 'phone number' });
-  if (EMAIL_RE.test(text)) out.push({ code: 'contact_details_in_text', detail: 'email address' });
-  if (LINK_RE.test(text)) out.push({ code: 'contact_details_in_text', detail: 'link' });
+  const out: TextFinding[] = failing([
+    [!!phone && phone[0].replace(/\D/g, '').length >= 9, 'phone number'], [EMAIL_RE.test(text), 'email address'], [LINK_RE.test(text), 'link'],
+  ]).map((detail) => ({ code: 'contact_details_in_text', detail }));
   const words = ` ${lower.replace(/[^a-z0-9.]+/g, ' ')} `;
   const wallet = pack.paymentTerms.find((t) => words.includes(` ${t.toLowerCase()} `));
   if (PAYMENT_RE.test(text) || wallet) out.push({ code: 'payment_instructions', detail: wallet ? `payment provider: ${wallet}` : 'payment instruction' });
