@@ -5,7 +5,6 @@
 import type { Rect, Room, RoomKind } from './design';
 import { lap } from './geom';
 
-/** Circulation a stair opens onto. */
 const HALLS: ReadonlySet<RoomKind> = new Set(['corridor', 'lobby']);
 /** Depth of the strip of floor kept clear at each end of a stair, and the narrowest room that folds. */
 export const STAIR_LANDING_M = 0.95;
@@ -27,7 +26,6 @@ export interface StairRun {
 type Like = Pick<Room, 'x' | 'y' | 'w' | 'd' | 'kind' | 'storey'>;
 export interface HallEdge { side: 'left' | 'right' | 'front' | 'rear'; dir: 'h' | 'v'; at: number; from: number; to: number }
 
-/** Where halls on a storey meet a rectangle. */
 export function hallEdges(rooms: Like[], r: Rect, storey: number): HallEdge[] {
   const out: HallEdge[] = [];
   for (const c of rooms) {
@@ -44,7 +42,7 @@ export function hallEdges(rooms: Like[], r: Rect, storey: number): HallEdge[] {
   }
   return out;
 }
-/** The part of a hall edge that touches a strip of the stair's floor. */
+/** The part of a hall edge on a strip of the stair's floor. */
 export function edgeOnStrip(e: HallEdge, s: Rect): { from: number; to: number } | null {
   const touches = e.dir === 'v' ? Math.abs(e.at - s.x) < 0.01 || Math.abs(e.at - s.x - s.w) < 0.01 : Math.abs(e.at - s.y) < 0.01 || Math.abs(e.at - s.y - s.d) < 0.01;
   if (!touches) return null;
@@ -68,11 +66,12 @@ export function stairRun(rooms: Like[], r: Like, riseM = 3): StairRun {
   // Which end the foot takes: where halls meet it below and above (a folded stair starts and ends at the same end).
   const folded = Math.min(r.w, r.d) >= FOLDED_FROM_M - 1e-6;
   const pref = (low: boolean) => {
-    const f = score(rooms, strip(r, axis, low, STAIR_LANDING_M), r.storey), h = score(rooms, strip(r, axis, folded ? low : !low, STAIR_LANDING_M), r.storey + 1);
+    const f = score(rooms, strip(r, axis, low, STAIR_LANDING_M), r.storey);
+    const h = score(rooms, strip(r, axis, folded ? low : !low, STAIR_LANDING_M), r.storey + 1);
     return Math.min(f, h) * 10 + f + h + (!folded && low ? 0.01 : 0);
   };
   const low = pref(true) >= pref(false);
-  // `n` steps whose edges stand at u(0), u(1), ...; `back` when the flight runs towards the start.
+  // `n` steps with edges at u(0), u(1), ...
   const flight = (n: number, u: (k: number) => number, v0: number, v1: number, up0: number, back = false) => Array.from({ length: n }, (_, i): StairStep =>
     ({ ...(back ? place(u(i + 1), u(i), v0, v1, low) : place(u(i), u(i + 1), v0, v1, low)), up: (up0 + i + 1) / risers }));
   if (folded) {
@@ -94,7 +93,7 @@ export function stairRun(rooms: Like[], r: Like, riseM = 3): StairRun {
   return { kind: 'straight', axis, low, steps, landing: null, foot: strip(r, axis, low, STAIR_LANDING_M), head: strip(r, axis, !low, Math.max(topM, STAIR_LANDING_M)), risers };
 }
 
-/** Openings a stair needs in the walls round it: onto the hall at its foot, and onto the hall above at its head. */
+/** Openings onto the hall at the foot, and onto the hall above at the head. */
 export function stairOpenings(rooms: Like[], r: Like, riseM = 3): (HallEdge & { storey: number })[] {
   const out: (HallEdge & { storey: number })[] = [];
   const same = (s: number) => rooms.find((x) => x.kind === 'stair' && x.storey === s && Math.abs(x.x - r.x) < 0.3 && Math.abs(x.y - r.y) < 0.3);
@@ -110,16 +109,15 @@ export function stairOpenings(rooms: Like[], r: Like, riseM = 3): (HallEdge & { 
   return out;
 }
 
-/** The opening a stair needs in the floor above it: everything but the strip at its head. */
+/** The opening in the floor above: all but the strip at its head. */
 export function stairWell(rooms: Like[], r: Like, riseM = 3): { x0: number; x1: number; y0: number; y1: number } {
   const run = stairRun(rooms, r, riseM); const h = { x0: r.x + 0.05, x1: r.x + r.w - 0.05, y0: r.y + 0.05, y1: r.y + r.d - 0.05 }; const g = run.head;
   const lap = run.kind === 'folded' ? 0 : 0.25;
   if (run.axis === 'x') { if (Math.abs(g.x - r.x) < 0.01) h.x0 = g.x + g.w - lap; else h.x1 = g.x + lap; } else if (Math.abs(g.y - r.y) < 0.01) h.y0 = g.y + g.d - lap; else h.y1 = g.y + lap;
   return h;
 }
-/** Stairs that carry on up to the next floor. */
 export const risingStairs = <T extends Like>(rooms: T[]): T[] => rooms.filter((r) => r.kind === 'stair' && rooms.some((u) => u.kind === 'stair' && u.storey === r.storey + 1 && Math.abs(u.x - r.x) < 0.3 && Math.abs(u.y - r.y) < 0.3));
-/** Upstairs, the rail across the top of a folded stair's first flight (its ends in plan). */
+/** Upstairs, the rail across the top of a folded stair's first flight. */
 export function stairRail(rooms: Like[], r: Like, riseM = 3): { x0: number; y0: number; x1: number; y1: number } | null {
   const run = stairRun(rooms, r, riseM); if (run.kind !== 'folded' || !run.steps.length) return null;
   const w = stairWell(rooms, r, riseM); const f = run.steps[0]!;

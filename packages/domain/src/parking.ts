@@ -17,19 +17,18 @@ export interface ParkingLayout {
   aisles: Rect[];
   /** Where cars come in from the street (and leave, for a two-way entrance). */
   entrance: Rect | null;
-  /** How many of the bays are accessible bays (the first ones by the entrance). */
+  /** Accessible bays (the first ones by the entrance). */
   accessible: number;
 }
 
 const clear = (a: Rect, b: Rect, gap: number) => a.x + a.w + gap <= b.x + 1e-6 || b.x + b.w + gap <= a.x + 1e-6 || a.y + a.d + gap <= b.y + 1e-6 || b.y + b.d + gap <= a.y + 1e-6;
 
-/** Accessible bays a car park of `n` should have. */
 export function accessibleBays(n: number): number {
   const per = bval('parking', 'accessibleBayPer');
   return n >= 10 ? Math.max(1, Math.ceil(n / per)) : 0;
 }
 
-/** Bays in one row along the street that drive straight in (a home's few cars). */
+/** One row of bays along the street (a home's few cars). */
 function rowAtStreet(area: Rect, count: number, bayW: number, bayL: number, gap: number, avoid: Rect[]): Rect[] {
   const out: Rect[] = [];
   for (let x = area.x; x + bayW <= area.x + area.w + 1e-6 && out.length < count; x += 0.25) {
@@ -50,7 +49,7 @@ function carPark(area: Rect, count: number, avoid: Rect[]): ParkingLayout {
   // The cross aisle along the street side is the way in: no bays face it.
   aisles.push({ x: area.x, y: area.y, w: area.w, d: aw });
   const y0 = area.y + aw, depth = area.y + area.d - y0;
-  // Modules across the width: bay | aisle | bay (16 m), or bay | aisle (11 m) at the end.
+  // Modules across: bay | aisle | bay, or bay | aisle at the end.
   let x = area.x;
   while (x < area.x + area.w - 1e-6 && bays.length < count) {
     const left = area.x + area.w - x;
@@ -85,7 +84,7 @@ export function layoutParking(area: Rect, count: number, avoid: Rect[] = [], hom
   return row.length > park.bays.length ? { bays: row, aisles: [], entrance: null, accessible: 0 } : park;
 }
 
-/** Depth a car park for `count` cars needs on ground `width` wide (for reserving room in front of a building). */
+/** Depth a car park for `count` cars needs on ground `width` wide. */
 export function parkingDepthFor(count: number, width: number, homeBay: { widthM: number; depthM: number } = { widthM: 3, depthM: 5.5 }): number {
   if (count <= 0) return 0;
   const perRow = Math.floor((width + 0.3) / (homeBay.widthM + 0.3));

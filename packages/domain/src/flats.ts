@@ -29,7 +29,6 @@ export function flatPlan(briefIn: DesignBrief, L: number, D: number, cfg: Design
   if (over > 0) { const m = Math.min(over, wm - p.master.w); wm = r2(wm - m); over -= m; }
   if (over > 0) wl = r2(wl - Math.min(over, wl - p.living.w));
   const rooms: Omit<Room, 'id' | 'block' | 'storey'>[] = []; const put = (kind: RoomKind, name: string, x: number, y: number, w: number, d: number) => rooms.push({ kind, name, x: r2(x), y: r2(y), w: r2(w), d: r2(d) });
-  /** A room on the outside wall; a bedroom with its own bathroom behind it when every one has. */
   const lit = (q: Piece, x: number, w: number) => {
     if (!p.own || q.kind === 'study') { put(q.kind, q.name, x, 0, w, Do); return; }
     const recess = Math.max(SUITE.recess, w - 2.4), y = Do - SUITE.depth;
@@ -40,8 +39,7 @@ export function flatPlan(briefIn: DesignBrief, L: number, D: number, cfg: Design
   if (p.left.length) {
     const k = x0 / widthOf(p.left); let at = 0; p.left.forEach((q, i) => { const w = i === p.left.length - 1 ? r2(x0 - at) : r2(q.w * k); lit(q, at, w); at = r2(at + w); });
     put('corridor', 'Bedroom hall', 0, Do, x0, HALL);
-    // Its bathroom, and a laundry and store where there is length for them.
-    const bath = p.own ? 0 : x0 < 3.5 ? x0 : Math.min(2.2, x0 - 1.8); if (bath) put('bathroom', `Bathroom ${p.baths}`, r2(x0 - bath), Do + HALL, bath, Di);
+      const bath = p.own ? 0 : x0 < 3.5 ? x0 : Math.min(2.2, x0 - 1.8); if (bath) put('bathroom', `Bathroom ${p.baths}`, r2(x0 - bath), Do + HALL, bath, Di);
     const rest = r2(x0 - bath); if (rest > 4.2) { put('store', 'Box room', 0, Do + HALL, r2(rest - 2.4), Di); put('laundry', 'Laundry', r2(rest - 2.4), Do + HALL, 2.4, Di); } else if (rest > 0.1) put('laundry', 'Laundry', 0, Do + HALL, rest, Di);
   }
   if (p.open) put('living-kitchen', p.living.name, x0, 0, wl, D);
@@ -84,7 +82,7 @@ export function flatPlan(briefIn: DesignBrief, L: number, D: number, cfg: Design
   return { ...d, openings };
 }
 
-/** The different flats in a block: one plan for each size, with how many there are. */
+/** One plan for each size of flat in a block, with how many there are. */
 export function flatsOf(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): { name: string; count: number; plan: Design; areaM2: number }[] {
   const out: { key: string; name: string; count: number; plan: Design; areaM2: number }[] = [];
   for (const r of d.rooms.filter((q) => q.kind === 'flat')) {
@@ -97,7 +95,7 @@ export function flatsOf(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): {
   return out.map(({ key: _, ...x }) => x);
 }
 
-/** Flats whose rooms do not fit into them, or that are far bigger than their rooms need, in plain words. */
+/** Flats whose rooms do not fit, or that are far bigger than they need. */
 export function flatProblems(d: Design): string[] {
   const front = flatFrontM(d.brief); const fits = (L: number, D: number) => D >= 7.9 && D <= 13 && L <= front + 7 && !!flatPlan(d.brief, r2(L), r2(D));
   return d.rooms.filter((r) => r.kind === 'flat' && !fits(r.w, r.d) && !fits(r.d, r.w)).map((r) => `${r.name} (floor ${r.storey}) is ${r.w.toFixed(1)} × ${r.d.toFixed(1)} m: its ${d.brief.bedrooms}-bedroom rooms need ${front} to ${r2(front + 5)} m of outside wall and 8 to 11 m of depth, so make it about ${r2(front + 1)} × 9 m.`);

@@ -17,7 +17,8 @@ interface Bands { core: Item[]; front: Item[]; rear: Item[]; left: Item[]; right
 /** A wing shorter than this is a bump, not a wing; a court narrower than this is a light well (m). */
 const WING_M = 6, COURT_M = 7;
 /** A rectangle `la` along a band running `dir` and `lb` across it. */
-const rect = (dir: 'x' | 'y', a: number, b: number, la: number, lb: number): Rect => (dir === 'x' ? { x: a, y: b, w: la, d: lb } : { x: b, y: a, w: lb, d: la });
+const rect = (dir: 'x' | 'y', a: number, b: number, la: number, lb: number): Rect =>
+  (dir === 'x' ? { x: a, y: b, w: la, d: lb } : { x: b, y: a, w: lb, d: la });
 
 export function courtPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, form: 'l' | 'u', mirror = false): Design | null {
   const info = BUILDING_TYPES[brief.type];
