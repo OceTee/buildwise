@@ -9,7 +9,7 @@ import { projectAccess, type ProjectAccess } from './projects.js';
 import { myOrgIds, notifyOrg } from './parties.js';
 import { invite, invitedOrgs, notifyInvited, rfqRef, rfqRow, sealOf, sideOf, tellRfqOwner } from './procurement.js';
 import { json, today, type Row } from './rows.js';
-import { act, fresh, insert, invalid, manages, pick, required, routes, rowOr404 } from './shared.js';
+import { act, fresh, insert, invalid, manages, oneOr404, pick, required, routes, rowOr404 } from './shared.js';
 
 /** Sealed tenders (spec §10.5, §19.2). Bids are RFQ quote versions, sealed by RLS (`app_rfq_prices_open`) until the opening. */
 
@@ -291,8 +291,7 @@ export function registerTenders(app: FastifyInstance, s: Services) {
     const d = await one(sql, `select conflict from tender_declarations where rfq_id = $1 and user_id = $2`, [r.id, user.id]);
     if (!d) throw conflict('DECLARE_FIRST', 'Declare your interests before you score.');
     if (d.conflict) throw forbidden('You declared a conflict of interest, so you do not score this tender.');
-    const q = await one(sql, `select 1 from quotes where id = $1 and rfq_id = $2 and status <> 'draft'`, [body.quoteId, r.id]);
-    if (!q) throw notFound('Bid');
+    await oneOr404(sql, `select 1 from quotes where id = $1 and rfq_id = $2 and status <> 'draft'`, [body.quoteId, r.id], 'Bid');
     const problems = scoreProblems(body.scores, cfg);
     if (problems.length) throw badRequest('VALIDATION_FAILED', problems[0]!);
     for (const x of body.scores) {

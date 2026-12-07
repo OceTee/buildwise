@@ -41,11 +41,18 @@ export async function insert(sql: Sql, table: string, row: Record<string, unknow
   await sql.query(`insert into ${table} (${cols.map(([c]) => c).join(', ')}) values (${values.join(', ')})`, Object.values(row).map((v) => v ?? null));
 }
 
-/** The row with this id, or a 404 naming `what`. */
-export async function rowOr404(sql: Sql, table: string, id: string, what: string): Promise<Row> {
-  const r = await one<Row>(sql, `select * from ${table} where id = $1`, [id]);
+/** The query's first row, or a 404 naming `what`. */
+export async function oneOr404(sql: Sql, text: string, params: unknown[], what: string): Promise<Row> {
+  const r = await one(sql, text, params);
   if (!r) throw notFound(what);
   return r;
+}
+/** The row with this id, or a 404 naming `what`. */
+export const rowOr404 = (sql: Sql, table: string, id: string, what: string) => oneOr404(sql, `select * from ${table} where id = $1`, [id], what);
+
+/** A 409 INVALID_TRANSITION unless the state machine allows `command` from `state`. */
+export function allow(machine: { can(state: never, command: never): boolean }, state: string, command: string, message: string) {
+  if (!machine.can(state as never, command as never)) throw conflict('INVALID_TRANSITION', message);
 }
 
 /** The next number of a sequence kept per parent (RFQ-001, DEL-002, …). */

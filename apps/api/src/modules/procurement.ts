@@ -14,7 +14,7 @@ import { clientPolicy } from './supplier-lists.js';
 import { contractCloseCheck, createFirstRevision } from './contracts.js';
 import { createPackage, packageOf, packageInput, openTender, tenderClientExtras, tenderComparisonExtras, tenderProviderExtras, type PackageBody } from './tenders.js';
 import { day, dec, json, today, type Row } from './rows.js';
-import { act, fresh, insert, invalid, manages, moneyOf, nextNumber, orderRef, pick, ref, required, routes, rowOr404, staff, totalDisplays, totalStrings } from './shared.js';
+import { act, allow, fresh, insert, invalid, manages, moneyOf, nextNumber, oneOr404, orderRef, pick, ref, required, routes, rowOr404, staff, totalDisplays, totalStrings } from './shared.js';
 import { toLine } from './estimates.js';
 
 /** Structured procurement (spec §3.17, §9.2–§9.4, §10.4 steps 1–7, §13.1, §13.5, §14.1). */
@@ -442,8 +442,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
   });
 
   api('GET', '/v1/estimate-versions/:id/rfq-lines', {}, async ({ sql, params, user }) => {
-    const v = await one(sql, `select v.*, e.maturity from estimate_versions v join estimates e on e.id = v.estimate_id where v.id = $1`, [params.id]);
-    if (!v) throw notFound('Estimate');
+    const v = await oneOr404(sql, `select v.*, e.maturity from estimate_versions v join estimates e on e.id = v.estimate_id where v.id = $1`, [params.id], 'Estimate');
     await projectAccess(sql, user, v.project_id, 'rfq.read');
     const r = await estimateRfqLines(sql, v);
     if (!r.ok) return { usable: false, reason: r.reason, lines: [] };
@@ -477,8 +476,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     if (body.quoteRequestId && !qr) throw notFound('Quote request');
     let lines: RfqLine[]; let source: Row = {};
     if (body.estimateVersionId) {
-      const v = await one(sql, `select v.*, e.maturity from estimate_versions v join estimates e on e.id = v.estimate_id where v.id = $1 and v.project_id = $2`, [body.estimateVersionId, params.id]);
-      if (!v) throw notFound('Estimate');
+      const v = await oneOr404(sql, `select v.*, e.maturity from estimate_versions v join estimates e on e.id = v.estimate_id where v.id = $1 and v.project_id = $2`, [body.estimateVersionId, params.id], 'Estimate');
       const r = await estimateRfqLines(sql, v, body.lineIds);
       if (!r.ok) throw unprocessable('SCOPE_NOT_ELIGIBLE', r.reason);
       lines = r.lines; source = { estimateId: v.estimate_id, versionId: v.id };
@@ -601,7 +599,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     const cmd = params.command as RfqCommand;
     fresh(r, body.expectedVersion, STALE_RFQ);
     const verb = { publish: 'published', close: 'closed', cancel: 'cancelled', no_award: 'closed without an award' }[params.command];
-    if (!rfqMachine.can(r.state, cmd)) throw conflict('INVALID_TRANSITION', `A ${r.state.replace(/_/g, ' ')} request can't be ${verb}.`);
+    allow(rfqMachine, r.state, cmd, `A ${r.state.replace(/_/g, ' ')} request can't be ${verb}.`);
     const to = rfqMachine.next(r.state, cmd);
     if (cmd === 'publish') {
       if (deadlinePassed(r)) throw conflict('DEADLINE_PASSED', 'The deadline has passed. Set a new one before publishing.');
@@ -659,7 +657,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     const r = await rfqRow(sql, params.id);
     await projectAccess(sql, user, r.project_id, 'rfq.manage');
     fresh(r, body.expectedVersion, STALE_RFQ);
-    if (!rfqMachine.can(r.state, 'revise')) throw conflict('INVALID_TRANSITION', 'Only a published request can be revised.');
+    allow(rfqMachine, r.state, 'revise', 'Only a published request can be revised.');
     const prev = await rfqLines(sql, r.current_version_id);
     const next: RfqLine[] = [];
     for (const l of prev) {
@@ -748,8 +746,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     const access = await projectAccess(sql, user, r.project_id, 'rfq.award');
     if (access.viaStaffSession) throw forbidden();
     fresh(r, body.expectedVersion, STALE_RFQ);
-    const v = await one(sql, `select * from quote_versions where id = $1 and rfq_id = $2`, [body.quoteVersionId, r.id]);
-    if (!v) throw notFound('Quote');
+    const v = await oneOr404(sql, `select * from quote_versions where id = $1 and rfq_id = $2`, [body.quoteVersionId, r.id], 'Quote');
     const q = (await one(sql, `select * from quotes where id = $1`, [v.quote_id]))!;
     if (q.current_version_id !== v.id) throw conflict('NOT_CURRENT', 'This is not the supplier’s current quote version.');
     const blockers = awardBlockers({ state: v.state, validUntil: day(v.valid_until) ?? '', rfqVersionNumber: v.rfq_version_number }, pick(r, 'state current_version_number'), today());
@@ -814,7 +811,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
 
   api('POST', '/v1/rfqs/:id/decline', { successStatus: 200, body: z.object({ reason: z.string().trim().min(2).max(500) }) }, async ({ sql, params, body, user }) => {
     const { r, side } = await asProvider(sql, user, params.id);
-    if (!invitationMachine.can(side.invitation.state, 'decline')) throw conflict('INVALID_TRANSITION', 'You have already answered this request. Withdraw your quote instead.');
+    allow(invitationMachine, side.invitation.state, 'decline', 'You have already answered this request. Withdraw your quote instead.');
     await sql.query(`update rfq_invitations set state = 'declined', decline_reason = $2, responded_at = now() where id = $1`, [side.invitation.id, body.reason]);
     await tellRfqOwner(sql, r, 'A provider declined to quote', `${r.title}: ${body.reason}`);
     await publish(sql, 'QuoteDeclined', { rfqId: r.id, orgId: side.orgId });
@@ -937,7 +934,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
   api('POST', '/v1/quote-versions/:id/submit', { successStatus: 200, body: z.object({ expectedVersion: z.number().int() }) }, async ({ sql, params, body, user }) => {
     const { v, r, side } = await ownQv(sql, user, params.id);
     fresh(v, body.expectedVersion, STALE_DRAFT);
-    if (!quoteMachine.can(v.state, 'submit')) throw conflict('INVALID_TRANSITION', 'This version was already submitted.');
+    allow(quoteMachine, v.state, 'submit', 'This version was already submitted.');
     // Server time decides lateness (§19.2); late quotes are rejected.
     if (r.state !== 'published' || deadlinePassed(r)) throw conflict('LATE', 'The deadline has passed; this request no longer accepts quotes.');
     if (v.rfq_version_number !== r.current_version_number) throw conflict('RFQ_CHANGED', 'The request changed since you started this draft. Start a new version against the latest request.');
@@ -977,7 +974,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
 
   api('POST', '/v1/quote-versions/:id/withdraw', { successStatus: 200, body: z.object({ reason: z.string().trim().min(2).max(500) }) }, async ({ sql, params, body, user }) => {
     const { v, r } = await ownQv(sql, user, params.id);
-    if (!quoteMachine.can(v.state, 'withdraw')) throw conflict('INVALID_TRANSITION', 'This quote can no longer be withdrawn.');
+    allow(quoteMachine, v.state, 'withdraw', 'This quote can no longer be withdrawn.');
     const blocker = withdrawalBlocker(sealOf(r));
     if (blocker) throw conflict(r.kind === 'tender' ? 'DEADLINE_PASSED' : 'INVALID_TRANSITION', blocker);
     await sql.query(`update quote_versions set state = 'withdrawn', version = version + 1, updated_at = now() where id = $1`, [v.id]);
@@ -1043,7 +1040,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
     if (!orderActor(ORDER_ACTOR[cmd], side, canManage)) throw forbidden();
     fresh(o, body.expectedVersion, 'This order changed. Reload and try again.');
     const verb = { confirm: 'confirmed', cancel: 'cancelled', dispute: 'disputed', close: 'closed', resume: 'resumed' }[params.command];
-    if (!orderMachine.can(o.state, cmd)) throw conflict('INVALID_TRANSITION', `A ${o.state.replace(/_/g, ' ')} order can't be ${verb}.`);
+    allow(orderMachine, o.state, cmd, `A ${o.state.replace(/_/g, ' ')} order can't be ${verb}.`);
     if ((cmd === 'cancel' || cmd === 'dispute' || cmd === 'resume') && !body.reason) throw required('reason');
     if (cmd === 'cancel' && (await one(sql, `select 1 from deliveries where order_id = $1 and state <> 'cancelled'`, [o.id]))) throw conflict('HAS_DELIVERIES', 'Cancel the booked deliveries first. Goods already received cannot be cancelled; raise a dispute instead.');
     if (cmd === 'close') {
@@ -1071,8 +1068,7 @@ export function registerProcurement(app: FastifyInstance, s: Services) {
 
   // provider profile (§3.17: storefront → provider profile)
   api('GET', '/v1/providers/:handle', { auth: 'public', params: z.object({ handle: z.string().min(2).max(80) }) }, async ({ sql, params }) => {
-    const o = await one(sql, `select o.*, pp.accepts_rfqs, pp.capacity_note from organizations o left join provider_profiles pp on pp.org_id = o.id where o.handle = $1`, [params.handle]);
-    if (!o) throw notFound('Provider');
+    const o = await oneOr404(sql, `select o.*, pp.accepts_rfqs, pp.capacity_note from organizations o left join provider_profiles pp on pp.org_id = o.id where o.handle = $1`, [params.handle], 'Provider');
     const listings = await many(sql, `select l.category_slug, c.name as category_name, l.area_code, l.service_areas from listings l join categories c on c.slug = l.category_slug where l.seller_org_id = $1 and l.status = 'live'`, [o.id]);
     const checks = await many(sql, `select check_type, state, checked_at, expires_at from verification_checks where org_id = $1 order by checked_at desc`, [o.id]);
     const stats = (await matchStats(sql, s, [o.id]))[0] ?? {};

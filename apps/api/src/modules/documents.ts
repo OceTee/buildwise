@@ -6,7 +6,7 @@ import { clientOf, type Actor, type Services } from '../http/route.js';
 import { ApiError, badRequest, conflict, forbidden, loadSharp, notFound, notify, publish, sha256, signFileToken, sniffType, unprocessable, verifyFileToken } from '../platform/platform.js';
 import { projectAccess, type ProjectAccess } from './projects.js';
 import { day, json, type Row } from './rows.js';
-import { act, insert, invalid, nextNumber, pick, routes, rowOr404 } from './shared.js';
+import { act, insert, invalid, nextNumber, oneOr404, pick, routes, rowOr404 } from './shared.js';
 import { inBackground } from '../platform/background.js';
 // Background work lives in platform/background.ts; re-exported for existing callers.
 export { drainBackground } from '../platform/background.js';
@@ -39,8 +39,7 @@ function revisionView(r: Row) {
 }
 
 async function docForRevision(sql: Sql, revisionId: string) {
-  const r = await one(sql, `select r.*, d.restricted, d.title, d.project_id as doc_project from document_revisions r join documents d on d.id = r.document_id where r.id = $1`, [revisionId]);
-  if (!r) throw notFound('Document');
+  const r = await oneOr404(sql, `select r.*, d.restricted, d.title, d.project_id as doc_project from document_revisions r join documents d on d.id = r.document_id where r.id = $1`, [revisionId], 'Document');
   return r;
 }
 
@@ -384,8 +383,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
   });
 
   api('DELETE', '/v1/measurements/:id', { successStatus: 200 }, async ({ sql, params, user }) => {
-    const m = await one(sql, `select * from measurements where id = $1 and deleted_at is null`, [params.id]);
-    if (!m) throw notFound('Measurement');
+    const m = await oneOr404(sql, `select * from measurements where id = $1 and deleted_at is null`, [params.id], 'Measurement');
     await measurable(sql, user, m.revision_id);
     const used = await one(sql, `select 1 from estimate_lines l join estimate_versions v on v.id = l.version_id where $1 = any(l.measurement_ids) and v.state not in ('draft', 'under_review', 'information_required', 'changes_requested')`, [m.id]);
     if (used) throw conflict('MEASUREMENT_IN_USE', 'This measurement is part of a submitted or issued estimate and cannot be removed.');
@@ -394,8 +392,7 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/measurements/:id/confirm', { successStatus: 200 }, async ({ sql, params, user }) => {
-    const m = await one(sql, `select * from measurements where id = $1 and deleted_at is null`, [params.id]);
-    if (!m) throw notFound('Measurement');
+    const m = await oneOr404(sql, `select * from measurements where id = $1 and deleted_at is null`, [params.id], 'Measurement');
     await projectAccess(sql, user, m.project_id, 'estimate.review');
     await sql.query(`update measurements set confirmed = true, potentially_affected = false where id = $1`, [m.id]);
     await act(sql, user.id, 'measurement.confirmed', 'Measurement', m.id);
@@ -439,11 +436,9 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
   });
 
   api('GET', '/v1/rfis/:id', {}, async ({ sql, params, user }) => {
-    const r = await one(sql,
-      `select r.*, u.display_name as author_name, a.display_name as assignee_name, d.title as doc_title, d.id as doc_id, rv.revision_label
+    const r = await oneOr404(sql, `select r.*, u.display_name as author_name, a.display_name as assignee_name, d.title as doc_title, d.id as doc_id, rv.revision_label
          from rfis r join users u on u.id = r.created_by left join users a on a.id = r.assignee_user_id
-         left join document_revisions rv on rv.id = r.revision_id left join documents d on d.id = rv.document_id where r.id = $1`, [params.id]);
-    if (!r) throw notFound('RFI');
+         left join document_revisions rv on rv.id = r.revision_id left join documents d on d.id = rv.document_id where r.id = $1`, [params.id], 'RFI');
     const a = await projectAccess(sql, user, r.project_id, 'rfi.read');
     const entries = await many(sql, `select e.*, u.display_name from rfi_entries e join users u on u.id = e.author where e.rfi_id = $1 order by e.created_at`, [r.id]);
     return { ...rfiView(r), documentId: r.doc_id, entries: entries.map((e) => ({ ...pick(e, 'id kind body'), author: e.display_name, at: iso(e.created_at) })), canRespond: can(a.role, 'rfi.respond') && !a.viaStaffSession };

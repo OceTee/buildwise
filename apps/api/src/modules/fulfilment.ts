@@ -9,7 +9,7 @@ import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { milestonePaymentCheck } from './contracts.js';
 import { orderFilesOf } from './order-files.js';
 import { dec, json, q3, today, type Row } from './rows.js';
-import { act, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, orderRef, pick, ref, required, routes, rowOr404, totalStrings } from './shared.js';
+import { act, allow, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, oneOr404, orderRef, pick, ref, required, routes, rowOr404, totalStrings } from './shared.js';
 
 /** Fulfilment (spec §9.4, §10.4 steps 7–9, §14.1, §22.6): deliveries, inspection, returns, three-way match, payments. */
 
@@ -280,7 +280,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     body: z.object({ ...version, date: z.iso.date(), slot: z.string().max(40), reason: z.string().trim().min(3).max(500) }),
   }, async ({ sql, params, body, user }) => {
     const { d, side, o } = await deliveryFor(sql, user, params.id, 'reschedule', body.expectedVersion);
-    if (!deliveryMachine.can(d.state, 'reschedule')) throw conflict('INVALID_TRANSITION', 'Only a delivery that has not left can be rescheduled.');
+    allow(deliveryMachine, d.state, 'reschedule', 'Only a delivery that has not left can be rescheduled.');
     problemsOr('DELIVERY_INVALID', slotProblems(body.date, body.slot, today(), cfg));
     await sql.query(`update deliveries set scheduled_date = $2, slot_code = $3, reschedule_count = reschedule_count + 1, version = version + 1, updated_at = now() where id = $1`, [d.id, body.date, body.slot]);
     await tellOther(sql, side, 'moved a delivery', `${ref('DEL', d.number)} moved to ${body.date}, ${slotLabel(body.slot)}: ${body.reason}`);
@@ -291,7 +291,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
 
   api('POST', '/v1/deliveries/:id/cancel', { successStatus: 200, body: z.object({ ...version, reason: z.string().trim().min(3).max(500) }) }, async ({ sql, params, body, user }) => {
     const { d, side, o } = await deliveryFor(sql, user, params.id, 'cancel', body.expectedVersion);
-    if (!deliveryMachine.can(d.state, 'cancel')) throw conflict('INVALID_TRANSITION', 'A delivery that has arrived cannot be cancelled. Record what arrived (0 if it was refused).');
+    allow(deliveryMachine, d.state, 'cancel', 'A delivery that has arrived cannot be cancelled. Record what arrived (0 if it was refused).');
     await sql.query(`update deliveries set state = 'cancelled', cancelled_at = now(), cancel_reason = $2, version = version + 1, updated_at = now() where id = $1`, [d.id, body.reason]);
     await tellOther(sql, side, 'cancelled a delivery', `${ref('DEL', d.number)}: ${body.reason}`);
     await publish(sql, 'DeliveryCancelled', { orderId: o.id, deliveryId: d.id, by: side.side });
@@ -308,7 +308,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     }),
   }, async ({ sql, params, body, user }) => {
     const { d, o } = await deliveryFor(sql, user, params.id, 'dispatch', body.expectedVersion, 'The supplier dispatches deliveries.');
-    if (!deliveryMachine.can(d.state, 'dispatch')) throw conflict('INVALID_TRANSITION', 'This delivery has already left.');
+    allow(deliveryMachine, d.state, 'dispatch', 'This delivery has already left.');
     if (!['confirmed', 'partially_fulfilled', 'disputed'].includes(o.state)) throw conflict('ORDER_NOT_ACTIVE', 'This order is not active.');
     const f = await loadFulfilment(sql, o);
     const dl = f.deliveries.find((x) => x.id === d.id)!;
@@ -328,7 +328,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
 
   api('POST', '/v1/deliveries/:id/arrive', { successStatus: 200, body: z.object(version) }, async ({ sql, params, body, user }) => {
     const { d, side, o } = await deliveryFor(sql, user, params.id, 'arrive', body.expectedVersion);
-    if (!deliveryMachine.can(d.state, 'arrive')) throw conflict('INVALID_TRANSITION', d.state === 'scheduled' ? 'The supplier has not dispatched this delivery yet.' : 'This delivery has already arrived.');
+    allow(deliveryMachine, d.state, 'arrive', d.state === 'scheduled' ? 'The supplier has not dispatched this delivery yet.' : 'This delivery has already arrived.');
     await sql.query(`update deliveries set state = 'arrived', arrived_at = now(), arrived_by = $2, version = version + 1, updated_at = now() where id = $1`, [d.id, user.id]);
     if (side.side === 'provider') await tellClient(sql, o, 'Delivery has arrived', `${ref('DEL', d.number)} is on site. Record what came off the vehicle.`);
     await publish(sql, 'DeliveryArrived', { orderId: o.id, deliveryId: d.id, by: side.side });
@@ -344,7 +344,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     }),
   }, async ({ sql, params, body, user }) => {
     const { d, o } = await deliveryFor(sql, user, params.id, 'receive', body.expectedVersion, 'The client records proof of delivery.');
-    if (!deliveryMachine.can(d.state, 'receive')) throw conflict('INVALID_TRANSITION', d.state === 'dispatched' ? 'Mark the delivery as arrived first.' : 'Proof of delivery is already recorded.');
+    allow(deliveryMachine, d.state, 'receive', d.state === 'dispatched' ? 'Mark the delivery as arrived first.' : 'Proof of delivery is already recorded.');
     await checkProof(sql, body.proofRevisionId, o.project_id);
     const f = await loadFulfilment(sql, o);
     const dl = f.deliveries.find((x) => x.id === d.id)!;
@@ -413,7 +413,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
   }, async ({ sql, params, body, user }) => {
     const { x, side, o, d } = await discrepancyCtx(sql, user, params.id);
     if (!allowed(DISCREPANCY_ACTOR[body.action], side)) throw forbidden('The supplier answers discrepancies.');
-    if (!discrepancyMachine.can(x.state, body.action)) throw conflict('INVALID_TRANSITION', x.state === 'resolved' ? 'This discrepancy is resolved.' : 'You have already answered this discrepancy.');
+    allow(discrepancyMachine, x.state, body.action, x.state === 'resolved' ? 'This discrepancy is resolved.' : 'You have already answered this discrepancy.');
     const to = discrepancyMachine.next(x.state, body.action);
     await sql.query(`update delivery_discrepancies set state = $2, supplier_response = $3, responded_by = $4, responded_at = now(), version = version + 1 where id = $1`, [x.id, to, body.note, user.id]);
     await tellClient(sql, o, body.action === 'acknowledge' ? 'The supplier acknowledged a discrepancy' : 'The supplier contests a discrepancy', `${ref('DEL', d.number)}: ${body.note}`);
@@ -436,7 +436,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
   }, async ({ sql, params, body, user }) => {
     const { x, side, o, d } = await discrepancyCtx(sql, user, params.id);
     if (!allowed(DISCREPANCY_ACTOR.resolve, side)) throw forbidden('The client resolves discrepancies.');
-    if (!discrepancyMachine.can(x.state, 'resolve')) throw conflict('INVALID_TRANSITION', 'This discrepancy is already resolved.');
+    allow(discrepancyMachine, x.state, 'resolve', 'This discrepancy is already resolved.');
     if (x.kind === 'excess' && body.resolution === 'credit') throw unprocessable('RESOLUTION_INVALID', 'Extra goods are returned or kept, not credited.');
     await sql.query(`update delivery_discrepancies set state = 'resolved', resolution = $2, resolution_note = $3, resolved_by = $4, resolved_at = now(), version = version + 1 where id = $1`, [x.id, body.resolution, body.note ?? null, user.id]);
     const open = await one(sql, `select 1 from delivery_discrepancies where delivery_id = $1 and state <> 'resolved'`, [d.id]);
@@ -493,7 +493,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     if (!allowed(RETURN_ACTOR[cmd], side)) throw forbidden();
     stale(r, body.expectedVersion, 'return');
     const done = { approve: 'approved', reject: 'rejected', collect: 'collected', cancel: 'cancelled' }[cmd];
-    if (!returnMachine.can(r.state, cmd)) throw conflict('INVALID_TRANSITION', `A ${r.state} return can't be ${done}.`);
+    allow(returnMachine, r.state, cmd, `A ${r.state} return can't be ${done}.`);
     if ((cmd === 'reject' || cmd === 'cancel') && !body.note) throw required('note');
     const to = returnMachine.next(r.state, cmd);
     await sql.query(`update return_requests set state = $2, supplier_note = case when $3 then coalesce($4, supplier_note) else supplier_note end,
@@ -578,7 +578,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
     // Approving a variance is an authorised client decision (owner, §10.4 step 9); a manager can reject.
     if (cmd === 'approve' ? !side.canApprove : !allowed(INVOICE_ACTOR[cmd], side)) throw cmd === 'approve' && side.side === 'client' ? forbidden('Only the project owner can approve an invoice variance.') : forbidden();
     stale(inv, body.expectedVersion, 'invoice');
-    if (!invoiceMachine.can(inv.state, cmd)) throw conflict('INVALID_TRANSITION', cmd === 'approve' ? 'Only an invoice with a variance needs approval.' : `A ${inv.state.replace(/_/g, ' ')} invoice can't be ${cmd === 'reject' ? 'rejected' : 'withdrawn'}.`);
+    allow(invoiceMachine, inv.state, cmd, cmd === 'approve' ? 'Only an invoice with a variance needs approval.' : `A ${inv.state.replace(/_/g, ' ')} invoice can't be ${cmd === 'reject' ? 'rejected' : 'withdrawn'}.`);
     const to = invoiceMachine.next(inv.state, cmd);
     await sql.query(`update supplier_invoices set state = $2, decided_by = $3, decided_at = now(), decision_reason = $4, version = version + 1, updated_at = now() where id = $1`, [inv.id, to, user.id, body.reason]);
     const text = `${ref('PO', o.number)} invoice ${inv.invoice_number}: ${body.reason}`;
@@ -623,8 +623,7 @@ export function registerFulfilment(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/payment-records/:id/supplier-acknowledge', { successStatus: 200 }, async ({ sql, params, user }) => {
-    const p = await one(sql, `select * from payment_records where id = $1 and order_id is not null`, [params.id]);
-    if (!p) throw notFound('Payment record');
+    const p = await oneOr404(sql, `select * from payment_records where id = $1 and order_id is not null`, [params.id], 'Payment record');
     const side = await sideFor(sql, user, p.order_id, 'Payment record');
     if (side.side !== 'provider') throw forbidden('The supplier confirms receipt of a payment.');
     const ok = (await one<{ ok: boolean }>(sql, `select order_payment_acknowledge($1) as ok`, [p.id]))!.ok;

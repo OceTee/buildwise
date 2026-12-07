@@ -6,7 +6,7 @@ import { type Actor, type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notFound, notify, publish, unprocessable } from '../platform/platform.js';
 import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { type Row } from './rows.js';
-import { act, fresh, insert, pick, ref, required, routes, rowOr404, staff } from './shared.js';
+import { act, allow, fresh, insert, oneOr404, pick, ref, required, routes, rowOr404, staff } from './shared.js';
 
 /** Supplier cases (spec §9.10, §13.3): one appeal, decided by someone else; safety cases (S1) skip triage and page on-call. */
 
@@ -320,11 +320,10 @@ export function registerCases(app: FastifyInstance, s: Services) {
     params: z.object({ id: z.uuid(), command: z.enum(STAFF_CASE_COMMANDS as [CaseCommand, ...CaseCommand[]]) }),
     body: commandBody,
   }, async ({ sql, params, body, user }) => {
-    const c = await one(sql, `select * from cases where id = $1 for update`, [params.id]);
-    if (!c) throw notFound('Case');
+    const c = await oneOr404(sql, `select * from cases where id = $1 for update`, [params.id], 'Case');
     const cmd = params.command;
     fresh(c, body.expectedVersion, 'Someone else changed this case. Reload and try again.');
-    if (!caseMachine.can(c.state, cmd)) throw conflict('INVALID_TRANSITION', `A case that is ${CASE_STATE_LABEL[c.state as CaseState].toLowerCase()} can't take "${cmd.replace(/_/g, ' ')}".`);
+    allow(caseMachine, c.state, cmd, `A case that is ${CASE_STATE_LABEL[c.state as CaseState].toLowerCase()} can't take "${cmd.replace(/_/g, ' ')}".`);
     const clash = staffConflict(cmd, user.id, pick(c, 'decided_by appeal_reviewer'));
     if (clash) throw forbidden(clash);
     const need = (v: unknown, field: string, message: string) => { if (v == null || v === '') throw required(field, message); };

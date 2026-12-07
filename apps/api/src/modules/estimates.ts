@@ -6,7 +6,7 @@ import { type Actor, type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notFound, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { projectAccess, projectRow } from './projects.js';
 import { dec, json, type Row } from './rows.js';
-import { act, insert, invalid, moneyOf, nextNumber, pick, routes, rowOr404, staff } from './shared.js';
+import { act, allow, insert, invalid, moneyOf, nextNumber, oneOr404, pick, routes, rowOr404, staff } from './shared.js';
 
 /** Estimates, review, catalog and rates, record-only payments (spec §9.1, §10.3, §11, §14.1). */
 
@@ -16,8 +16,7 @@ const managerRole = (role: string) => ['owner', 'manager'].includes(role);
 const reviewStaff = (role: string | null) => ['qs_reviewer', 'ops_admin'].includes(role ?? '');
 
 async function loadVersion(sql: Sql, id: string) {
-  const v = await one(sql, `select v.*, e.maturity, e.title, e.current_version_id from estimate_versions v join estimates e on e.id = v.estimate_id where v.id = $1`, [id]);
-  if (!v) throw notFound('Estimate');
+  const v = await oneOr404(sql, `select v.*, e.maturity, e.title, e.current_version_id from estimate_versions v join estimates e on e.id = v.estimate_id where v.id = $1`, [id], 'Estimate');
   return v;
 }
 
@@ -299,8 +298,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     const v = await editableVersion(sql, user, l.version_id);
     if (l.row_version !== body.rowVersion) throw conflict('LINE_CHANGED', 'Someone else changed this line. Reload it first.');
     const p = await projectRow(sql, v.project_id);
-    const item = await one(sql, `select * from catalog_items where id = $1 and status = 'active'`, [body.catalogItemId]);
-    if (!item) throw notFound('Catalog item');
+    const item = await oneOr404(sql, `select * from catalog_items where id = $1 and status = 'active'`, [body.catalogItemId], 'Catalog item');
     if (item.unit !== l.unit) throw unprocessable('UNIT_MISMATCH', `This item is priced per ${item.unit}; the line is in ${l.unit}.`);
     const obs = (await many(sql, `select * from rate_observations where catalog_item_id = $1 and region_code = $2 and unit = $3`, [item.id, p.region_code, l.unit])).map(toObservation(item.rate_category));
     const picked = body.observationId ? obs.find((o) => o.id === body.observationId) : pickRate(obs, { catalogItemId: item.id, regionCode: p.region_code, unit: l.unit }, new Date(), cfg).best;
@@ -394,7 +392,7 @@ export function registerEstimates(app: FastifyInstance, s: Services) {
     const a = await projectAccess(sql, user, v.project_id, 'estimate.read');
     if (a.viaStaffSession) throw forbidden('Staff access is read-only.');
     if (v.version !== body.expectedVersion) throw conflict('STALE_VERSION', 'This estimate changed. Reload it first.', { currentVersion: v.version });
-    if (!estimateMachine.can(v.state, cmd)) throw conflict('INVALID_TRANSITION', `A ${v.state.replace(/_/g, ' ')} estimate can't be ${cmd.replace(/_/g, ' ')}.`);
+    allow(estimateMachine, v.state, cmd, `A ${v.state.replace(/_/g, ' ')} estimate can't be ${cmd.replace(/_/g, ' ')}.`);
     const actor = ESTIMATE_ACTOR[cmd];
     const assignment = await assignmentOf(sql, v.id, user.id);
     if (actor === 'reviewer' && assignment?.kind !== 'primary') throw notFound('Estimate');

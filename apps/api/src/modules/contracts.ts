@@ -6,7 +6,7 @@ import { type Services } from '../http/route.js';
 import { badRequest, conflict, forbidden, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { notifyOrg, orderSide, type OrderSide } from './parties.js';
 import { json, type Row } from './rows.js';
-import { act, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, orderRef, pick, ref, required, routes, rowOr404 } from './shared.js';
+import { act, allow, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, orderRef, pick, ref, required, routes, rowOr404 } from './shared.js';
 
 /** Milestones, variations and award revisions (spec §9.5, §9.6, §10.5 steps 6–7, §14.1). */
 
@@ -159,7 +159,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
     const cmd = params.command as MilestoneCommand;
     if (!allowed(MILESTONE_ACTOR[cmd], side)) throw forbidden();
     fresh(m, body.expectedVersion, 'This milestone changed. Reload and try again.');
-    if (!milestoneMachine.can(m.state, cmd)) throw conflict('INVALID_TRANSITION', `A milestone that is ${m.state.replace(/_/g, ' ')} can't do that.`);
+    allow(milestoneMachine, m.state, cmd, `A milestone that is ${m.state.replace(/_/g, ' ')} can't do that.`);
     if (['cancelled', 'closed'].includes(side.o.state)) throw conflict('INACTIVE', 'This award is no longer active.');
     if (side.o.state === 'placed' && ['start', 'claim'].includes(cmd)) throw conflict('NOT_CONFIRMED', 'Confirm the award before starting work.');
     if (MILESTONE_NEEDS_REASON.includes(cmd) && !body.reason) throw required('reason');
@@ -245,7 +245,7 @@ export function registerContracts(app: FastifyInstance, s: Services) {
     const decision = cmd === 'approve' || cmd === 'reject';
     if (decision ? !decides(side) : !allowed(VARIATION_ACTOR[cmd], side, v.proposed_side)) throw forbidden(decision ? 'Only the project owner decides a variation.' : undefined);
     fresh(v, body.expectedVersion, 'This variation changed. Reload and try again.');
-    if (!variationMachine.can(v.state, cmd)) throw conflict('INVALID_TRANSITION', `A variation that is ${v.state.replace(/_/g, ' ')} can't do that.`);
+    allow(variationMachine, v.state, cmd, `A variation that is ${v.state.replace(/_/g, ' ')} can't do that.`);
     if (['return', 'reject'].includes(cmd) && !body.note) throw required('note');
     let cost = v.cost_impact_minor != null ? BigInt(v.cost_impact_minor) : null;
     let time: number | null = v.time_impact_days;

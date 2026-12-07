@@ -3,10 +3,10 @@ import { z } from 'zod';
 import { uuidv7 } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { type Services } from '../http/route.js';
-import { conflict, forbidden, notFound, unprocessable } from '../platform/platform.js';
+import { conflict, forbidden, unprocessable } from '../platform/platform.js';
 import { downloadLink, markUploaded, quarantined, uploadTarget } from './documents.js';
 import { orderSide, type OrderSide } from './parties.js';
-import { act, pick, ref, routes, rowOr404 } from './shared.js';
+import { act, oneOr404, pick, ref, routes, rowOr404 } from './shared.js';
 
 /** Supplier uploads (POD photo, invoice PDF): `supplier_file_create` (security definer) since suppliers are not project members. */
 
@@ -74,8 +74,7 @@ export function registerOrderFiles(app: FastifyInstance, s: Services) {
   });
 
   api('POST', '/v1/order-files/:id/link', { successStatus: 200 }, async ({ sql, params, user }) => {
-    const f = await one(sql, `select f.*, r.state, r.detected_type, r.original_name from order_files f join document_revisions r on r.id = f.revision_id where f.id = $1`, [params.id]);
-    if (!f) throw notFound('File');
+    const f = await oneOr404(sql, `select f.*, r.state, r.detected_type, r.original_name from order_files f join document_revisions r on r.id = f.revision_id where f.id = $1`, [params.id], 'File');
     const side = await orderSide(sql, user, f.order_id);
     if (f.state !== 'available' || !PURPOSE[f.purpose as Purpose].accept(f.detected_type)) throw conflict('NOT_AVAILABLE', 'This file is not available.');
     const link = downloadLink(s, f.revision_id, f.detected_type);
