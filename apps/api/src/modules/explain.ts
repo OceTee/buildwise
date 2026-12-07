@@ -7,10 +7,8 @@ import type { Services } from '../http/route.js';
 import { aiBody, aiClient, overCeiling } from './ai-route.js';
 
 /**
- * The explainer (brief 5.2, 5.4): one call per page of options. Gemini names each option and writes one honest line on
- * how it differs, from the facts the engine measured and nothing else (the DNA traits, floor area, storeys, bedrooms).
- * A line that mentions a number the facts do not hold is dropped. Without Gemini, near the daily ceiling, or on any
- * failure, the browser keeps the engine's own names and lines (the backup mode).
+ * The explainer: Gemini names each option on a page and writes one line on how it differs, from the engine's facts
+ * only (a line with any other number is dropped). Otherwise the browser keeps the engine's own words.
  */
 export const EXPLAIN_SYSTEM = `You name house and building design options and say, in one plain sentence each, how each option differs from the others on the page.
 Use only the facts given for each option: its traits, floor area, storeys, bedrooms and building type. Never add rooms, features, sizes, prices or claims the facts do not hold.

@@ -7,15 +7,11 @@ import { recordAiOutcome } from './ops.js';
 import { PNG_DATA_URL, aiBody, aiClient, noModel, overLimits, pngFrom } from './ai-route.js';
 
 /**
- * Dream renders (POST /v1/build/dream): an image model paints a photoreal impression of the design from one of four
- * views; when Claude is connected and a 3D snapshot was sent, Claude checks the painting against the snapshot and the
- * design's facts, and a misleading painting is redone once with Claude's correction. The prompt is built here from
- * checked fields only, never taken from the browser. Off unless DREAM_PROVIDER is set.
- *
- * Registered without route(): the models take up to a few minutes, and that must not hold a database transaction.
+ * Dream renders: a painted impression from one of four views, checked by Claude against the snapshot when it can be
+ * (a misleading one is redone once). The prompt is built here from checked fields only.
  */
 
-/** The snapshot data URL as sent. Note: Vercel's serverless functions cap request bodies at 4.5 MB. */
+/** Vercel caps request bodies at 4.5 MB. */
 export const MAX_DREAM_SNAPSHOT = 5.5 * 1024 * 1024;
 export const DREAM_BODY_LIMIT = 6 * 1024 * 1024;
 

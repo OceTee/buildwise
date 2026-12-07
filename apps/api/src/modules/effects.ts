@@ -11,10 +11,7 @@ const LISTING_EVENTS: Record<string, EventType | undefined> = {
   live: 'ListingPublished', rejected: 'ListingRejected', expired: 'ListingExpired', closed: 'ListingClosed', blocked: 'ListingBlocked',
 };
 
-/**
- * Side effects of a listing status change (spec §3.8 "effects of leaving live", §3.13 promotions).
- * Shared by listings, moderation and the scheduler so the rules are applied identically everywhere.
- */
+/** Side effects of a listing status change (§3.8, §3.13), shared by listings, moderation and the scheduler. */
 export async function applyListingStatus(sql: Sql, listingId: string, to: string, actorUserId: string | null, command: string, reasonCode?: string | null, note?: string | null) {
   const l = await one<{ status: string; seller_org_id: string; title: string }>(sql, `select status, seller_org_id, title from listings where id = $1`, [listingId]);
   if (!l) return;
@@ -63,11 +60,7 @@ export async function applyListingStatus(sql: Sql, listingId: string, to: string
   if (to === 'in_review' && actorUserId === null) await notify(sql, members, { kind: 'listing_review', title: 'Your listing is being reviewed', body: `${l.title} will be checked by a moderator.`, link: '/my-ads' });
 }
 
-/**
- * Expires a live listing past its end date now, instead of at the next scheduled run. The row is locked and
- * re-checked first, so this and the scheduler (which skips locked rows) never expire the same listing twice.
- * Returns whether it changed anything.
- */
+/** Expires a listing past its end date now. Locked and re-checked first, so the scheduler never expires it twice. */
 export async function settleListing(sql: Sql, l: Record<string, any>): Promise<boolean> {
   if (listingStatusAt(l.status, l.expires_at) === l.status) return false;
   const due = await one(sql, `select 1 from listings where id = $1 and status = 'live' and expires_at <= now() for update`, [l.id]);

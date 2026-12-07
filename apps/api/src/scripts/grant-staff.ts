@@ -1,13 +1,9 @@
 /**
- * Bootstraps the first operations admins (spec §7.6): grants a staff role to an existing account by phone number.
+ * Bootstraps the first two operations admins (§7.6) on the database at DATABASE_URL (no migrations run):
  *
  *   pnpm --filter @bw/api staff:grant --phone 0803xxxxxxx --reason "Founder, first operations admin" [--role ops_admin] [--dry-run]
  *
- * Point DATABASE_URL at the database to change (without it, the local development database is used). The script
- * never runs migrations: deploy the API first so migration 017 exists. It refuses unless the account exists and is
- * active, and it only bootstraps: once two operations admins exist, roles are granted on /moderation/staff, where a
- * second operations admin approves every ops_admin grant. It prints no codes, tokens or full phone numbers. The
- * person sets up two-step verification (an authenticator app) the first time they open the staff tools.
+ * Prints no codes, tokens or full phone numbers.
  */
 import { parseArgs } from 'node:util';
 import { GRANTABLE_STAFF_ROLES, getMarket, maskPhone, normalizePhone, uuidv7, type GrantableStaffRole } from '@bw/domain';

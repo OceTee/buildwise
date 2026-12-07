@@ -6,12 +6,7 @@ import { route, type Services } from '../http/route.js';
 import { auditAs, badRequest, conflict, notFound, sha256, tooMany } from '../platform/platform.js';
 import { type Row } from './rows.js';
 
-/**
- * Public-beta feedback and bug reports (`POST /v1/feedback`, anyone) and the staff triage list
- * (`/v1/moderation/feedback`). The public form runs in system context (it writes one row and counts recent rows from
- * the same IP and device); staff routes run as app_user, where RLS (019) lets staff read every row and change only
- * the triage columns. Status changes go into the audit log.
- */
+/** Feedback and bug reports (public, system context) and staff triage (as app_user: RLS lets staff change only the triage columns). */
 
 /** Feedback rows with the sender's and the last staff editor's names. */
 const WITH_NAMES = `select f.*, u.display_name, u.phone_e164, ub.display_name as updated_by_name from feedback f

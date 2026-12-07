@@ -1,11 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-/**
- * Work that runs after a response: document processing, dispatching a request's outbox events once its transaction
- * has committed, and the opportunistic catch-up of time-based state. On Vercel `waitUntil` keeps the function alive
- * until it finishes (Fluid compute); on a long-running server it simply runs in-process. Anything missed is picked
- * up by the scheduled worker, so this is about promptness, never about correctness.
- */
+/** Work after a response (`waitUntil` on Vercel, in-process elsewhere). The worker picks up anything missed: promptness, not correctness. */
 const running = new Set<Promise<unknown>>();
 
 export function inBackground(fn: () => Promise<unknown>, onError: (e: unknown) => void = () => undefined) {
@@ -26,5 +21,5 @@ export function collectEvents<T>(fn: () => Promise<T>): { run: Promise<T>; event
   return { run: requestEvents.run(events, fn), events };
 }
 
-/** Called by `publish`: remembers the event so it can be dispatched as soon as the transaction commits. */
+/** Called by `publish`, so the event is dispatched once the transaction commits. */
 export function eventPublished(eventId: string) { requestEvents.getStore()?.push(eventId); }
