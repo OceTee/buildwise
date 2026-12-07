@@ -4,24 +4,15 @@ import { apiOf, askModel, firstAnswer, GEMINI_BASE, geminiHeaders, modelChain, O
 import { anthropicClient, clip, SERVER_FALLBACK } from './providers.js';
 
 /**
- * "Dream renders": AI-painted photoreal impressions of a design, and Claude as the art director who checks each
- * picture against the 3D model of the real design so the image does not lie (storeys, roof form, wings).
- *
- * Image providers:
- * - Gemini image models ("Nano Banana") through Google's Interactions API (POST /v1beta/interactions with
- *   `response_format: { type: 'image', ... }`; the image is a base64 `image` content block in a `model_output` step).
- *   `model` may be a comma-separated chain that falls back on 429/5xx/timeouts, like the AI designer.
- * - OpenAI's Images API: edits (image-to-image from the 3D snapshot) or generations (text only).
- *
- * Injectable fetch for tests. Keys, prompts and images are never logged: warnings carry the model, HTTP status and
- * error code only.
+ * Dream renders (Gemini image models or OpenAI images), and Claude checking each picture against the 3D model so it
+ * does not lie. Keys, prompts and images are never logged.
  */
 
 export type ImageMime = 'image/png' | 'image/jpeg';
 export interface DreamImage { data: Buffer; mimeType: ImageMime }
 export interface DreamInput {
   prompt: string;
-  /** The 3D snapshot of the real design (PNG). When present the model edits it instead of painting from text only. */
+  /** The 3D snapshot (PNG), edited instead of painting from text. */
   image?: DreamImage;
 }
 export interface DreamProvider {
@@ -43,16 +34,13 @@ export function imageMime(b: Buffer): ImageMime | null {
 
 // ---------------------------------------------------------------- Gemini (Interactions API)
 
-/** Image models as of 2026-11 (none has a free tier on AI Studio: free keys get HTTP 429 "limit: 0"). Best first. */
+/** Image models, best first (none has a free tier: free keys get 429 "limit: 0"). */
 export const DEFAULT_GEMINI_DREAM_MODELS = 'gemini-nano-banana-2.1,gemini-3.1-flash-image,gemini-3.1-flash-lite-image';
 /** Landscape, the shape of an architectural view. */
 export const DREAM_ASPECT = '16:9';
 
 
-/**
- * The last image in the interaction's `model_output` steps (thought steps may hold draft images and are skipped),
- * else the `output_image` convenience field when present.
- */
+/** The last image in the `model_output` steps (thought steps hold drafts), else `output_image`. */
 export function interactionImage(body: unknown): DreamImage | null {
   type Block = { type?: string; data?: unknown };
   const b = body as { steps?: { type?: string; content?: Block[] }[]; output_image?: Block } | null;
@@ -89,10 +77,7 @@ export function createGeminiDream(cfg: ModelSettings): DreamProvider {
 
 // ---------------------------------------------------------------- OpenAI (Images API)
 
-/**
- * OpenAI images: with a snapshot, the existing photoreal render path (POST /v1/images/edits); without one,
- * POST /v1/images/generations (JSON; GPT image models answer with base64 in `data[0].b64_json`).
- */
+/** OpenAI images: edits from a snapshot, else generations. */
 export function createOpenAiDream(cfg: OpenAiSettings): DreamProvider {
   const model = cfg.model || 'gpt-image-1.5', api = apiOf(cfg, OPENAI_BASE);
   const edits = createOpenAiRender({ ...cfg, model, warn: (m) => api.warn(m.replace('openai render', 'openai dream')) });
@@ -140,7 +125,7 @@ Decide whether the painting would mislead the client about the building they are
 Be strict about storeys, roof form and wings; be lenient about everything else. Write short, plain sentences.`;
 
 
-/** Anthropic's Claude comparing the painting with the 3D model. Structured output: a valid verdict or nothing. */
+/** Claude comparing the painting with the 3D model: a valid verdict or nothing. */
 export async function createClaudeChecker(cfg: { apiKey: string; model: string }): Promise<CheckerProvider> {
   const { betaZodOutputFormat } = await import('@anthropic-ai/sdk/helpers/beta/zod'), client = await anthropicClient(cfg.apiKey, 90_000);
   return {

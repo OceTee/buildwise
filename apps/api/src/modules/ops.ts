@@ -6,21 +6,13 @@ import { errorEnvelope, platformIp, secretEquals, type Services } from '../http/
 import { ApiError } from '../platform/platform.js';
 import { currentCorrelationId, scrubText } from '../platform/observability.js';
 
-/**
- * Health, readiness and service status (spec §21.4, §28).
- * - `/health/live`: the process answers. No database, no secrets.
- * - `/health/ready`: the database answers within a timeout and every migration is applied. Public, no provider details.
- * - `/health/details`: behind `Authorization: Bearer $CRON_SECRET`: outbox backlog, last worker cycle, AI ceilings.
- * - `/health`: the original summary, kept for anything already probing it: liveness for anyone (rate-limited), the
- *   provider configuration only with the cron secret (or locally, when none is set).
- * - `/v1/status`: what the website tells people: maintenance and degraded AI.
- */
+/** Health, readiness and service status (§21.4, §28): `/health/live`, `/health/ready`, `/health/details`, `/health`, `/v1/status`. */
 
 const READY_TIMEOUT_MS = 2_000;
 /** An AI job counts as degraded while its latest failure is newer than its latest success and this recent. */
 export const AI_DEGRADED_WINDOW_SECONDS = 15 * 60;
 
-/** AI jobs that fall back to BuildWise's own engine or assistant, with the plain words the website uses. */
+/** AI jobs with a fallback, in the website's words. */
 const AI_JOBS: Record<string, string> = {
   designer: 'AI design', critique: 'AI design review', architect: 'AI architect', builder: 'Builder AI chat',
   brain: 'assistant', render: 'photoreal renders', dream: 'dream renders',
@@ -45,16 +37,13 @@ export async function readiness(s: Services, timeoutMs = READY_TIMEOUT_MS) {
   }
 }
 
-/**
- * The detailed view's gate, the same as `/health`'s detailed branch: `Authorization: Bearer $CRON_SECRET` (constant
- * time), or nothing at all in development and tests when no secret is set. Deployed envs refuse to start without one.
- */
+/** The detailed views' gate: the cron secret, or nothing in development and tests when none is set. */
 export function hasCronSecret(req: FastifyRequest, s: Services): boolean {
   const { cronSecret, env } = s.config;
   return cronSecret ? secretEquals(req.headers.authorization, `Bearer ${cronSecret}`) : env === 'development' || env === 'test';
 }
 
-/** Public probes share `/health`'s per-IP bucket (HEALTH_PER_MINUTE): an uptime monitor needs a few a minute. */
+/** Public probes share `/health`'s per-IP bucket. */
 async function limited(req: FastifyRequest, reply: FastifyReply, s: Services): Promise<boolean> {
   const wait = await s.limiter.hit(`health:${platformIp(req)}`, s.config.rateLimit.healthPerMinute);
   if (!wait) return false;
@@ -67,10 +56,7 @@ export async function heartbeat(sql: Sql, name: string, detail: Record<string, u
   await sql.query(`insert into ops_heartbeats (name, at, detail) values ($1, now(), $2::jsonb) on conflict (name) do update set at = now(), detail = excluded.detail`, [name, JSON.stringify(detail)]);
 }
 
-/**
- * Records whether an AI provider answered, so `/v1/status` can tell people when designs fall back to the engine.
- * Never throws and never blocks the reply for long: the call is already outside the request transaction.
- */
+/** Records whether an AI provider answered, for `/v1/status`. Never throws. */
 export async function recordAiOutcome(s: Services, kind: keyof typeof AI_JOBS, ok: boolean, reason?: string) {
   try {
     await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, `ai:${kind}:${ok ? 'ok' : 'fail'}`, ok ? {} : { reason: scrubText(String(reason ?? 'error')).slice(0, 200), correlationId: currentCorrelationId() }));
@@ -80,7 +66,7 @@ export async function recordAiOutcome(s: Services, kind: keyof typeof AI_JOBS, o
 interface Beat { name: string; at: unknown; detail: any }
 const ageSeconds = (at: unknown) => (at == null ? null : Math.round((Date.now() - new Date(String(at)).getTime()) / 1000));
 
-/** Which live AI jobs are falling back right now: a recent failure with no success since, or today's ceiling reached. */
+/** Live AI jobs falling back now: a recent failure with no success since, or today's ceiling reached. */
 async function aiState(s: Services, sql: Sql) {
   const beats = await many<Beat>(sql, `select name, at, detail from ops_heartbeats where name like 'ai:%'`);
   const usage = await many<{ kind: string; n: number }>(sql, `select kind, n from ai_usage where day = current_date`), limits: Record<string, number> = {
@@ -174,8 +160,7 @@ export function registerOps(app: FastifyInstance, s: Services) {
       outbox: { pending: body.pending.n, oldestPendingAt: iso(body.pending.oldest), oldestPendingSeconds: oldestAge, retrying: body.pending.failing, gaveUp: body.pending.stuck,
         recentErrors: body.errors.map((e) => ({ eventType: e.event_type, attempts: e.attempts, lastError: e.last_error ? scrubText(e.last_error).slice(0, 300) : null, correlationId: e.correlation_id, occurredAt: iso(e.occurred_at) })) },
       worker: { lastCycleAt: iso(body.worker?.at), lastCycleSeconds: workerAge, ...(body.worker?.detail ?? {}) },
-      // The timed work that ordinary requests start in the background between cron runs (serverless catch-up).
-      catchUp: { lastRunAt: iso(body.catchUp?.at), lastRunSeconds: ageSeconds(body.catchUp?.at), ...(body.catchUp?.detail ?? {}) },
+          catchUp: { lastRunAt: iso(body.catchUp?.at), lastRunSeconds: ageSeconds(body.catchUp?.at), ...(body.catchUp?.detail ?? {}) },
       ai: { jobs: body.ai, architectReviewsToday: body.architectToday, architectDailyLimit: config.architectLimits.perDay, paidAi: paidAiJobs(config.providers) },
       backup: { on: config.backups.on, keySource: config.backups.keySource, lastAt: iso(body.lastBackupAt), lastSeconds: backupAge, ...(body.backup?.detail ?? {}) },
       maintenance: config.maintenance.on, errorTracking: config.errorTracking.kind,

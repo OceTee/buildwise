@@ -10,24 +10,12 @@ import { notify } from '../platform/platform.js';
 import { heartbeat } from './ops.js';
 
 /**
- * The design engine's background jobs (brief section 7), run by the worker cycle and the serverless catch-up, each
- * gating itself so it runs at most as often as it should:
- *
- *  - catalogue (nightly): pre-solves pages of designs for common plots and briefs (the ready pack, on its first run)
- *    and for the brief shapes people asked for that day (top-up). The browser rebuilds them by id, so a common brief
- *    opens with options at once. Stale when the engine version changes.
- *  - plan ideas (with the catalogue): new ideas from the weekly library wait in a holding area until their
- *    arrangement draws at least one checked house.
- *  - price check (nightly): live listings whose price is older than 14 days, or far from the typical price.
- *  - seller demand (weekly): each seller is told how many materials lists in their area needed what they sell.
- *  - morning summary (daily, from 06:00 in the market's time zone): to the operations admins.
- *
- * The engine scores themselves (300 avatar briefs, the sweep sample, the self-test against its baseline) run nightly on
- * GitHub Actions (`.github/workflows/nightly.yml`): they need no data and no secrets.
+ * The design engine's background jobs, each gating itself: the nightly catalogue of pre-solved designs (the browser
+ * rebuilds them by id) with held plan ideas, the nightly price check, weekly seller demand and the morning summary.
  */
 
 const HOUR = 3_600_000;
-/** Brief shapes the ready pack solves on its first run: common plots, two to five bedrooms, one to three storeys. */
+/** Brief shapes the ready pack solves on its first run. */
 const READY: { type: BuildingType; storeys: number; bedrooms: number }[] = [
   ...[2, 3, 4, 5].map((b) => ({ type: 'bungalow' as const, storeys: 1, bedrooms: b })),
   ...[3, 4, 5].map((b) => ({ type: 'duplex' as const, storeys: 2, bedrooms: b })),
@@ -45,7 +33,7 @@ async function due(s: Services, name: string, everyHours: number) {
   return !r?.at || Date.now() - new Date(String(r.at)).getTime() >= everyHours * HOUR;
 }
 
-/** Pre-solves catalogue pages: the ready pack first, then yesterday's and today's asked-for briefs. */
+/** Pre-solves the ready pack, then yesterday's and today's asked-for briefs. */
 export async function runCatalogue(s: Services, opts: { force?: boolean; budgetMs?: number } = {}) {
   if (!opts.force && !(await due(s, 'catalogue', 20))) return { skipped: true as const };
   const started = Date.now(), budget = opts.budgetMs ?? 90_000, fresh = new Set((await s.db.tx({ kind: 'system' }, (sql) => many<{ key: string }>(sql,
@@ -87,7 +75,7 @@ export async function releaseHeldPatterns(s: Services): Promise<number> {
   return released;
 }
 
-/** Live listings with a price older than the market's freshness window, or far from the typical price for its unit. */
+/** Live listings with a stale price, or far from the typical price for its unit. */
 export async function runPriceCheck(s: Services, opts: { force?: boolean } = {}) {
   if (!opts.force && !(await due(s, 'price_check', 20))) return { skipped: true as const };
   const rows = await s.db.tx({ kind: 'system' }, (sql) => many<{ id: string; category_slug: string; compare_key: string | null; per_base_minor: string | null; at: unknown }>(sql,
@@ -106,7 +94,7 @@ export async function runPriceCheck(s: Services, opts: { force?: boolean } = {})
   return { live: rows.length, stale, outliers };
 }
 
-/** Weekly: each seller with live listings hears how many materials lists in their area needed what they sell. */
+/** Weekly: each seller hears how many materials lists in their area needed what they sell. */
 export async function runSellerDemand(s: Services, opts: { force?: boolean } = {}) {
   if (!opts.force && !(await due(s, 'seller_demand', 24 * 7 - 2))) return { skipped: true as const };
   const sent = await s.db.tx({ kind: 'system' }, async (sql) => {
@@ -129,7 +117,7 @@ export async function runSellerDemand(s: Services, opts: { force?: boolean } = {
   return { sent };
 }
 
-/** Daily, from 06:00 in the market's time zone: yesterday at a glance, to the operations admins. */
+/** Daily from 06:00: yesterday at a glance, to the operations admins. */
 export async function runMorningSummary(s: Services, opts: { force?: boolean; now?: Date } = {}) {
   const now = opts.now ?? new Date(), local = new Date(now.toLocaleString('en-US', { timeZone: s.pack.timeZone }));
   if (!opts.force && (local.getHours() < 6 || !(await due(s, 'morning_summary', 20)))) return { skipped: true as const };
@@ -163,7 +151,6 @@ export async function runMorningSummary(s: Services, opts: { force?: boolean; no
 
 /** Every engine job, each gating itself; one failing never stops the others. */
 export async function runEngineJobs(s: Services) {
-  // Tests run each job themselves (with `force`); a worker cycle in a test does not solve the catalogue.
   if (s.config.env === 'test') return { skipped: 'test' as const };
   const run = async <T>(name: string, f: () => Promise<T>) => f().catch((e) => { s.errors.capture(e, { tags: { job: name } }); return { failed: true }; });
   return {

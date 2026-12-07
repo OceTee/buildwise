@@ -8,15 +8,9 @@ import { heartbeat } from './ops.js';
 import { foreignKeys, ident, type Fk } from './test-data.js';
 
 /**
- * Daily backups of real data (beta readiness, item 10). Once a day the worker writes one copy of every table to
- * storage (`backups/db/<date>-<id>.knbk`: JSON, gzipped, then AES-256-GCM with a key from BACKUP_KEY, or from
- * AUTH_SECRET when that is not set, so backups need no setup), and copies
- * each listing photo once to `backups/files/<key>`. Copies older than BACKUP_KEEP_DAYS go, as do photo copies that
- * many days after their photo was removed (so a deleted account's photos do not live on in backups). `restoreBackup`
- * loads a copy into an empty database of the same schema and puts the photos back.
- *
- * The copies live in the same private Blob store as the photos: they protect against a bad change, a bug or a
- * mistaken delete in the database, not against losing the Blob store itself.
+ * Daily backups: every table as gzipped JSON encrypted with AES-256-GCM (`backups/db/<date>-<id>.knbk`), and each
+ * listing photo copied once. Old copies go, and so do copies of removed photos (a deleted account's photos do not live
+ * on). They share the photos' Blob store: they protect against bad changes and deletes, not losing the store.
  */
 const MAGIC = Buffer.from('KNBK1');
 /** Short-lived tables that are not worth restoring (and one-time codes, which must never come back). */
@@ -103,11 +97,7 @@ export async function copyPhotos(s: Pick<Services, 'db' | 'storage' | 'config'>,
   return { copied, removed: expired.length };
 }
 
-/**
- * The daily backup, run by the worker cycle (and the serverless catch-up): photo copies every run, then a database
- * copy at most every 20 hours. Off in development and tests unless `force`; with backups on but no BACKUP_KEY it records
- * a failed run, which /health/details shows as an alert.
- */
+/** Photo copies every run, a database copy at most every 20 hours (off locally unless `force`); a missing key records a failure. */
 export async function runBackup(s: Pick<Services, 'db' | 'storage' | 'config'>, opts: { force?: boolean } = {}) {
   const cfg = s.config.backups;
   if (!cfg.on && !opts.force) return { skipped: 'off' as const };
@@ -153,11 +143,7 @@ export async function runBackup(s: Pick<Services, 'db' | 'storage' | 'config'>, 
   return { dump, photos };
 }
 
-/**
- * Loads a backup into a database with no accounts that has the backup's migrations (the restore script migrates it
- * first; anything a fresh start wrote, such as categories, is replaced), then copies the photos back from `from`
- * storage to `to` storage.
- */
+/** Loads a backup into a migrated database with no accounts, then copies the photos back. */
 export async function restoreBackup(args: { db: Database; from: Storage; to: Storage; secret: string; key: string; files?: boolean }) {
   const sealed = await args.from.read(args.key);
   if (!sealed) throw new Error(`No backup at ${args.key}`);
