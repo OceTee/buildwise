@@ -215,20 +215,21 @@ export interface ProjectIssue { level: 'info' | 'warn' | 'conflict'; text: strin
 /** Coordination checks across the systems, the design and the budget. */
 export function projectChecks(p: ProjectRecord, design: Design | null, plans: { cooling?: ReturnType<typeof coolingPlan> | null; water?: WaterPlan | null; energy?: EnergyPlan | null; budget?: BudgetPlan | null; coordination?: CoordinationCheck[] | null }): ProjectIssue[] {
   const out: ProjectIssue[] = [];
-  if (!p.location.city && !p.location.state) out.push({ level: 'info', text: 'Location not given: climate, prices and rules are assumed for a hot, humid West African city.', stage: 'constraints' });
-  if (design) for (const c of design.checks.filter((x) => x.status !== 'pass')) out.push({ level: c.status === 'fail' ? 'conflict' : 'warn', text: `${c.label}: ${c.detail}`, stage: 'concept' });
+  const add = (level: ProjectIssue['level'], text: string, stage: StageKey) => out.push({ level, text, stage });
+  if (!p.location.city && !p.location.state) add('info', 'Location not given: climate, prices and rules are assumed for a hot, humid West African city.', 'constraints');
+  if (design) for (const c of design.checks.filter((x) => x.status !== 'pass')) add(c.status === 'fail' ? 'conflict' : 'warn', `${c.label}: ${c.detail}`, 'concept');
   const e = plans.energy?.result;
-  if (e?.solar && plans.cooling && plans.cooling.result.inputKw > e.solar.inverterKw && p.systems.solar.cover === 'all') out.push({ level: 'conflict', text: `The air conditioners draw ${plans.cooling.result.inputKw} kW together, more than the ${e.solar.inverterKw} kW inverter: limit which run together or take ACs off solar.`, stage: 'systems' });
-  if (e?.solar && design && e.solar.panels * 2.6 > design.metrics.footprintM2 * 0.6) out.push({ level: 'warn', text: `${e.solar.panels} panels need about ${Math.round(e.solar.panels * 2.6)} m² of roof; check the roof faces that get sun, or mount some on a carport.`, stage: 'systems' });
-  if (e?.solar && design?.roof.kind === 'butterfly') out.push({ level: 'info', text: 'A butterfly roof suits panels on the outer slopes only; plan their tilt and the valley gutter together.', stage: 'systems' });
+  if (e?.solar && plans.cooling && plans.cooling.result.inputKw > e.solar.inverterKw && p.systems.solar.cover === 'all') add('conflict', `The air conditioners draw ${plans.cooling.result.inputKw} kW together, more than the ${e.solar.inverterKw} kW inverter: limit which run together or take ACs off solar.`, 'systems');
+  if (e?.solar && design && e.solar.panels * 2.6 > design.metrics.footprintM2 * 0.6) add('warn', `${e.solar.panels} panels need about ${Math.round(e.solar.panels * 2.6)} m² of roof; check the roof faces that get sun, or mount some on a carport.`, 'systems');
+  if (e?.solar && design?.roof.kind === 'butterfly') add('info', 'A butterfly roof suits panels on the outer slopes only; plan their tilt and the valley gutter together.', 'systems');
   const w = plans.water?.result;
-  if (w && w.storageL > 3000 && design?.roof.kind !== 'flat') out.push({ level: 'info', text: `${w.storageL} L of storage needs an engineered tank stand or a ground tank with a booster pump.`, stage: 'systems' });
+  if (w && w.storageL > 3000 && design?.roof.kind !== 'flat') add('info', `${w.storageL} L of storage needs an engineered tank stand or a ground tank with a booster pump.`, 'systems');
   // What the engineering concept needs the person or the architect to act on (the rest stays in its own list).
-  for (const c of plans.coordination?.filter((x) => x.level === 'action') ?? []) out.push({ level: 'warn', text: `${c.topic}: ${c.text}`, stage: 'systems' });
+  for (const c of plans.coordination?.filter((x) => x.level === 'action') ?? []) add('warn', `${c.topic}: ${c.text}`, 'systems');
   const b = plans.budget?.result;
-  if (b && b.gapMinor !== null && b.gapMinor > 0) out.push({ level: 'conflict', text: `The estimate is over budget by about ${Math.round(b.gapMinor / 100).toLocaleString('en')}; see the options to close the gap.`, stage: 'estimate' });
-  if (p.budget.amountMinor === null) out.push({ level: 'info', text: 'No budget given yet, so the design cannot be checked against what you can spend.', stage: 'understand' });
-  for (const d of p.decisions.filter((x) => x.status === 'proposed')) out.push({ level: 'info', text: `Waiting for you: ${d.topic} → ${d.choice}`, stage: 'refine' });
+  if (b && b.gapMinor !== null && b.gapMinor > 0) add('conflict', `The estimate is over budget by about ${Math.round(b.gapMinor / 100).toLocaleString('en')}; see the options to close the gap.`, 'estimate');
+  if (p.budget.amountMinor === null) add('info', 'No budget given yet, so the design cannot be checked against what you can spend.', 'understand');
+  for (const d of p.decisions.filter((x) => x.status === 'proposed')) add('info', `Waiting for you: ${d.topic} → ${d.choice}`, 'refine');
   return out;
 }
 
@@ -251,12 +252,6 @@ export function verificationRegister(p: ProjectRecord, design: Design | null): {
 
 // ---------------------------------------------------------------- all the plans for a project
 
-/**
- * Cooling, water, energy and budget for a design and project, the same in the browser and on the server.
- * `o` holds what-if overrides (occupants, airConditioning, kitchenAc, borehole, hotWater, storageDays, solar,
- * solarCover, autonomyDays, budget in whole currency units, finish, furniture) that leave the
- * project unchanged. The engineering concept (HVAC, circuits, pipes, fire, structure) is in engineering.ts.
- */
 /**
  * How many people the water plan should size for. Houses use the household; other buildings count residents or
  * an equivalent (a worker or pupil uses far less water than a resident), from the rooms of the design.
@@ -282,6 +277,12 @@ export function buildingOccupants(design: Design, p: ProjectRecord): number {
   return Math.max(2, per[design.brief.type] ?? Math.round(gfa / 30));
 }
 
+/**
+ * Cooling, water, energy and budget for a design and project, the same in the browser and on the server.
+ * `o` holds what-if overrides (occupants, airConditioning, kitchenAc, borehole, hotWater, storageDays, solar,
+ * solarCover, autonomyDays, budget in whole currency units, finish, furniture) that leave the
+ * project unchanged. The engineering concept (HVAC, circuits, pipes, fire, structure) is in engineering.ts.
+ */
 export function planProject(design: Design, p: ProjectRecord, cfg: PlanningConfig = DEFAULT_PLANNING_CONFIG, o: Record<string, unknown> = {}) {
   const sys = p.systems;
   const bool = (k: string, d: boolean) => (typeof o[k] === 'boolean' ? (o[k] as boolean) : d);

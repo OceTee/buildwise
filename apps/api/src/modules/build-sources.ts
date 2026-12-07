@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { BUILDING_TYPES, isBuildingType } from '@bw/domain';
 import { clientOf, type Services } from '../http/route.js';
 import { badRequest, tooMany } from '../platform/platform.js';
+import { TASTE_KEYS } from './ai-route.js';
 import { PLANNING_PLACES, planningKey, referenceKeys, stored } from './library-job.js';
 
 export const planningLocation = z.object({ city: z.string().trim().max(60).default(''), state: z.string().trim().max(60).default(''), country: z.string().trim().max(60).default('') });
@@ -10,6 +11,21 @@ export const planningScope = (location?: z.infer<typeof planningLocation>) => lo
 type Focus = { type?: string; taste?: string | null };
 /** Design references come from Nigeria and West Africa unless the land is in another country. */
 export const referenceRegion = (location?: z.infer<typeof planningLocation>) => (!location?.country || /^(nigeria|ng)$/i.test(location.country.trim()) ? 'west-africa' as const : 'worldwide' as const);
+
+/** An Exa client whose requests never follow redirects (the package is loaded only when a search runs). */
+export async function exaClient(token: string, fetchSource: typeof fetch, timeout = 12_000) {
+  const { default: Exa } = await import('exa-js');
+  return new Exa(token, { timeout, fetch: (input, init) => fetchSource(input, { ...init, redirect: 'error' }) });
+}
+
+/** A search result's link as plain https with no credentials or fragment, else null. */
+export function httpsLink(raw: string): URL | null {
+  let link: URL;
+  try { link = new URL(raw); } catch { return null; }
+  if (link.protocol !== 'https:' || link.username || link.password) return null;
+  link.hash = '';
+  return link;
+}
 
 const webSearchResponse = z.object({
   results: z.array(z.object({
@@ -23,13 +39,8 @@ export async function discoverPlanningSources(location: z.infer<typeof planningL
   const place = planningScope(location) === 'local' && location ? [location.city, location.state, location.country].filter(Boolean).join(', ') : '';
   const type = focus?.type === 'duplex' ? 'two-storey single-family house'
     : isBuildingType(focus?.type) ? BUILDING_TYPES[focus.type].label : 'building';
-  const taste = ['simple', 'modern', 'tropical', 'grand'].find((key) => key === focus?.taste);
-  const { default: Exa } = await import('exa-js'); // loaded only when a search runs
-  const exa = new Exa(token, {
-    timeout: 12_000,
-    fetch: (input, init) => fetchSource(input, { ...init, redirect: 'error' }),
-  });
-  const result = await exa.search(
+  const taste = TASTE_KEYS.find((key) => key === focus?.taste);
+  const result = await (await exaClient(token, fetchSource)).search(
     place ? `Prefer a specific primary or official answer page. Current planning, zoning, building code and permit documents for ${place}.`
       : referenceRegion(location) === 'west-africa'
         ? `Contemporary ${taste ? taste + ' ' : ''}${type} projects in Nigeria and West Africa (Lagos, Abuja, Port Harcourt, Ibadan, Accra) with floor plans, distinct footprints, arrival sequences and well-used outdoor space.`
@@ -44,10 +55,8 @@ export async function discoverPlanningSources(location: z.infer<typeof planningL
   const data = webSearchResponse.parse(result);
   const links = new Map<string, { title: string; url: string; host: string; excerpt: string | null }>();
   for (const result of data.results) {
-    let link: URL;
-    try { link = new URL(result.url); } catch { continue; }
-    if (link.protocol !== 'https:' || link.username || link.password) continue;
-    link.hash = '';
+    const link = httpsLink(result.url);
+    if (!link) continue;
     const excerpt = result.highlights?.find((value) => value.trim())?.replace(/\s+/g, ' ').trim().slice(0, 400) ?? null;
     if (!links.has(link.href) || (!links.get(link.href)?.excerpt && excerpt)) {
       links.set(link.href, { title: result.title?.trim().slice(0, 180) || link.hostname, url: link.href, host: link.hostname, excerpt });

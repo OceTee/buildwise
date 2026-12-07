@@ -107,8 +107,3 @@ export function parkingDepthFor(count: number, width: number, homeBay: { widthM:
   const perBayRow = modules * 2; // bays across one bay-width of depth
   return r2(aw + Math.ceil(count / perBayRow) * bw + 0.5);
 }
-
-/** Paved area of a layout (bays and aisles), for the materials list. */
-export function pavedArea(p: Pick<ParkingLayout, 'bays' | 'aisles'>): number {
-  return r2([...p.bays, ...p.aisles].reduce((s, r) => s + r.w * r.d, 0));
-}

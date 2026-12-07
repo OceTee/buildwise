@@ -1,6 +1,6 @@
 import { type NextRequest, NextResponse } from 'next/server';
-import { API_ACCESS_HEADERS, API_URL, DEVICE_COOKIE, INTERNAL_SECRET, SESSION_COOKIE, SESSION_MAX_AGE_S } from '@/lib/env';
-import { clientIp, crossSiteWrite, secureCookies, wrongBodyType } from '@/lib/security';
+import { API_ACCESS_HEADERS, API_URL, DEVICE_COOKIE, SESSION_COOKIE, SESSION_MAX_AGE_S } from '@/lib/env';
+import { clientIp, crossSiteWrite, secureCookies, trustedHeaders, wrongBodyType } from '@/lib/security';
 
 /** Completes phone sign-in: the API's token is stored in an httpOnly cookie and never returned to the page. */
 export async function POST(req: NextRequest) {
@@ -9,12 +9,7 @@ export async function POST(req: NextRequest) {
   const body = await req.text();
   const res = await fetch(`${API_URL}/v1/auth/otp/verify`, {
     method: 'POST', cache: 'no-store', redirect: 'manual', body,
-    headers: {
-      ...API_ACCESS_HEADERS,
-      'content-type': 'application/json', 'x-internal-secret': INTERNAL_SECRET,
-      'x-client-ip': clientIp(req.headers),
-      ...(req.cookies.get(DEVICE_COOKIE) ? { 'x-device-id': req.cookies.get(DEVICE_COOKIE)!.value } : {}),
-    },
+    headers: { ...trustedHeaders(clientIp(req.headers), undefined, req.cookies.get(DEVICE_COOKIE)?.value), 'content-type': 'application/json' },
   });
   const data = await res.json();
   if (!res.ok || !data.token) return NextResponse.json(data, { status: res.status });

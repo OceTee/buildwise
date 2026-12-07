@@ -4,6 +4,7 @@ import { designFromLayout, findArea, listingPath, normaliseBrief, validPlot, typ
 import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
 import { ApiError, audit, badRequest, conflict, notFound } from '../platform/platform.js';
+import { plotField } from './ai-route.js';
 import { actingOrg } from './identity.js';
 import { attachPhotos, createListing, listingInput, ownerView, recordVersion, requireOwnListing, storePhoto, submitLike } from './listings.js';
 
@@ -23,6 +24,7 @@ const PNG_PREFIX = 'data:image/png;base64,';
 /** The snapshot as a data URL (~3 MiB of PNG), as for photoreal renders. */
 const MAX_PHOTO_DATA_URL = 4 * 1024 * 1024;
 const MAX_LAYOUT_JSON = 512 * 1024;
+const BODY_LIMIT = MAX_PHOTO_DATA_URL + MAX_LAYOUT_JSON + 64 * 1024;
 const MAX_STOREYS = 3; // the house-plans `storeys` attribute goes up to three
 
 const coord = z.number().min(-1000).max(1000);
@@ -39,7 +41,6 @@ const layoutSchema = z.object({
   elements: z.array(z.object({ kind: z.string().max(30), storey: z.number().int().min(0).max(10).default(0), x: coord, y: coord, w: coord, d: coord, heightM: z.number().optional(), material: z.string().max(40).optional(), label: z.string().max(80).optional() })).max(500).optional(),
   finishes: z.array(z.object({ block: z.string().max(40), walls: z.string().max(40), base: z.string().max(40).optional(), accent: z.string().max(40).optional() })).max(30).optional(),
 });
-const plotSchema = z.object({ widthM: z.number(), depthM: z.number() });
 const briefSchema = z.record(z.string(), z.unknown());
 const photoSchema = z.string().max(MAX_PHOTO_DATA_URL).startsWith(PNG_PREFIX, 'Send the 3D snapshot as a PNG data URL.');
 
@@ -47,7 +48,7 @@ const publishBody = z.object({
   orgId: z.uuid(),
   layout: layoutSchema,
   brief: briefSchema,
-  plot: plotSchema,
+  plot: plotField,
   title: z.string().trim().min(5).max(90),
   description: z.string().trim().max(4000).default(''),
   priceNaira: z.number().int().positive().max(1_000_000_000),
@@ -62,13 +63,18 @@ const publishBody = z.object({
 const updateBody = z.object({
   layout: layoutSchema,
   brief: briefSchema.optional(),
-  plot: plotSchema.optional(),
+  plot: plotField.optional(),
   photo: photoSchema.optional(),
   expectedVersion: z.number().int().positive().optional(),
 });
 
+/** Whether the organisation `org` (an SQL expression) has a passed, unexpired check (of `type`, when given). */
+const passedCheck = (org: string, type?: string) =>
+  `exists (select 1 from verification_checks v where v.org_id = ${org}${type ? ` and v.check_type = '${type}'` : ''}`
+  + ` and v.state = 'passed' and (v.expires_at is null or v.expires_at > now()))`;
+
 export async function isCertified(sql: Sql, orgId: string) {
-  return !!(await one(sql, `select 1 from verification_checks where org_id = $1 and check_type = 'professional_credential' and state = 'passed' and (expires_at is null or expires_at > now())`, [orgId]));
+  return !!(await one<{ ok: boolean }>(sql, `select ${passedCheck('$1', 'professional_credential')} as ok`, [orgId]))?.ok;
 }
 
 const notCertified = () => new ApiError(403, 'NOT_CERTIFIED',
@@ -103,11 +109,13 @@ function pngOf(dataUrl: string) {
   return png;
 }
 
+/** A jsonb value, as the driver gives it (parsed by pg, text from some drivers). */
+const json = (v: unknown) => (typeof v === 'string' ? JSON.parse(v) : v);
+
 async function requireDesignFile(sql: Sql, listingId: string) {
   const f = await one<{ org_id: string; brief: unknown; plot: unknown }>(sql, `select org_id, brief, plot from design_files where listing_id = $1`, [listingId]);
   if (!f) throw notFound('Design');
-  const parse = <T>(v: unknown) => (typeof v === 'string' ? JSON.parse(v) : v) as T;
-  return { orgId: f.org_id, brief: parse<Record<string, unknown>>(f.brief), plot: parse<Plot>(f.plot) };
+  return { orgId: f.org_id, brief: json(f.brief) as Record<string, unknown>, plot: json(f.plot) as Plot };
 }
 
 export function registerStudio(app: FastifyInstance, s: Services) {
@@ -116,7 +124,7 @@ export function registerStudio(app: FastifyInstance, s: Services) {
     handler: async ({ sql, user }) => {
       const orgs = await many<{ id: string; name: string; kind: string; role: string; certified: boolean }>(sql,
         `select o.id, o.name, o.kind, m.role,
-                exists (select 1 from verification_checks v where v.org_id = o.id and v.check_type = 'professional_credential' and v.state = 'passed' and (v.expires_at is null or v.expires_at > now())) as certified
+                ${passedCheck('o.id', 'professional_credential')} as certified
            from organizations o join org_members m on m.org_id = o.id where m.user_id = $1 order by o.kind desc, o.name`, [user.id]);
       // Billing members cannot manage listings, so they cannot publish for that organisation.
       const items = orgs.map((o) => ({ id: o.id, name: o.name, kind: o.kind, certified: o.certified && o.role !== 'billing' }));
@@ -125,7 +133,7 @@ export function registerStudio(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/studio/designs', auth: 'user', bodyLimit: MAX_PHOTO_DATA_URL + MAX_LAYOUT_JSON + 64 * 1024,
+    method: 'POST', url: '/v1/studio/designs', auth: 'user', bodyLimit: BODY_LIMIT,
     body: publishBody,
     handler: async ({ sql, body, user }) => {
       const org = await actingOrg(sql, user.id, body.orgId);
@@ -152,7 +160,7 @@ export function registerStudio(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'PUT', url: '/v1/studio/designs/:listingId', auth: 'user', bodyLimit: MAX_PHOTO_DATA_URL + MAX_LAYOUT_JSON + 64 * 1024,
+    method: 'PUT', url: '/v1/studio/designs/:listingId', auth: 'user', bodyLimit: BODY_LIMIT,
     params: z.object({ listingId: z.uuid() }),
     body: updateBody,
     handler: async ({ sql, params, body, user }) => {
@@ -176,13 +184,11 @@ export function registerStudio(app: FastifyInstance, s: Services) {
       }
       // A new design is a material change: a live listing goes back through checks and review (§3.8).
       const live = before.status === 'live';
-      if (live) {
-        const after = (await one<Record<string, any>>(sql, `select * from listings where id = $1`, [before.id]))!;
-        await submitLike(sql, s, after, user, 'material_edit');
-      }
+      const current = async () => (await one<Record<string, any>>(sql, `select * from listings where id = $1`, [before.id]))!;
+      if (live) await submitLike(sql, s, await current(), user, 'material_edit');
       await recordVersion(sql, before.id, user.id, live);
       await audit(sql, { actorUserId: user.id, action: 'design_file.updated', targetType: 'Listing', targetId: before.id, metadata: { backToReview: live } });
-      const now = (await one<Record<string, any>>(sql, `select * from listings where id = $1`, [before.id]))!;
+      const now = await current();
       return { listingId: before.id, status: now.status, version: now.version, listing: await ownerView(sql, s, now) };
     },
   });
@@ -193,8 +199,7 @@ export function registerStudio(app: FastifyInstance, s: Services) {
     handler: async ({ sql, params, user }) => {
       const row = await one<Record<string, any>>(sql,
         `select l.id, l.title, l.status, l.seller_org_id, o.name as seller_name, f.layout, f.brief, f.plot, f.updated_at,
-                exists (select 1 from verification_checks v where v.org_id = l.seller_org_id and v.state = 'passed' and (v.expires_at is null or v.expires_at > now())) as verified,
-                exists (select 1 from verification_checks v where v.org_id = l.seller_org_id and v.check_type = 'professional_credential' and v.state = 'passed' and (v.expires_at is null or v.expires_at > now())) as certified
+                ${passedCheck('l.seller_org_id')} as verified, ${passedCheck('l.seller_org_id', 'professional_credential')} as certified
            from design_files f join listings l on l.id = f.listing_id join organizations o on o.id = l.seller_org_id where f.listing_id = $1`, [params.listingId]);
       if (!row) throw notFound('Design');
       if (row.status !== 'live') {
@@ -202,10 +207,9 @@ export function registerStudio(app: FastifyInstance, s: Services) {
         const allowed = !!user && (user.isStaff || !!(await one(sql, `select 1 from org_members where org_id = $1 and user_id = $2`, [row.seller_org_id, user.id])));
         if (!allowed) throw notFound('Design');
       }
-      const parse = (v: unknown) => (typeof v === 'string' ? JSON.parse(v) : v);
       return {
         listingId: row.id, title: row.title, status: row.status, path: listingPath(row.title, row.id),
-        layout: parse(row.layout), brief: parse(row.brief), plot: parse(row.plot),
+        layout: json(row.layout), brief: json(row.brief), plot: json(row.plot),
         sellerName: row.seller_name, verified: !!row.verified, certified: !!row.certified, updatedAt: iso(row.updated_at),
       };
     },

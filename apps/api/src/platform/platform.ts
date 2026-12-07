@@ -22,6 +22,12 @@ export const tooMany = (m: string, retryAfter: number) => new ApiError(429, 'RAT
 
 export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
 
+/** Compares a computed signature with a given one in constant time. */
+export function safeEqual(expected: string, given: string): boolean {
+  const a = Buffer.from(expected), b = Buffer.from(given);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 // ---------------------------------------------------------------- audit (append-only, hash-chained, §20.4)
 export async function audit(sql: Sql, e: { actorUserId: string | null; action: string; targetType: string; targetId: string; reason?: string | null; metadata?: Record<string, unknown> }) {
   // Serialise writers so the chain never forks; the app role may append but not update audit rows, so a
@@ -66,8 +72,11 @@ export async function publish(sql: Sql, type: EventType, payload: Record<string,
   eventPublished(id);
 }
 
+/** Each named person once, skipping blanks. */
+const people = (userIds: (string | null | undefined)[]) => new Set(userIds.filter(Boolean) as string[]);
+
 export async function notify(sql: Sql, userIds: (string | null | undefined)[], n: { kind: string; title: string; body: string; link?: string | null }) {
-  for (const u of new Set(userIds.filter(Boolean) as string[])) {
+  for (const u of people(userIds)) {
     await sql.query(`insert into notifications (id, user_id, kind, title, body, link) values ($1, $2, $3, $4, $5, $6)`, [uuidv7(), u, n.kind, n.title, n.body, n.link ?? null]);
   }
 }
@@ -78,7 +87,7 @@ export async function notify(sql: Sql, userIds: (string | null | undefined)[], n
  */
 export async function notifyCoalesced(sql: Sql, userIds: (string | null | undefined)[], group: string, n: { kind: string; title: (count: number) => string; body: string; link?: string | null }): Promise<Map<string, number>> {
   const out = new Map<string, number>();
-  for (const u of new Set(userIds.filter(Boolean) as string[])) {
+  for (const u of people(userIds)) {
     const r = await one<{ count: number }>(sql, `select app_notify_coalesced($1, $2, $3, $4, $5, $6, $7, $8) as count`,
       [uuidv7(), u, n.kind, n.title(1), n.title(1000001).replace('1000001', '{n}'), n.body, n.link ?? null, group]);
     out.set(u, Number(r!.count));
@@ -176,9 +185,7 @@ export function signFileToken(secret: string, t: Omit<FileToken, 'exp'>, ttlSec:
 export function verifyFileToken(secret: string, token: string, op: FileToken['op']): FileToken | null {
   const [body, sig] = token.split('.');
   if (!body || !sig) return null;
-  const expected = Buffer.from(createHmac('sha256', secret).update(body).digest('base64url'));
-  const got = Buffer.from(sig);
-  if (expected.length !== got.length || !timingSafeEqual(expected, got)) return null;
+  if (!safeEqual(createHmac('sha256', secret).update(body).digest('base64url'), sig)) return null;
   try {
     const t = JSON.parse(Buffer.from(body, 'base64url').toString()) as FileToken;
     return t.op === op && t.exp > Date.now() / 1000 ? t : null;
@@ -186,8 +193,7 @@ export function verifyFileToken(secret: string, token: string, op: FileToken['op
 }
 
 /** File type from magic bytes, never from the extension (§12.2). */
-export function sniffType(head: Buffer): string | null {
-  const b = head;
+export function sniffType(b: Buffer): string | null {
   const starts = (sig: number[], at = 0) => sig.every((v, i) => b[at + i] === v);
   if (starts([0x25, 0x50, 0x44, 0x46, 0x2d])) return 'application/pdf';
   if (starts([0x89, 0x50, 0x4e, 0x47])) return 'image/png';
@@ -198,9 +204,8 @@ export function sniffType(head: Buffer): string | null {
   if (b.toString('latin1', 0, 4) === 'ISO-') return 'application/x-step';    // IFC
   const text = b.toString('utf8', 0, Math.min(b.length, 512));
   // eslint-disable-next-line no-control-regex
-  if (!/[\x00-\x08\x0e-\x1f]/.test(text) && /^\s*0\s*\r?\nSECTION/.test(text)) return 'image/vnd.dxf';
-  if (!/[\x00-\x08\x0e-\x1f]/.test(text) && text.includes(',')) return 'text/csv';
-  return null;
+  if (/[\x00-\x08\x0e-\x1f]/.test(text)) return null;
+  return /^\s*0\s*\r?\nSECTION/.test(text) ? 'image/vnd.dxf' : text.includes(',') ? 'text/csv' : null;
 }
 
 /** Malware scan adapter. Development detects the EICAR test signature only; production plugs in a real scanner. */
@@ -283,7 +288,5 @@ export function verifyWebhook(secret: string, header: string | undefined, rawBod
   const parts = Object.fromEntries(header.split(',').map((kv) => kv.split('=') as [string, string]));
   const ts = Number(parts.t);
   if (!ts || Math.abs(Date.now() / 1000 - ts) > toleranceSec || !parts.v1) return false;
-  const expected = Buffer.from(createHmac('sha256', secret).update(`${ts}.${rawBody}`).digest('hex'));
-  const got = Buffer.from(parts.v1);
-  return expected.length === got.length && timingSafeEqual(expected, got);
+  return safeEqual(createHmac('sha256', secret).update(`${ts}.${rawBody}`).digest('hex'), parts.v1);
 }

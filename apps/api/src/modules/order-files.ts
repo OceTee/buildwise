@@ -3,10 +3,11 @@ import { z } from 'zod';
 import { uuidv7 } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
-import { audit, conflict, forbidden, notFound, signFileToken, unprocessable } from '../platform/platform.js';
-import { markUploaded, uploadTarget } from './documents.js';
+import { audit, conflict, forbidden, notFound, unprocessable } from '../platform/platform.js';
+import { downloadLink, markUploaded, quarantined, uploadTarget } from './documents.js';
 import { orderSide, type OrderSide } from './parties.js';
 import { type Row } from './rows.js';
+import { idParams, ref, rowOr404 } from './shared.js';
 
 /**
  * Supplier uploads (R3 last slice): a proof-of-delivery photo against a delivery and a PDF of an invoice it sent.
@@ -41,7 +42,7 @@ export async function orderFilesOf(sql: Sql, side: OrderSide) {
 
 export function registerOrderFiles(app: FastifyInstance, s: Services) {
   route(app, s, {
-    method: 'POST', url: '/v1/orders/:id/files', auth: 'user', params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/orders/:id/files', auth: 'user', params: idParams,
     body: z.object({
       purpose: z.enum(['pod_photo', 'invoice_pdf']), deliveryId: z.uuid().optional(), invoiceId: z.uuid().optional(),
       fileName: z.string().trim().min(1).max(200), bytes: z.number().int().positive(),
@@ -58,7 +59,7 @@ export function registerOrderFiles(app: FastifyInstance, s: Services) {
       const o = side.o;
       const fid = uuidv7(); const did = uuidv7(); const rid = uuidv7();
       const title = body.purpose === 'pod_photo'
-        ? `Delivery photo, DEL-${String((await one<{ number: number }>(sql, `select number from deliveries where id = $1 and order_id = $2`, [body.deliveryId, o.id]))?.number ?? 0).padStart(2, '0')}`
+        ? `Delivery photo, ${ref('DEL', (await one<{ number: number }>(sql, `select number from deliveries where id = $1 and order_id = $2`, [body.deliveryId, o.id]))?.number ?? 0, 2)}`
         : `Invoice ${(await one<{ invoice_number: string }>(sql, `select invoice_number from supplier_invoices where id = $1 and order_id = $2`, [body.invoiceId, o.id]))?.invoice_number ?? ''}`;
       const ok = (await one<{ ok: boolean }>(sql, `select supplier_file_create($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) as ok`,
         [fid, did, rid, o.id, body.purpose, body.deliveryId ?? null, body.invoiceId ?? null, body.fileName, body.bytes, title]))!.ok;
@@ -70,17 +71,14 @@ export function registerOrderFiles(app: FastifyInstance, s: Services) {
 
   // After the bytes arrive: record hash and size and queue the scan → sniff → sharp pipeline.
   route(app, s, {
-    method: 'POST', url: '/v1/order-files/:id/complete', auth: 'user', params: z.object({ id: z.uuid() }), successStatus: 200,
+    method: 'POST', url: '/v1/order-files/:id/complete', auth: 'user', params: idParams, successStatus: 200,
     handler: async ({ sql, params, user }) => {
-      const f = await one<Row>(sql, `select * from order_files where id = $1`, [params.id]);
-      if (!f) throw notFound('File');
+      const f = await rowOr404(sql, 'order_files', params.id, 'File');
       const side = await orderSide(sql, user, f.order_id);
       if (side.side !== 'provider') throw forbidden();
       const rev = (await one<Row>(sql, `select * from document_revisions where id = $1`, [f.revision_id]))!;
       if (rev.state !== 'awaiting_upload') return { state: rev.state };
-      const data = await s.storage.read(`quarantine/${rev.id}`);
-      if (!data) throw conflict('UPLOAD_MISSING', 'The file has not arrived yet. Upload it again.');
-      if (data.length > s.pack.projects.maxUploadBytes) throw unprocessable('FILE_TOO_LARGE', 'The file is too large.');
+      const data = await quarantined(s, rev.id);
       // The supplier cannot write project documents; the pipeline records the upload in the system context.
       await s.db.tx({ kind: 'system' }, (sys) => markUploaded(s, sys, rev, data));
       return { state: 'quarantined' };
@@ -88,17 +86,15 @@ export function registerOrderFiles(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/order-files/:id/link', auth: 'user', params: z.object({ id: z.uuid() }), successStatus: 200,
+    method: 'POST', url: '/v1/order-files/:id/link', auth: 'user', params: idParams, successStatus: 200,
     handler: async ({ sql, params, user }) => {
       const f = await one<Row>(sql, `select f.*, r.state, r.detected_type, r.original_name from order_files f join document_revisions r on r.id = f.revision_id where f.id = $1`, [params.id]);
       if (!f) throw notFound('File');
       const side = await orderSide(sql, user, f.order_id);
       if (f.state !== 'available' || !PURPOSE[f.purpose as Purpose].accept(f.detected_type)) throw conflict('NOT_AVAILABLE', 'This file is not available.');
-      const mime = f.detected_type.startsWith('image/') ? 'image/jpeg' : f.detected_type;
-      const token = signFileToken(s.config.authSecret, { op: 'download', key: `active/${f.revision_id}`, mime }, 300);
+      const link = downloadLink(s, f.revision_id, f.detected_type);
       if (side.side === 'client' && side.access.viaStaffSession) await audit(sql, { actorUserId: user.id, action: 'staff.document_viewed', targetType: 'DocumentRevision', targetId: f.revision_id });
-      return { url: `/v1/files/${token}`, expiresInSeconds: 300 };
+      return link;
     },
   });
-
 }

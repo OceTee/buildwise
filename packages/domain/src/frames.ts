@@ -13,6 +13,7 @@ import { candidateDesigns, type Design, type DesignBrief, type DesignConfig, typ
 import { AI_ROOM_KINDS, layoutFromDesign, type AiLayout, type AiLayoutRoom } from './ai-layout';
 import { flatFrontM } from './flats';
 import { CELLS, INSTITUTIONAL } from './institutional';
+import { lap } from './geom';
 
 /** What people walk through: kept where the engine put it. */
 const KEPT: ReadonlySet<RoomKind> = new Set(['corridor', 'stair', 'lift', 'lobby', 'hall']);
@@ -45,10 +46,8 @@ function touching(rooms: AiLayoutRoom[], storey: number, r: { x: number; y: numb
   let t = 0;
   for (const a of rooms) {
     if (a.storey !== storey || !ACCESS.has(a.kind)) continue;
-    if (side === 'n' && near(a.y + a.d, r.y)) t += Math.max(0, Math.min(a.x + a.w, r.x + r.w) - Math.max(a.x, r.x));
-    if (side === 's' && near(a.y, r.y + r.d)) t += Math.max(0, Math.min(a.x + a.w, r.x + r.w) - Math.max(a.x, r.x));
-    if (side === 'w' && near(a.x + a.w, r.x)) t += Math.max(0, Math.min(a.y + a.d, r.y + r.d) - Math.max(a.y, r.y));
-    if (side === 'e' && near(a.x, r.x + r.w)) t += Math.max(0, Math.min(a.y + a.d, r.y + r.d) - Math.max(a.y, r.y));
+    const meets = side === 'n' ? near(a.y + a.d, r.y) : side === 's' ? near(a.y, r.y + r.d) : side === 'w' ? near(a.x + a.w, r.x) : near(a.x, r.x + r.w);
+    if (meets) t += side === 'n' || side === 's' ? lap(a.x, a.x + a.w, r.x, r.x + r.w) : lap(a.y, a.y + a.d, r.y, r.y + r.d);
   }
   return t;
 }

@@ -10,9 +10,7 @@
  * it also needs the owner's written go-ahead, recorded in the audit log: --owner-approved "<name, date, where>".
  */
 import { parseArgs } from 'node:util';
-import { loadConfig } from '../config.js';
-import { createPgDatabase, createPgliteDatabase } from '../db/database.js';
-import { createBlobStorage, createLocalStorage } from '../platform/platform.js';
+import { loadConfig, openDatabase, openStorage } from '../config.js';
 import { resetTestData } from '../modules/test-data.js';
 
 async function main() {
@@ -23,10 +21,10 @@ async function main() {
     console.error('Refused: a reset in production needs the owner\'s written go-ahead: --owner-approved "<name, date, where>".');
     process.exit(2);
   }
-  const db = config.databaseUrl ? await createPgDatabase(config.databaseUrl) : await createPgliteDatabase(config.pgliteDir);
+  const db = await openDatabase(config);
   console.log(`Database: ${config.databaseUrl ? 'Postgres (DATABASE_URL)' : 'local development database'} (${config.env})`);
   try {
-    const r = await resetTestData({ db, storage: config.storage === 'blob' ? await createBlobStorage() : createLocalStorage(config.storageDir) }, { dryRun, approvedBy: values['owner-approved'] });
+    const r = await resetTestData({ db, storage: await openStorage(config) }, { dryRun, approvedBy: values['owner-approved'] });
     const tables = Object.entries(r.rows).map(([t, n]) => `  ${t}: ${n}`).join('\n') || '  (no test data)';
     if (!r.ok) {
       console.error(`Refused, nothing deleted:\n${r.problems.map((p) => `  - ${p}`).join('\n')}`);

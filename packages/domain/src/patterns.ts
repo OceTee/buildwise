@@ -120,7 +120,6 @@ export interface RemixRecipe {
    */
   knobs?: string;
 }
-export const RECIPE_KNOBS = ['f', 's', 'g'] as const;
 
 const KCODE: Record<RemixRecipe['kitchen'], string> = { wing: 'w', row: 'r', any: 'a' };
 const BCODE: Record<BedroomPlan, string> = { gallery: 'g', lobby: 'l' };

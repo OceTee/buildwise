@@ -47,3 +47,15 @@ export function pctOf(v: bigint, pct: number): bigint {
 
 /** Number → scaled decimal (for geometry results computed in floating point and then fixed). */
 export const decFromNumber = (n: number) => BigInt(Math.round(n * 1_000_000));
+
+/** Integer minor-unit helpers shared by quotes, invoices, milestones and estimates. */
+export const sumMinor = <T>(xs: readonly T[], f: (x: T) => bigint) => xs.reduce((s, x) => s + f(x), 0n);
+export const max0 = (n: bigint) => (n < 0n ? 0n : n);
+export const minBig = (a: bigint, b: bigint) => (a < b ? a : b);
+
+/** Lines plus delivery, each taxed at its own rate, in minor units. */
+export function taxedTotals(lines: readonly { amount: bigint; taxRatePct: number }[], deliveryMinor: bigint, deliveryTaxRatePct: number) {
+  const linesMinor = sumMinor(lines, (l) => l.amount);
+  const taxMinor = sumMinor(lines, (l) => pctOf(l.amount, l.taxRatePct)) + pctOf(deliveryMinor, deliveryTaxRatePct);
+  return { linesMinor, deliveryMinor, taxMinor, grossMinor: linesMinor + deliveryMinor + taxMinor };
+}

@@ -10,9 +10,8 @@
  * DATABASE_URL at it, and run this; it migrates the database first. Photos are copied back into the same storage.
  */
 import { parseArgs } from 'node:util';
-import { loadConfig } from '../config.js';
-import { createPgDatabase, createPgliteDatabase, migrate } from '../db/database.js';
-import { createBlobStorage, createLocalStorage } from '../platform/platform.js';
+import { loadConfig, openDatabase, openStorage } from '../config.js';
+import { migrate } from '../db/database.js';
 import { openBackup, restoreBackup, runBackup } from '../modules/backups.js';
 
 async function main() {
@@ -20,8 +19,8 @@ async function main() {
   const { values } = parseArgs({ args: process.argv.slice(3), options: { key: { type: 'string' }, yes: { type: 'boolean', default: false } } });
   const config = loadConfig();
   if (!config.backups.secret) { console.error('Set BACKUP_KEY first.'); process.exit(2); }
-  const storage = config.storage === 'blob' ? await createBlobStorage() : createLocalStorage(config.storageDir);
-  const db = config.databaseUrl ? await createPgDatabase(config.databaseUrl) : await createPgliteDatabase(config.pgliteDir);
+  const storage = await openStorage(config);
+  const db = await openDatabase(config);
   console.log(`Database: ${config.databaseUrl ? 'Postgres (DATABASE_URL)' : 'local development database'} (${config.env}); storage: ${storage.kind}`);
   try {
     if (command === 'run') {

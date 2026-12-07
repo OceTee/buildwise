@@ -1,5 +1,4 @@
-import Exa from 'exa-js';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { PATTERN_TAGS, normalisePattern, type PlanPattern, ARRANGEMENTS } from '@bw/domain';
 import { PERSONA } from '../ai/persona.js';
@@ -8,8 +7,9 @@ import { type Services } from '../http/route.js';
 import { interactionText } from '../platform/designer.js';
 import { interact, type GeminiSettings, jsonOf } from '../platform/gemini.js';
 import { badRequest, loadSharp, sha256 } from '../platform/platform.js';
+import { exaClient, httpsLink } from './build-sources.js';
 import { recordAiOutcome } from './ops.js';
-import { aiBody, aiClient, overCeiling } from './ai-route.js';
+import { PRIORITY_KEYS, TASTE_KEYS, aiBody, aiClient, noModel, overLimits, placeField } from './ai-route.js';
 
 /**
  * Plan references (POST /v1/build/references and /v1/build/references/upload). Real plans are read into plan
@@ -26,8 +26,6 @@ import { aiBody, aiClient, overCeiling } from './ai-route.js';
  * failure answers 200 with `source: 'none'` and a reason, so the browser keeps the ideas library.
  */
 
-const TASTES = ['simple', 'modern', 'tropical', 'grand'] as const;
-const PRIORITIES = ['garden', 'privacy', 'host'] as const;
 const KITCHENS = ['wing', 'row'] as const;
 const BEDROOMS = ['gallery', 'lobby'] as const;
 const UPPERS = ['lounge', 'over-living', 'terrace'] as const;
@@ -36,10 +34,10 @@ export const referencesBody = z.object({
   type: z.enum(['bungalow', 'duplex']),
   storeys: z.number().int().min(1).max(3),
   bedrooms: z.number().int().min(1).max(8),
-  taste: z.enum(TASTES).nullable().optional(),
-  priorities: z.array(z.enum(PRIORITIES)).max(3).optional(),
-  /** Town or state (letters only; no other personal details). Shapes a fresh search, not the cache key. */
-  location: z.string().trim().max(80).regex(/^[\p{L}\p{M} ,.'-]*$/u).optional(),
+  taste: z.enum(TASTE_KEYS).nullable().optional(),
+  priorities: z.array(z.enum(PRIORITY_KEYS)).max(3).optional(),
+  /** Town or state: shapes a fresh search, not the cache key. */
+  location: placeField.optional(),
 });
 export type ReferenceBrief = z.infer<typeof referencesBody>;
 
@@ -68,7 +66,7 @@ export function queryKeyOf(b: ReferenceBrief): string {
   return [b.type, b.storeys, b.bedrooms, b.taste ?? '-', [...new Set(b.priorities ?? [])].sort().join('+') || '-'].join('|');
 }
 
-const PRIORITY_WORDS: Record<(typeof PRIORITIES)[number], string> = { garden: 'garden courtyard', privacy: 'private master suite', host: 'open plan living for entertaining' };
+const PRIORITY_WORDS: Record<(typeof PRIORITY_KEYS)[number], string> = { garden: 'garden courtyard', privacy: 'private master suite', host: 'open plan living for entertaining' };
 /** The web search for a brief, e.g. "4 bedroom two-storey duplex floor plan modern open plan family lounge". */
 export function referenceQuery(b: ReferenceBrief): string {
   const kind = b.type === 'duplex' ? `${b.storeys >= 3 ? 'three' : 'two'}-storey duplex house` : 'bungalow';
@@ -85,11 +83,7 @@ const exaResponse = z.object({
 
 /** Published plans for the brief from Exa: https links only, each with a short excerpt of its text. */
 export async function findReferences(b: ReferenceBrief, token: string, fetchSource: typeof fetch = fetch): Promise<Reference[]> {
-  const exa = new Exa(token, {
-    timeout: 12_000,
-    fetch: (input, init) => fetchSource(input, { ...init, redirect: 'error' }),
-  });
-  const result = await exa.search(referenceQuery(b), {
+  const result = await (await exaClient(token, fetchSource)).search(referenceQuery(b), {
     numResults: 10,
     contents: { highlights: true },
     objective: 'Find published house floor plans and architects’ project pages that describe how the house is laid out: the living and sleeping zones, the kitchen, how the bedrooms are reached and what the upper floor does. Exclude image-only galleries and generic advice.',
@@ -97,10 +91,8 @@ export async function findReferences(b: ReferenceBrief, token: string, fetchSour
   const data = exaResponse.parse(result);
   const out = new Map<string, Reference>();
   for (const r of data.results) {
-    let link: URL;
-    try { link = new URL(r.url); } catch { continue; }
-    if (link.protocol !== 'https:' || link.username || link.password) continue;
-    link.hash = '';
+    const link = httpsLink(r.url);
+    if (!link) continue;
     const excerpt = (r.highlights ?? (r.text ? [r.text] : [])).map((h) => h.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 3).join(' … ').slice(0, 900);
     if (!excerpt || out.has(link.href)) continue;
     out.set(link.href, { index: out.size, url: link.href, title: (r.title?.trim() || link.hostname).slice(0, 180), host: link.hostname, excerpt });
@@ -162,7 +154,7 @@ const patternProperties = {
   kitchen: { type: 'string', enum: [...KITCHENS] },
   bedrooms: { type: 'string', enum: [...BEDROOMS] },
   upper: { type: 'string', enum: [...UPPERS] },
-  taste: { type: 'string', enum: [...TASTES] },
+  taste: { type: 'string', enum: [...TASTE_KEYS] },
   tags: { type: 'array', items: { type: 'string', enum: [...PATTERN_TAGS] } },
   moves: { type: 'array', items: { type: 'string' }, description: 'Up to three short phrases in your own words.' },
 };
@@ -300,8 +292,7 @@ export async function learnReferences(s: Services, b: ReferenceBrief): Promise<{
     return { reason: status === 429 ? 'busy' : 'unavailable' };
   }
   if (!refs.length) return { reason: 'unavailable' };
-  const seen = { busy: false };
-  const cfg = { ...deps.gemini, warn: (m: string) => { if (/HTTP (429|503)\b/.test(m)) seen.busy = true; deps.gemini?.warn?.(m); } };
+  const { cfg, seen } = watched(deps.gemini);
   const res = await interact(cfg, 'references', {
     system_instruction: `${PERSONA}\n\n${REFERENCES_SYSTEM}`,
     input: referencesPrompt(b, refs),
@@ -329,10 +320,10 @@ export async function learnReferences(s: Services, b: ReferenceBrief): Promise<{
 
 type Reason = 'not_connected' | 'busy' | 'unavailable' | 'not_stored';
 
-/** Gemini settings whose warnings go to the request log and note whether a model said it was busy or over quota. */
-function watched(req: FastifyRequest, g: GeminiSettings) {
+/** Gemini settings that note whether a model said it was busy or over quota; warnings go on to `g.warn`, else `log`. */
+function watched(g: GeminiSettings, log?: (m: string) => void) {
   const seen = { busy: false };
-  const warn = (m: string) => { if (/HTTP (429|503)\b/.test(m)) seen.busy = true; (g.warn ?? ((x: string) => req.log.warn(x)))(m); };
+  const warn = (m: string) => { if (/HTTP (429|503)\b/.test(m)) seen.busy = true; (g.warn ?? log)?.(m); };
   return { cfg: { ...g, warn }, seen };
 }
 
@@ -346,7 +337,6 @@ export function registerReferences(app: FastifyInstance, s: Services) {
     return patterns.length ? { source: 'cache' as const, patterns } : { source: 'none' as const, reason: 'not_stored' as const, patterns: [] as PlanPattern[] };
   });
 
-
   app.post('/v1/build/references/upload', { bodyLimit: MAX_DATA_URL + 64 * 1024 }, async (req, reply) => {
     const client = await aiClient(req, reply, s);
     const input = aiBody(req, uploadBody, 'Send a JPEG, PNG or WebP picture under 4 MB.');
@@ -359,13 +349,12 @@ export function registerReferences(app: FastifyInstance, s: Services) {
     try { jpeg = await reencode(bytes); } catch { throw badRequest('NOT_IMAGE', 'That picture could not be read.'); }
     reply.header('cache-control', 'private, no-store');
 
-    const none = (reason: Reason | 'not_a_plan' | 'unreadable') => ({ source: 'none' as const, reason });
     const deps = depsOf(s);
-    if (!deps.gemini) return none('not_connected');
-    if (await s.limiter.hit(`reference-upload:${client.ip}`, s.config.referencesLimits.perMinute)) return none('busy');
-    if (await overCeiling(s, 'reference_upload', s.config.referencesLimits.uploadsPerDay)) return none('busy');
+    if (!deps.gemini) return noModel('not_connected');
+    const limits = { perMinute: s.config.referencesLimits.perMinute, perDay: s.config.referencesLimits.uploadsPerDay };
+    if (await overLimits(s, `reference-upload:${client.ip}`, 'reference_upload', limits)) return noModel('busy');
 
-    const { cfg, seen } = watched(req, deps.gemini);
+    const { cfg, seen } = watched(deps.gemini, (x) => req.log.warn(x));
     const res = await interact(cfg, 'reference upload', {
       system_instruction: `${PERSONA}\n\n${UPLOAD_SYSTEM}`,
       input: [
@@ -377,10 +366,8 @@ export function registerReferences(app: FastifyInstance, s: Services) {
     }).catch(() => null);
     const answer = res ? jsonOf(interactionText(res.body)) : null;
     await recordAiOutcome(s, 'reference_upload', !!answer, answer ? undefined : seen.busy ? 'busy' : 'no answer');
-    if (!answer) return none(seen.busy ? 'busy' : 'unavailable');
+    if (!answer) return noModel(seen.busy ? 'busy' : 'unavailable');
     const read = patternFromUpload(answer);
-    if ('reason' in read) return none(read.reason);
-    return { source: 'ai' as const, pattern: read.pattern };
+    return 'reason' in read ? noModel(read.reason) : { source: 'ai' as const, pattern: read.pattern };
   });
 }
-

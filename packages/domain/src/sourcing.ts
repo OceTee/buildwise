@@ -1,4 +1,5 @@
 import type { CandidateScreen, ProviderCandidate, Screen, SourcingMode } from './procurement';
+import { failing, unique } from './num';
 
 /**
  * Sourcing modes and the client's own supplier lists, last slice of Release 3 (spec §10.4 step 2, §13.1.5, §10.5
@@ -61,20 +62,21 @@ export interface SupplierListEntry {
 
 /** Problems that stop a list entry being saved. Blocks and conflicts always carry a reason (they are audited). */
 export function listEntryProblems(e: Pick<SupplierListEntry, 'kind' | 'reason' | 'validFrom' | 'validUntil' | 'categorySlugs'>, today: string): string[] {
-  const p: string[] = [];
-  if ((e.kind === 'blocked' || e.kind === 'conflict') && (!e.reason || e.reason.trim().length < 5)) p.push(e.kind === 'blocked' ? 'Say why this supplier is blocked.' : 'Describe the conflict of interest.');
-  if (e.validUntil && e.validUntil < today) p.push('The end date has already passed.');
-  if (e.validFrom && e.validUntil && e.validUntil < e.validFrom) p.push('The end date is before the start date.');
-  if (e.kind !== 'approved' && e.categorySlugs.length && e.kind !== 'preferred') p.push('Blocks and conflicts apply to every category.');
-  return p;
+  const restrictive = e.kind === 'blocked' || e.kind === 'conflict';
+  return failing([
+    [restrictive && (!e.reason || e.reason.trim().length < 5), e.kind === 'blocked' ? 'Say why this supplier is blocked.' : 'Describe the conflict of interest.'],
+    [!!e.validUntil && e.validUntil < today, 'The end date has already passed.'],
+    [!!e.validFrom && !!e.validUntil && e.validUntil < e.validFrom, 'The end date is before the start date.'],
+    [restrictive && e.categorySlugs.length > 0, 'Blocks and conflicts apply to every category.'],
+  ]);
 }
+
+const covers = (e: SupplierListEntry, orgId: string, categorySlug: string) => e.providerOrgId === orgId && (!e.categorySlugs.length || e.categorySlugs.includes(categorySlug));
 
 /** The entries for a provider that are in force at `at` (a date or ISO time) for a category. */
 export function entriesInForce(entries: SupplierListEntry[], orgId: string, categorySlug: string, at: string): SupplierListEntry[] {
   const day = at.slice(0, 10);
-  return entries.filter((e) => e.providerOrgId === orgId
-    && (!e.categorySlugs.length || e.categorySlugs.includes(categorySlug))
-    && (!e.validFrom || e.validFrom <= day) && (!e.validUntil || e.validUntil >= day));
+  return entries.filter((e) => covers(e, orgId, categorySlug) && (!e.validFrom || e.validFrom <= day) && (!e.validUntil || e.validUntil >= day));
 }
 
 /** Facts gathered by the API for each candidate (no names of people leave the client side). */
@@ -124,20 +126,17 @@ export function sourcingScreen(policy: SourcingPolicy, cfg: SourcingConfig): Scr
     if (blocked) reasons.push(`On your blocked list: ${blocked.reason ?? 'no reason given'}.`);
     for (const k of conflictsOf(policy.conflicts[c.orgId], inForce, cfg)) (k.rule === 'block' ? reasons : warnings).push(k.message);
     const approved = inForce.find((e) => e.kind === 'approved');
-    if (policy.mode === 'framework') {
-      if (!approved) {
-        const lapsing = policy.lists.find((e) => e.providerOrgId === c.orgId && e.kind === 'approved' && (!e.categorySlugs.length || e.categorySlugs.includes(policy.categorySlug)) && e.validUntil && e.validUntil < at.slice(0, 10));
-        reasons.push(lapsing ? 'Your approval of this supplier ends before the deadline.' : 'Not on your approved supplier list for this category.');
-      }
+    if (policy.mode === 'framework' && !approved) {
+      const lapsing = policy.lists.some((e) => covers(e, c.orgId, policy.categorySlug) && e.kind === 'approved' && e.validUntil && e.validUntil < at.slice(0, 10));
+      reasons.push(lapsing ? 'Your approval of this supplier ends before the deadline.' : 'Not on your approved supplier list for this category.');
     }
-    if (policy.mode === 'nominated') {
-      if (!policy.nominated.includes(c.orgId)) reasons.push('Not one of the suppliers you named.');
-      else labels.push('Named by you');
-    }
+    const named = policy.mode === 'nominated' && policy.nominated.includes(c.orgId);
+    if (named) labels.push('Named by you');
+    else if (policy.mode === 'nominated') reasons.push('Not one of the suppliers you named.');
     if (approved) labels.push(approved.validUntil ? `Approved supplier until ${approved.validUntil}` : 'Approved supplier');
     const preferred = inForce.some((e) => e.kind === 'preferred');
     if (preferred) labels.push('Preferred supplier');
-    return { reasons, waiveCoverage: policy.mode === 'nominated' && policy.nominated.includes(c.orgId), labels, warnings, preferred };
+    return { reasons, waiveCoverage: named, labels, warnings, preferred };
   };
 }
 
@@ -148,7 +147,7 @@ export function relatedGroups(members: { orgId: string; userId: string }[]): Map
   const out = new Map<string, string[]>();
   for (const orgs of byUser.values()) {
     if (orgs.size < 2) continue;
-    for (const o of orgs) out.set(o, [...new Set([...(out.get(o) ?? []), ...[...orgs].filter((x) => x !== o)])]);
+    for (const o of orgs) out.set(o, unique([...(out.get(o) ?? []), ...[...orgs].filter((x) => x !== o)]));
   }
   return out;
 }

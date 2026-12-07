@@ -3,15 +3,17 @@ import type { FastifyInstance } from 'fastify';
 import { BUILDING_TYPES, BUILDING_TYPE_KEYS, FEATURES, isHouse, PRIORITIES, PURPOSES, TASTES } from '@bw/domain';
 import { clientOf, type Services } from '../http/route.js';
 import { badRequest, tooMany } from '../platform/platform.js';
+import { PRIORITY_KEYS, PURPOSE_KEYS, TASTE_KEYS } from './ai-route.js';
+import { exaClient } from './build-sources.js';
 import { plansKey, stored } from './library-job.js';
 
 const input = z.object({
   type: z.enum(BUILDING_TYPE_KEYS),
-  taste: z.enum(['simple', 'modern', 'tropical', 'grand']),
-  purpose: z.enum(['family', 'tenants', 'both', 'own', 'community', 'exploring']).nullish(),
+  taste: z.enum(TASTE_KEYS),
+  purpose: z.enum(PURPOSE_KEYS).nullish(),
   bedrooms: z.number().int().min(1).max(12),
   storeys: z.number().int().min(1).max(10),
-  priorities: z.array(z.enum(['garden', 'privacy', 'host'])).max(3),
+  priorities: z.array(z.enum(PRIORITY_KEYS)).max(3),
   features: z.array(z.string().max(30)).max(30).default([]),
   study: z.boolean().default(false),
   openKitchen: z.boolean().default(false),
@@ -45,18 +47,12 @@ export async function findPublishedPlans(query: Query, key: string, fetchSource:
     ...(query.study ? ['study'] : []), ...(query.openKitchen ? ['open-plan kitchen'] : []), ...features,
     ...(query.plot ? [`plot up to ${query.plot.widthM} by ${query.plot.depthM} metres`] : []),
     ...query.priorities.map((id) => PRIORITIES[id].label)].join(', ');
-  const { default: Exa } = await import('exa-js'); // loaded only when a search runs
-  const exa = new Exa(key, { timeout: 15_000, fetch: (url, init) => fetchSource(url, { ...init, redirect: 'error' }) });
-  const search = (terms: string) => exa.search(
-    terms,
-    {
-      objective: 'Find specific building designs with public previews and identifiable floor plan drawings. Rank close matches and varied layouts from different publishers. Exclude search pages, inspiration-only image galleries, AI generator landing pages, and generic articles. Extract storeys, bedrooms, disclosed build licence terms and explicit AI attribution when present.',
-      contents: { highlights: true, extras: { imageLinks: 24 } },
-    },
-  );
-  const result = await search(
-    `${brief}. ${query.aiOnly ? 'Published AI-generated architectural floor plans with named model attribution' : 'Published individual designs from specialist architectural plan catalogues and architecture studios with visible floor plan previews'}.`,
-  );
+  const exa = await exaClient(key, fetchSource, 15_000);
+  const search = (terms: string) => exa.search(terms, {
+    objective: 'Find specific building designs with public previews and identifiable floor plan drawings. Rank close matches and varied layouts from different publishers. Exclude search pages, inspiration-only image galleries, AI generator landing pages, and generic articles. Extract storeys, bedrooms, disclosed build licence terms and explicit AI attribution when present.',
+    contents: { highlights: true, extras: { imageLinks: 24 } },
+  });
+  const result = await search(`${brief}. ${query.aiOnly ? 'Published AI-generated architectural floor plans with named model attribution' : 'Published individual designs from specialist architectural plan catalogues and architecture studios with visible floor plan previews'}.`);
   const seen = new Set<string>();
   const cards = (hits: typeof result.results) => hits.flatMap((hit) => {
     const page = publicUrl(hit.url);

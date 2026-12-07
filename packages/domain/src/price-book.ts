@@ -9,6 +9,7 @@
  *  - Prices older than `staleAfterDays` are flagged, never silently mixed in as fresh.
  */
 import { pricePerLineUnit, type PackSize } from './units';
+import { DAY_MS, plural } from './num';
 
 // ---------------------------------------------------------------- configuration (market pack, [Proposed])
 export interface PriceCheckItem {
@@ -66,13 +67,10 @@ export interface RawPrice {
 
 /** Turns raw listing and check prices into samples in the line's unit; prices that cannot be compared are left out. */
 export function samplesFor(line: { unit: string; pack?: PackSize | null }, prices: RawPrice[]): PriceSample[] {
-  const out: PriceSample[] = [];
-  for (const p of prices) {
+  return prices.flatMap((p) => {
     const per = pricePerLineUnit(line, { unit: p.unit, pack: p.pack ?? null }, p.priceMinor);
-    if (per === null || !Number.isFinite(per)) continue;
-    out.push({ source: p.source, perUnitMinor: per, at: p.at, areaCode: p.areaCode ?? null, regionCode: p.regionCode ?? null });
-  }
-  return out;
+    return per === null || !Number.isFinite(per) ? [] : [{ source: p.source, perUnitMinor: per, at: p.at, areaCode: p.areaCode ?? null, regionCode: p.regionCode ?? null }];
+  });
 }
 
 // ---------------------------------------------------------------- statistics
@@ -84,7 +82,7 @@ export function quantile(sorted: number[], q: number): number {
   return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (pos - lo);
 }
 
-export const ageDays = (at: string, now: Date) => (now.getTime() - new Date(at).getTime()) / 86_400_000;
+export const ageDays = (at: string, now: Date) => (now.getTime() - new Date(at).getTime()) / DAY_MS;
 export const isStale = (at: string, now: Date, cfg: Pick<PriceBookConfig, 'staleAfterDays'>) => ageDays(at, now) > cfg.staleAfterDays;
 
 export type PriceScope = 'town' | 'region' | 'market';
@@ -158,8 +156,8 @@ export function lineEstimate(entry: PriceBookEntry, quantity: number): { medianM
 
 /** Plain words for a book entry's basis: "Typical of 7 prices (5 listings, 2 checks) in Hilltop, 2 older than 14 days". */
 export function priceBasis(entry: PriceBookEntry, placeLabel: string | null, cfg: Pick<PriceBookConfig, 'staleAfterDays'>): string {
-  const parts = [entry.listings ? `${entry.listings} listing${entry.listings === 1 ? '' : 's'}` : '', entry.checks ? `${entry.checks} price check${entry.checks === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ');
+  const parts = [entry.listings ? plural(entry.listings, 'listing') : '', entry.checks ? plural(entry.checks, 'price check') : ''].filter(Boolean).join(', ');
   const where = entry.scope === 'town' && placeLabel ? ` in ${placeLabel}` : entry.scope === 'region' && placeLabel ? ` in ${placeLabel}'s region` : ' across the market';
   const old = entry.staleCount ? `, ${entry.staleCount} older than ${cfg.staleAfterDays} days` : '';
-  return `Typical of ${entry.sampleSize} price${entry.sampleSize === 1 ? '' : 's'} (${parts})${where}${old}`;
+  return `Typical of ${plural(entry.sampleSize, 'price')} (${parts})${where}${old}`;
 }

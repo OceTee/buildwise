@@ -4,46 +4,16 @@
  * bathrooms and stores on the corridor side. The same arithmetic says how long a flat's outside wall must be, so the
  * block is planned with flats its rooms really fit into.
  */
-import type { Block, Design, DesignBrief, DesignConfig, Opening, Room, RoomKind } from './design';
-import { DEFAULT_DESIGN_CONFIG, ENGINE, assembleFromRooms, normaliseBrief } from './design';
-import { roomCount } from './home-rooms';
+import type { Block, Design, DesignBrief, DesignConfig, Opening, Room, RoomKind } from './design/types';
+import { assembleFromRooms } from './design/assemble';
+import { normaliseBrief } from './design/brief';
+import { shared } from './design/geometry';
+import { DEFAULT_DESIGN_CONFIG } from './design/types';
 import { sharedEdge } from './links';
+import { ENTRY, HALL, PAST, SUITE, flatFrontM, piecesOf, widthOf, type Piece } from './flat-front';
 import { r2 } from './num';
 
-type FlatBrief = Pick<DesignBrief, 'bedrooms' | 'study' | 'store' | 'features' | 'guestWc' | 'ensuite' | 'allEnsuite' | 'kitchen' | 'counts'>;
-interface Piece { kind: RoomKind; name: string; w: number }
-
-const HALL = 1.2, ENTRY = 1.4, PAST = 1.35;
-/** A bedroom with its own bathroom keeps the outside wall; its ensuite (so deep) and a recess with its door (so wide) stand behind it, by the hall (m). */
-const SUITE = { depth: 1.9, recess: 1.2, bed: 3.2, master: 3.9, study: 2.4 };
-
-/** The rooms of a flat with the least width each needs along the wall. */
-function piecesOf(b: FlatBrief) {
-  const open = b.kitchen === 'open', own = !!b.allEnsuite; const beds = Math.max(1, b.bedrooms);
-  const living: Piece = open ? { kind: 'living-kitchen', name: 'Living, dining and kitchen', w: 4.2 } : { kind: 'living', name: 'Living and dining', w: beds > 2 ? 4.3 : 3.9 };
-  const lit: Piece[] = [
-    ...Array.from({ length: roomCount(b, 'study') }, (_, i): Piece => ({ kind: 'study', name: i ? `Study ${i + 1}` : 'Study', w: own ? SUITE.study : 2.15 })),
-    ...Array.from({ length: beds - 1 }, (_, i): Piece => ({ kind: 'bedroom', name: `Bedroom ${i + 2}`, w: own ? SUITE.bed : 2.75 })),
-  ];
-  const master: Piece = { kind: 'master', name: 'Master bedroom', w: own ? SUITE.master : 3.2 };
-  // Three rooms or more besides the master: the living room stands in the middle with a short hall each side, not one long hall of doors.
-  const left = lit.length >= 3 ? lit.splice(0, Math.ceil(lit.length / 2)) : [];
-  const sharing = own ? 0 : beds - (b.ensuite ? 1 : 0); const baths = sharing > 0 ? Math.max(left.length ? 2 : 1, Math.ceil(sharing / 3)) : 0;
-  const wet: Piece[] = [
-    ...(b.guestWc || !baths ? [{ kind: 'wc' as const, name: 'Guest WC', w: 1.1 }] : []),
-    ...Array.from({ length: baths - (left.length && baths ? 1 : 0) }, (_, i): Piece => ({ kind: 'bathroom', name: baths > 1 ? `Bathroom ${i + 1}` : 'Bathroom', w: 1.7 })),
-    // Beside a separate kitchen the store is its pantry, behind the living room.
-    ...(b.store && open ? [{ kind: 'store' as const, name: 'Store', w: 1.2 }] : []),
-  ];
-  return { living, left, lit, master, wet, open, baths, own, past: b.ensuite && !own ? PAST : 0 };
-}
-const widthOf = (xs: Piece[]) => xs.reduce((s, x) => s + x.w, 0);
-
-/** The outside wall a flat like this needs (m). */
-export function flatFrontM(b: FlatBrief): number {
-  const p = piecesOf(b);
-  return r2(widthOf(p.left) + Math.max(p.living.w + widthOf(p.lit) + p.master.w, p.living.w + ENTRY + widthOf(p.wet) + p.master.w - p.past));
-}
+export { flatFrontM } from './flat-front';
 
 /** One flat, `L` m along its outside wall (the bottom of the plan) and `D` m deep, as a small design to draw and furnish; null when the rooms do not fit. */
 export function flatPlan(briefIn: DesignBrief, L: number, D: number, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): Design | null {
@@ -118,7 +88,7 @@ export function flatsOf(d: Design, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): {
   const out: { key: string; name: string; count: number; plan: Design; areaM2: number }[] = [];
   for (const r of d.rooms.filter((q) => q.kind === 'flat')) {
     // It opens off the corridor; its outside wall is the one across from it.
-    const edgeTo = (kind: RoomKind) => d.rooms.filter((q) => q.kind === kind && q.storey === r.storey).map((q) => ENGINE.shared(r, q)).find(Boolean); const edge = edgeTo('corridor') ?? edgeTo('lobby'); const h = !edge || edge.dir === 'h';
+    const edgeTo = (kind: RoomKind) => d.rooms.filter((q) => q.kind === kind && q.storey === r.storey).map((q) => shared(r, q)).find(Boolean); const edge = edgeTo('corridor') ?? edgeTo('lobby'); const h = !edge || edge.dir === 'h';
     const [L, D] = h ? [r.w, r.d] : [r.d, r.w]; const key = `${L.toFixed(1)}x${D.toFixed(1)}`;
     const known = out.find((x) => x.key === key); if (known) { known.count++; continue; }
     const plan = flatPlan(d.brief, r2(L), r2(D), cfg); if (plan) out.push({ key, name: r.name, count: 1, plan, areaM2: Math.round(L * D) });

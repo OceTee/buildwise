@@ -7,7 +7,7 @@
 import { DEFAULT_DESIGN_CONFIG, type Design, type DesignConfig, type MaterialLine, type Rect } from './design';
 import { courtsOfDesign } from './courts';
 import { bends, gardenSteps, groundRects, toGround } from './shape';
-import { inflate, r2 } from './num';
+import { areaOf as area, inflate, r2, sumOf } from './num';
 
 export type PlaceableKind = 'tree' | 'palm' | 'shrub' | 'bed' | 'light';
 export type PavingMaterial = 'interlock' | 'concrete' | 'gravel';
@@ -79,7 +79,6 @@ export function normaliseLandscape(o: Partial<LandscapeOptions> | null | undefin
 const T = 0.225; // fence wall thickness
 const hits = (a: Rect, b: Rect) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 1e-6 && Math.min(a.y + a.d, b.y + b.d) - Math.max(a.y, b.y) > 1e-6;
 const inside = (r: Rect, W: number, D: number) => r.x >= -1e-6 && r.y >= -1e-6 && r.x + r.w <= W + 1e-6 && r.y + r.d <= D + 1e-6;
-const area = (r: Rect) => r.w * r.d;
 
 /** Cuts a strip into the pieces not covered by any obstacle, along its long axis. */
 function subtract(strip: Rect, obstacles: Rect[], minLen = 0.5): Rect[] {
@@ -345,7 +344,7 @@ export function landscapeMaterials(l: Landscape, d: Design, cfg: DesignConfig = 
   // Paving.
   const paving = of('paving');
   const byMat = (mt: PavingMaterial) => paving.filter((p) => p.material === mt);
-  const sum = (rs: Rect[]) => rs.reduce((s, r) => s + area(r), 0);
+  const sum = (rs: Rect[]) => sumOf(rs, area);
   const inter = sum(byMat('interlock')); const conc = sum(byMat('concrete')); const grav = sum(byMat('gravel'));
   if (inter > 0) {
     add({ key: 'paving-interlock', name: 'Interlocking paving stones (60–80 mm)', unit: 'm²', quantity: Math.ceil(inter * 1.05), basis: `${Math.round(inter)} m² of driveway, walkway and apron + 5%`, shop: { category: 'landscaping', q: 'interlocking stones' } });
@@ -395,6 +394,6 @@ export function landscapeMaterials(l: Landscape, d: Design, cfg: DesignConfig = 
 export function lawnArea(l: Landscape, d: Design): number {
   const lawn = l.items.find((i) => i.kind === 'lawn');
   if (!lawn) return 0;
-  const hard = l.items.filter((i) => ['paving', 'bed', 'pool', 'gazebo', 'hedge'].includes(i.kind)).reduce((s, r) => s + area(r), 0);
-  return Math.max(0, Math.round(area(lawn) - hard - (bends(d.shape) ? d.metrics.footprintM2 : d.blocks.reduce((s, b) => s + area(b), 0)) - d.parking.reduce((s, p) => s + area(p), 0)));
+  const hard = sumOf(l.items.filter((i) => ['paving', 'bed', 'pool', 'gazebo', 'hedge'].includes(i.kind)), area);
+  return Math.max(0, Math.round(area(lawn) - hard - (bends(d.shape) ? d.metrics.footprintM2 : sumOf(d.blocks, area)) - sumOf(d.parking, area)));
 }

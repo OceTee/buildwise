@@ -11,7 +11,8 @@ import { currentCorrelationId, scrubText } from '../platform/observability.js';
  * - `/health/live`: the process answers. No database, no secrets.
  * - `/health/ready`: the database answers within a timeout and every migration is applied. Public, no provider details.
  * - `/health/details`: behind `Authorization: Bearer $CRON_SECRET`: outbox backlog, last worker cycle, AI ceilings.
- * - `/health`: the original summary, kept for anything already probing it.
+ * - `/health`: the original summary, kept for anything already probing it: liveness for anyone (rate-limited), the
+ *   provider configuration only with the cron secret (or locally, when none is set).
  * - `/v1/status`: what the website tells people: maintenance and degraded AI.
  */
 
@@ -121,6 +122,17 @@ export async function serviceStatus(s: Services) {
 export function registerOps(app: FastifyInstance, s: Services) {
   const { config } = s;
 
+  app.get('/health', async (req, reply) => {
+    if (await limited(req, reply, s)) return reply;
+    if (!hasCronSecret(req, s)) return { ok: true };
+    const p = config.providers;
+    return { ok: true, market: s.pack.id, db: s.db.driver, env: config.env, storage: config.storage, malwareScanner: config.malwareScanner,
+      providers: { sms: p.sms.kind, email: p.email.kind, payments: p.payments.kind, architect: p.architect.kind, builder: p.builder.kind, brain: p.brain?.kind ?? 'none',
+        render: p.render.kind, designer: p.designer.kind === 'chain' ? p.designer.list.map((d) => d.kind).join(',') : p.designer.kind,
+        critique: p.critique?.kind ?? 'designer', dream: p.dream?.kind ?? 'none', checker: s.checker.live ? 'anthropic' : 'none' },
+      paidAi: paidAiJobs(p), rateLimit: config.rateLimitStore };
+  });
+
   app.get('/health/live', async (_req, reply) => { reply.header('cache-control', 'no-store'); return { ok: true }; });
 
   app.get('/health/ready', async (req, reply) => {
@@ -140,13 +152,13 @@ export function registerOps(app: FastifyInstance, s: Services) {
            from outbox where dispatched_at is null`);
       const errors = await many<{ event_type: string; attempts: number; last_error: string | null; correlation_id: string | null; occurred_at: unknown }>(sql,
         `select event_type, attempts, last_error, correlation_id, occurred_at from outbox where dispatched_at is null and last_error is not null order by occurred_at limit 5`);
-      const [worker] = await many<Beat>(sql, `select name, at, detail from ops_heartbeats where name = 'worker_cycle'`);
-      const [catchUp] = await many<Beat>(sql, `select name, at, detail from ops_heartbeats where name = 'timed_work'`);
-      const [backup] = await many<Beat>(sql, `select name, at, detail from ops_heartbeats where name = 'backup'`);
+      const beats = await many<Beat>(sql, `select name, at, detail from ops_heartbeats where name in ('worker_cycle', 'timed_work', 'backup')`);
+      const beat = (name: string) => beats.find((x) => x.name === name);
       const [lastBackup] = await many<{ at: unknown }>(sql, `select finished_at as at from backups where ok order by started_at desc limit 1`);
       const ai = await aiState(s, sql);
       const architectToday = await many<{ n: number }>(sql, `select count(*)::int as n from architect_reviews where created_at > now() - interval '1 day'`);
-      return { pending: pending!, errors, worker, catchUp, backup, lastBackupAt: lastBackup?.at ?? null, ai, architectToday: architectToday[0]?.n ?? 0 };
+      return { pending: pending!, errors, worker: beat('worker_cycle'), catchUp: beat('timed_work'), backup: beat('backup'),
+        lastBackupAt: lastBackup?.at ?? null, ai, architectToday: architectToday[0]?.n ?? 0 };
     }).catch(() => null);
     if (!body) return reply.code(503).send({ ok: false, ready });
     const oldestAge = ageSeconds(body.pending.oldest);

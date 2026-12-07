@@ -16,6 +16,7 @@ import type { Design, Rect } from './design';
 import { groundRects } from './shape';
 import { mainBedrooms } from './links';
 import { isHouse } from './building';
+import { boundsOf, frontDoor, houseBlocks, lap } from './geom';
 
 export type FootprintShape = 'rectangle' | 'compact' | 'linear' | 'L' | 'T' | 'U' | 'courtyard' | 'two-wings' | 'two-blocks' | 'stepped' | 'round' | 'triangle' | 'cluster';
 export type EntranceKind = 'front-centre' | 'front-side' | 'side' | 'court';
@@ -52,13 +53,20 @@ function raster(rects: Rect[]): Raster {
   return { nx, ny, x0, y0, v };
 }
 
+/** Whether cell (i, j) lies outside the grid. */
+const off = (g: Raster, i: number, j: number) => i < 0 || j < 0 || i >= g.nx || j >= g.ny;
+
 /** Fills notches narrower than `n` cells (a recessed door, a 0.3 m step) so they do not read as a new shape. */
 function close(g: Raster, n: number): Raster {
-  const at = (v: Uint8Array, i: number, j: number) => (i < 0 || j < 0 || i >= g.nx || j >= g.ny ? 0 : v[j * g.nx + i]!);
   const dil = new Uint8Array(g.v.length), ero = new Uint8Array(g.v.length);
-  for (let j = 0; j < g.ny; j++) for (let i = 0; i < g.nx; i++) { let on = 0; for (let b = -n; b <= n && !on; b++) for (let a = -n; a <= n && !on; a++) if (at(g.v, i + a, j + b)) on = 1; dil[j * g.nx + i] = on; }
   for (let j = 0; j < g.ny; j++) for (let i = 0; i < g.nx; i++) {
-    let all = 1; for (let b = -n; b <= n && all; b++) for (let a = -n; a <= n && all; a++) { const ii = i + a, jj = j + b; if (ii < 0 || jj < 0 || ii >= g.nx || jj >= g.ny) continue; if (!dil[jj * g.nx + ii]) all = 0; }
+    let on = 0;
+    for (let b = -n; b <= n && !on; b++) for (let a = -n; a <= n && !on; a++) if (!off(g, i + a, j + b) && g.v[(j + b) * g.nx + i + a]) on = 1;
+    dil[j * g.nx + i] = on;
+  }
+  for (let j = 0; j < g.ny; j++) for (let i = 0; i < g.nx; i++) {
+    let all = 1;
+    for (let b = -n; b <= n && all; b++) for (let a = -n; a <= n && all; a++) if (!off(g, i + a, j + b) && !dil[(j + b) * g.nx + i + a]) all = 0;
     ero[j * g.nx + i] = all && dil[j * g.nx + i] ? 1 : 0;
   }
   for (let k = 0; k < ero.length; k++) if (g.v[k]) ero[k] = 1;
@@ -74,7 +82,10 @@ function regions(g: Raster) {
     while (stack.length) {
       const k = stack.pop()!; cells++; const i = k % g.nx, j = (k - i) / g.nx;
       if (j === 0) edges.add('n'); if (j === g.ny - 1) edges.add('s'); if (i === 0) edges.add('w'); if (i === g.nx - 1) edges.add('e');
-      for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) { const ii = i + a, jj = j + b; if (ii < 0 || jj < 0 || ii >= g.nx || jj >= g.ny) continue; const q = jj * g.nx + ii; if (!g.v[q] && !seen[q]) { seen[q] = 1; stack.push(q); } }
+      for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        if (off(g, i + a, j + b)) continue;
+        const q = (j + b) * g.nx + i + a; if (!g.v[q] && !seen[q]) { seen[q] = 1; stack.push(q); }
+      }
     }
     out.push({ cells, edges, hole: edges.size === 0 });
   }
@@ -87,16 +98,15 @@ export function footprintShape(d: Design): FootprintShape {
   const rects = groundRects(d).filter((r) => r.kind === 'house');
   if (!rects.length) return 'rectangle';
   // Separate buildings, nothing joining them: two (or more) blocks.
-  const houseBlocks = d.blocks.filter((b) => b.kind === 'house');
+  const house = houseBlocks(d);
   const groups: Rect[][] = [];
-  for (const b of houseBlocks) { const hit = groups.filter((g) => g.some((o) => touching(o, b))); const merged = [b, ...hit.flat()]; for (const h of hit) groups.splice(groups.indexOf(h), 1); groups.push(merged); }
+  for (const b of house) { const hit = groups.filter((g) => g.some((o) => touching(o, b))); const merged = [b, ...hit.flat()]; for (const h of hit) groups.splice(groups.indexOf(h), 1); groups.push(merged); }
   if (groups.length >= 2 && d.shape?.kind !== 'split') return 'two-blocks';
   const g = close(raster(rects), 2);
   const area = (c: number) => c * CELL * CELL;
   const rs = regions(g).filter((r) => area(r.cells) >= (r.hole ? 4 : 3));
   if (rs.some((r) => r.hole)) return 'courtyard';
   // Separate house blocks joined only by a narrow link read as two wings.
-  const house = d.blocks.filter((b) => b.kind === 'house');
   const links = house.filter((b) => /gallery|link|walkway/i.test(b.name) && Math.min(b.w, b.d) <= 3.2);
   if (links.length && house.length - links.length >= 2) {
     const wings = house.filter((b) => !links.includes(b));
@@ -125,11 +135,10 @@ const shares = (a: Rect, b: Rect, min = 0.6) => {
 
 export function layoutDna(d: Design): LayoutDna {
   const footprint = footprintShape(d);
-  const house = d.blocks.filter((b) => b.kind === 'house');
-  const frontY = Math.min(...house.map((b) => b.y)), backY = Math.max(...house.map((b) => b.y + b.d));
-  const x0 = Math.min(...house.map((b) => b.x)), x1 = Math.max(...house.map((b) => b.x + b.w));
+  const house = houseBlocks(d);
+  const { x0, x1, y0: frontY, y1: backY } = boundsOf(house);
   // Entrance: where the front door is on the building, and whether you pass through a court first.
-  const door = d.openings.find((o) => o.storey === 0 && o.kind === 'door' && o.external && /front door|main entrance/i.test(o.label));
+  const door = frontDoor(d);
   let entrance: EntranceKind = 'front-centre';
   if (door) {
     const mid = (door.from + door.to) / 2;
@@ -163,7 +172,7 @@ export function layoutDna(d: Design): LayoutDna {
     const separate = [...bedBlocks].every((b) => !pubBlocks.has(b));
     const pubSpan = pub.length ? [Math.min(...pub.map((r) => r.x)), Math.max(...pub.map((r) => r.x + r.w))] : [x0, x1];
     const bedSpan = [Math.min(...beds.map((r) => r.x)), Math.max(...beds.map((r) => r.x + r.w))];
-    const overlapX = Math.max(0, Math.min(pubSpan[1]!, bedSpan[1]!) - Math.max(pubSpan[0]!, bedSpan[0]!)) / Math.max(1, bedSpan[1]! - bedSpan[0]!);
+    const overlapX = lap(pubSpan[0]!, pubSpan[1]!, bedSpan[0]!, bedSpan[1]!) / Math.max(1, bedSpan[1]! - bedSpan[0]!);
     const apart = [...bedBlocks].some((b) => { const bb = blockOf(b); return !!bb && !house.some((o) => o !== bb && !bedBlocks.has(o.id) && !/gallery|link/i.test(o.name) && shares(o, bb, 1.2)); });
     priv = separate && (apart || overlapX < 0.35) ? 'own-wing' : yBeds - yPub >= 2.5 ? 'back' : 'beside';
   }
@@ -195,17 +204,16 @@ export function layoutDna(d: Design): LayoutDna {
   return { footprint, entrance, circulation: circ, private: priv, stairs, outdoor };
 }
 
+/** Whether a trait applies to a layout at all (no stairs in a bungalow, no bedroom zone in a school). */
+export const traitApplies = (x: LayoutDna, t: keyof LayoutDna) => !(t === 'stairs' && x.stairs === 'none') && !(t === 'private' && x.private === 'none');
+/** A trait in a few words ("bedrooms upstairs"). */
+export const traitWords = (x: LayoutDna, t: keyof LayoutDna): string => (DNA_WORDS[t] as Record<string, string>)[x[t]]!;
+
 /** Traits two layouts share (a trait that does not apply to both, like stairs in two bungalows, is not counted). */
 export function sharedTraits(a: LayoutDna, b: LayoutDna): (keyof LayoutDna)[] {
-  return DNA_TRAITS.filter((t) => a[t] === b[t] && !(t === 'stairs' && a.stairs === 'none') && !(t === 'private' && a.private === 'none'));
+  return DNA_TRAITS.filter((t) => a[t] === b[t] && traitApplies(a, t));
 }
 export const dnaDifferent = (a: LayoutDna, b: LayoutDna) => sharedTraits(a, b).length <= DNA_MAX_SHARED;
-export const dnaKey = (x: LayoutDna) => DNA_TRAITS.map((t) => x[t]).join('|');
-
-/** In a few words, how `a` differs from `b` (for "why it differs" lines). */
-export function dnaDifference(a: LayoutDna, b: LayoutDna): string[] {
-  return DNA_TRAITS.filter((t) => a[t] !== b[t]).map((t) => (DNA_WORDS[t] as Record<string, string>)[a[t]]!);
-}
 
 /**
  * Genuinely different, as the page and the scores use it. Houses: the brief's DNA rule (at most two of the six traits

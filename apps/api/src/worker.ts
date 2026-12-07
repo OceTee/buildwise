@@ -41,16 +41,12 @@ const MIRRORED: Record<string, { topic: NotificationTopic; text: (p: Record<stri
 
 /** Who an event is copied to: the people it names, else the owners and admins of the seller or provider. */
 async function recipientsOf(sql: Sql, payload: Record<string, any>) {
-  const cols = `u.id, u.phone_e164, u.email, u.notification_prefs`;
-  if (Array.isArray(payload.mirrorTo)) {
-    return many<{ id: string; phone_e164: string | null; email: string | null; notification_prefs: unknown }>(sql,
-      `select ${cols} from users u where u.id = any($1::uuid[]) and u.status = 'active'`, [payload.mirrorTo]);
-  }
-  if (payload.buyerUserId) return many<{ id: string; phone_e164: string | null; email: string | null; notification_prefs: unknown }>(sql, `select ${cols} from users u where u.id = $1 and u.status = 'active'`, [payload.buyerUserId]);
+  const active = (where: string, param: unknown) => many<{ id: string; phone_e164: string | null; email: string | null; notification_prefs: unknown }>(sql,
+    `select u.id, u.phone_e164, u.email, u.notification_prefs from users u ${where} and u.status = 'active'`, [param]);
+  if (Array.isArray(payload.mirrorTo)) return active(`where u.id = any($1::uuid[])`, payload.mirrorTo);
+  if (payload.buyerUserId) return active(`where u.id = $1`, payload.buyerUserId);
   const orgId = payload.sellerOrgId ?? payload.orgId;
-  if (!orgId) return [];
-  return many<{ id: string; phone_e164: string | null; email: string | null; notification_prefs: unknown }>(sql,
-    `select ${cols} from users u join org_members m on m.user_id = u.id where m.org_id = $1 and m.role in ('owner', 'admin') and u.status = 'active'`, [orgId]);
+  return orgId ? active(`join org_members m on m.user_id = u.id where m.org_id = $1 and m.role in ('owner', 'admin')`, orgId) : [];
 }
 
 type OutboxRow = { event_id: string; event_type: string; payload: any };
@@ -78,27 +74,24 @@ async function deliver(s: Services, e: OutboxRow) {
     const text = m?.text(payload);
     const errors: string[] = [];
     let delivered = 0;
+    /** One copy: counted when it goes; a failure (or an SMS over its daily cap) is noted instead. */
+    const attempt = async (send: () => Promise<boolean>) => { try { if (await send()) delivered += 1; } catch (err) { errors.push(String(err).slice(0, 200)); } };
+    const sms = async (phone: string, body: string) => {
+      const r = await sendSms(sql, s.pack, s.sms, phone, body, 'notification');
+      if (!r.sent) errors.push(`sms cap (${r.scope})`);
+      return r.sent;
+    };
     // An invitation goes to a phone number that may not have an account yet.
     if (e.event_type === 'ProjectInvitationSent' && payload.phone) {
-      try {
-        const r = await sendSms(sql, s.pack, s.sms, payload.phone, `You have been invited to the project "${String(payload.projectName).slice(0, 80)}" on KoleNest. Sign in with this number to accept.`, 'notification');
-        if (r.sent) delivered += 1; else errors.push(`sms cap (${r.scope})`);
-      } catch (err) { errors.push(String(err).slice(0, 200)); }
+      await attempt(() => sms(payload.phone, `You have been invited to the project "${String(payload.projectName).slice(0, 80)}" on KoleNest. Sign in with this number to accept.`));
     }
     // A waitlist sign-up is copied to the owner's Google Sheet when one is set (WAITLIST_SHEET_URL).
-    if (e.event_type === 'WaitlistJoined' && payload.waitlistId) {
-      try { if (await forwardWaitlistRow(s, sql, String(payload.waitlistId))) delivered += 1; } catch (err) { errors.push(String(err).slice(0, 200)); }
-    }
+    if (e.event_type === 'WaitlistJoined' && payload.waitlistId) await attempt(() => forwardWaitlistRow(s, sql, String(payload.waitlistId)));
     if (m && text) {
       for (const p of await recipientsOf(sql, payload)) {
         const channel = mirrorChannel(notificationPrefs(p.notification_prefs), m.topic, { email: p.email, phone: p.phone_e164 }, { email: !!s.email.live, sms: !!s.sms.live });
-        try {
-          if (channel === 'email') { await s.email.send(p.email!, text, 'notification'); delivered += 1; }
-          else if (channel === 'sms') {
-            const r = await sendSms(sql, s.pack, s.sms, p.phone_e164!, text, 'notification');
-            if (r.sent) delivered += 1; else errors.push(`sms cap (${r.scope})`);
-          }
-        } catch (err) { errors.push(String(err).slice(0, 200)); }
+        if (channel === 'email') await attempt(async () => { await s.email.send(p.email!, text, 'notification'); return true; });
+        else if (channel === 'sms') await attempt(() => sms(p.phone_e164!, text));
       }
     }
     // Every copy failed: leave the event for a retry (the claim is released, the attempt counted).
@@ -126,6 +119,9 @@ export async function dispatchEvents(s: Services, ids: string[]): Promise<number
   return ids.length ? dispatch(s, await claim(s, ids.length, ids)) : 0;
 }
 
+/** How many rows a statement returned (an update or delete `returning` them). */
+const count = async (sql: Sql, q: string, params: unknown[] = []) => (await sql.query(q, params)).rows.length;
+
 export async function runExpiries(s: Services): Promise<Record<string, number>> {
   return s.db.tx({ kind: 'system' }, async (sql) => {
     const out: Record<string, number> = {};
@@ -140,20 +136,15 @@ export async function runExpiries(s: Services): Promise<Record<string, number>> 
     out.promotions = promos.length;
 
     const proc = await runProcurementTimers(sql, s);
-    out.rfqsClosed = proc.closed;
-    out.tendersOpened = proc.opened;
-    out.quotesExpired = proc.expired;
-
+    Object.assign(out, { rfqsClosed: proc.closed, tendersOpened: proc.opened, quotesExpired: proc.expired });
     const cases = await runCaseTimers(sql, s);
-    out.casesFinal = cases.finalized;
-    out.caseReminders = cases.staffReminders + cases.partyReminders;
-    out.inspectionReminders = cases.inspectionReminders;
+    Object.assign(out, { casesFinal: cases.finalized, caseReminders: cases.staffReminders + cases.partyReminders, inspectionReminders: cases.inspectionReminders });
 
-    out.rateWindows = (await sql.query(`delete from rate_limit_windows where window_start < now() - interval '5 minutes' returning 1`)).rows.length;
-    out.unpaid = (await sql.query(`update promotion_purchases set status = 'cancelled' where status = 'pending_payment' and created_at < now() - make_interval(hours => $1) returning id`, [PENDING_TTL_HOURS])).rows.length;
-    out.quotes = (await sql.query(`update quote_requests set status = 'expired' where status in ('sent', 'viewed') and expires_at <= now() returning id`)).rows.length;
-    out.restrictions = (await sql.query(`update seller_restrictions set status = 'expired' where status = 'active' and ends_at <= now() returning id`)).rows.length;
-    out.estimates = (await sql.query(`update estimate_versions set state = 'expired', updated_at = now() where state = 'issued' and valid_until <= now() returning id`)).rows.length;
+    out.rateWindows = await count(sql, `delete from rate_limit_windows where window_start < now() - interval '5 minutes' returning 1`);
+    out.unpaid = await count(sql, `update promotion_purchases set status = 'cancelled' where status = 'pending_payment' and created_at < now() - make_interval(hours => $1) returning id`, [PENDING_TTL_HOURS]);
+    out.quotes = await count(sql, `update quote_requests set status = 'expired' where status in ('sent', 'viewed') and expires_at <= now() returning id`);
+    out.restrictions = await count(sql, `update seller_restrictions set status = 'expired' where status = 'active' and ends_at <= now() returning id`);
+    out.estimates = await count(sql, `update estimate_versions set state = 'expired', updated_at = now() where state = 'issued' and valid_until <= now() returning id`);
     await sql.query(`delete from otp_codes where created_at < now() - interval '2 days'`);
     await sql.query(`delete from idempotency_keys where created_at < now() - interval '2 days'`);
     return out;
@@ -174,8 +165,7 @@ export async function runSavedSearches(s: Services): Promise<number> {
       ss.last_checked_at = row.last_checked_at;
       const now = (await one<{ now: unknown }>(sql, `select now() as now`))!.now;
       const q = { sort: 'newest', page: 1, ...(typeof ss.query === 'string' ? JSON.parse(ss.query) : ss.query) } as SearchQuery;
-      let total = 0;
-      try { total = (await searchListings(sql, s, q, { since: new Date(String(ss.last_checked_at)), limit: 50 })).total; } catch { total = 0; }
+      const total = await searchListings(sql, s, q, { since: new Date(String(ss.last_checked_at)), limit: 50 }).then((r) => r.total, () => 0);
       await sql.query(`update saved_searches set last_checked_at = $2 where id = $1`, [ss.id, now]);
       if (total > 0) {
         const params = new URLSearchParams(Object.entries(q).filter(([k, v]) => v != null && k !== 'page').map(([k, v]) => [k, String(v)] as [string, string]));
@@ -210,13 +200,13 @@ export async function runRetention(s: Services): Promise<Record<string, number>>
     // Like the expiries, one instance at a time: two would each audit the same pseudonymisation.
     if (!(await one<{ got: boolean }>(sql, `select pg_try_advisory_xact_lock(727276) as got`))?.got) return { ...out, skipped: 1 };
     // A session ends when revoked or when its 30-day token lapses; its record is kept for the sign-in window.
-    out.sessionsDeleted = (await sql.query(`delete from sessions where coalesce(revoked_at, created_at + interval '30 days') < now() - make_interval(days => $1) returning 1`, [r.sessionDays])).rows.length;
-    out.revealsDeleted = (await sql.query(`delete from contact_reveals where created_at < now() - make_interval(days => $1) returning 1`, [r.contactRevealDays])).rows.length;
-    out.choicesDeleted = (await sql.query(`delete from concept_choices where created_at < now() - interval '120 days' returning 1`)).rows.length;
+    out.sessionsDeleted = await count(sql, `delete from sessions where coalesce(revoked_at, created_at + interval '30 days') < now() - make_interval(days => $1) returning 1`, [r.sessionDays]);
+    out.revealsDeleted = await count(sql, `delete from contact_reveals where created_at < now() - make_interval(days => $1) returning 1`, [r.contactRevealDays]);
+    out.choicesDeleted = await count(sql, `delete from concept_choices where created_at < now() - interval '120 days' returning 1`);
     // Waitlist IP and device hashes serve the hourly sign-up limits only; journey counts are kept for about a year.
-    out.waitlistHashesCleared = (await sql.query(`update waitlist set ip_hash = '', device_hash = null where ip_hash <> '' and created_at < now() - interval '2 days' returning 1`)).rows.length;
-    out.journeyEventsDeleted = (await sql.query(`delete from journey_events where day < current_date - 400 returning 1`)).rows.length;
-    out.revealsPseudonymised = (await sql.query(`update contact_reveals set device_id = null where device_id is not null and created_at < now() - make_interval(days => $1) returning 1`, [r.contactRevealPseudonymiseDays])).rows.length;
+    out.waitlistHashesCleared = await count(sql, `update waitlist set ip_hash = '', device_hash = null where ip_hash <> '' and created_at < now() - interval '2 days' returning 1`);
+    out.journeyEventsDeleted = await count(sql, `delete from journey_events where day < current_date - 400 returning 1`);
+    out.revealsPseudonymised = await count(sql, `update contact_reveals set device_id = null where device_id is not null and created_at < now() - make_interval(days => $1) returning 1`, [r.contactRevealPseudonymiseDays]);
 
     // Website chats where one side deleted their account, quiet for the retention window and not held by an open report.
     const threads = (await many<{ id: string }>(sql,
@@ -228,7 +218,7 @@ export async function runRetention(s: Services): Promise<Record<string, number>>
           and not exists (select 1 from reports rp where rp.status = 'open' and (rp.target_id = t.listing_id or rp.target_id in (select id from messages where thread_id = t.id)))
           and exists (select 1 from messages mm where mm.thread_id = t.id and mm.redacted_at is null)
         limit 500`, [r.deletedUserChatDays])).map((t) => t.id);
-    out.chatMessagesRedacted = threads.length ? (await sql.query(`update messages set body = '', redacted_at = now() where thread_id = any($1::uuid[]) and redacted_at is null returning 1`, [threads])).rows.length : 0;
+    out.chatMessagesRedacted = threads.length ? await count(sql, `update messages set body = '', redacted_at = now() where thread_id = any($1::uuid[]) and redacted_at is null returning 1`, [threads]) : 0;
     if (threads.length) await sql.query(`update quote_requests set notes = null, answer_note = null, redacted_at = now() where thread_id = any($1::uuid[]) and redacted_at is null`, [threads]);
     out.chatThreadsRedacted = threads.length;
 
@@ -259,40 +249,60 @@ export async function runDocumentJobs(s: Services): Promise<number> {
 export interface WorkerLog { info(obj: object, msg: string): void; error(obj: object, msg: string): void }
 const silent: WorkerLog = { info: () => undefined, error: () => undefined };
 
+/** The full worker cycle, and the catch-up run after ordinary requests (not under the id of the request that started it). */
+const WORKER = { prefix: 'worker', route: 'worker', beat: 'worker_cycle', job: 'worker-cycle' };
+const CATCH_UP = { prefix: 'catchup', route: 'catch-up', beat: 'timed_work', job: 'catch-up' };
+
 /**
- * One cycle of background work under its own correlation id (`worker-<uuid>`): events it publishes carry it, its
- * log line and any error report name it, and `ops_heartbeats.worker_cycle` records when it ran and how it went
- * (read by /health/details: an alert fires when the last cycle is over 26 h old).
+ * Runs `work` under its own correlation id (`<prefix>-<uuid>`): events it publishes carry it, its log lines and any
+ * error report name it, and `ops_heartbeats.<beat>` records when it ran and how it went (read by /health/details).
  */
-export async function runWorkerCycle(s: Services, log: WorkerLog = silent) {
-  const cycleId = `worker-${uuidv7()}`;
-  return runWithContext({ correlationId: cycleId, route: 'worker' }, async () => {
+function recorded<T extends { dispatched: number; alerts: number }>(s: Services, { prefix, route, beat, job }: typeof WORKER,
+  work: (cycleId: string) => Promise<T>, done?: (r: T, durationMs: number) => void): Promise<T> {
+  const cycleId = `${prefix}-${uuidv7()}`;
+  return runWithContext({ correlationId: cycleId, route }, async () => {
     const started = Date.now();
+    const record = (detail: Record<string, unknown>) => s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, beat, { cycleId, ...detail }));
     try {
-      await runDocumentJobs(s);
-      // The assistant retrains from platform activity every few hours (it skips itself in between).
-      const assistant = await trainAssistant(s).catch((e) => { s.errors.capture(e, { tags: { job: 'train-assistant' } }); log.error({ err: e, correlationId: cycleId }, 'assistant training failed'); return null; });
-      const expiries = await runExpiries(s);
-      const retention = await runRetention(s);
-      // The weekly library (the only web search): a few keys at a time, at most every few hours.
-      const library = await runLibraryJob(s).catch((e) => { s.errors.capture(e, { tags: { job: 'library' } }); return { failed: 1 }; });
-      // The daily backup of the database and listing photos (gates itself to once a day; photo copies every run).
-      // The design engine's jobs: catalogue, held plan ideas, price check, seller demand, morning summary (each gates itself).
-      const engineJobs = await runEngineJobs(s);
-      const backup = await runBackup(s).catch((e) => { s.errors.capture(e, { tags: { job: 'backup' } }); log.error({ err: e, correlationId: cycleId }, 'backup failed'); return { failed: 1 }; });
-      const alerts = await runSavedSearches(s);
-      const dispatched = await dispatchOutbox(s);
+      const r = await work(cycleId);
       const durationMs = Date.now() - started;
-      await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'worker_cycle', { cycleId, ok: true, durationMs, dispatched, alerts }));
-      // An idle cycle (every 15–30 s on a long-running worker) stays out of the logs.
-      if (dispatched || alerts || durationMs > 5_000) log.info({ correlationId: cycleId, durationMs, dispatched, alerts, expiries, retention }, 'worker cycle');
-      return { cycleId, expiries, retention, alerts, dispatched, assistant, library, backup, engineJobs };
+      await record({ ok: true, durationMs, dispatched: r.dispatched, alerts: r.alerts });
+      done?.(r, durationMs);
+      return r;
     } catch (e) {
-      const durationMs = Date.now() - started;
-      await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'worker_cycle', { cycleId, ok: false, durationMs, error: scrubText(String(e)).slice(0, 300) })).catch(() => undefined);
-      s.errors.capture(e, { correlationId: cycleId, tags: { job: 'worker-cycle' } });
+      await record({ ok: false, durationMs: Date.now() - started, error: scrubText(String(e)).slice(0, 300) }).catch(() => undefined);
+      s.errors.capture(e, { correlationId: cycleId, tags: { job } });
       throw e;
     }
+  });
+}
+
+/** A job whose failure is reported and answered with `failed`, so the rest of the cycle still runs. */
+const guarded = <T, F>(s: Services, job: string, run: () => Promise<T>, failed: F, onError?: (e: unknown) => void) =>
+  run().catch((e) => { s.errors.capture(e, { tags: { job } }); onError?.(e); return failed; });
+
+/** One full cycle of background work, recorded in `ops_heartbeats.worker_cycle` (an alert fires when it is over 26 h old). */
+export async function runWorkerCycle(s: Services, log: WorkerLog = silent) {
+  return recorded(s, WORKER, async (cycleId) => {
+    const logged = (message: string) => (err: unknown) => log.error({ err, correlationId: cycleId }, message);
+    await runDocumentJobs(s);
+    // The assistant retrains from platform activity every few hours (it skips itself in between).
+    const assistant = await guarded(s, 'train-assistant', () => trainAssistant(s), null, logged('assistant training failed'));
+    const expiries = await runExpiries(s);
+    const retention = await runRetention(s);
+    // The weekly library (the only web search): a few keys at a time, at most every few hours.
+    const library = await guarded(s, 'library', () => runLibraryJob(s), { failed: 1 });
+    // The design engine's jobs: catalogue, held plan ideas, price check, seller demand, morning summary (each gates itself).
+    const engineJobs = await runEngineJobs(s);
+    // The daily backup of the database and listing photos (gates itself to once a day; photo copies every run).
+    const backup = await guarded(s, 'backup', () => runBackup(s), { failed: 1 }, logged('backup failed'));
+    const alerts = await runSavedSearches(s);
+    const dispatched = await dispatchOutbox(s);
+    return { cycleId, expiries, retention, alerts, dispatched, assistant, library, backup, engineJobs };
+  }, (r, durationMs) => {
+    // An idle cycle (every 15–30 s on a long-running worker) stays out of the logs.
+    if (!r.dispatched && !r.alerts && durationMs <= 5_000) return;
+    log.info({ correlationId: r.cycleId, durationMs, dispatched: r.dispatched, alerts: r.alerts, expiries: r.expiries, retention: r.retention }, 'worker cycle');
   });
 }
 
@@ -306,29 +316,9 @@ export async function runTimedWork(s: Services) {
   const alerts = await runSavedSearches(s);
   const dispatched = await dispatchOutbox(s);
   // On a serverless host the library job also rides on ordinary requests (it gates itself to every few hours).
-  await runLibraryJob(s).catch((e) => s.errors.capture(e, { tags: { job: 'library' } }));
-  await runBackup(s).catch((e) => s.errors.capture(e, { tags: { job: 'backup' } }));
+  await guarded(s, 'library', () => runLibraryJob(s), undefined);
+  await guarded(s, 'backup', () => runBackup(s), undefined);
   return { expiries, alerts, dispatched };
-}
-
-/**
- * The catch-up run under its own correlation id (`catchup-<uuid>`), not the id of the request that happened to
- * trigger it, and recorded in `ops_heartbeats.timed_work` for /health/details.
- */
-async function runCatchUp(s: Services) {
-  const cycleId = `catchup-${uuidv7()}`;
-  return runWithContext({ correlationId: cycleId, route: 'catch-up' }, async () => {
-    const started = Date.now();
-    try {
-      const r = await runTimedWork(s);
-      await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'timed_work', { cycleId, ok: true, durationMs: Date.now() - started, dispatched: r.dispatched, alerts: r.alerts }));
-      return r;
-    } catch (e) {
-      await s.db.tx({ kind: 'system' }, (sql) => heartbeat(sql, 'timed_work', { cycleId, ok: false, durationMs: Date.now() - started, error: scrubText(String(e)).slice(0, 300) })).catch(() => undefined);
-      s.errors.capture(e, { correlationId: cycleId, tags: { job: 'catch-up' } });
-      throw e;
-    }
-  });
 }
 
 /**
@@ -344,7 +334,7 @@ export function catchUpAfterRequests(s: Services, intervalMs: number, log: (m: s
     if (intervalMs <= 0 || running || now - last < intervalMs) return;
     last = now;
     running = true;
-    inBackground(() => runCatchUp(s).finally(() => { running = false; }), (e) => log('catch-up failed', e));
+    inBackground(() => recorded(s, CATCH_UP, () => runTimedWork(s)).finally(() => { running = false; }), (e) => log('catch-up failed', e));
   };
 }
 

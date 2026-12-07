@@ -3,9 +3,10 @@ import { z } from 'zod';
 import { counterpartVisible, findArea, overallRating, ratingProblems, REVIEW_DIMENSIONS, REVIEW_REMOVAL_KEYS, REVIEW_REMOVAL_REASONS, reviewEligibilityFor, scanText, TRANSACTION_REVIEW_NOTICE, uuidv7, type OrderState, type ReviewRemovalReason, type ReviewSide, STAFF_ACCESS } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { route, type Services } from '../http/route.js';
-import { audit, conflict, forbidden, notFound, notify, publish, unprocessable } from '../platform/platform.js';
-import { orderSide, orgUsers, type OrderSide } from './parties.js';
+import { audit, conflict, forbidden, notify, publish, unprocessable } from '../platform/platform.js';
+import { notifyOrg, orderSide, sideFor, type OrderSide } from './parties.js';
 import { json, type Row } from './rows.js';
+import { idParams, insert, rowOr404 } from './shared.js';
 
 /**
  * Transaction reviews, R3 third slice (spec §13.4). After a completed or terminated order each side reviews the other
@@ -31,15 +32,13 @@ function reviewView(r: Row) {
 
 const canWrite = (side: OrderSide) => side.side === 'provider' || side.canManage;
 
-async function reviewsOf(sql: Sql, orderId: string) {
-  return many<Row>(sql, `select * from transaction_reviews where order_id = $1`, [orderId]);
-}
+const reviewsOf = (sql: Sql, orderId: string) => many<Row>(sql, `select * from transaction_reviews where order_id = $1`, [orderId]);
 
 export function registerTransactionReviews(app: FastifyInstance, s: Services) {
   const cfg = s.pack.reviews;
 
   route(app, s, {
-    method: 'GET', url: '/v1/orders/:id/reviews', auth: 'user', params: z.object({ id: z.uuid() }),
+    method: 'GET', url: '/v1/orders/:id/reviews', auth: 'user', params: idParams,
     handler: async ({ sql, params, user }) => {
       const side = await orderSide(sql, user, params.id);
       const rows = await reviewsOf(sql, side.o.id);
@@ -63,7 +62,7 @@ export function registerTransactionReviews(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/orders/:id/reviews', auth: 'user', params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/orders/:id/reviews', auth: 'user', params: idParams,
     body: z.object({ ratings: z.record(z.string(), z.number().int()), body: z.string().trim().min(cfg.minBodyChars).max(cfg.maxBodyChars) }),
     handler: async ({ sql, params, body, user }) => {
       const side = await orderSide(sql, user, params.id);
@@ -79,13 +78,14 @@ export function registerTransactionReviews(app: FastifyInstance, s: Services) {
       const status = findings.length ? 'pending' : 'published';
       const r = (await one<Row>(sql, `select category_slug, area_code from rfqs where id = $1`, [o.rfq_id]))!;
       const id = uuidv7();
-      await sql.query(`insert into transaction_reviews (id, order_id, project_id, provider_org_id, author_user_id, author_side, category_slug, area_code, ratings, overall, body, status, hold_reasons, window_closes_at)
-          values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13::jsonb, $14)`,
-        [id, o.id, o.project_id, o.provider_org_id, user.id, side.side, r.category_slug, r.area_code, JSON.stringify(body.ratings), overallRating(body.ratings), body.body, status, JSON.stringify(findings), elig.closesAt]);
-      const other = side.side === 'client'
-        ? { users: await orgUsers(sql, o.provider_org_id), link: `/provider/orders/${o.id}#reviews` }
-        : { users: [o.awarded_by], link: `/projects/${o.project_id}/orders/${o.id}#reviews` };
-      await notify(sql, other.users, { kind: 'review', title: `The ${side.side === 'client' ? 'client' : 'supplier'} reviewed your order`, body: 'Leave your own review to see theirs. Reviews close on the date shown on the order.', link: other.link });
+      await insert(sql, 'transaction_reviews', {
+        id, order_id: o.id, project_id: o.project_id, provider_org_id: o.provider_org_id, author_user_id: user.id, author_side: side.side,
+        category_slug: r.category_slug, area_code: r.area_code, 'ratings::jsonb': JSON.stringify(body.ratings), overall: overallRating(body.ratings),
+        body: body.body, status, 'hold_reasons::jsonb': JSON.stringify(findings), window_closes_at: elig.closesAt,
+      });
+      const n = { kind: 'review', title: `The ${side.side === 'client' ? 'client' : 'supplier'} reviewed your order`, body: 'Leave your own review to see theirs. Reviews close on the date shown on the order.' };
+      if (side.side === 'client') await notifyOrg(sql, o.provider_org_id, { ...n, link: `/provider/orders/${o.id}#reviews` });
+      else await notify(sql, [o.awarded_by], { ...n, link: `/projects/${o.project_id}/orders/${o.id}#reviews` });
       await publish(sql, 'TransactionReviewSubmitted', { reviewId: id, orderId: o.id, orgId: o.provider_org_id, side: side.side, held: status === 'pending' });
       await audit(sql, { actorUserId: user.id, action: 'transaction_review.created', targetType: 'TransactionReview', targetId: id, metadata: { orderId: o.id, side: side.side, held: status === 'pending', findings: findings.map((f) => f.code) } });
       return {
@@ -96,12 +96,11 @@ export function registerTransactionReviews(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/transaction-reviews/:id/reply', auth: 'user', params: z.object({ id: z.uuid() }), successStatus: 200,
+    method: 'POST', url: '/v1/transaction-reviews/:id/reply', auth: 'user', params: idParams, successStatus: 200,
     body: z.object({ body: z.string().trim().min(2).max(cfg.maxReplyChars) }),
     handler: async ({ sql, params, body, user }) => {
-      const r = await one<Row>(sql, `select * from transaction_reviews where id = $1`, [params.id]);
-      if (!r) throw notFound('Review');
-      const side = await orderSide(sql, user, r.order_id).catch(() => { throw notFound('Review'); });
+      const r = await rowOr404(sql, 'transaction_reviews', params.id, 'Review');
+      const side = await sideFor(sql, user, r.order_id, 'Review');
       if (side.side === r.author_side) throw forbidden('You cannot reply to your own review.');
       if (!canWrite(side)) throw forbidden();
       if (r.status !== 'published') throw conflict('NOT_PUBLISHED', 'You can reply once the review is published.');
@@ -132,11 +131,10 @@ export function registerTransactionReviews(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/moderation/transaction-reviews/:id/decide', auth: 'staff', staffRoles: STAFF_ACCESS.moderation, systemContext: true, successStatus: 200, params: z.object({ id: z.uuid() }),
+    method: 'POST', url: '/v1/moderation/transaction-reviews/:id/decide', auth: 'staff', staffRoles: STAFF_ACCESS.moderation, systemContext: true, successStatus: 200, params: idParams,
     body: z.object({ publish: z.boolean(), reasonCode: removalReason.optional(), note: z.string().trim().min(3).max(500) }),
     handler: async ({ sql, params, body, user }) => {
-      const r = await one<Row>(sql, `select * from transaction_reviews where id = $1`, [params.id]);
-      if (!r) throw notFound('Review');
+      const r = await rowOr404(sql, 'transaction_reviews', params.id, 'Review');
       const out = await decideTransactionReview(sql, r, user.id, body.publish ? null : body.reasonCode ?? null, body.note);
       await sql.query(`update reports set status = $2, decided_by = $3, decided_at = now(), decision_note = $4 where target_type = 'transaction_review' and target_id = $1 and status = 'open'`,
         [r.id, body.publish ? 'dismissed' : 'actioned', user.id, body.note]);

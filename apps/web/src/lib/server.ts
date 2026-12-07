@@ -1,21 +1,14 @@
 import { cookies, headers } from 'next/headers';
 import { cache } from 'react';
-import { API_ACCESS_HEADERS, API_URL, DEVICE_COOKIE, INTERNAL_SECRET, SESSION_COOKIE } from './env';
-import { clientIp } from './security';
+import { API_ACCESS_HEADERS, API_URL, DEVICE_COOKIE, SESSION_COOKIE } from './env';
+import { clientIp, trustedHeaders } from './security';
 
 export interface ApiResult<T> { status: number; data: T }
 
-/** Headers that let the API trust the end user's IP and device id (it ignores them without the secret). */
+/** The trusted headers for this page request: its client IP, device id and session. */
 export async function forwardHeaders(): Promise<Record<string, string>> {
-  const h = await headers();
   const c = await cookies();
-  const ip = clientIp(h);
-  const out: Record<string, string> = { ...API_ACCESS_HEADERS, 'x-internal-secret': INTERNAL_SECRET, 'x-client-ip': ip };
-  const dev = c.get(DEVICE_COOKIE)?.value;
-  if (dev) out['x-device-id'] = dev;
-  const token = c.get(SESSION_COOKIE)?.value;
-  if (token) out.authorization = `Bearer ${token}`;
-  return out;
+  return trustedHeaders(clientIp(await headers()), c.get(SESSION_COOKIE)?.value, c.get(DEVICE_COOKIE)?.value);
 }
 
 /** Server-side API call for pages. Never throws for HTTP errors; callers decide (notFound, redirect, ...). */

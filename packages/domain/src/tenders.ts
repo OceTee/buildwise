@@ -1,4 +1,5 @@
 import type { CheckType, ComparisonColumn, QuoteState } from './procurement';
+import { DAY_MS, failing, HOUR_MS, plural, r2, r3, unique } from './num';
 
 /**
  * Sealed tenders for trade packages, last slice of Release 3 (spec §10.5, §19.2, D-14). A tender is an RFQ of
@@ -76,21 +77,21 @@ export interface TenderPackage {
 }
 
 export function packageProblems(p: TenderPackage, cfg: TenderConfig, today: string): string[] {
-  const out: string[] = [];
-  if (p.scope.trim().length < 20) out.push('Describe the scope of the package in a few sentences.');
-  if (p.startDate && p.startDate < today) out.push('The start date has passed.');
-  if (p.startDate && p.finishDate && p.finishDate <= p.startDate) out.push('The finish date must be after the start date.');
-  if (p.retentionPct < 0 || p.retentionPct > cfg.maxRetentionPct) out.push(`Retention runs from 0 to ${cfg.maxRetentionPct}%.`);
-  if (p.siteVisitRequired && !p.siteVisitNote) out.push('Say how bidders arrange the site visit.');
-  if (!p.responseFields.length) out.push('Ask for at least one part of the response besides the price.');
-  if (p.responseFields.some((f) => !TENDER_FIELDS[f])) out.push('Unknown response field.');
-  return out;
+  return failing([
+    [p.scope.trim().length < 20, 'Describe the scope of the package in a few sentences.'],
+    [!!p.startDate && p.startDate < today, 'The start date has passed.'],
+    [!!p.startDate && !!p.finishDate && p.finishDate <= p.startDate, 'The finish date must be after the start date.'],
+    [p.retentionPct < 0 || p.retentionPct > cfg.maxRetentionPct, `Retention runs from 0 to ${cfg.maxRetentionPct}%.`],
+    [p.siteVisitRequired && !p.siteVisitNote, 'Say how bidders arrange the site visit.'],
+    [!p.responseFields.length, 'Ask for at least one part of the response besides the price.'],
+    [p.responseFields.some((f) => !TENDER_FIELDS[f]), 'Unknown response field.'],
+  ]);
 }
 
 /** The package as bidders see it: fixed with the tender version it belongs to. */
 export function packageWeeks(p: Pick<TenderPackage, 'startDate' | 'finishDate'>): number | null {
   if (!p.startDate || !p.finishDate) return null;
-  return Math.round((Date.parse(p.finishDate) - Date.parse(p.startDate)) / (7 * 86_400_000));
+  return Math.round((Date.parse(p.finishDate) - Date.parse(p.startDate)) / (7 * DAY_MS));
 }
 
 // ---------------------------------------------------------------- bid response (§10.5 step 3)
@@ -113,29 +114,29 @@ const filled = (s: string | null | undefined, min = 10) => !!s && s.trim().lengt
 
 /** What stops a bid being submitted, beyond the priced lines (`quoteProblems`). */
 export function responseProblems(pkg: Pick<TenderPackage, 'responseFields' | 'siteVisitRequired' | 'finishDate' | 'startDate'>, r: TenderResponse): string[] {
-  const p: string[] = [];
-  const need = new Set(pkg.responseFields);
-  if (need.has('programme') && (!r.programmeWeeks || r.programmeWeeks <= 0 || !r.startDate)) p.push('Give a start date and the programme in weeks.');
-  if (need.has('staffing') && !filled(r.staffing)) p.push('Describe the staffing.');
-  if (need.has('method') && !filled(r.method, 20)) p.push('Write a method statement.');
-  if (need.has('inclusions') && !r.inclusions.length) p.push('List what the price includes.');
-  if (need.has('qualifications') && !filled(r.qualifications)) p.push('Give your qualifications and references.');
-  if (need.has('defects') && !filled(r.defectsTerms, 5)) p.push('State your warranty and defects terms.');
-  if (pkg.siteVisitRequired && !r.siteVisitConfirmed) p.push('Confirm you visited the site.');
-  if (!r.conflict) p.push('Declare whether you have a conflict of interest.');
-  else if (r.conflict.declared && !filled(r.conflict.details, 5)) p.push('Describe the conflict of interest.');
-  return p;
+  const need = (f: TenderField) => pkg.responseFields.includes(f);
+  return failing([
+    [need('programme') && (!r.programmeWeeks || r.programmeWeeks <= 0 || !r.startDate), 'Give a start date and the programme in weeks.'],
+    [need('staffing') && !filled(r.staffing), 'Describe the staffing.'],
+    [need('method') && !filled(r.method, 20), 'Write a method statement.'],
+    [need('inclusions') && !r.inclusions.length, 'List what the price includes.'],
+    [need('qualifications') && !filled(r.qualifications), 'Give your qualifications and references.'],
+    [need('defects') && !filled(r.defectsTerms, 5), 'State your warranty and defects terms.'],
+    [pkg.siteVisitRequired && !r.siteVisitConfirmed, 'Confirm you visited the site.'],
+    [!r.conflict, 'Declare whether you have a conflict of interest.'],
+    [!!r.conflict?.declared && !filled(r.conflict.details, 5), 'Describe the conflict of interest.'],
+  ]);
 }
 
 /** Notes the client sees about a response against the package (not blockers). */
 export function responseNotes(pkg: Pick<TenderPackage, 'startDate' | 'finishDate'>, r: TenderResponse): string[] {
-  const out: string[] = [];
   const weeks = packageWeeks(pkg);
-  if (weeks != null && r.programmeWeeks != null && r.programmeWeeks > weeks) out.push(`Programme of ${r.programmeWeeks} weeks is longer than the ${weeks} weeks allowed.`);
-  if (pkg.startDate && r.startDate && r.startDate > pkg.startDate) out.push(`Starts ${r.startDate}, after the package start of ${pkg.startDate}.`);
-  if (r.exceptions.length) out.push(`${r.exceptions.length} commercial exception${r.exceptions.length === 1 ? '' : 's'}.`);
-  if (r.conflict?.declared) out.push('Declared a conflict of interest.');
-  return out;
+  return failing([
+    [weeks != null && r.programmeWeeks != null && r.programmeWeeks > weeks, `Programme of ${r.programmeWeeks} weeks is longer than the ${weeks} weeks allowed.`],
+    [!!pkg.startDate && !!r.startDate && r.startDate > pkg.startDate, `Starts ${r.startDate}, after the package start of ${pkg.startDate}.`],
+    [r.exceptions.length > 0, `${plural(r.exceptions.length, 'commercial exception')}.`],
+    [!!r.conflict?.declared, 'Declared a conflict of interest.'],
+  ]);
 }
 
 // ---------------------------------------------------------------- sealing (§19.2, D-14)
@@ -214,12 +215,12 @@ export function visibleClarifications(list: Clarification[], v: Viewer) {
 }
 
 export function questionBlocker(deadline: string, cfg: TenderConfig, now: number = Date.now()): string | null {
-  return Date.parse(deadline) - now < cfg.questionCutoffHours * 3_600_000 ? `Questions closed ${cfg.questionCutoffHours} hours before the deadline.` : null;
+  return Date.parse(deadline) - now < cfg.questionCutoffHours * HOUR_MS ? `Questions closed ${cfg.questionCutoffHours} hours before the deadline.` : null;
 }
 
 /** An answer published close to the deadline gives bidders little time; the client is told to consider an extension. */
 export function lateAnswerWarning(deadline: string, cfg: TenderConfig, now: number = Date.now()): string | null {
-  return Date.parse(deadline) - now < cfg.lateAnswerHours * 3_600_000 ? `This answer goes out less than ${cfg.lateAnswerHours} hours before the deadline. Consider extending the deadline so every bidder can take it into account.` : null;
+  return Date.parse(deadline) - now < cfg.lateAnswerHours * HOUR_MS ? `This answer goes out less than ${cfg.lateAnswerHours} hours before the deadline. Consider extending the deadline so every bidder can take it into account.` : null;
 }
 
 // ---------------------------------------------------------------- evaluation (§10.5 step 4)
@@ -238,7 +239,7 @@ export function scoreProblems(scores: { criterion: string; score: number }[], cf
     if (!keys.has(s.criterion)) p.push(`Unknown criterion ${s.criterion}.`);
     if (!Number.isInteger(s.score) || s.score < 0 || s.score > cfg.scoreScale) p.push(`Scores run from 0 to ${cfg.scoreScale}.`);
   }
-  return [...new Set(p)];
+  return unique(p);
 }
 
 /**
@@ -251,18 +252,19 @@ export function evaluateBids(columns: Pick<ComparisonColumn, 'quoteId' | 'provid
   const excluded = declarations.filter((d) => d.conflict).length;
   const usable = scores.filter((s) => counted.has(s.evaluatorId));
   const lf = columns.filter((c) => c.likeForLike);
-  const lowest = lf.length ? lf.reduce((m, c) => (BigInt(c.totals.grossMinor) < m ? BigInt(c.totals.grossMinor) : m), BigInt(lf[0]!.totals.grossMinor)) : null;
+  const gross = (c: (typeof columns)[number]) => BigInt(c.totals.grossMinor);
+  const lowest = lf.length ? lf.map(gross).reduce((m, g) => (g < m ? g : m)) : null;
   const bids: BidEvaluation[] = columns.map((c) => {
-    const priceScore = c.likeForLike && lowest != null && BigInt(c.totals.grossMinor) > 0n ? Math.round((Number(lowest) / Number(BigInt(c.totals.grossMinor))) * 1000) / 1000 : null;
+    const priceScore = c.likeForLike && lowest != null && gross(c) > 0n ? r3(Number(lowest) / Number(gross(c))) : null;
     const criteria = cfg.criteria.map((k) => {
       const mine = usable.filter((s) => s.quoteId === c.quoteId && s.criterion === k.key);
-      return { key: k.key, label: k.label, weight: k.weight, average: mine.length ? Math.round((mine.reduce((a, s) => a + s.score, 0) / mine.length) * 100) / 100 : null, scores: mine.length };
+      return { key: k.key, label: k.label, weight: k.weight, average: mine.length ? r2(mine.reduce((a, s) => a + s.score, 0) / mine.length) : null, scores: mine.length };
     });
     const notes: string[] = [];
     if (!c.likeForLike) notes.push('Does not price the same scope, so it is not scored on price or ranked.');
     if (criteria.some((k) => k.average == null)) notes.push('Not every criterion is scored yet.');
     const total = priceScore != null && criteria.every((k) => k.average != null)
-      ? Math.round((cfg.priceWeight * priceScore + criteria.reduce((a, k) => a + k.weight * (k.average! / cfg.scoreScale), 0)) * 1000) / 1000
+      ? r3(cfg.priceWeight * priceScore + criteria.reduce((a, k) => a + k.weight * (k.average! / cfg.scoreScale), 0))
       : null;
     return { quoteId: c.quoteId, providerName: c.providerName, likeForLike: c.likeForLike, grossMinor: c.totals.grossMinor, priceScore, criteria, total, rank: null, notes };
   });

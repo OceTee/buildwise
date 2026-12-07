@@ -19,7 +19,8 @@
     "check:boundaries": "node scripts/check-module-boundaries.mjs",
     "e2e": "pnpm --filter @bw/e2e e2e",
     "avatars": "pnpm --filter @bw/api exec tsx ../../packages/domain/bench/avatars/run.ts",
-    "selftest": "pnpm --filter @bw/api exec tsx ../../packages/domain/bench/avatars/run.ts 30 20261205 --self-test"
+    "selftest": "pnpm --filter @bw/api exec tsx ../../packages/domain/bench/avatars/run.ts 30 20261205 --self-test",
+    "golden": "pnpm --filter @bw/api exec tsx ../../packages/domain/bench/avatars/run.ts 80 20261204 --golden-check=../../packages/domain/bench/avatars/golden/avatars-80.json && pnpm --filter @bw/api exec tsx ../../packages/domain/bench/avatars/run.ts --sweep 40 1 --golden-check=../../packages/domain/bench/avatars/golden/sweep-40.json"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

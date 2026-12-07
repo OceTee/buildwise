@@ -24,6 +24,7 @@ export function productStateOf(s: Services, code: PaidProductCode): ProductState
   return productState(code, s.pack.monetisation, { paymentsOn: s.config.paymentsOn, enabled: s.config.paidProducts, approvedForTesting: s.config.testApprovedPrices });
 }
 export const productOpen = (s: Services, code: PaidProductCode) => productStateOf(s, code) === 'open';
+const formatted = (s: Services, minor: number) => formatMoney({ amountMinor: String(minor), currency: s.pack.currency }, s.pack.locale);
 
 const STATE_ERROR: Record<Exclude<ProductState, 'open'>, [string, string]> = {
   payments_off: ['PAYMENTS_OFF', 'Kọ́léNest takes no payments during the public beta.'],
@@ -105,13 +106,12 @@ export async function applyProductEvent(sql: Sql, s: Services, evt: CheckoutEven
 function productView(s: Services, code: PaidProductCode, viewer: Actor | null) {
   const def = s.pack.monetisation.products[code];
   const arm: PriceLevel = viewer ? experimentArm(viewer.id, s.pack.monetisation.experimentId) : 'a';
-  const fmt = (minor: number) => formatMoney({ amountMinor: String(minor), currency: s.pack.currency }, s.pack.locale);
   return {
     code, name: def.name, buyer: def.buyer, summary: def.summary, state: productStateOf(s, code), approved: def.approved,
     prices: def.prices.map((p) => {
       const at = priceFor(def, p.key, arm)!;
       // Until the owner approves a price, no number leaves the server.
-      return { key: p.key, label: p.label, billing: p.billing, display: priceLabel(def, p, at.minor, fmt), ...(def.approved ? { amountMinor: String(at.minor), currency: s.pack.currency, from: !!p.from } : {}) };
+      return { key: p.key, label: p.label, billing: p.billing, display: priceLabel(def, p, at.minor, (minor) => formatted(s, minor)), ...(def.approved ? { amountMinor: String(at.minor), currency: s.pack.currency, from: !!p.from } : {}) };
     }),
   };
 }
@@ -185,8 +185,7 @@ export function registerMonetisation(app: FastifyInstance, s: Services) {
         ref, amountMinor: BigInt(net + tax), currency: s.pack.currency, returnUrl: `${s.config.publicWebUrl}/checkout/${ref}`,
         email: buyer?.email ?? `u-${user.id}@${s.config.providers.receiptEmailDomain}`, description: `${def.name}: ${at.price.label}`.slice(0, 200),
       });
-      const fmt = (minor: number) => formatMoney({ amountMinor: String(minor), currency: s.pack.currency }, s.pack.locale);
-      return { id, checkoutRef: ref, checkoutUrl: url, priceLevel: at.level, gross: { amountMinor: String(net + tax), currency: s.pack.currency, display: fmt(net + tax) } };
+      return { id, checkoutRef: ref, checkoutUrl: url, priceLevel: at.level, gross: { amountMinor: String(net + tax), currency: s.pack.currency, display: formatted(s, net + tax) } };
     },
   });
 }

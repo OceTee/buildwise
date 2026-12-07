@@ -6,6 +6,7 @@
  * so paying never moves anyone's score or place. Sponsored slots are a separate, labelled list drawn from the
  * promoted offers (`sponsoredPicks`); they never remove, reorder or rescore an organic entry.
  */
+import { r3 } from './num';
 
 // ---------------------------------------------------------------- configuration (market pack, [Proposed])
 export interface SellerMatchConfig {
@@ -81,7 +82,7 @@ export function rankSellers<T extends SellerOffer>(offers: T[], typicalLineMinor
   const w = cfg.weights;
   const ranked = [...best.values()].map((offer) => {
     const factors = sellerFactors(rankingView(offer), typicalLineMinor, cfg);
-    const score = Math.round((w.distance * factors.distance + w.price * factors.price + w.rating * factors.rating) * 1000) / 1000;
+    const score = r3(w.distance * factors.distance + w.price * factors.price + w.rating * factors.rating);
     return { offer, score, factors };
   });
   const big = Number.MAX_SAFE_INTEGER;

@@ -4,11 +4,16 @@
  * and a lobby lit from the street turn the corner, so no hall runs the length of the building.
  */
 import { BUILDING_TYPES, isHouse } from './building';
-import { ENGINE, type Block, type Design, type DesignBrief, type DesignConfig, type Plot, type Rect, type RoomKind } from './design';
+import { finish } from './design/assemble';
+import { bandLength, layBand } from './design/bands';
+import { roundRect } from './design/geometry';
+import { breakRow, pauseItem, programmeFor } from './design/programme';
+import { siteFrame } from './design/site';
+import type { Block, Design, DesignBrief, DesignConfig, Plot, Rect, RoomKind } from './design/types';
 import { INSTITUTIONAL, institutionalProblems, prisonHall } from './institutional';
 import { r2 } from './num';
 
-type Item = Parameters<typeof ENGINE.layBand>[0][number];
+type Item = Parameters<typeof layBand>[0][number];
 interface Bands { core: Item[]; front: Item[]; rear: Item[]; left: Item[]; right: Item[]; lobby: string }
 /** A wing shorter than this is a bump, not a wing; a court narrower than this is a light well (m). */
 const WING_M = 6, COURT_M = 7;
@@ -16,20 +21,20 @@ const WING_M = 6, COURT_M = 7;
 export function courtPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, form: 'l' | 'u', mirror = false): Design | null {
   const info = BUILDING_TYPES[brief.type];
   if (isHouse(brief.type) || info.noCorridor) return null;
-  const { envelope, fy0 } = ENGINE.siteFrame(plot, brief, cfg); const x0 = envelope.x, Wmax = envelope.w, Hmax = envelope.y + envelope.d - fy0;
-  const P = ENGINE.programmeFor(cfg, brief); if (!P.floors.length || !P.pause) return null;
+  const { envelope, fy0 } = siteFrame(plot, brief, cfg); const x0 = envelope.x, Wmax = envelope.w, Hmax = envelope.y + envelope.d - fy0;
+  const P = programmeFor(cfg, brief); if (!P.floors.length || !P.pause) return null;
   const c = P.corridorM; const D = r2(Math.max(cfg.minBandM, info.bands[0]?.[0] ?? 6, brief.storeys > 1 ? cfg.stair.minRunM : 0)); const T = r2(2 * D + c);
   const u = form === 'u'; const sides = u ? 2 * D + c : D;
   if (Wmax < D + c + COURT_M + (u ? c + D : 0) || Hmax < T + WING_M) return null;
-  const len = (xs: Item[]) => ENGINE.bandLength(xs, D);
+  const len = (xs: Item[]) => bandLength(xs, D);
   const pause = P.pause;
   /** One more lounge across the hall in the middle of a stretch that would run too long as laid out (`lead`: hall before the band). */
   const breakHall = (xs: Item[], length: number, lead: number, across: Item[]): Item[] | null => {
-    const laid = ENGINE.layBand(xs, { a: 0, b: 0, la: r2(length), lb: D }, 'start', cfg, P.filler); const stops = laid.filter((x) => x.item.name === pause);
+    const laid = layBand(xs, { a: 0, b: 0, la: r2(length), lb: D }, 'start', cfg, P.filler); const stops = laid.filter((x) => x.item.name === pause);
     const runs = [-lead, ...stops.map((x) => x.r.a + x.r.la)].map((from, k) => [from, stops[k]?.r.a ?? length] as const).sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]));
     const [from, to] = runs[0]!; if (!prisonHall(to - from, [...xs, ...across].map((i) => i.kind))) return null;
     const at = laid.map((x) => ({ k: xs.indexOf(x.item), off: Math.abs(x.r.a - (from + to) / 2) })).filter((x) => x.k >= (lead ? 0 : 1) && xs[x.k]!.name !== pause && xs[x.k - 1]?.name !== pause).sort((p, q) => p.off - q.off)[0];
-    return at ? [...xs.slice(0, at.k), ENGINE.pauseItem(cfg, pause, true), ...xs.slice(at.k)] : null;
+    return at ? [...xs.slice(0, at.k), pauseItem(cfg, pause, true), ...xs.slice(at.k)] : null;
   };
   const fill = (from: Item[], max: number) => { const out: Item[] = []; for (const x of [...from]) if (len([...out, x]) <= max + 0.01) { out.push(x); from.splice(from.indexOf(x), 1); } return out; };
   /** The floors sorted into the wings when the front wing's rooms may run `span` metres past the corner. */
@@ -43,7 +48,7 @@ export function courtPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, for
       const front = fill(rest, span - Wl);
       const rear = fill(rest, span - c - len(escape)); core.push(...fill(rest, tail));
       const half = Math.ceil(rest.length / 2); const left = u ? rest.slice(0, half) : rest, right = u ? rest.slice(half) : [];
-      out.push({ core, front: ENGINE.breakRow(cfg, front, pause, true), rear: [...ENGINE.breakRow(cfg, rear, pause), ...(u ? [] : escape)], left: ENGINE.breakRow(cfg, left, pause, true), right: [...ENGINE.breakRow(cfg, right, pause, true), ...(u ? escape : [])], lobby: hall?.name ?? pause });
+      out.push({ core, front: breakRow(cfg, front, pause, true), rear: [...breakRow(cfg, rear, pause), ...(u ? [] : escape)], left: breakRow(cfg, left, pause, true), right: [...breakRow(cfg, right, pause, true), ...(u ? escape : [])], lobby: hall?.name ?? pause });
     }
     return out;
   };
@@ -70,17 +75,17 @@ export function courtPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, for
   const blocks: Block[] = [
     { id: 'b1', name: 'Front wing', x: x0, y: fy0, w: r2(D + span + (u ? c : 0)), d: T }, { id: 'b2', name: u ? 'Left wing' : 'Garden wing', x: x0, y: yT, w: r2(D + c), d: wing },
     ...(u ? [{ id: 'b3', name: 'Right wing', x: xr, y: yT, w: r2(c + D), d: wing }] : []),
-  ].map((b) => ({ ...b, ...ENGINE.roundRect(flip(b)), kind: 'house' as const, storeys: floors.length, ridge: b.w >= b.d ? 'x' as const : 'y' as const }));
-  const rooms: Parameters<typeof ENGINE.finish>[6] = [];
+  ].map((b) => ({ ...b, ...roundRect(flip(b)), kind: 'house' as const, storeys: floors.length, ridge: b.w >= b.d ? 'x' as const : 'y' as const }));
+  const rooms: Parameters<typeof finish>[6] = [];
   floors.forEach((f, s) => {
-    const put = (kind: RoomKind, name: string, block: string, r: Rect) => rooms.push({ kind, name, storey: s, block, ...ENGINE.roundRect(flip(r)) });
+    const put = (kind: RoomKind, name: string, block: string, r: Rect) => rooms.push({ kind, name, storey: s, block, ...roundRect(flip(r)) });
     /** The hall beside a band, cut where a lounge of that band reaches across it. */
     const halls = (name: string, block: string, dir: 'x' | 'y', at: number, from: number, to: number, cuts: [number, number][]) => {
       let a = from; for (const [x, w] of [...cuts, [to, 0] as [number, number]]) { if (x - a > 0.3) put('corridor', name, block, dir === 'x' ? { x: a, y: at, w: r2(x - a), d: c } : { x: at, y: a, w: c, d: r2(x - a) }); a = r2(x + w); }
     };
     const band = (items: Item[], block: string, dir: 'x' | 'y', at: number, from: number, length: number, end: 'start' | 'end') => {
       const cuts: [number, number][] = [];
-      for (const x of ENGINE.layBand(items, { a: from, b: at, la: r2(length), lb: D }, end, cfg, P.filler)) {
+      for (const x of layBand(items, { a: from, b: at, la: r2(length), lb: D }, end, cfg, P.filler)) {
         if (x.item.name === pause) { cuts.push([x.r.a, x.r.la]); const b = end === 'end' ? x.r.b : r2(x.r.b - c), w = r2(x.r.lb + c); put('lobby', pause, block, dir === 'x' ? { x: x.r.a, y: b, w: x.r.la, d: w } : { x: b, y: x.r.a, w, d: x.r.la }); continue; }
         put(x.item.kind, x.item.name, block, dir === 'x' ? { x: x.r.a, y: x.r.b, w: x.r.la, d: x.r.lb } : { x: x.r.b, y: x.r.a, w: x.r.lb, d: x.r.la });
         if (x.ensuite) put('ensuite', `${x.item.name} ensuite`, block, dir === 'x' ? { x: x.ensuite.a, y: x.ensuite.b, w: x.ensuite.la, d: x.ensuite.lb } : { x: x.ensuite.b, y: x.ensuite.a, w: x.ensuite.lb, d: x.ensuite.la });
@@ -99,7 +104,7 @@ export function courtPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, for
       halls('Garden hall', 'b3', 'y', xr, yT, r2(yT + wing), band(f.right, 'b3', 'y', r2(xr + c), yT, wing, 'start'));
     }
   });
-  const d = ENGINE.finish(plot, brief, cfg, envelope, {
+  const d = finish(plot, brief, cfg, envelope, {
     key: `${form}-court${mirror ? '-r' : ''}`, name: u ? 'Garden court' : 'Two wings', typology: 'wings',
     blurb: u ? 'Two wings behind the front one enclose a garden court: short halls, lit along their length from the garden, and a lobby at the corner.' : 'Two short wings meet at a lobby and stair on the corner and shelter a garden: the hall of the garden wing is lit all along by it.',
   }, blocks, rooms);

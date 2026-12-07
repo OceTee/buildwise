@@ -39,11 +39,11 @@ const READY_PLOTS: Plot[] = [
 export const catalogueKey = (b: { type: string; storeys: number; bedrooms: number; plotW: number; plotD: number }) =>
   `${b.type}|${b.storeys}|${b.bedrooms}|${b.plotW.toFixed(1)}x${b.plotD.toFixed(1)}`;
 
-async function lastRun(s: Services, name: string): Promise<number | null> {
+/** Whether the job `name` has not run (by its heartbeat) for `everyHours`. */
+async function due(s: Services, name: string, everyHours: number) {
   const r = await s.db.tx({ kind: 'system' }, (sql) => one<{ at: unknown }>(sql, `select at from ops_heartbeats where name = $1`, [name]));
-  return r?.at ? new Date(String(r.at)).getTime() : null;
+  return !r?.at || Date.now() - new Date(String(r.at)).getTime() >= everyHours * HOUR;
 }
-const due = async (s: Services, name: string, everyHours: number) => { const t = await lastRun(s, name); return t === null || Date.now() - t >= everyHours * HOUR; };
 
 /** Pre-solves catalogue pages: the ready pack first, then yesterday's and today's asked-for briefs. */
 export async function runCatalogue(s: Services, opts: { force?: boolean; budgetMs?: number } = {}) {
@@ -83,12 +83,9 @@ export async function releaseHeldPatterns(s: Services): Promise<number> {
   for (const h of held) {
     const raw = typeof h.pattern === 'string' ? JSON.parse(h.pattern) : h.pattern;
     const p: PlanPattern | null = normalisePattern(raw, (raw as PlanPattern)?.source ?? { kind: 'web' });
-    let good = false;
-    if (p) {
-      const key = `mix.${p.arrangement}.a.l.none`;
-      if (recipeFromKey(key)) good = freeDesigns({ widthM: 30.48, depthM: 30.48 }, { ...STARTING_BRIEF, type: 'bungalow', storeys: 1, bedrooms: 3 }, { seed: 3, tries: 30, count: 1, idea: key }).length > 0
-        || freeDesigns({ widthM: 30.48, depthM: 30.48 }, { ...STARTING_BRIEF, type: 'duplex', storeys: 2, bedrooms: 4 }, { seed: 3, tries: 30, count: 1, idea: key }).length > 0;
-    }
+    const key = p && `mix.${p.arrangement}.a.l.none`;
+    const good = !!key && !!recipeFromKey(key) && ([{ type: 'bungalow', storeys: 1, bedrooms: 3 }, { type: 'duplex', storeys: 2, bedrooms: 4 }] as const)
+      .some((b) => freeDesigns({ widthM: 30.48, depthM: 30.48 }, { ...STARTING_BRIEF, ...b }, { seed: 3, tries: 30, count: 1, idea: key }).length > 0);
     await s.db.tx({ kind: 'system' }, (sql) => (good ? sql.query(`update plan_patterns set held = false where id = $1`, [h.id]) : sql.query(`delete from plan_patterns where id = $1`, [h.id])));
     if (good) released++;
   }
@@ -148,8 +145,9 @@ export async function runMorningSummary(s: Services, opts: { force?: boolean; no
     const of = (k: string) => journey.find((j) => j.name === k)?.n ?? 0;
     const waitlist = (await one<{ n: number }>(sql, `select count(*)::int as n from waitlist where created_at >= current_date - 1 and created_at < current_date`))?.n ?? 0;
     const ai = await many<{ kind: string; n: number }>(sql, `select kind, n from ai_usage where day = current_date - 1 order by n desc`);
-    const cat = await one<{ detail: Record<string, any> }>(sql, `select detail from ops_heartbeats where name = 'catalogue'`);
-    const price = await one<{ detail: Record<string, any> }>(sql, `select detail from ops_heartbeats where name = 'price_check'`);
+    const beats = await many<{ name: string; detail: Record<string, any> }>(sql, `select name, detail from ops_heartbeats where name in ('catalogue', 'price_check')`);
+    const cat = beats.find((b) => b.name === 'catalogue');
+    const price = beats.find((b) => b.name === 'price_check');
     const gaps = (cat?.detail?.gaps ?? []) as { key: string; options: number }[];
     return [
       `Yesterday: ${of('design_started')} designs started, ${of('options_seen')} saw options, ${of('design_kept')} chose a design, ${of('materials_list_reached')} reached the materials list, ${of('quote_requested')} asked for quotes; ${of('visit')} visits.`,
@@ -161,8 +159,9 @@ export async function runMorningSummary(s: Services, opts: { force?: boolean; no
     ].join('\n');
   });
   const sent = await s.db.tx({ kind: 'system' }, async (sql) => {
-    let staff = (await many<{ id: string }>(sql, `select id from users where is_staff and staff_role = 'ops_admin' and status = 'active'`)).map((u) => u.id);
-    if (!staff.length) staff = (await many<{ id: string }>(sql, `select id from users where is_staff and status = 'active'`)).map((u) => u.id);
+    const staffWhere = async (extra: string) => (await many<{ id: string }>(sql, `select id from users where is_staff${extra} and status = 'active'`)).map((u) => u.id);
+    let staff = await staffWhere(` and staff_role = 'ops_admin'`);
+    if (!staff.length) staff = await staffWhere('');
     await notify(sql, staff, { kind: 'ops', title: `Morning summary, ${local.toISOString().slice(0, 10)}`, body, link: '/moderation/launch' });
     await heartbeat(sql, 'morning_summary', { ok: true, to: staff.length });
     return staff.length;

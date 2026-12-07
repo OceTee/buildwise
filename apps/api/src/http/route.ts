@@ -82,6 +82,9 @@ export interface RouteDef<B extends ZodType | undefined, Q extends ZodType | und
 /** Public, user-independent answers from the market pack: browsers keep them 5 minutes, shared caches too. */
 export const PUBLIC_PACK_CACHE = 'public, max-age=300, s-maxage=300, stale-while-revalidate=600';
 
+/** The `:id` path parameter most routes take. */
+export const idParams = z.object({ id: z.uuid() });
+
 export const registry: { method: string; url: string; auth: string }[] = [];
 
 // ---------------------------------------------------------------- sessions
@@ -130,9 +133,8 @@ export function staffSessionVerified(s: Services, mfaAt: Date | null): boolean {
 /** Compares secrets without leaking, through timing, how much of a guess was right. */
 export function secretEquals(given: unknown, expected: string): boolean {
   if (typeof given !== 'string' || !expected) return false;
-  const a = createHash('sha256').update(given).digest();
-  const b = createHash('sha256').update(expected).digest();
-  return timingSafeEqual(a, b);
+  const digest = (x: string) => createHash('sha256').update(x).digest();
+  return timingSafeEqual(digest(given), digest(expected));
 }
 
 /**
@@ -160,6 +162,10 @@ export function platformIp(req: FastifyRequest): string {
   }
   return req.ip;
 }
+
+/** A handler's answer that is not JSON: an image, a file or a download, sent as it is. */
+type Raw = { __raw: { contentType: string; body: string | Buffer | NodeJS.ReadableStream; cache?: string } };
+const isRaw = (x: unknown): x is Raw => !!x && typeof x === 'object' && '__raw' in x;
 
 function parse<T extends ZodType | undefined>(schema: T, value: unknown, where: string): Infer<T> {
   if (!schema) return undefined as Infer<T>;
@@ -201,23 +207,26 @@ export function route<B extends ZodType | undefined = undefined, Q extends ZodTy
       const body = parse(def.body as B, req.body, 'body');
       const idem = req.headers['idempotency-key'];
       const idemKey = typeof idem === 'string' && idem.length >= 8 && idem.length <= 200 && user && def.method !== 'GET' ? idem : null;
+      const idemRoute = `${def.method} ${def.url}`;
+      const requestHash = () => sha256(JSON.stringify({ params, body }));
       let status = def.successStatus ?? (def.method === 'POST' ? 201 : 200);
       if (def.systemContext && def.auth === 'user') throw new Error(`systemContext is not allowed on user routes (${def.url})`);
       const ctxKind = user && !def.systemContext ? ({ kind: 'user', userId: user.id, staff: user.isStaff } as const) : ({ kind: 'system' } as const);
       const tx = collectEvents(() => s.db.tx(ctxKind, async (sql) => {
         if (idemKey) {
-          const prior = await one<{ request_hash: string; status: number; body: unknown }>(sql, `select request_hash, status, body from idempotency_keys where user_id = $1 and key = $2 and route = $3`, [user!.id, idemKey, `${def.method} ${def.url}`]);
+          const prior = await one<{ request_hash: string; status: number; body: unknown }>(sql,
+            `select request_hash, status, body from idempotency_keys where user_id = $1 and key = $2 and route = $3`, [user!.id, idemKey, idemRoute]);
           if (prior) {
-            if (prior.request_hash !== sha256(JSON.stringify({ params, body }))) throw new ApiError(422, 'IDEMPOTENCY_KEY_REUSED', 'This idempotency key was used for a different request.');
+            if (prior.request_hash !== requestHash()) throw new ApiError(422, 'IDEMPOTENCY_KEY_REUSED', 'This idempotency key was used for a different request.');
             status = prior.status;
             reply.header('idempotent-replayed', 'true');
             return prior.body;
           }
         }
         const result = await def.handler({ sql, services: s, user: user as any, client, body, query, params, req, reply, status: (c) => { status = c; } });
-        if (idemKey && !(result && typeof result === 'object' && '__raw' in result)) {
+        if (idemKey && !isRaw(result)) {
           await sql.query(`insert into idempotency_keys (user_id, key, route, request_hash, status, body) values ($1, $2, $3, $4, $5, $6::jsonb)`,
-            [user!.id, idemKey, `${def.method} ${def.url}`, sha256(JSON.stringify({ params, body })), status, JSON.stringify(result ?? null)]);
+            [user!.id, idemKey, idemRoute, requestHash(), status, JSON.stringify(result ?? null)]);
         }
         return result;
       }));
@@ -225,8 +234,8 @@ export function route<B extends ZodType | undefined = undefined, Q extends ZodTy
       // Committed: send this request's events now rather than at the next scheduled run.
       if (tx.events.length) s.afterCommit?.(tx.events);
       reply.code(status);
-      if (out && typeof out === 'object' && '__raw' in out) {
-        const raw = (out as { __raw: { contentType: string; body: string | Buffer | NodeJS.ReadableStream; cache?: string } }).__raw;
+      if (isRaw(out)) {
+        const raw = out.__raw;
         reply.header('content-type', raw.contentType);
         reply.header('cache-control', raw.cache ?? 'private, no-store');
         return reply.send(raw.body);

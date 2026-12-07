@@ -1,6 +1,15 @@
 import { listingStatusAt, promotionOnListingChange, remainingAfterPause, uuidv7 } from '@bw/domain';
 import { many, one, type Sql } from '../db/database.js';
-import { audit, notify, publish } from '../platform/platform.js';
+import { audit, notify, publish, type EventType } from '../platform/platform.js';
+
+/** Every member of an organization, billing members included. */
+export async function orgMembers(sql: Sql, orgId: string) {
+  return (await many<{ user_id: string }>(sql, `select user_id from org_members where org_id = $1`, [orgId])).map((m) => m.user_id);
+}
+
+const LISTING_EVENTS: Record<string, EventType | undefined> = {
+  live: 'ListingPublished', rejected: 'ListingRejected', expired: 'ListingExpired', closed: 'ListingClosed', blocked: 'ListingBlocked',
+};
 
 /**
  * Side effects of a listing status change (spec §3.8 "effects of leaving live", §3.13 promotions).
@@ -26,17 +35,20 @@ export async function applyListingStatus(sql: Sql, listingId: string, to: string
     const action = promotionOnListingChange(to, reasonCode);
     for (const p of promos) {
       const remaining = p.status === 'active' && p.active_since ? remainingAfterPause(new Date(String(p.active_since)), p.remaining_seconds, now) : p.remaining_seconds;
+      // The clock stops: paused, credited back to the seller or forfeited, with the time that was left.
+      const stop = (status: 'paused' | 'credited' | 'forfeited') =>
+        sql.query(`update promotion_purchases set status = '${status}', remaining_seconds = $2, active_since = null, ends_at = null where id = $1`, [p.id, remaining]);
       if (action === 'pause') {
         if (p.status === 'active') {
-          await sql.query(`update promotion_purchases set status = 'paused', remaining_seconds = $2, active_since = null, ends_at = null where id = $1`, [p.id, remaining]);
+          await stop('paused');
           await publish(sql, 'PromotionPaused', { purchaseId: p.id, listingId, to });
         }
       } else if (action === 'credit') {
-        await sql.query(`update promotion_purchases set status = 'credited', remaining_seconds = $2, active_since = null, ends_at = null where id = $1`, [p.id, remaining]);
+        await stop('credited');
         await sql.query(`insert into promotion_credits (id, org_id, source_purchase_id, seconds, kind) values ($1, $2, $3, $4, $5)`, [uuidv7(), p.org_id, p.id, remaining, p.kind]);
         await audit(sql, { actorUserId, action: 'promotion.credited', targetType: 'PromotionPurchase', targetId: p.id, metadata: { seconds: remaining, listingStatus: to } });
       } else if (action === 'forfeit') {
-        await sql.query(`update promotion_purchases set status = 'forfeited', remaining_seconds = $2, active_since = null, ends_at = null where id = $1`, [p.id, remaining]);
+        await stop('forfeited');
         await audit(sql, { actorUserId, action: 'promotion.forfeited', targetType: 'PromotionPurchase', targetId: p.id, reason: reasonCode ?? null });
       }
     }
@@ -45,11 +57,11 @@ export async function applyListingStatus(sql: Sql, listingId: string, to: string
   }
 
   await sql.query(`update listings set status = $2, updated_at = now() where id = $1`, [listingId, to]);
-  const members = await many<{ user_id: string }>(sql, `select user_id from org_members where org_id = $1`, [l.seller_org_id]);
-  const evt = to === 'live' ? 'ListingPublished' : to === 'rejected' ? 'ListingRejected' : to === 'expired' ? 'ListingExpired' : to === 'closed' ? 'ListingClosed' : to === 'blocked' ? 'ListingBlocked' : null;
+  const members = await orgMembers(sql, l.seller_org_id);
+  const evt = LISTING_EVENTS[to];
   if (evt) await publish(sql, evt, { listingId, sellerOrgId: l.seller_org_id, reasonCode: reasonCode ?? null });
-  if (to === 'live' && command !== 'renew') await notify(sql, members.map((m) => m.user_id), { kind: 'listing_live', title: 'Your listing is live', body: l.title, link: `/my-ads` });
-  if (to === 'in_review' && actorUserId === null) await notify(sql, members.map((m) => m.user_id), { kind: 'listing_review', title: 'Your listing is being reviewed', body: `${l.title} will be checked by a moderator.`, link: '/my-ads' });
+  if (to === 'live' && command !== 'renew') await notify(sql, members, { kind: 'listing_live', title: 'Your listing is live', body: l.title, link: `/my-ads` });
+  if (to === 'in_review' && actorUserId === null) await notify(sql, members, { kind: 'listing_review', title: 'Your listing is being reviewed', body: `${l.title} will be checked by a moderator.`, link: '/my-ads' });
 }
 
 /**

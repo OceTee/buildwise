@@ -26,7 +26,8 @@ export interface PlanningConfig {
     uncertaintyPct: number;
     solarPerKwpMinor: number; batteryPerKwhMinor: number; inverterPerKwMinor: number;
     acPerUnitMinor: Record<number, number>; boreholeMinor: number; pumpPerHpMinor: number; tankPerLitreMinor: number; heaterPerUnitMinor: number;
-    /** Bathrooms and kitchens cost more per m² than dry rooms. The rate per m² already holds a usual share of them (`share` of the floor); a plan with more or less of them moves the estimate by the difference. */
+    /** Bathrooms and kitchens cost more per m² than dry rooms. The rate per m² already holds a usual share of them (`share` of the floor);
+    a plan with more or less of them moves the estimate by the difference. */
     wetRooms: { share: number; extraPerM2Minor: number }; kitchens: { share: number; extraPerM2Minor: number };
     /** What cladding a square metre of wall costs above painted render, supplied and fixed. */
     claddingExtraPerM2Minor: Partial<Record<MaterialKey, number>>;
@@ -120,21 +121,46 @@ export interface MepConfig {
     discharge: Record<FixtureKind, number>; frequency: { home: number; frequent: number; public: number };
     stacks: { mm: number; maxLps: number }[]; drains: { mm: number; fall: number; maxLps: number }[]; branches: Partial<Record<FixtureKind, number>>;
     maxBranchM: number; chamberSpacingM: number; minDrainFallM: number;
-    septicLPerPerson: number; septicBaseL: number; percolationSPerMm: number; soakawayFactor: number; treatmentPlantPersons: number; boreholeClearanceM: number; septicClearanceM: number;
-    rainMmPerHour: number; gutters: { mm: number; maxLps: number }[]; downpipes: { mm: number; maxLps: number }[]; outletSpacingM: number; pavedRunoff: number; stormMinutes: number;
+    septicLPerPerson: number;
+    septicBaseL: number;
+    percolationSPerMm: number;
+    soakawayFactor: number;
+    treatmentPlantPersons: number;
+    boreholeClearanceM: number;
+    septicClearanceM: number;
+    rainMmPerHour: number;
+    gutters: { mm: number; maxLps: number }[];
+    downpipes: { mm: number; maxLps: number }[];
+    outletSpacingM: number;
+    pavedRunoff: number;
+    stormMinutes: number;
   };
   fire: {
     /** People for escape, m² each, where it differs from the services figure. */
     m2PerPerson: Partial<Record<RoomKind, number>>;
     onewayTravelM: number; travelM: number; exitMmPerPerson: number; oneStairPeople: number; twoStairStoreys: number;
-    detectorM2: { smoke: number; heat: number }; extinguisherM2: number; emergencyM2: number; hoseReelM2: number; hoseReelTankL: number; dryRiserM: number; wetRiserM: number; wetRiserTankL: number; sprinklerM2: number;
+    detectorM2: { smoke: number; heat: number };
+    extinguisherM2: number;
+    emergencyM2: number;
+    hoseReelM2: number;
+    hoseReelTankL: number;
+    dryRiserM: number;
+    wetRiserM: number;
+    wetRiserTankL: number;
+    sprinklerM2: number;
   };
   /** Plant rooms for larger buildings: share of gross floor and least sizes, m². */
   plant: { electricalM2: number; pumpM2: number; generatorM2: number; shaftPctOfFloor: number };
 }
 
 export interface StructureConfig {
-  concreteKnM3: number; finishesKnM2: number; partitionsKnM2: number; pitchedRoofKnM2: number; flatRoofFinishKnM2: number; roofLiveKnM2: number; wallKnM2: number;
+  concreteKnM3: number;
+  finishesKnM2: number;
+  partitionsKnM2: number;
+  pitchedRoofKnM2: number;
+  flatRoofFinishKnM2: number;
+  roofLiveKnM2: number;
+  wallKnM2: number;
   /** Characteristic live load by use, kN/m². */
   liveKnM2: { home: number; office: number; shop: number; classroom: number; assembly: number; storage: number; circulation: number; plant: number };
   loadFactor: { dead: number; live: number };
@@ -445,8 +471,11 @@ export function energyPlan(loadsIn: Load[], solar: SolarOptions, cfg: PlanningCo
   const daily = kwh(loads);
   const byCat = Object.fromEntries((['essential', 'comfort', 'heavy', 'scheduled', 'future'] as LoadCategory[]).map((c) => [c, r2(kwh(loads.filter((l) => l.category === c)))])) as Record<LoadCategory, number>;
   const connectedKw = loads.reduce((s, l) => s + l.watts * l.qty, 0) / 1000;
-  const peakKw = loads.reduce((s, l) => s + (l.watts * l.qty * e.simultaneity[l.category]) / 1000, 0);
-  const surge = loads.reduce((m, l) => Math.max(m, (l.watts * l.surgeFactor) / 1000), 0);
+  // Peak demand: each load by the likelihood of running together; the surge of the biggest motor starting.
+  const peakOf = (ls: Load[]) => ls.reduce((s, l) => s + (l.watts * l.qty * e.simultaneity[l.category]) / 1000, 0);
+  const surgeOf = (ls: Load[]) => ls.reduce((m, l) => Math.max(m, (l.watts * l.surgeFactor) / 1000), 0);
+  const peakKw = peakOf(loads);
+  const surge = surgeOf(loads);
   const steps: CalcStep[] = [
     { label: 'Energy per day', value: r1(daily), unit: 'kWh/day', how: 'Σ watts × quantity × hours of use ÷ 1,000' },
     { label: 'Connected load', value: r1(connectedKw), unit: 'kW', how: 'everything switched on at once (it never is)' },
@@ -463,8 +492,8 @@ export function energyPlan(loadsIn: Load[], solar: SolarOptions, cfg: PlanningCo
     const panels = Math.ceil((arrayKwp * 1000) / e.panelW);
     const usable = (coveredKwh * e.nightShare * Math.max(0.5, solar.autonomyDays)) / e.roundTripEfficiency;
     const nominal = usable / e.batteryDoD;
-    const coveredPeak = covered.reduce((s, l) => s + (l.watts * l.qty * e.simultaneity[l.category]) / 1000, 0);
-    const coveredSurge = covered.reduce((m, l) => Math.max(m, (l.watts * l.surgeFactor) / 1000), 0);
+    const coveredPeak = peakOf(covered);
+    const coveredSurge = surgeOf(covered);
     const inverterKw = pick(e.inverterSizesKw, Math.max(coveredPeak * e.inverterHeadroom, coveredSurge / 2));
     system = {
       coveredKwh: r1(coveredKwh), arrayKwp: r2((panels * e.panelW) / 1000), panels,
@@ -522,7 +551,8 @@ export function budgetPlan(d: Design, input: BudgetInput, systems: { cooling?: R
   // Larger and specialist buildings cost more or less per m² than a home (frames, services, finishes).
   const type = BUILDING_TYPES[d.brief.type];
   const factor = type?.costFactor ?? 1;
-  const floorOf = (ks: RoomKind[]) => d.rooms.reduce((s, r) => s + (ks.includes(r.kind) ? roomArea(d, r) : 0), 0); const fit = c.perM2Minor[input.finish] / c.perM2Minor.standard;
+  const floorOf = (ks: RoomKind[]) => d.rooms.reduce((s, r) => s + (ks.includes(r.kind) ? roomArea(d, r) : 0), 0);
+  const fit = c.perM2Minor[input.finish] / c.perM2Minor.standard;
   // A home's own mix of bathrooms and kitchen against the usual one.
   const mix = isHouse(d.brief.type) && c.wetRooms && c.kitchens ? Math.round(((floorOf(['bathroom', 'ensuite', 'wc']) - c.wetRooms.share * gfa) * c.wetRooms.extraPerM2Minor + (floorOf(['kitchen']) + floorOf(['living-kitchen']) * 0.28 - c.kitchens.share * gfa) * c.kitchens.extraPerM2Minor) * fit) : 0;
   const building = gfa * c.perM2Minor[input.finish] * factor + mix;

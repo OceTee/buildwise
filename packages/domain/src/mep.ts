@@ -9,6 +9,7 @@ import { BUILDING_TYPES, isHouse } from './building';
 import { DEFAULT_MEP_CONFIG, DEFAULT_PLANNING_CONFIG, type Calc, type CompassPoint, type FixtureKind, type MepConfig, type PlanningConfig, type RoomServices, type WaterPlan } from './planning';
 import type { StructurePlan } from './structure';
 import { areaOf as area, listed, plural, r1, r2, sumOf as sum } from './num';
+import { lap } from './geom';
 
 const r0 = Math.round;
 const pick = (sizes: readonly number[], need: number) => sizes.find((s) => s >= need - 1e-9) ?? sizes[sizes.length - 1]!;
@@ -60,7 +61,6 @@ export const facingOf = (side: PlanSide, front: CompassPoint): CompassPoint => C
 const near = (a: number, b: number) => Math.abs(a - b) < 0.03;
 const cx = (r: Room) => r.x + r.w / 2;
 const cy = (r: Room) => r.y + r.d / 2;
-const lap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
 const overlap = (a: { x: number; y: number; w: number; d: number }, b: { x: number; y: number; w: number; d: number }) => lap(a.x, a.x + a.w, b.x, b.x + b.w) * lap(a.y, a.y + a.d, b.y, b.y + b.d);
 const toRect = (r: Room, x: number, y: number) => Math.hypot(Math.max(r.x - x, 0, x - r.x - r.w), Math.max(r.y - y, 0, y - r.y - r.d));
 const sideOf = (r: Room, dir: 'h' | 'v', at: number): PlanSide | null =>
@@ -145,7 +145,8 @@ export interface HvacResult {
   frontFaces: CompassPoint | null; rooms: HvacRoom[]; conditionedM2: number; sumW: number; blockW: number; tons: number; wPerM2: number; freshLps: number;
   system: { kind: HvacSystem; label: string; why: string }; units: { count: number; bySize: { btu: number; qty: number }[] }; inputKw: number;
   ducts: DuctSize[]; extract: ExtractLine[];
-  outdoor: { count: number; positions: { side: PlanSide | 'ledge or roof' | 'plant area'; qty: number }[]; unplaced: string[]; note: string }; condensate: string;
+  outdoor: { count: number; positions: { side: PlanSide | 'ledge or roof' | 'plant area'; qty: number }[]; unplaced: string[]; note: string };
+  condensate: string;
   natural: { rooms: number; ok: number; cross: number; poor: string[] };
 }
 export type HvacPlan = Calc<HvacResult>;
@@ -391,8 +392,11 @@ export interface PlumbingOptions { occupants: number; hotWater: boolean; storage
 export interface PipeLine { what: string; units: number; lps: number; mm: number; speedMs: number; qty: number }
 export interface PlumbingResult {
   fixtures: Record<FixtureKind, number>; loadingUnits: number; peakLps: number; pipes: PipeLine[]; risers: number;
-  tank: { where: 'stand' | 'roof'; heightM: number; groundTankL: number; highTankL: number }; heads: { storey: number; staticM: number; residualM: number; ok: boolean }[];
-  booster: { lps: number; headM: number; kw: number; hp: number; floors: number[] } | null; transfer: { lps: number; headM: number; kw: number; hp: number } | null; pressureZones: number;
+  tank: { where: 'stand' | 'roof'; heightM: number; groundTankL: number; highTankL: number };
+  heads: { storey: number; staticM: number; residualM: number; ok: boolean }[];
+  booster: { lps: number; headM: number; kw: number; hp: number; floors: number[] } | null;
+  transfer: { lps: number; headM: number; kw: number; hp: number } | null;
+  pressureZones: number;
   hotWater: { kind: 'none' | 'point' | 'central'; storageL: number; kw: number; units: number; recoveryLPerHour: number };
 }
 export type PlumbingPlan = Calc<PlumbingResult>;
@@ -517,7 +521,12 @@ export function wetStacks(d: Design, wetRooms: Room[] = d.rooms.filter((r) => ro
 export interface DrainageOptions { occupants: number; borehole: boolean }
 export interface DrainageStack { id: string; x: number; y: number; rooms: string[]; storeys: number[]; dischargeUnits: number; lps: number; mm: number; ventMm: number | null; through: string[] }
 export interface DrainageResult {
-  dischargeUnits: number; peakLps: number; stacks: DrainageStack[]; groundGroups: number; apart: string[]; branches: { fixture: FixtureKind; mm: number; fall: string }[];
+  dischargeUnits: number;
+  peakLps: number;
+  stacks: DrainageStack[];
+  groundGroups: number;
+  apart: string[];
+  branches: { fixture: FixtureKind; mm: number; fall: string }[];
   drain: { mm: number; fall: number; lengthM: number; dropM: number }; chambers: number;
   septic: { persons: number; volumeL: number; soakawayM2: number; openGroundM2: number; treatmentPlant: boolean };
   storm: { roofM2: number; roofLps: number; gutterMm: number; downpipes: number; downpipeMm: number; blocks: { name: string; m2: number; lps: number; downpipes: number }[]; pavedM2: number; pavedLps: number; soakM3: number };
@@ -617,8 +626,14 @@ export interface Circuit { board: string; name: string; kind: CircuitKind; phase
 export interface Board { name: string; qty: number; storey: number; position: string; circuits: number; ways: number; phases: 1 | 3; demandKw: number; mainA: number; feederMm2: number; feederM: number; feederDropPct: number }
 export interface ElectricalResult {
   rooms: RoomElectrical[]; lightingW: number; fittings: number; sockets: number; circuits: Circuit[]; boards: Board[];
-  connectedKw: number; demandKw: number; demandKva: number; supply: { phases: 1 | 3; amps: number; breakerA: number; cableMm2: number; cablesPerPhase: number; transformerKva: number | null };
-  phaseKw: [number, number, number]; imbalancePct: number; earthing: { mainMm2: number; bondingMm2: number; targetOhms: number; notes: string[] }; standby: string;
+  connectedKw: number;
+  demandKw: number;
+  demandKva: number;
+  supply: { phases: 1 | 3; amps: number; breakerA: number; cableMm2: number; cablesPerPhase: number; transformerKva: number | null };
+  phaseKw: [number, number, number];
+  imbalancePct: number;
+  earthing: { mainMm2: number; bondingMm2: number; targetOhms: number; notes: string[] };
+  standby: string;
 }
 export type ElectricalPlan = Calc<ElectricalResult>;
 
@@ -719,7 +734,8 @@ export function electricalPlan(d: Design, opts: Partial<ElectricalOptions> = {},
     };
     // Lights and sockets, floor by floor, in homes; by count on a floor or landlord board.
     for (const s of dwelling ? [...new Set(b.rooms.map((r) => r.storey))].sort((p, q) => p - q) : [b.storey]) {
-      const floor = dwelling ? b.rooms.filter((r) => r.storey === s) : b.rooms; const tag = isHouse(d.brief.type) && d.storeys > 1 || (b.tenant && b.rooms.length > 1) ? `, ${floorName(s)}` : '';
+      const floor = dwelling ? b.rooms.filter((r) => r.storey === s) : b.rooms;
+      const tag = isHouse(d.brief.type) && d.storeys > 1 || (b.tenant && b.rooms.length > 1) ? `, ${floorName(s)}` : '';
       const lit = floor.flatMap((r) => splitRoom(r, byId.get(r.id)!, m));
       const packs: { rooms: Room[]; w: number; n: number }[] = [];
       for (const x of lit) {
@@ -727,7 +743,8 @@ export function electricalPlan(d: Design, opts: Partial<ElectricalOptions> = {},
         if (last && last.n + x.n <= m.lighting.pointsPerCircuit && last.w + x.w <= m.lighting.wattsPerCircuit) { last.n += x.n; last.w += x.w; if (!last.rooms.includes(x.room)) last.rooms.push(x.room); } else packs.push({ rooms: [x.room], w: x.w, n: x.n });
       }
       packs.forEach((p, i) => add(`Lighting ${i + 1}${tag}`, 'lighting', p.rooms, p.w, { breakerA: pick(e.breakersA, Math.max(10, loadAmps(p.w, 1, e.powerFactor, v))), rcd: dwelling }));
-      const kitchens = floor.filter((r) => ['kitchen', 'living-kitchen', 'flat'].includes(r.kind)); const general = floor.filter((r) => !kitchens.includes(r) || r.kind !== 'kitchen').filter((r) => byId.get(r.id)!.sockets);
+      const kitchens = floor.filter((r) => ['kitchen', 'living-kitchen', 'flat'].includes(r.kind));
+      const general = floor.filter((r) => !kitchens.includes(r) || r.kind !== 'kitchen').filter((r) => byId.get(r.id)!.sockets);
       if (dwelling) {
         const ga = sum(general, area); const n = general.length ? Math.max(1, Math.ceil(ga / e.ringAreaM2)) : 0;
         chunk(general, n).forEach((rs, i) => add(`Socket ring ${i + 1}${tag}`, 'sockets', rs, sum(rs, area) * e.smallPowerWPerM2.home, { breakerA: 32, designA: 26, ring: true, rcd: true }));
@@ -854,7 +871,9 @@ function interpolateDown(table: readonly [number, number][], n: number): number 
 export interface FireFloor { storey: number; people: number; stairs: number; stairsNeeded: number; exits: number; travelM: number; limitM: number; ok: boolean }
 export interface FireResult {
   people: number; floors: FireFloor[]; finalExits: { have: number; need: number; widthM: number; widthNeededM: number };
-  detectors: { smoke: number; heat: number; rooms: { name: string; kind: 'smoke' | 'heat'; qty: number }[] }; extinguishers: { water: number; co2: number; blankets: number }; emergencyLights: number;
+  detectors: { smoke: number; heat: number; rooms: { name: string; kind: 'smoke' | 'heat'; qty: number }[] };
+  extinguishers: { water: number; co2: number; blankets: number };
+  emergencyLights: number;
   hoseReels: number; riser: 'none' | 'dry' | 'wet'; tankL: number; sprinklers: boolean; alarm: string; separation: string[];
 }
 export type FirePlan = Calc<FireResult>;
@@ -952,7 +971,9 @@ export function coordinationChecks(d: Design, plans: EngineeringPlans = {}, cfg:
   const offStack = wetUp.filter((r) => !d.rooms.some((x) => x.storey === r.storey - 1 && (roomFixtures(d, x).length > 0 || x.kind === 'store' || x.kind === 'plant') && gapBetween(x, r) < 0.5));
   if (wetUp.length && !offStack.length) add('info', 'Wet rooms', 'Every upstairs wet room sits over or beside a wet room or store below, so pipes can run straight down.');
   if (offStack.length) add('warn', 'Wet rooms', `${listed([...new Set(offStack.map((r) => r.name))], 5)}: no wet room, kitchen or store directly below. Allow a boxed stack and a lowered ceiling for the pipes, or line them up.`);
-  const food: RoomKind[] = ['kitchen', 'dining', 'restaurant', 'living-kitchen']; const dry: RoomKind[] = ['plant']; const rest: RoomKind[] = ['master', 'bedroom'];
+  const food: RoomKind[] = ['kitchen', 'dining', 'restaurant', 'living-kitchen'];
+  const dry: RoomKind[] = ['plant'];
+  const rest: RoomKind[] = ['master', 'bedroom'];
   const over = (kinds: RoomKind[]) => wetUp.map((r) => ({ r, under: below(r).find((x) => kinds.includes(x.kind)) })).filter((x) => x.under);
   const f1 = over(food); const f2 = over(dry); const f3 = over(rest);
   if (f1.length) add('warn', 'Wet over food', `${listed(f1.map((x) => `${x.r.name} over ${x.under!.name}`), 5)}: waterproof the floor, keep every joint outside the room below and box the pipes.`);

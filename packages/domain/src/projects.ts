@@ -1,4 +1,5 @@
 import type { MarketPack } from './market';
+import { DAY_MS } from './num';
 
 /**
  * Projects, intake, readiness, roles and indicative ranges (spec §7, §10.1; MVP spec §4.1, §4.3).
@@ -96,19 +97,16 @@ export interface Brief {
   constraints?: string | null;
 }
 
+type RequiredFor = 'project' | 'indicative' | 'review';
+const INTAKE: [keyof Brief, string, RequiredFor][] = [
+  ['name', 'Project name', 'project'], ['buildingUse', 'Building use', 'project'], ['areaCode', 'Location', 'project'],
+  ['floors', 'Number of floors', 'indicative'], ['grossFloorAreaM2', 'Approximate floor area', 'indicative'], ['finishBand', 'Finish level', 'indicative'],
+  ['siteStatus', 'Site status', 'review'], ['designStage', 'Design stage', 'review'],
+];
+
 /** Fields still missing, in the order the client should answer them. "Not sure" answers count as missing but are allowed. */
-export function intakeMissing(b: Brief): { field: keyof Brief; label: string; requiredFor: 'project' | 'indicative' | 'review' }[] {
-  const out: { field: keyof Brief; label: string; requiredFor: 'project' | 'indicative' | 'review' }[] = [];
-  const add = (field: keyof Brief, label: string, requiredFor: 'project' | 'indicative' | 'review') => out.push({ field, label, requiredFor });
-  if (!b.name) add('name', 'Project name', 'project');
-  if (!b.buildingUse) add('buildingUse', 'Building use', 'project');
-  if (!b.areaCode) add('areaCode', 'Location', 'project');
-  if (!b.floors) add('floors', 'Number of floors', 'indicative');
-  if (!b.grossFloorAreaM2) add('grossFloorAreaM2', 'Approximate floor area', 'indicative');
-  if (!b.finishBand) add('finishBand', 'Finish level', 'indicative');
-  if (!b.siteStatus) add('siteStatus', 'Site status', 'review');
-  if (!b.designStage) add('designStage', 'Design stage', 'review');
-  return out;
+export function intakeMissing(b: Brief): { field: keyof Brief; label: string; requiredFor: RequiredFor }[] {
+  return INTAKE.filter(([field]) => !b[field]).map(([field, label, requiredFor]) => ({ field, label, requiredFor }));
 }
 
 export function classFor(b: Brief, cfg: ProjectConfig): ProjectClassDef | null {
@@ -127,34 +125,28 @@ export interface ReadinessItem { code: string; label: string; status: 'ok' | 'mi
  */
 export function readiness(b: Brief, docs: { drawingCount: number; disciplines: string[] }, cfg: ProjectConfig): { outcome: ReadinessOutcome; items: ReadinessItem[]; explanation: string } {
   const items: ReadinessItem[] = [];
+  const add = (code: string, label: string, status: ReadinessItem['status'], detail: string) => items.push({ code, label, status, detail });
   const cls = classFor(b, cfg);
-  items.push(cls
-    ? { code: 'class', label: 'Supported project type', status: 'ok', detail: cls.label }
-    : { code: 'class', label: 'Supported project type', status: 'missing', detail: 'This building use or number of floors is not supported yet.' });
+  add('class', 'Supported project type', cls ? 'ok' : 'missing', cls?.label ?? 'This building use or number of floors is not supported yet.');
   const site = cfg.siteStatuses.find((s) => s.code === b.siteStatus);
-  items.push(site ? { code: 'site', label: 'Site status', status: site.code === 'unknown' ? 'attention' : 'ok', detail: site.label } : { code: 'site', label: 'Site status', status: 'missing', detail: 'Tell us whether you have a site and access to it.' });
+  add('site', 'Site status', !site ? 'missing' : site.code === 'unknown' ? 'attention' : 'ok', site?.label ?? 'Tell us whether you have a site and access to it.');
   const stage = cfg.designStages.find((s) => s.code === b.designStage);
-  items.push(stage
-    ? { code: 'design', label: 'Design stage', status: stage.measurable ? 'ok' : 'attention', detail: stage.measurable ? stage.label : `${stage.label}: drawings are not yet detailed enough to measure.` }
-    : { code: 'design', label: 'Design stage', status: 'missing', detail: 'Tell us how far the design has got.' });
-  items.push(docs.drawingCount > 0
-    ? { code: 'drawings', label: 'Drawings uploaded', status: 'ok', detail: `${docs.drawingCount} drawing(s)` }
-    : { code: 'drawings', label: 'Drawings uploaded', status: 'missing', detail: 'A reviewed estimate needs drawings to measure.' });
-  const needsStructural = !!cls?.requiresStructuralBeyondFloors && (b.floors ?? 0) > cls.requiresStructuralBeyondFloors;
-  if (needsStructural) {
+  if (!stage) add('design', 'Design stage', 'missing', 'Tell us how far the design has got.');
+  else add('design', 'Design stage', stage.measurable ? 'ok' : 'attention', stage.measurable ? stage.label : `${stage.label}: drawings are not yet detailed enough to measure.`);
+  const drawn = docs.drawingCount > 0;
+  add('drawings', 'Drawings uploaded', drawn ? 'ok' : 'missing', drawn ? `${docs.drawingCount} drawing(s)` : 'A reviewed estimate needs drawings to measure.');
+  if (cls?.requiresStructuralBeyondFloors && (b.floors ?? 0) > cls.requiresStructuralBeyondFloors) {
     const has = docs.disciplines.includes('structural');
-    items.push({ code: 'structural', label: 'Structural drawings', status: has ? 'ok' : 'missing', detail: has ? 'Provided' : `Buildings over ${cls!.requiresStructuralBeyondFloors} floor(s) need structural design by a qualified engineer.` });
+    add('structural', 'Structural drawings', has ? 'ok' : 'missing', has ? 'Provided' : `Buildings over ${cls.requiresStructuralBeyondFloors} floor(s) need structural design by a qualified engineer.`);
   }
-  items.push(b.hasGeotechnical ? { code: 'ground', label: 'Ground investigation', status: 'ok', detail: 'Available' } : { code: 'ground', label: 'Ground investigation', status: 'attention', detail: 'Foundations are priced as a provisional sum until a ground investigation is available.' });
+  if (b.hasGeotechnical) add('ground', 'Ground investigation', 'ok', 'Available');
+  else add('ground', 'Ground investigation', 'attention', 'Foundations are priced as a provisional sum until a ground investigation is available.');
 
-  let outcome: ReadinessOutcome;
-  let explanation: string;
-  if (!cls) { outcome = 'cannot_estimate'; explanation = 'We cannot estimate this type of project responsibly yet.'; }
-  else if (items.some((i) => i.status === 'missing' && ['design', 'drawings', 'structural'].includes(i.code)) || stage?.measurable === false) {
-    outcome = 'needs_professional';
-    explanation = 'An indicative range is available, but a reviewed estimate needs measurable drawings. A designer or engineer may need to complete them first.';
-  } else { outcome = 'can_proceed'; explanation = 'You can request a professionally reviewed estimate.'; }
-  return { outcome, items, explanation };
+  if (!cls) return { outcome: 'cannot_estimate', items, explanation: 'We cannot estimate this type of project responsibly yet.' };
+  if (items.some((i) => i.status === 'missing' && ['design', 'drawings', 'structural'].includes(i.code)) || stage?.measurable === false) {
+    return { outcome: 'needs_professional', items, explanation: 'An indicative range is available, but a reviewed estimate needs measurable drawings. A designer or engineer may need to complete them first.' };
+  }
+  return { outcome: 'can_proceed', items, explanation: 'You can request a professionally reviewed estimate.' };
 }
 
 // ---------------------------------------------------------------- indicative range (§10.1 step 3, MVP §4.3)
@@ -168,9 +160,8 @@ export function indicativeRange(b: Brief, pack: Pick<MarketPack, 'projects'>, no
   if (missing.length) return { ok: false, reason: 'missing_inputs', message: 'Answer these to see a range.', missing };
   const cls = classFor(b, cfg);
   if (!cls) return { ok: false, reason: 'unsupported_class', message: 'We do not have benchmarks for this type of building.' };
-  const region = b.regionCode;
-  const maxAge = cfg.benchmarkMaxAgeDays * 86_400_000;
-  const bm = cfg.benchmarks.find((x) => x.classCode === cls.code && x.regionCode === region && x.finishBand === b.finishBand && now.getTime() - new Date(x.observedAt).getTime() <= maxAge);
+  const maxAge = cfg.benchmarkMaxAgeDays * DAY_MS;
+  const bm = cfg.benchmarks.find((x) => x.classCode === cls.code && x.regionCode === b.regionCode && x.finishBand === b.finishBand && now.getTime() - new Date(x.observedAt).getTime() <= maxAge);
   if (!bm) return { ok: false, reason: 'not_enough_local_data', message: 'Not enough local data to give a range for this location and finish level. You can still request a reviewed estimate.' };
   const area = Number(b.grossFloorAreaM2);
   if (!(area > 0)) return { ok: false, reason: 'missing_inputs', message: 'Enter the approximate floor area.', missing: ['Approximate floor area'] };

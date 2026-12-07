@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { GRANTABLE_STAFF_ROLES, maskPhone, needsSecondApprover, normalizePhone, STAFF_ACCESS, STAFF_ROLE_LABELS, STAFF_ROLES, uuidv7, type StaffRole } from '@bw/domain';
-import { iso, many, one, type Sql } from '../db/database.js';
-import { errorEnvelope, route, type Actor, type Services } from '../http/route.js';
+import { count, iso, many, one, type Sql } from '../db/database.js';
+import { errorEnvelope, idParams, route, type Actor, type Services } from '../http/route.js';
 import { ApiError, audit, conflict, forbidden, notFound, notify, unprocessable } from '../platform/platform.js';
 import { newRecoveryCodes, newTotpSecret, openSecret, otpauthUrl, recoveryCodeHash, sealSecret, totp, verifyTotp } from '../platform/totp.js';
 import { type Row } from './rows.js';
@@ -13,7 +13,17 @@ import { type Row } from './rows.js';
  */
 const MAX_FAILED = 5;
 const LOCK_MINUTES = 15;
+/** The staff-management routes: operations admins, in system context (role changes span accounts). */
+const ADMIN = { auth: 'staff', staffRoles: STAFF_ACCESS.admin, systemContext: true } as const;
+const reasonBody = z.object({ reason: z.string().trim().min(5).max(500) });
+const noteBody = z.object({ note: z.string().trim().max(500).optional() });
 
+/** Ends a person's second-factor enrolment: recovery codes, the secret and every session's verification. */
+async function endMfa(sql: Sql, userId: string) {
+  await sql.query(`delete from staff_recovery_codes where user_id = $1`, [userId]);
+  await sql.query(`delete from staff_mfa where user_id = $1`, [userId]);
+  await sql.query(`update sessions set mfa_at = null where user_id = $1`, [userId]);
+}
 
 /** Grants and revokes need a code entered within the last few minutes (step-up, §19.1 "access elevation"). */
 function requireStepUp(s: Services, user: Actor) {
@@ -23,7 +33,7 @@ function requireStepUp(s: Services, user: Actor) {
 }
 
 async function activeOpsAdmins(sql: Sql, except?: string) {
-  return (await one<{ n: number }>(sql, `select count(*)::int as n from users where is_staff and staff_role = 'ops_admin' and status = 'active' and ($1::uuid is null or id <> $1)`, [except ?? null]))?.n ?? 0;
+  return count(sql, `select count(*)::int as n from users where is_staff and staff_role = 'ops_admin' and status = 'active' and ($1::uuid is null or id <> $1)`, [except ?? null]);
 }
 
 /**
@@ -36,9 +46,7 @@ export async function applyRoleChange(sql: Sql, c: { id: string; targetUserId: s
     await sql.query(`update users set is_staff = true, staff_role = $2 where id = $1`, [c.targetUserId, c.role]);
   } else {
     await sql.query(`update users set is_staff = false, staff_role = null where id = $1`, [c.targetUserId]);
-    await sql.query(`delete from staff_recovery_codes where user_id = $1`, [c.targetUserId]);
-    await sql.query(`delete from staff_mfa where user_id = $1`, [c.targetUserId]);
-    await sql.query(`update sessions set mfa_at = null where user_id = $1`, [c.targetUserId]);
+    await endMfa(sql, c.targetUserId);
   }
   await audit(sql, {
     actorUserId: c.approvedBy ?? c.requestedBy, action: c.action === 'grant' ? 'staff.role_granted' : 'staff.role_revoked', targetType: 'User', targetId: c.targetUserId,
@@ -72,7 +80,7 @@ export function registerStaff(app: FastifyInstance, s: Services) {
       return {
         required: s.config.staffMfa === 'required', enrolled: !!m?.confirmed_at, verified, sessionHours: cfg().mfaSessionHours, stepUpMinutes: cfg().stepUpMinutes,
         lockedUntil: m?.locked_until && new Date(String(m.locked_until)) > new Date() ? iso(m.locked_until) : null,
-        recoveryCodesLeft: m?.confirmed_at ? (await one<{ n: number }>(sql, `select count(*)::int as n from staff_recovery_codes where user_id = $1 and used_at is null`, [user.id]))!.n : 0,
+        recoveryCodesLeft: m?.confirmed_at ? await count(sql, `select count(*)::int as n from staff_recovery_codes where user_id = $1 and used_at is null`, [user.id]) : 0,
         // Development and tests only, like sign-in codes: the current code, so the flow can be used without an app.
         ...(s.config.exposeStaffCode && m ? { devCode: totp(openSecret(s.config.authSecret, m.secret_enc)) } : {}),
       };
@@ -102,12 +110,9 @@ export function registerStaff(app: FastifyInstance, s: Services) {
       const m = await one<Row>(sql, `select * from staff_mfa where user_id = $1 for update`, [user.id]);
       if (!m) throw conflict('NOT_ENROLLED', 'Set up two-step verification first.');
       if (m.locked_until && new Date(String(m.locked_until)) > new Date()) throw new ApiError(429, 'MFA_LOCKED', `Too many wrong codes. Try again after ${LOCK_MINUTES} minutes.`, { retryAfter: LOCK_MINUTES * 60 });
-      let ok = false;
-      let step: number | null = null;
-      if (body.code) {
-        step = verifyTotp(openSecret(s.config.authSecret, m.secret_enc), body.code, Number(m.last_step));
-        ok = step !== null;
-      } else if (m.confirmed_at) {
+      const step = body.code ? verifyTotp(openSecret(s.config.authSecret, m.secret_enc), body.code, Number(m.last_step)) : null;
+      let ok = step !== null;
+      if (!body.code && m.confirmed_at) {
         const hit = await one<{ id: string }>(sql, `select id from staff_recovery_codes where user_id = $1 and code_hash = $2 and used_at is null`, [user.id, recoveryCodeHash(s.config.authSecret, body.recoveryCode!)]);
         if (hit) { await sql.query(`update staff_recovery_codes set used_at = now() where id = $1`, [hit.id]); ok = true; }
       }
@@ -153,7 +158,7 @@ export function registerStaff(app: FastifyInstance, s: Services) {
 
   // ---------------------------------------------------------------- roles (ops_admin only)
   route(app, s, {
-    method: 'GET', url: '/v1/moderation/staff', auth: 'staff', staffRoles: STAFF_ACCESS.admin, systemContext: true,
+    method: 'GET', url: '/v1/moderation/staff', ...ADMIN,
     handler: async ({ sql, user }) => {
       const staff = await many<Row>(sql, `select u.*, m.confirmed_at from users u left join staff_mfa m on m.user_id = u.id where u.is_staff and u.status = 'active' order by u.staff_role, u.display_name`);
       const changes = await many<Row>(sql,
@@ -174,7 +179,7 @@ export function registerStaff(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/moderation/staff/grants', auth: 'staff', staffRoles: STAFF_ACCESS.admin, systemContext: true,
+    method: 'POST', url: '/v1/moderation/staff/grants', ...ADMIN,
     body: z.object({ phone: z.string().min(6).max(24), role: z.enum(GRANTABLE_STAFF_ROLES), reason: z.string().trim().min(5).max(500) }),
     handler: async ({ sql, body, user }) => {
       requireStepUp(s, user);
@@ -209,9 +214,9 @@ export function registerStaff(app: FastifyInstance, s: Services) {
   }
 
   route(app, s, {
-    method: 'POST', url: '/v1/moderation/staff/changes/:id/approve', auth: 'staff', staffRoles: STAFF_ACCESS.admin, systemContext: true, successStatus: 200,
-    params: z.object({ id: z.uuid() }),
-    body: z.object({ note: z.string().trim().max(500).optional() }),
+    method: 'POST', url: '/v1/moderation/staff/changes/:id/approve', ...ADMIN, successStatus: 200,
+    params: idParams,
+    body: noteBody,
     handler: async ({ sql, params, body, user }) => {
       requireStepUp(s, user);
       const c = await pendingChange(sql, params.id);
@@ -226,9 +231,9 @@ export function registerStaff(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/moderation/staff/changes/:id/reject', auth: 'staff', staffRoles: STAFF_ACCESS.admin, systemContext: true, successStatus: 200,
-    params: z.object({ id: z.uuid() }),
-    body: z.object({ note: z.string().trim().max(500).optional() }),
+    method: 'POST', url: '/v1/moderation/staff/changes/:id/reject', ...ADMIN, successStatus: 200,
+    params: idParams,
+    body: noteBody,
     handler: async ({ sql, params, body, user }) => {
       const c = await pendingChange(sql, params.id);
       const next = c.requested_by === user.id ? 'cancelled' : 'rejected';
@@ -239,9 +244,9 @@ export function registerStaff(app: FastifyInstance, s: Services) {
   });
 
   route(app, s, {
-    method: 'POST', url: '/v1/moderation/staff/:userId/revoke', auth: 'staff', staffRoles: STAFF_ACCESS.admin, systemContext: true, successStatus: 200,
+    method: 'POST', url: '/v1/moderation/staff/:userId/revoke', ...ADMIN, successStatus: 200,
     params: z.object({ userId: z.uuid() }),
-    body: z.object({ reason: z.string().trim().min(5).max(500) }),
+    body: reasonBody,
     handler: async ({ sql, params, body, user }) => {
       requireStepUp(s, user);
       if (params.userId === user.id) throw forbidden('You cannot change your own staff role.');
@@ -260,17 +265,15 @@ export function registerStaff(app: FastifyInstance, s: Services) {
 
   // A staff member who lost their device: the next staff sign-in enrols a new authenticator.
   route(app, s, {
-    method: 'POST', url: '/v1/moderation/staff/:userId/mfa-reset', auth: 'staff', staffRoles: STAFF_ACCESS.admin, systemContext: true, successStatus: 200,
+    method: 'POST', url: '/v1/moderation/staff/:userId/mfa-reset', ...ADMIN, successStatus: 200,
     params: z.object({ userId: z.uuid() }),
-    body: z.object({ reason: z.string().trim().min(5).max(500) }),
+    body: reasonBody,
     handler: async ({ sql, params, body, user }) => {
       requireStepUp(s, user);
       if (params.userId === user.id) throw forbidden('Ask another operations admin to reset your own two-step verification.');
       const t = await one<Row>(sql, `select is_staff from users where id = $1`, [params.userId]);
       if (!t?.is_staff) throw notFound('Staff member');
-      await sql.query(`delete from staff_recovery_codes where user_id = $1`, [params.userId]);
-      await sql.query(`delete from staff_mfa where user_id = $1`, [params.userId]);
-      await sql.query(`update sessions set mfa_at = null where user_id = $1`, [params.userId]);
+      await endMfa(sql, params.userId);
       await audit(sql, { actorUserId: user.id, action: 'staff.mfa_reset', targetType: 'User', targetId: params.userId, reason: body.reason });
       return { reset: true };
     },
