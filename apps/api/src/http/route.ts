@@ -24,29 +24,22 @@ export interface Services {
   email: MessageChannel;
   payments: PaymentProvider;
   limiter: RateLimiter;
-  /** Malware scanning of uploaded documents (MALWARE_SCANNER). */
   scanner: Scanner;
   architect: ArchitectProvider;
   builder: BuilderProvider;
-  /** The live brain behind the build assistant (Gemini), with BuildWise's local model as the fallback. */
+  /** The build assistant's live brain (Gemini). */
   brain: BrainProvider;
   render: RenderProvider;
   designer: DesignerProvider;
-  /** Error tracking (Sentry when SENTRY_DSN is set, otherwise nothing is sent). */
   errors: ErrorTracker;
-  /** Dream renders (AI-painted impressions) and Claude checking them against the 3D model. */
   dream: DreamProvider;
   checker: CheckerProvider;
-  /** The waitlist's Google Sheet export (WAITLIST_SHEET_URL); `live: false` forwards nothing. */
   waitlistSheet: WaitlistSheet;
-  /** Called with the ids of the outbox events a request wrote, once its transaction has committed (dispatches them). */
+  /** Dispatches the outbox events a request wrote, once it has committed. */
   afterCommit?: (eventIds: string[]) => void;
 }
 
-/**
- * The signed-in person. `isStaff` and `staffRole` hold only once the session has passed the staff second factor
- * (TOTP, §19.1); until then a staff member acts as an ordinary user and `staffPending` is set.
- */
+/** The signed-in person. `isStaff`/`staffRole` hold only after the staff second factor (§19.1); until then `staffPending`. */
 export interface Actor { id: string; sessionId: string; isStaff: boolean; staffRole: string | null; staffPending?: boolean; mfaAt?: Date | null }
 export interface Client { ip: string; deviceId: string | null }
 
@@ -62,34 +55,38 @@ export interface Ctx<B, Q, P> {
   status(code: number): void;
 }
 
-export interface RouteDef<B extends ZodType | undefined, Q extends ZodType | undefined, P extends ZodType | undefined, A extends 'public' | 'user' | 'staff'> {
-  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
-  url: string;
+type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+type Z = ZodType | undefined;
+type Auth = 'public' | 'user' | 'staff';
+export interface RouteDef<B extends Z, Q extends Z, P extends Z, A extends Auth> extends RouteSpec<B, Q, P, A> { method: Method; url: string }
+export interface RouteSpec<B extends Z, Q extends Z, P extends Z, A extends Auth> {
   auth: A;
   body?: B; query?: Q; params?: P;
   successStatus?: number;
-  /** Largest request body in bytes, when a route takes more than the 1 MiB default (e.g. an image as a data URL). */
+  /** Largest body in bytes, above the 1 MiB default. */
   bodyLimit?: number;
-  /** Run in system context: staff routes that span projects, and public routes that touch no user data (the assistant). */
+  /** System context: staff routes across projects, public routes that touch no user data. */
   systemContext?: boolean;
-  /** A tighter per-IP limit on top of the global one (scraping-prone pages such as search and listings). */
+  /** A tighter per-IP limit on top of the global one. */
   rateLimit?: { bucket: string; perMinute: (c: Config) => number };
-  /** Staff routes: the roles that may call it, from `STAFF_ACCESS` in `@bw/domain` (required with `auth: 'staff'`). */
+  /** Required with `auth: 'staff'`: the roles that may call it (`STAFF_ACCESS`). */
   staffRoles?: readonly StaffRole[];
   handler: (ctx: Ctx<Infer<B>, Infer<Q>, Infer<P>> & { user: A extends 'public' ? Actor | null : Actor }) => Promise<unknown>;
 }
 
-/** Public, user-independent answers from the market pack: browsers keep them 5 minutes, shared caches too. */
+/** A transaction in system context (no row-level security). */
+export const inSystem = <T>(s: Pick<Services, 'db'>, fn: (sql: Sql) => Promise<T>) => s.db.tx({ kind: 'system' }, fn);
+
+/** Public answers from the market pack, cached 5 minutes. */
 export const PUBLIC_PACK_CACHE = 'public, max-age=300, s-maxage=300, stale-while-revalidate=600';
 
-/** The `:id` path parameter most routes take. */
 export const idParams = z.object({ id: z.uuid() });
 
 export const registry: { method: string; url: string; auth: string }[] = [];
 
 // ---------------------------------------------------------------- sessions
 const SESSION_TTL_DAYS = 30;
-/** A session nobody has used for this long stops working, even inside its 30-day lifetime. */
+/** An unused session stops working after this long, even inside its 30-day lifetime. */
 export const SESSION_IDLE_DAYS = 14;
 const key = (s: Services) => new TextEncoder().encode(s.config.authSecret);
 
@@ -107,7 +104,7 @@ async function authenticate(req: FastifyRequest, s: Services): Promise<Actor | n
   } catch {
     throw unauthorized();
   }
-  const row = await s.db.tx({ kind: 'system' }, async (sql) => {
+  const row = await inSystem(s, async (sql) => {
     const r = await one<{ status: string; is_staff: boolean; staff_role: string | null; revoked_at: unknown; mfa_at: unknown; idle: boolean; stale: boolean }>(sql,
       `select u.status, u.is_staff, u.staff_role, se.revoked_at, se.mfa_at,
               se.last_seen_at < now() - make_interval(days => $3) as idle, se.last_seen_at < now() - interval '1 hour' as stale
@@ -116,21 +113,19 @@ async function authenticate(req: FastifyRequest, s: Services): Promise<Actor | n
     if (r && !r.revoked_at && !r.idle && r.stale) await sql.query(`update sessions set last_seen_at = now() where id = $1`, [payload.sid]);
     return r;
   });
-  // Revoked sessions, deleted and suspended accounts stop working immediately (sign-out-everywhere, §3.11); idle ones expire.
+  // Revoked sessions, deleted and suspended accounts stop working immediately (§3.11); idle ones expire.
   if (!row || row.revoked_at || row.idle || row.status !== 'active') throw unauthorized();
-  const mfaAt = row.mfa_at ? new Date(String(row.mfa_at)) : null;
-  const verified = staffSessionVerified(s, mfaAt);
-  const staff = row.is_staff && verified;
+  const mfaAt = row.mfa_at ? new Date(String(row.mfa_at)) : null, verified = staffSessionVerified(s, mfaAt), staff = row.is_staff && verified;
   return { id: payload.sub!, sessionId: String(payload.sid), isStaff: staff, staffRole: staff ? row.staff_role : null, staffPending: row.is_staff && !verified, mfaAt };
 }
 
-/** A staff session counts as staff once its second factor was entered within the pack's window (or MFA is off in development). */
+/** A staff session counts once its second factor was entered within the pack's window (or MFA is off). */
 export function staffSessionVerified(s: Services, mfaAt: Date | null): boolean {
   if (s.config.staffMfa === 'off') return true;
   return !!mfaAt && Date.now() - mfaAt.getTime() < s.pack.privacy.staff.mfaSessionHours * 3_600_000;
 }
 
-/** Compares secrets without leaking, through timing, how much of a guess was right. */
+/** Compares secrets in constant time. */
 export function secretEquals(given: unknown, expected: string): boolean {
   if (typeof given !== 'string' || !expected) return false;
   const digest = (x: string) => createHash('sha256').update(x).digest();
@@ -138,32 +133,27 @@ export function secretEquals(given: unknown, expected: string): boolean {
 }
 
 /**
- * Where a request came from, for rate limits. The web server forwards the end user's IP and device id with a shared
- * secret. Anyone else gets the address the platform saw: on Vercel the edge's own `x-real-ip` /
- * `x-vercel-forwarded-for` (set by Vercel, not by the client), elsewhere the socket. A client-written
- * `x-forwarded-for` is never trusted, so nobody can pick their own rate-limit bucket.
+ * Where a request came from, for rate limits: the web server's forwarded IP and device id (with the shared secret),
+ * else the address the platform saw. A client-written `x-forwarded-for` is never trusted, so nobody picks their bucket.
  */
 export function clientOf(req: FastifyRequest, s: Services): Client {
-  const trusted = secretEquals(req.headers['x-internal-secret'], s.config.internalSecret);
-  const fwdIp = req.headers['x-client-ip'];
-  const dev = req.headers['x-device-id'];
+  const trusted = secretEquals(req.headers['x-internal-secret'], s.config.internalSecret), fwdIp = req.headers['x-client-ip'], dev = req.headers['x-device-id'];
   return {
     ip: trusted && typeof fwdIp === 'string' && fwdIp.length <= 64 ? fwdIp : platformIp(req),
     deviceId: trusted && typeof dev === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(dev) ? dev : null,
   };
 }
 
-/** The client address as the hosting platform saw it (never a header the client wrote). */
+/** The client address as the platform saw it (on Vercel, headers Vercel sets). */
 export function platformIp(req: FastifyRequest): string {
   if (process.env.VERCEL) {
-    const h = req.headers['x-vercel-forwarded-for'] ?? req.headers['x-real-ip'];
-    const v = (Array.isArray(h) ? h[0] : h)?.split(',')[0]?.trim();
+    const h = req.headers['x-vercel-forwarded-for'] ?? req.headers['x-real-ip'], v = (Array.isArray(h) ? h[0] : h)?.split(',')[0]?.trim();
     if (v) return v;
   }
   return req.ip;
 }
 
-/** A handler's answer that is not JSON: an image, a file or a download, sent as it is. */
+/** A handler's answer that is not JSON, sent as it is. */
 type Raw = { __raw: { contentType: string; body: string | Buffer | NodeJS.ReadableStream; cache?: string } };
 const isRaw = (x: unknown): x is Raw => !!x && typeof x === 'object' && '__raw' in x;
 
@@ -174,9 +164,11 @@ function parse<T extends ZodType | undefined>(schema: T, value: unknown, where: 
   return r.data as Infer<T>;
 }
 
-export function route<B extends ZodType | undefined = undefined, Q extends ZodType | undefined = undefined, P extends ZodType | undefined = undefined, A extends 'public' | 'user' | 'staff' = 'public'>(
-  app: FastifyInstance, s: Services, def: RouteDef<B, Q, P, A>,
-) {
+/** `route()` for one module: each route named as "METHOD /url". */
+export const router = (app: FastifyInstance, s: Services) => <B extends Z = undefined, Q extends Z = undefined, P extends Z = undefined, A extends Auth = 'public'>(
+  at: string, def: RouteSpec<B, Q, P, A>) => route(app, s, { ...def, method: at.slice(0, at.indexOf(' ')) as Method, url: at.slice(at.indexOf(' ') + 1) });
+
+export function route<B extends Z = undefined, Q extends Z = undefined, P extends Z = undefined, A extends Auth = 'public'>(app: FastifyInstance, s: Services, def: RouteDef<B, Q, P, A>) {
   if (def.auth === 'staff' && !def.staffRoles?.length) throw new Error(`Staff route ${def.method} ${def.url} must name its staffRoles`);
   registry.push({ method: def.method, url: def.url, auth: def.auth });
   app.route({
@@ -184,8 +176,7 @@ export function route<B extends ZodType | undefined = undefined, Q extends ZodTy
     url: def.url,
     ...(def.bodyLimit ? { bodyLimit: def.bodyLimit } : {}),
     handler: async (req, reply) => {
-      const client = clientOf(req, s);
-      const retry = await s.limiter.hit(`ip:${client.ip}`, s.config.rateLimit.perMinute);
+      const client = clientOf(req, s), retry = await s.limiter.hit(`ip:${client.ip}`, s.config.rateLimit.perMinute);
       const tight = !retry && def.rateLimit ? await s.limiter.hit(`${def.rateLimit.bucket}:${client.ip}`, def.rateLimit.perMinute(s.config)) : 0;
       if (retry || tight) { reply.header('retry-after', String(retry || tight)); throw new ApiError(429, 'RATE_LIMITED', 'Too many requests. Try again shortly.'); }
       // On public routes an expired or revoked token just means "signed out"; elsewhere it is a 401.
@@ -202,13 +193,10 @@ export function route<B extends ZodType | undefined = undefined, Q extends ZodTy
         if (!user!.isStaff) throw forbidden();
         if (!def.staffRoles!.includes(user!.staffRole as StaffRole)) throw forbidden('Your staff role cannot do this.');
       }
-      const params = parse(def.params as P, req.params, 'params');
-      const query = parse(def.query as Q, req.query, 'query');
-      const body = parse(def.body as B, req.body, 'body');
-      const idem = req.headers['idempotency-key'];
+      const params = parse(def.params as P, req.params, 'params'), query = parse(def.query as Q, req.query, 'query');
+      const body = parse(def.body as B, req.body, 'body'), idem = req.headers['idempotency-key'];
       const idemKey = typeof idem === 'string' && idem.length >= 8 && idem.length <= 200 && user && def.method !== 'GET' ? idem : null;
-      const idemRoute = `${def.method} ${def.url}`;
-      const requestHash = () => sha256(JSON.stringify({ params, body }));
+      const idemRoute = `${def.method} ${def.url}`, requestHash = () => sha256(JSON.stringify({ params, body }));
       let status = def.successStatus ?? (def.method === 'POST' ? 201 : 200);
       if (def.systemContext && def.auth === 'user') throw new Error(`systemContext is not allowed on user routes (${def.url})`);
       const ctxKind = user && !def.systemContext ? ({ kind: 'user', userId: user.id, staff: user.isStaff } as const) : ({ kind: 'system' } as const);
@@ -231,7 +219,6 @@ export function route<B extends ZodType | undefined = undefined, Q extends ZodTy
         return result;
       }));
       const out = await tx.run;
-      // Committed: send this request's events now rather than at the next scheduled run.
       if (tx.events.length) s.afterCommit?.(tx.events);
       reply.code(status);
       if (isRaw(out)) {

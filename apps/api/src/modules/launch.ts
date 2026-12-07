@@ -8,16 +8,11 @@ import {
 } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
 import { recordBriefShape } from './engine-jobs.js';
-import { route, type Client, type Services } from '../http/route.js';
-import { audit, badRequest, publish, sha256, tooMany } from '../platform/platform.js';
+import { router, type Client, type Services } from '../http/route.js';
+import { auditAs, badRequest, publish, sha256, tooMany } from '../platform/platform.js';
 import { type Row } from './rows.js';
 
-/**
- * The pre-launch waitlist (`POST /v1/waitlist`, public), anonymous journey analytics (`POST /v1/events`, public) and
- * the owner's launch gate (`/v1/moderation/launch*`, staff area `launch`: operations admins only). Every table is
- * server-only (026), so the public routes write and the staff routes read in system context. Nothing here is shown
- * on a public page.
- */
+/** The waitlist, anonymous journey analytics and the launch gate (ops admins). Every table is server-only, so all runs in system context. */
 
 const hashOf = (s: Services, kind: string, value: string) => sha256(`${s.config.authSecret}:waitlist:${kind}:${value}`);
 
@@ -28,11 +23,7 @@ export function journeySession(s: Services, client: Client, day: string): string
 
 const SHEET_FIELDS = ['role', 'name', 'phone', 'email', 'country', 'state', 'town', 'building', 'land', 'start', 'plan', 'business', 'offers', 'areas', 'channels', 'heard', 'page', 'referrer'] as const;
 
-/**
- * Forwards one sign-up to the Google Sheet (called by the outbox dispatcher for `WaitlistJoined`). True when sent;
- * false when no Sheet is set, the row is gone (removed on request) or was sent before. Throws when the Sheet fails,
- * so the event is retried.
- */
+/** Forwards one sign-up to the Google Sheet: true when sent, false when there is nothing to send; throws so a failure retries. */
 export async function forwardWaitlistRow(s: Services, sql: Sql, id: string): Promise<boolean> {
   if (!s.waitlistSheet.live) return false;
   const r = await one<Row>(sql, `select * from waitlist where id = $1 for update`, [id]);
@@ -42,15 +33,13 @@ export async function forwardWaitlistRow(s: Services, sql: Sql, id: string): Pro
   return true;
 }
 
-const str = (max: number) => z.string().max(max).optional();
-const list = z.union([z.array(z.string().max(80)).max(30), z.string().max(1000)]).optional();
+const str = (max: number) => z.string().max(max).optional(), list = z.union([z.array(z.string().max(80)).max(30), z.string().max(1000)]).optional();
 
 /** Waitlist rows grouped by city: the town as typed, or the state when only that was given (Nigeria). */
 function byCity(rows: { country: string; state: string | null; town: string | null; n: number }[]): LaunchCount[] {
   const out = new Map<string, LaunchCount>();
   for (const r of rows) {
-    const town = (r.town ?? '').replace(/^'/, '').trim();
-    const place = townKey(town) || townKey(r.state);
+    const town = (r.town ?? '').replace(/^'/, '').trim(), place = townKey(town) || townKey(r.state);
     if (!place) continue;
     const label = town ? `${town}${r.state ? `, ${r.state}` : ''}${r.country !== 'Nigeria' ? ` (${r.country})` : ''}` : `${r.state} (state only)`;
     const c = out.get(place);
@@ -67,8 +56,7 @@ async function launchView(s: Services, sql: Sql) {
   const countries = await many<{ country: string; n: number }>(sql, `select country, count(*)::int as n from waitlist where tab = 'builders' group by country`);
   const countryCounts = new Map<string, LaunchCount>();
   for (const c of countries) {
-    const place = targetPlace('builders_country', c.country);
-    const had = countryCounts.get(place);
+    const place = targetPlace('builders_country', c.country), had = countryCounts.get(place);
     if (had) had.n += c.n; else countryCounts.set(place, { place, label: c.country, n: c.n });
   }
   const cities = async (tab: WaitlistTab) => byCity(await many(sql, `select country, state, town, count(*)::int as n from waitlist where tab = $1 group by country, state, town`, [tab]));
@@ -81,9 +69,7 @@ async function launchView(s: Services, sql: Sql) {
        from listings l join organizations o on o.id = l.seller_org_id where l.status = 'live' and l.expires_at > now() and not l.is_test and not o.is_test`);
   const liveCounts = new Map<string, LaunchCount & { founding: number; listings: number }>();
   for (const a of live) {
-    const label = findArea(s.pack, a.area_code)?.label ?? a.area_code;
-    const place = townKey(label);
-    const had = liveCounts.get(place);
+    const label = findArea(s.pack, a.area_code)?.label ?? a.area_code, place = townKey(label), had = liveCounts.get(place);
     if (had) { had.n += a.sellers; had.founding += a.founding; had.listings += a.listings; } else liveCounts.set(place, { place, label, n: a.sellers, founding: a.founding, listings: a.listings });
   }
   const tabTotals = await many<{ tab: string; n: number; flagged: number; week: number }>(sql,
@@ -152,18 +138,17 @@ async function exportCsv(s: Services, sql: Sql, what: (typeof EXPORTS)[number]):
     const rows = await many<Row>(sql, `select to_char(date_trunc('week', created_at), 'YYYY-MM-DD') as week, source, tab, count(*)::int as n from waitlist group by 1, 2, 3 order by 1 desc, 2, 3`);
     return { rows: rows.length, csv: toCsv(['week_starting', 'source', 'tab', 'signups'], rows.map((r) => [r.week, r.source, r.tab, r.n])) };
   }
-  const c = await costs(s, sql, 30);
-  const lines: unknown[][] = c.lines.map((l) => [l.kind, l.calls, l.unitCost ?? 'not set', l.cost ?? 'not counted']);
+  const c = await costs(s, sql, 30), lines: unknown[][] = c.lines.map((l) => [l.kind, l.calls, l.unitCost ?? 'not set', l.cost ?? 'not counted']);
   lines.push(['hosting (prorated)', '', s.config.launchCosts.hostingMonthlyUsd ?? 'not set', c.hosting ?? 'not counted'], ['total', '', '', c.total], ['designs started', c.designsStarted, '', ''], ['per design', '', '', c.perDesign ?? 'no designs']);
   return { rows: lines.length, csv: toCsv([`estimate, last ${c.days} days, USD`, 'calls', 'unit_cost', 'cost'], lines) };
 }
 
-/** The launch gate's staff routes: operations admins only, in system context (every table here is server-only). */
 const STAFF = { auth: 'staff', staffRoles: STAFF_ACCESS.launch, systemContext: true } as const;
 
 export function registerLaunch(app: FastifyInstance, s: Services) {
-  route(app, s, {
-    method: 'POST', url: '/v1/waitlist', auth: 'public', systemContext: true, successStatus: 200,
+  const r = router(app, s);
+  r('POST /v1/waitlist', {
+    auth: 'public', systemContext: true, successStatus: 200,
     body: z.object({
       role: str(20), name: str(500), phone: str(60), email: str(500), country: str(200), state: str(200), town: str(500),
       building: list, land: str(200), start: str(200), plan: str(200), business: str(1000), offers: list, areas: str(1000), channels: list,
@@ -173,9 +158,7 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
       const read = readWaitlistSignup(body, s.pack);
       // A filled hidden field is a bot: answer as if it worked and keep nothing.
       if (read.kind === 'bot') return { ok: true };
-      const lim = s.pack.limits;
-      const ipHash = hashOf(s, 'ip', client.ip);
-      const deviceHash = client.deviceId ? hashOf(s, 'device', client.deviceId) : null;
+      const lim = s.pack.limits, ipHash = hashOf(s, 'ip', client.ip), deviceHash = client.deviceId ? hashOf(s, 'device', client.deviceId) : null;
       const lastHour = async (column: 'ip_hash' | 'device_hash', hash: string) =>
         (await one<{ n: number }>(sql, `select count(*)::int as n from waitlist where ${column} = $1 and created_at > now() - interval '1 hour'`, [hash]))?.n ?? 0;
       if (await lastHour('ip_hash', ipHash) >= lim.waitlistPerIpPerHour) {
@@ -185,10 +168,7 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
         throw tooMany('Thank you. We have had a lot of sign-ups from this device; try again in an hour.', 3600);
       }
       if (read.kind === 'invalid') throw badRequest('VALIDATION_FAILED', read.errors[0]?.message ?? 'Check the form.', read.errors);
-      const e = read.entry;
-      const id = uuidv7();
-      const n = (v: string) => v || null;
-      const inserted = await one<{ id: string }>(sql,
+      const e = read.entry, id = uuidv7(), n = (v: string) => v || null, inserted = await one<{ id: string }>(sql,
         `insert into waitlist (id, tab, role, name, phone, phone_key, email, country, state, town, building, land, start, plan, business, offers, areas, channels, heard, source, page, referrer, flags, consent_at, ip_hash, device_hash)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, now(), $24, $25)
          on conflict (tab, phone_key) do nothing returning id`,
@@ -199,8 +179,8 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/events', auth: 'public', systemContext: true, successStatus: 204,
+  r('POST /v1/events', {
+    auth: 'public', systemContext: true, successStatus: 204,
     rateLimit: { bucket: 'events', perMinute: (c) => c.eventsPerMinute },
     // A design start may carry its brief's shape (numbers and building type only) for the engine's catalogue top-up.
     body: z.object({ name: z.enum(JOURNEY_EVENTS), shape: z.object({ type: z.string().regex(/^[a-z-]{3,20}$/), storeys: z.number().int().min(1).max(10), bedrooms: z.number().int().min(0).max(14), plotW: z.number().positive().max(500), plotD: z.number().positive().max(500) }).optional() }),
@@ -214,13 +194,13 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/moderation/launch', ...STAFF,
+  r('GET /v1/moderation/launch', {
+    ...STAFF,
     handler: async ({ sql }) => launchView(s, sql),
   });
 
-  route(app, s, {
-    method: 'PUT', url: '/v1/moderation/launch/targets', ...STAFF,
+  r('PUT /v1/moderation/launch/targets', {
+    ...STAFF,
     body: z.object({ metric: z.enum(LAUNCH_METRICS), place: z.string().trim().max(80).default(''), target: z.number().int().min(0).max(10_000_000) }),
     handler: async ({ sql, body, user }) => {
       const place = targetPlace(body.metric, body.place);
@@ -228,13 +208,14 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
       if (body.target === 0) await sql.query(`delete from launch_targets where metric = $1 and place = $2`, [body.metric, place]);
       else await sql.query(`insert into launch_targets (metric, place, target, updated_by) values ($1, $2, $3, $4)
           on conflict (metric, place) do update set target = excluded.target, updated_by = excluded.updated_by, updated_at = now()`, [body.metric, place, body.target, user.id]);
-      await audit(sql, { actorUserId: user.id, action: body.target === 0 ? 'launch.target_removed' : 'launch.target_set', targetType: 'launch_target', targetId: `${body.metric}:${place || '(total)'}`, metadata: { metric: body.metric, place, target: body.target, previous: before?.target ?? null } });
+      await auditAs(sql, user.id, body.target === 0 ? 'launch.target_removed' : 'launch.target_set', 'launch_target', `${body.metric}:${place || '(total)'}`,
+        { metric: body.metric, place, target: body.target, previous: before?.target ?? null });
       return { metric: body.metric, place, target: body.target || null };
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/moderation/launch/qs-checks', ...STAFF,
+  r('POST /v1/moderation/launch/qs-checks', {
+    ...STAFF,
     body: z.object({
       checkedBy: z.string().trim().min(2, 'Name the quantity surveyor who checked.').max(120),
       checkedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give the date of the check.'),
@@ -245,30 +226,30 @@ export function registerLaunch(app: FastifyInstance, s: Services) {
       if (Number.isNaN(on.getTime()) || on.getTime() > Date.now() + 86_400_000) throw badRequest('VALIDATION_FAILED', 'Check the form.', [{ path: 'checkedOn', message: 'The check cannot be in the future.' }]);
       const id = uuidv7();
       await sql.query(`insert into launch_qs_checks (id, checked_by, checked_on, scope, recorded_by) values ($1, $2, $3, $4, $5)`, [id, body.checkedBy, body.checkedOn, body.scope || null, user.id]);
-      await audit(sql, { actorUserId: user.id, action: 'launch.qs_check_recorded', targetType: 'launch_qs_check', targetId: id, metadata: { checkedBy: body.checkedBy, checkedOn: body.checkedOn } });
+      await auditAs(sql, user.id, 'launch.qs_check_recorded', 'launch_qs_check', id, { checkedBy: body.checkedBy, checkedOn: body.checkedOn });
       return { id };
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/moderation/launch/waitlist/remove', ...STAFF, successStatus: 200,
+  r('POST /v1/moderation/launch/waitlist/remove', {
+    ...STAFF, successStatus: 200,
     body: z.object({ phone: z.string().max(60), country: z.string().trim().max(60).default('Nigeria') }),
     handler: async ({ sql, body, user }) => {
       const p = waitlistPhone(body.phone, body.country);
       if (!p) throw badRequest('VALIDATION_FAILED', 'Check the form.', [{ path: 'phone', message: 'Enter the number as they gave it.' }]);
       const gone = await many<{ tab: string }>(sql, `delete from waitlist where phone_key = $1 returning tab`, [p.key]);
       // The audit names the number only by a keyed hash.
-      await audit(sql, { actorUserId: user.id, action: 'launch.waitlist_removed', targetType: 'waitlist', targetId: hashOf(s, 'phone', p.key).slice(0, 32), metadata: { removed: gone.length, tabs: gone.map((g) => g.tab) } });
+      await auditAs(sql, user.id, 'launch.waitlist_removed', 'waitlist', hashOf(s, 'phone', p.key).slice(0, 32), { removed: gone.length, tabs: gone.map((g) => g.tab) });
       return { removed: gone.length, sheetConnected: s.waitlistSheet.live };
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/moderation/launch/export', ...STAFF,
+  r('GET /v1/moderation/launch/export', {
+    ...STAFF,
     query: z.object({ what: z.enum(EXPORTS) }),
     handler: async ({ sql, query, user, reply }) => {
       const out = await exportCsv(s, sql, query.what);
-      await audit(sql, { actorUserId: user.id, action: 'launch.exported', targetType: 'launch_export', targetId: query.what, metadata: { rows: out.rows } });
+      await auditAs(sql, user.id, 'launch.exported', 'launch_export', query.what, { rows: out.rows });
       reply.header('content-disposition', `attachment; filename="kolenest-${query.what}-${new Date().toISOString().slice(0, 10)}.csv"`);
       return { __raw: { contentType: 'text/csv; charset=utf-8', body: out.csv } };
     },

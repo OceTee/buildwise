@@ -1,12 +1,10 @@
 import type { CheckType, ComparisonColumn, QuoteState } from './procurement';
-import { DAY_MS, failing, HOUR_MS, plural, r2, r3, unique } from './num';
+import { DAY_MS, failing, HOUR_MS, plural, r2, r3, sumOf, unique } from './num';
 
 /**
- * Sealed tenders for trade packages, last slice of Release 3 (spec §10.5, §19.2, D-14). A tender is an RFQ of
- * kind `tender` (§6: "UI MAY say tender for trade RFQs"): the package (scope, documents, site visit, schedule,
- * conditions, required checks, retention, response template) sits beside the RFQ lines, bids are quote versions
- * with a structured tender response, and nothing about a bid's price is readable until the bids are opened together
- * at the deadline with an opening record. Clarification answers go to every bidder. Values come from `TenderConfig`.
+ * Sealed tenders for trade packages, R3 slice 4 (spec §10.5, §19.2, D-14): an RFQ of kind `tender` with a package beside
+ * its lines; bids are quote versions with a structured response, and no bid price is readable until the bids are opened
+ * together at the deadline with an opening record. Clarification answers go to every bidder.
  */
 
 export type TenderField = 'programme' | 'staffing' | 'method' | 'inclusions' | 'qualifications' | 'defects' | 'exceptions';
@@ -26,20 +24,19 @@ export interface EvaluationCriterion { key: string; label: string; weight: numbe
 export interface TenderConfig {
   minResponseDays: number;
   maxResponseDays: number;
-  /** Bidders may ask questions until this many hours before the deadline. */
+  /** Questions close this many hours before the deadline. */
   questionCutoffHours: number;
-  /** An answer published closer to the deadline than this suggests extending it (shown to the client). */
+  /** An answer closer to the deadline than this suggests extending it. */
   lateAnswerHours: number;
   defaultRetentionPct: number;
   maxRetentionPct: number;
-  /** Fields every response template asks for. */
   defaultResponseFields: TenderField[];
-  /** Price weight plus the qualitative criteria; the weights sum to 1. */
+  /** Price weight plus criteria weights sum to 1. */
   priceWeight: number;
   criteria: EvaluationCriterion[];
   /** Scores run 0..scoreScale. */
   scoreScale: number;
-  /** Fewer opened bids than this and the opening record says competition was limited. */
+  /** Fewer opened bids and competition was limited. */
   minBidsForCompetition: number;
 }
 
@@ -61,7 +58,7 @@ export const DEFAULT_TENDER_CONFIG: TenderConfig = {
   minBidsForCompetition: 2,
 };
 
-// ---------------------------------------------------------------- package (§10.5 step 1)
+// ---- package (§10.5 step 1)
 export interface TenderDocument { revisionId: string; documentId: string; title: string; revision: string; sha256: string | null; type: string | null; fileName: string }
 export interface TenderPackage {
   scope: string;
@@ -88,13 +85,11 @@ export function packageProblems(p: TenderPackage, cfg: TenderConfig, today: stri
   ]);
 }
 
-/** The package as bidders see it: fixed with the tender version it belongs to. */
 export function packageWeeks(p: Pick<TenderPackage, 'startDate' | 'finishDate'>): number | null {
-  if (!p.startDate || !p.finishDate) return null;
-  return Math.round((Date.parse(p.finishDate) - Date.parse(p.startDate)) / (7 * DAY_MS));
+  return !p.startDate || !p.finishDate ? null : Math.round((Date.parse(p.finishDate) - Date.parse(p.startDate)) / (7 * DAY_MS));
 }
 
-// ---------------------------------------------------------------- bid response (§10.5 step 3)
+// ---- bid response (§10.5 step 3)
 export interface TenderResponse {
   startDate: string | null;
   programmeWeeks: number | null;
@@ -105,14 +100,14 @@ export interface TenderResponse {
   defectsTerms: string | null;
   exceptions: string[];
   siteVisitConfirmed: boolean;
-  /** The bidder's own conflict-of-interest declaration (§10.5 step 4). Required. */
+  /** Required (§10.5 step 4). */
   conflict: { declared: boolean; details: string | null } | null;
 }
 export const EMPTY_TENDER_RESPONSE: TenderResponse = { startDate: null, programmeWeeks: null, staffing: null, method: null, inclusions: [], qualifications: null, defectsTerms: null, exceptions: [], siteVisitConfirmed: false, conflict: null };
 
 const filled = (s: string | null | undefined, min = 10) => !!s && s.trim().length >= min;
 
-/** What stops a bid being submitted, beyond the priced lines (`quoteProblems`). */
+/** Beyond `quoteProblems`. */
 export function responseProblems(pkg: Pick<TenderPackage, 'responseFields' | 'siteVisitRequired' | 'finishDate' | 'startDate'>, r: TenderResponse): string[] {
   const need = (f: TenderField) => pkg.responseFields.includes(f);
   return failing([
@@ -128,7 +123,7 @@ export function responseProblems(pkg: Pick<TenderPackage, 'responseFields' | 'si
   ]);
 }
 
-/** Notes the client sees about a response against the package (not blockers). */
+/** Notes, not blockers. */
 export function responseNotes(pkg: Pick<TenderPackage, 'startDate' | 'finishDate'>, r: TenderResponse): string[] {
   const weeks = packageWeeks(pkg);
   return failing([
@@ -139,34 +134,33 @@ export function responseNotes(pkg: Pick<TenderPackage, 'startDate' | 'finishDate
   ]);
 }
 
-// ---------------------------------------------------------------- sealing (§19.2, D-14)
+// ---- sealing (§19.2, D-14)
 export interface SealState { kind: 'rfq' | 'tender'; sealed: boolean; state: string; deadline: string; openedAt: string | null }
 
 /**
- * Whether bid prices are still hidden from the client side. A tender opens only through the opening record at
- * or after the deadline; closing it early is not possible. A sealed RFQ opens at its deadline or when closed.
- * The database applies the same rule in `app_rfq_prices_open` (row-level security).
+ * Whether bid prices are still hidden from the client. A tender opens only through its opening record; a sealed RFQ at
+ * its deadline or when closed. RLS applies the same rule in `app_rfq_prices_open`: keep the two in step.
  */
 export function pricesSealed(r: SealState, now: number = Date.now()): boolean {
-  if (r.kind === 'tender') return !r.openedAt;
-  return r.sealed && r.state === 'published' && Date.parse(r.deadline) > now;
+  return r.kind === 'tender' ? !r.openedAt : r.sealed && r.state === 'published' && Date.parse(r.deadline) > now;
 }
 
 /** A bidder withdraws or replaces a bid only before the deadline (§10.5); RFQ quotes follow the RFQ rules. */
 export function withdrawalBlocker(r: Pick<SealState, 'kind' | 'deadline' | 'state'>, now: number = Date.now()): string | null {
-  if (r.kind === 'tender') return r.state === 'published' && Date.parse(r.deadline) > now ? null : 'Bids can only be withdrawn before the deadline.';
-  return ['published', 'closed'].includes(r.state) ? null : 'This request has been decided.';
+  return r.kind === 'tender'
+    ? r.state === 'published' && Date.parse(r.deadline) > now ? null : 'Bids can only be withdrawn before the deadline.'
+    : ['published', 'closed'].includes(r.state) ? null : 'This request has been decided.';
 }
 
 export function openingBlocker(r: SealState, now: number = Date.now()): string | null {
-  if (r.kind !== 'tender') return 'Only tenders have a bid opening.';
-  if (r.openedAt) return 'The bids were already opened.';
-  if (r.state !== 'published') return 'This tender is not open.';
-  if (Date.parse(r.deadline) > now) return 'Bids stay sealed until the deadline.';
-  return null;
+  return r.kind !== 'tender' ? 'Only tenders have a bid opening.'
+    : r.openedAt ? 'The bids were already opened.'
+    : r.state !== 'published' ? 'This tender is not open.'
+    : Date.parse(r.deadline) > now ? 'Bids stay sealed until the deadline.'
+    : null;
 }
 
-// ---------------------------------------------------------------- opening record
+// ---- opening record
 export interface BidAtOpening {
   quoteId: string; versionId: string | null; versionNumber: number | null; providerOrgId: string; providerName: string;
   state: QuoteState | 'none' | 'declined'; submittedAt: string | null; snapshotHash: string | null; grossMinor: string | null;
@@ -183,9 +177,8 @@ export interface OpeningRecord {
 }
 
 /**
- * The bid opening register: every bid live at the deadline, in submission order, with the hash of what was
- * submitted. Withdrawn, declined and silent invitees are listed by name only. The API hashes the record and
- * writes it once; prices become readable after it exists.
+ * The bid opening register: every bid live at the deadline in submission order with its hash; withdrawn, declined and
+ * silent invitees by name only. The API hashes and writes it once; prices become readable after it exists.
  */
 export function openingRecord(input: { rfqId: string; reference: string; deadline: string; openedAt: string; openedBy: 'system' | string; bids: BidAtOpening[] }, cfg: TenderConfig): OpeningRecord {
   const live = input.bids.filter((b) => (b.state === 'submitted' || b.state === 'needs_revision') && b.versionId && b.submittedAt && b.submittedAt <= input.deadline)
@@ -203,7 +196,7 @@ export function openingRecord(input: { rfqId: string; reference: string; deadlin
   };
 }
 
-// ---------------------------------------------------------------- clarifications shared with every bidder (§10.5 step 5)
+// ---- clarifications (§10.5 step 5)
 export interface Clarification { id: string; askedByOrgId: string | null; question: string; answer: string | null; answeredAt: string | null; createdAt: string }
 export type Viewer = { side: 'client' } | { side: 'provider'; orgId: string };
 
@@ -218,12 +211,11 @@ export function questionBlocker(deadline: string, cfg: TenderConfig, now: number
   return Date.parse(deadline) - now < cfg.questionCutoffHours * HOUR_MS ? `Questions closed ${cfg.questionCutoffHours} hours before the deadline.` : null;
 }
 
-/** An answer published close to the deadline gives bidders little time; the client is told to consider an extension. */
 export function lateAnswerWarning(deadline: string, cfg: TenderConfig, now: number = Date.now()): string | null {
   return Date.parse(deadline) - now < cfg.lateAnswerHours * HOUR_MS ? `This answer goes out less than ${cfg.lateAnswerHours} hours before the deadline. Consider extending the deadline so every bidder can take it into account.` : null;
 }
 
-// ---------------------------------------------------------------- evaluation (§10.5 step 4)
+// ---- evaluation (§10.5 step 4)
 export interface EvaluationScore { evaluatorId: string; quoteId: string; criterion: string; score: number }
 export interface EvaluatorDeclaration { evaluatorId: string; conflict: boolean }
 export interface BidEvaluation {
@@ -233,23 +225,19 @@ export interface BidEvaluation {
 }
 
 export function scoreProblems(scores: { criterion: string; score: number }[], cfg: TenderConfig): string[] {
-  const keys = new Set(cfg.criteria.map((c) => c.key));
-  const p: string[] = [];
-  for (const s of scores) {
-    if (!keys.has(s.criterion)) p.push(`Unknown criterion ${s.criterion}.`);
-    if (!Number.isInteger(s.score) || s.score < 0 || s.score > cfg.scoreScale) p.push(`Scores run from 0 to ${cfg.scoreScale}.`);
-  }
-  return unique(p);
+  return unique(scores.flatMap((s) => failing([
+    [!cfg.criteria.some((c) => c.key === s.criterion), `Unknown criterion ${s.criterion}.`],
+    [!Number.isInteger(s.score) || s.score < 0 || s.score > cfg.scoreScale, `Scores run from 0 to ${cfg.scoreScale}.`],
+  ])));
 }
 
 /**
- * Normalised price plus qualitative scores. Price is scored only among like-for-like bids (lowest gross / gross);
- * a bid that does not price the same scope gets no price score and no total, so it is never ranked against the
- * others on a misleading figure. Evaluators who declared a conflict are left out; nobody scores without declaring.
+ * Normalised price plus qualitative scores. Price is scored only among like-for-like bids (lowest gross / gross); any
+ * other bid gets no price score or total, so it is never ranked on a misleading figure. Evaluators who declared a
+ * conflict are left out; nobody scores without declaring.
  */
 export function evaluateBids(columns: Pick<ComparisonColumn, 'quoteId' | 'providerName' | 'likeForLike' | 'totals'>[], scores: EvaluationScore[], declarations: EvaluatorDeclaration[], cfg: TenderConfig): { bids: BidEvaluation[]; evaluators: number; excluded: number; note: string } {
   const counted = new Set(declarations.filter((d) => !d.conflict).map((d) => d.evaluatorId));
-  const excluded = declarations.filter((d) => d.conflict).length;
   const usable = scores.filter((s) => counted.has(s.evaluatorId));
   const lf = columns.filter((c) => c.likeForLike);
   const gross = (c: (typeof columns)[number]) => BigInt(c.totals.grossMinor);
@@ -258,22 +246,20 @@ export function evaluateBids(columns: Pick<ComparisonColumn, 'quoteId' | 'provid
     const priceScore = c.likeForLike && lowest != null && gross(c) > 0n ? r3(Number(lowest) / Number(gross(c))) : null;
     const criteria = cfg.criteria.map((k) => {
       const mine = usable.filter((s) => s.quoteId === c.quoteId && s.criterion === k.key);
-      return { key: k.key, label: k.label, weight: k.weight, average: mine.length ? r2(mine.reduce((a, s) => a + s.score, 0) / mine.length) : null, scores: mine.length };
+      return { key: k.key, label: k.label, weight: k.weight, average: mine.length ? r2(sumOf(mine, (s) => s.score) / mine.length) : null, scores: mine.length };
     });
-    const notes: string[] = [];
-    if (!c.likeForLike) notes.push('Does not price the same scope, so it is not scored on price or ranked.');
-    if (criteria.some((k) => k.average == null)) notes.push('Not every criterion is scored yet.');
-    const total = priceScore != null && criteria.every((k) => k.average != null)
-      ? r3(cfg.priceWeight * priceScore + criteria.reduce((a, k) => a + k.weight * (k.average! / cfg.scoreScale), 0))
-      : null;
-    return { quoteId: c.quoteId, providerName: c.providerName, likeForLike: c.likeForLike, grossMinor: c.totals.grossMinor, priceScore, criteria, total, rank: null, notes };
+    const unscored = criteria.some((k) => k.average == null);
+    return {
+      quoteId: c.quoteId, providerName: c.providerName, likeForLike: c.likeForLike, grossMinor: c.totals.grossMinor, priceScore, criteria,
+      total: priceScore != null && !unscored ? r3(cfg.priceWeight * priceScore + sumOf(criteria, (k) => k.weight * (k.average! / cfg.scoreScale))) : null,
+      rank: null,
+      notes: failing([[!c.likeForLike, 'Does not price the same scope, so it is not scored on price or ranked.'], [unscored, 'Not every criterion is scored yet.']]),
+    };
   });
   const ranked = bids.filter((b) => b.total != null).sort((a, b) => b.total! - a.total! || a.providerName.localeCompare(b.providerName));
   ranked.forEach((b, i) => { b.rank = i + 1; });
   const note = !counted.size ? 'No evaluator has declared their interests yet, so no scores count.' : ranked.length < bids.length ? `${ranked.length} of ${bids.length} bids have a total; the rest are missing scores or do not price the same scope.` : 'Every bid is scored on price and quality.';
-  return { bids, evaluators: counted.size, excluded, note };
+  return { bids, evaluators: counted.size, excluded: declarations.filter((d) => d.conflict).length, note };
 }
 
-export function criteriaWeightsValid(cfg: TenderConfig): boolean {
-  return Math.abs(cfg.priceWeight + cfg.criteria.reduce((a, c) => a + c.weight, 0) - 1) < 1e-9;
-}
+export const criteriaWeightsValid = (cfg: TenderConfig) => Math.abs(cfg.priceWeight + sumOf(cfg.criteria, (c) => c.weight) - 1) < 1e-9;

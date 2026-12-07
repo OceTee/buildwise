@@ -1,10 +1,7 @@
 /** Busy or failing models: try the next one in the chain. */
 const RETRY_NEXT = new Set([429, 500, 502, 503, 504]);
 
-/**
- * One call to a model's API, and its JSON answer. Null when it did not answer; `retry` says another model may.
- * Keys, prompts and images are never logged: warnings carry the name, the HTTP status and the error code only.
- */
+/** One call to a model's API: its JSON answer, or null (`retry`: another model may answer). Only names, statuses and codes are logged. */
 export async function askModel(o: { name: string; url: string; headers: Record<string, string>; body: BodyInit; timeoutMs: number; fetch: typeof globalThis.fetch; warn: (m: string) => void }): Promise<{ body: any; retry: false } | { body: null; retry: boolean }> {
   let res: Response;
   try {
@@ -40,7 +37,7 @@ export const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 export const OPENAI_BASE = 'https://api.openai.com/v1';
 export const geminiHeaders = (apiKey: string) => ({ 'x-goog-api-key': apiKey, 'content-type': 'application/json' });
 
-/** What every model adapter takes with defaults filled in: the fetch, the base URL (no trailing slash), the warning sink. */
+/** A model adapter's settings with defaults filled in. */
 export function apiOf(cfg: Pick<ModelSettings, 'fetch' | 'baseUrl' | 'warn'>, defaultBase: string) {
   return { fetch: cfg.fetch ?? globalThis.fetch, base: (cfg.baseUrl ?? defaultBase).replace(/\/$/, ''), warn: cfg.warn ?? ((m: string) => console.warn(m)) };
 }

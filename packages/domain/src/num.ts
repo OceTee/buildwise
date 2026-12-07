@@ -15,3 +15,13 @@ export const HOUR_MS = 3_600_000;
 export const DAY_MS = 86_400_000;
 /** The messages whose condition holds, in order: a validation table of `[problem?, message]` rows. */
 export const failing = (checks: [boolean, string][]) => checks.filter(([bad]) => bad).map(([, message]) => message);
+/** A worked step of a calculation (`CalcStep`), keys in their usual order. */
+export const step = (label: string, value: number, unit: string, how: string) => ({ label, value, unit, how });
+/** Adds to a running total in a map. */
+export const bump = <K>(m: Map<K, number>, k: K, by = 1) => m.set(k, (m.get(k) ?? 0) + by);
+/** Appends to a list in a map, starting the list at the first value. */
+export const pushTo = <K, V>(m: Map<K, V[]>, k: K, v: V) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); return m; };
+/** Takes the first match out of a list, or null. */
+export const takeOut = <T>(xs: T[], pred: (x: T) => boolean): T | null => { const i = xs.findIndex(pred); return i >= 0 ? xs.splice(i, 1)[0]! : null; };
+/** Removes an item from a list: `splice(indexOf)`, so the item must be in it. */
+export const dropFrom = <T>(xs: T[], x: T) => { xs.splice(xs.indexOf(x), 1); };

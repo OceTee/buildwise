@@ -1,29 +1,76 @@
-import { z } from 'zod';
-import { formatMoney, orderMachine, type OrderCommand } from '@bw/domain';
-import { one, type Sql } from '../db/database.js';
-import type { Services } from '../http/route.js';
+import type { FastifyInstance } from 'fastify';
+import { z, type ZodType } from 'zod';
+import { formatMoney, orderMachine, type OrderCommand, type StaffRole } from '@bw/domain';
+import { count, iso, many, one, type Sql } from '../db/database.js';
+import { idParams, route, type RouteDef, type Services } from '../http/route.js';
 import { audit, badRequest, conflict, notFound, publish } from '../platform/platform.js';
-import { type Row } from './rows.js';
+import { day, json, q3, type Row } from './rows.js';
 
 /** Small helpers shared by the project, estimate, procurement, fulfilment and trust modules. */
 
-/** `insert into table (…) values (…)` from a column → value map; a `::type` suffix on a column casts its parameter. */
+type Auth = 'public' | 'user' | 'staff';
+type Schema = ZodType | undefined;
+/**
+ * `route()` with the method and URL up front: `auth` defaults to `'user'`, and a URL with `:id` and no `params`
+ * schema takes `idParams`.
+ */
+export const routes = (app: FastifyInstance, s: Services) =>
+  <B extends Schema = undefined, Q extends Schema = undefined, P extends Schema = typeof idParams, A extends Auth = 'user'>(
+    method: RouteDef<B, Q, P, A>['method'], url: string, opts: Omit<RouteDef<B, Q, P, A>, 'method' | 'url' | 'auth' | 'handler'> & { auth?: A },
+    handler: RouteDef<B, Q, P, A>['handler'],
+  ) => route(app, s, { method, url, auth: 'user' as A, params: (url.includes(':id') ? idParams : undefined) as P, ...opts, handler });
+
+/** A trimmed string of at most `max` characters (and at least `min`). */
+export const trimmed = (max: number, min?: number) => (min == null ? z.string().trim() : z.string().trim().min(min)).max(max);
+/** A string of at most `max` characters. */
+export const chars = (max: number) => z.string().max(max);
+/** The version the caller read (optimistic concurrency). */
+export const expected = { expectedVersion: z.number().int() };
+/** Options of a POST that answers 200 rather than 201. */
+export const OK = { successStatus: 200 } as const;
+
+/** Options of a staff route: who may call it, in system context. */
+export const staff = (staffRoles: readonly StaffRole[]) => ({ auth: 'staff' as const, staffRoles, systemContext: true });
+
+
+const AS: Record<string, (v: any) => unknown> = { iso, day, json, q3, num: Number, str: String, big: BigInt };
+/**
+ * Row columns under camelCase keys, in order: `pick(r, 'id created_at:iso note?')` is
+ * `{ id: r.id, createdAt: iso(r.created_at), note: r.note ?? null }`.
+ */
+export const pick = (r: Row, cols: string): any => Object.fromEntries(cols.split(' ').map((c) => {
+  const [spec, as] = c.split(':') as [string, string?];
+  const col = spec.replace(/\?$/, '');
+  return [col.replace(/_(\w)/g, (_, x: string) => x.toUpperCase()), as ? AS[as]!(r[col]) : col === spec ? r[col] : r[col] ?? null];
+}));
+
+/** `insert into table (…) values (…)` from a column → value map; a `::type` suffix on a column casts its parameter; undefined is null. */
 export async function insert(sql: Sql, table: string, row: Record<string, unknown>) {
   const cols = Object.keys(row).map((k) => k.split('::'));
   const values = cols.map(([, cast], i) => `$${i + 1}${cast ? `::${cast}` : ''}`);
-  await sql.query(`insert into ${table} (${cols.map(([c]) => c).join(', ')}) values (${values.join(', ')})`, Object.values(row));
+  await sql.query(`insert into ${table} (${cols.map(([c]) => c).join(', ')}) values (${values.join(', ')})`, Object.values(row).map((v) => v ?? null));
 }
 
-/** The row with this id, or a 404 naming `what`. */
-export async function rowOr404(sql: Sql, table: string, id: string, what: string): Promise<Row> {
-  const r = await one<Row>(sql, `select * from ${table} where id = $1`, [id]);
+/** The first column of every row. */
+export const column = async (sql: Sql, text: string, params: unknown[]) => (await many(sql, text, params)).map((r) => Object.values(r)[0] as string);
+
+/** The query's first row, or a 404 naming `what`. */
+export async function oneOr404(sql: Sql, text: string, params: unknown[], what: string): Promise<Row> {
+  const r = await one(sql, text, params);
   if (!r) throw notFound(what);
   return r;
+}
+/** The row with this id, or a 404 naming `what`. */
+export const rowOr404 = (sql: Sql, table: string, id: string, what: string) => oneOr404(sql, `select * from ${table} where id = $1`, [id], what);
+
+/** A 409 INVALID_TRANSITION unless the state machine allows `command` from `state`. */
+export function allow(machine: { can(state: never, command: never): boolean }, state: string, command: string, message: string) {
+  if (!machine.can(state as never, command as never)) throw conflict('INVALID_TRANSITION', message);
 }
 
 /** The next number of a sequence kept per parent (RFQ-001, DEL-002, …). */
 export async function nextNumber(sql: Sql, table: string, parentColumn: string, parentId: string) {
-  return (await one<{ n: number }>(sql, `select coalesce(max(number), 0)::int + 1 as n from ${table} where ${parentColumn} = $1`, [parentId]))!.n;
+  return await count(sql, `select coalesce(max(number), 0)::int + 1 as n from ${table} where ${parentColumn} = $1`, [parentId]);
 }
 
 export const ref = (prefix: string, n: number, width = 3) => `${prefix}-${String(n).padStart(width, '0')}`;
@@ -52,7 +99,7 @@ export const invalid = (message: string, path: string, detail = message) => badR
 /** A 400 for a field the action needs. */
 export const required = (path: string, message = 'Give a reason.') => invalid(message, path, 'Required.');
 
-export const idParams = z.object({ id: z.uuid() });
+export { idParams };
 
 /** Owners and managers run a project's procurement; staff on an access session only read. */
 export const manages = (a: { role: string; viaStaffSession: boolean }) => !a.viaStaffSession && ['owner', 'manager'].includes(a.role);

@@ -1,9 +1,7 @@
 /**
- * Learning from what people choose in the options gallery. A remix is made of parts (its arrangement, kitchen, bedrooms
- * and upper floor), so what is learned is how much each part was chosen against how often it would have been chosen
- * blind. A card near the front is chosen more only because it is near the front, so that is measured from the same
- * choices and taken out. Every person counts once, whatever they tried, and a part leans only after enough of them.
- * The result nudges which recipes lead; it never decides whether a house passes.
+ * Learning from gallery choices: how much each part of a remix (arrangement, kitchen, bedrooms, upper floor) is chosen
+ * against chance, with the pull of a card's place on the page measured and taken out. Every person counts once, a part
+ * leans only after enough of them, and the result only nudges which recipes lead.
  */
 import { r2 } from './num';
 import { recipeFromKey } from './patterns';
@@ -15,7 +13,7 @@ export type Leaning = Partial<Record<string, number>>;
 /** Per taste, and over everyone (`any`). */
 export type LearnedLeanings = Record<string, Leaning>;
 
-/** `people`: how many must have seen a part before it leans. `smooth`: choices' worth of doubt. `cap`: the most a part may lean. */
+/** `people` who must have seen a part before it leans; `smooth`: choices' worth of doubt; `cap`: the most a part may lean. */
 const LEARN = { people: 12, smooth: 4, cap: 0.5, min: 0.6, max: 1.7 };
 
 export const ENGINE_CHOICE = 'engine';
@@ -51,7 +49,10 @@ export function learnLeanings(all: GalleryChoice[]): LearnedLeanings {
       }
     }
     const lean: Leaning = {};
-    for (const [f, t] of tally) if (t.people.size >= LEARN.people) { const v = r2(Math.max(-LEARN.cap, Math.min(LEARN.cap, Math.log((t.got + LEARN.smooth) / (t.due + LEARN.smooth))))); if (v) lean[f] = v; }
+    for (const [f, t] of tally) {
+      const v = t.people.size >= LEARN.people && r2(Math.max(-LEARN.cap, Math.min(LEARN.cap, Math.log((t.got + LEARN.smooth) / (t.due + LEARN.smooth)))));
+      if (v) lean[f] = v;
+    }
     if (Object.keys(lean).length) out[group] = lean;
   };
   learn('any', rows);
@@ -59,10 +60,10 @@ export function learnLeanings(all: GalleryChoice[]): LearnedLeanings {
   return out;
 }
 
-/** What applies to this person: their taste's leanings over everyone's. */
+/** Their taste's leanings over everyone's. */
 export const leaningFor = (l: LearnedLeanings | null | undefined, taste: string | null | undefined): Leaning => ({ ...l?.any, ...(taste ? l?.[taste] : {}) });
 
-/** How much a recipe's weight is multiplied by: 1 when nothing has been learned about its parts. */
+/** A recipe's weight multiplier: 1 when nothing is learned about its parts. */
 export function leanWeight(key: string, lean: Leaning = {}): number {
   return Math.max(LEARN.min, Math.min(LEARN.max, Math.exp(partsOf(key).reduce((s, f) => s + (lean[f] ?? 0), 0))));
 }

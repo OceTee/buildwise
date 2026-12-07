@@ -1,13 +1,9 @@
 /**
- * Bootstraps the first operations admins (spec §7.6): grants a staff role to an existing account by phone number.
+ * Bootstraps the first two operations admins (§7.6) on the database at DATABASE_URL (no migrations run):
  *
  *   pnpm --filter @bw/api staff:grant --phone 0803xxxxxxx --reason "Founder, first operations admin" [--role ops_admin] [--dry-run]
  *
- * Point DATABASE_URL at the database to change (without it, the local development database is used). The script
- * never runs migrations: deploy the API first so migration 017 exists. It refuses unless the account exists and is
- * active, and it only bootstraps: once two operations admins exist, roles are granted on /moderation/staff, where a
- * second operations admin approves every ops_admin grant. It prints no codes, tokens or full phone numbers. The
- * person sets up two-step verification (an authenticator app) the first time they open the staff tools.
+ * Prints no codes, tokens or full phone numbers.
  */
 import { parseArgs } from 'node:util';
 import { GRANTABLE_STAFF_ROLES, getMarket, maskPhone, normalizePhone, uuidv7, type GrantableStaffRole } from '@bw/domain';
@@ -18,8 +14,7 @@ import { applyRoleChange } from '../modules/staff.js';
 const BOOTSTRAP_OPS_ADMINS = 2;
 
 export async function grantStaff(db: Database, marketId: string, args: { phone: string; role: GrantableStaffRole; reason: string; dryRun?: boolean }): Promise<{ ok: boolean; message: string }> {
-  const pack = getMarket(marketId);
-  const phone = normalizePhone(args.phone, pack);
+  const pack = getMarket(marketId), phone = normalizePhone(args.phone, pack);
   if (!phone) return { ok: false, message: `That is not a mobile number for this market (${pack.phone.defaultCallingCode}).` };
   if (!(GRANTABLE_STAFF_ROLES as readonly string[]).includes(args.role)) return { ok: false, message: `Role must be one of ${GRANTABLE_STAFF_ROLES.join(', ')}.` };
   if (args.reason.trim().length < 5) return { ok: false, message: 'Give a reason of at least five characters (it goes into the audit log).' };
@@ -50,8 +45,7 @@ async function main() {
     console.error('Usage: pnpm --filter @bw/api staff:grant --phone <number> --reason "<why>" [--role ops_admin|moderator|qs_reviewer] [--dry-run]');
     process.exit(2);
   }
-  const config = loadConfig();
-  const db = await openDatabase(config);
+  const config = loadConfig(), db = await openDatabase(config);
   console.log(`Database: ${config.databaseUrl ? 'Postgres (DATABASE_URL)' : 'local development database'}`);
   try {
     const r = await grantStaff(db, config.marketId, { phone: values.phone, role: values.role as GrantableStaffRole, reason: values.reason, dryRun: values['dry-run'] });

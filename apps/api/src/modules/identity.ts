@@ -2,15 +2,19 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DELETION_EFFECTS, maskPhone, normalizePhone, RETAINED_AFTER_DELETION, slugify, uuidv7 } from '@bw/domain';
 import { count, iso, many, one, type Sql } from '../db/database.js';
-import { issueSession, PUBLIC_PACK_CACHE, route, staffSessionVerified, type Actor, type Client, type Services } from '../http/route.js';
-import { ApiError, audit, badRequest, conflict, forbidden, newOtp, notFound, publish, sha256, tooMany, unauthorized, unprocessable } from '../platform/platform.js';
+import { inSystem, issueSession, PUBLIC_PACK_CACHE, router, staffSessionVerified, type Actor, type Client, type Services } from '../http/route.js';
+import { ApiError, auditAs, badRequest, conflict, forbidden, found, newOtp, publish, sha256, tooMany, unauthorized, unprocessable } from '../platform/platform.js';
 import { inBackground } from '../platform/background.js';
 import { recordRefusal, reserveSms, sendSms } from '../platform/sms.js';
 import { deleteAccount, deletionPlan } from './privacy.js';
+import { date, type Row } from './rows.js';
 
 /** Accounts, phone verification, sessions and business sellers (spec §3.11). */
-const OTP_TTL_MIN = 10;
-const OTP_MAX_ATTEMPTS = 5;
+const OTP_TTL_MIN = 10, OTP_MAX_ATTEMPTS = 5;
+const phoneField = z.string().min(6).max(24), codeField = z.string().regex(/^\d{6}$/), orgParams = z.object({ orgId: z.uuid() });
+const REVOKE_ALL = `update sessions set revoked_at = now() where user_id = $1 and revoked_at is null`;
+/** Routes that run in system context but act for the signed-in account only. */
+const signedIn = <U>(user: U | null) => { if (!user) throw unauthorized(); return user; };
 
 const codeHash = (s: Services, phone: string, code: string) => sha256(`${s.config.authSecret}:${phone}:${code}`);
 
@@ -48,22 +52,18 @@ async function createAccount(sql: Sql, phone: string, displayName: string) {
   return id;
 }
 
-/**
- * Where a staff member's second factor stands for this session: `verified` (or `not_required` with MFA off in
- * development), `needs_code` (enrolled, code not entered on this session), or `needs_enrolment`.
- */
+/** Where a staff member's second factor stands for this session. */
 export async function staffMfaState(sql: Sql, s: Services, userId: string, sessionId: string | null): Promise<'not_required' | 'verified' | 'needs_code' | 'needs_enrolment'> {
   if (s.config.staffMfa === 'off') return 'not_required';
   const se = sessionId ? await one<{ mfa_at: unknown }>(sql, `select mfa_at from sessions where id = $1 and user_id = $2`, [sessionId, userId]) : null;
-  if (staffSessionVerified(s, se?.mfa_at ? new Date(String(se.mfa_at)) : null)) return 'verified';
+  if (staffSessionVerified(s, se?.mfa_at ? date(se.mfa_at) : null)) return 'verified';
   const m = await one<{ confirmed_at: unknown }>(sql, `select confirmed_at from staff_mfa where user_id = $1`, [userId]);
   return m?.confirmed_at ? 'needs_code' : 'needs_enrolment';
 }
 
 export async function meView(sql: Sql, userId: string, ctx?: { s: Services; sessionId: string }) {
-  const u = await one<Record<string, any>>(sql, `select * from users where id = $1`, [userId]);
-  if (!u) throw notFound('Account');
-  const orgs = await many<Record<string, any>>(sql,
+  const u = found(await one<Row>(sql, `select * from users where id = $1`, [userId]), 'Account');
+  const orgs = await many<Row>(sql,
     `select o.*, m.role from organizations o join org_members m on m.org_id = o.id where m.user_id = $1 order by o.kind desc, o.created_at`, [userId]);
   return {
     id: u.id, displayName: u.display_name, phone: u.phone_e164, phoneMasked: u.phone_e164 ? maskPhone(u.phone_e164) : null, email: u.email,
@@ -74,34 +74,27 @@ export async function meView(sql: Sql, userId: string, ctx?: { s: Services; sess
   };
 }
 
-/**
- * Sends a one-time code to a number, with the sign-in limits per number, IP and device (§3.14). `phone_change`
- * codes are tied to the signed-in account and are never accepted for signing in.
- */
+/** Sends a one-time code, within the limits per number, IP and device (§3.14). `phone_change` codes never sign in. */
 async function issueOtp(sql: Sql, s: Services, phone: string, client: Client, purpose: 'sign_in' | 'phone_change', userId: string | null) {
   const lim = s.pack.limits;
-  // Count-then-insert is made atomic with transaction-scoped locks on the number, the IP and the device, always
-  // taken in that order (so two requests never wait on each other in a cycle). A concurrent request for the same
-  // key waits for this one to commit and then sees its code in the count.
+  // Count-then-insert is atomic under transaction locks on number, IP and device, always in that order (no cycles).
   for (const k of [`otp:phone:${phone}`, `otp:ip:${client.ip}`, ...(client.deviceId ? [`otp:device:${client.deviceId}`] : [])]) {
     await sql.query(`select pg_advisory_xact_lock(hashtextextended($1, 0))`, [k]);
   }
   const lastHour = async (column: 'phone_e164' | 'ip' | 'device_id', value: string) =>
     count(sql, `select count(*)::int as n from otp_codes where ${column} = $1 and created_at > now() - interval '1 hour'`, [value]);
-  const perNumber = await lastHour('phone_e164', phone);
-  const perIp = await lastHour('ip', client.ip);
-  // SMS-pumping and enumeration protection (§3.14): limits per number, IP and device.
+  const perNumber = await lastHour('phone_e164', phone), perIp = await lastHour('ip', client.ip);
   if (perNumber >= (s.config.otpLimitPerHour ?? lim.otpPerNumberPerHour) || perIp >= (s.config.otpLimitPerHour ?? lim.otpPerIpPerHour)) {
     throw tooMany('Too many codes requested. Wait a while before trying again.', 3600);
   }
   if (client.deviceId && (await lastHour('device_id', client.deviceId)) >= lim.otpPerIpPerHour) {
     throw tooMany('Too many codes requested from this device.', 3600);
   }
-  // The daily SMS caps (market pack `messaging`): past one, codes by SMS pause and ops are told.
+  // Past a daily SMS cap (pack `messaging`) codes pause and ops are told.
   const reserved = await reserveSms(sql, s.pack, phone);
   if (!reserved.sent) {
     // This transaction is refused, so the refusal (and the first one's ops alert) is recorded in its own.
-    inBackground(() => s.db.tx({ kind: 'system' }, (x) => recordRefusal(x, s.pack, reserved.scope, reserved.cap)));
+    inBackground(() => inSystem(s, (x) => recordRefusal(x, s.pack, reserved.scope, reserved.cap)));
     throw new ApiError(503, 'SMS_UNAVAILABLE', 'We can’t send codes right now because of high demand. Please try again later.', { retryAfter: 3600 });
   }
   const code = newOtp();
@@ -147,8 +140,9 @@ export async function actingOrg(sql: Sql, userId: string, orgId?: string | null)
 }
 
 export function registerIdentity(app: FastifyInstance, s: Services) {
-  route(app, s, {
-    method: 'GET', url: '/v1/market', auth: 'public',
+  const r = router(app, s);
+  r('GET /v1/market', {
+    auth: 'public',
     handler: async ({ reply }) => {
       const p = s.pack;
       reply.header('cache-control', PUBLIC_PACK_CACHE);
@@ -160,19 +154,19 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/auth/otp/request', auth: 'public',
+  r('POST /v1/auth/otp/request', {
+    auth: 'public',
     // System context: a browser that is still signed in may ask for a code for another number (sign-in is not their data).
     systemContext: true,
-    body: z.object({ phone: z.string().min(6).max(24) }),
+    body: z.object({ phone: phoneField }),
     // Same response whether or not an account exists.
     handler: async ({ sql, body, client }) => issueOtp(sql, s, phoneOrThrow(s, body.phone, true), client, 'sign_in', null),
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/auth/otp/verify', auth: 'public', systemContext: true,
+  r('POST /v1/auth/otp/verify', {
+    auth: 'public', systemContext: true,
     body: z.object({
-      phone: z.string().min(6).max(24), code: z.string().regex(/^\d{6}$/),
+      phone: phoneField, code: codeField,
       displayName: z.string().trim().min(2).max(60).optional(),
       /** The number was recycled: start a new account instead of signing in to the previous holder's (§3.11). */
       freshAccount: z.boolean().default(false),
@@ -181,13 +175,11 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
       deviceLabel: z.string().trim().max(80).optional(),
     }),
     handler: async ({ sql, body, client }) => {
-      const phone = phoneOrThrow(s, body.phone);
-      const otpId = await checkOtp(sql, s, phone, body.code, 'sign_in', null, false);
+      const phone = phoneOrThrow(s, body.phone), otpId = await checkOtp(sql, s, phone, body.code, 'sign_in', null, false);
       let user = await one<{ id: string; status: string; display_name: string; last_seen_at: unknown }>(sql, `select id, status, display_name, last_seen_at from users where phone_e164 = $1`, [phone]);
       // Recycled numbers (§3.11): a dormant account, reached from a device it has never used, asks first.
       if (user && !body.freshAccount && !body.confirmExisting) {
-        const lastSeen = user.last_seen_at ? new Date(String(user.last_seen_at)).getTime() : 0;
-        const dormant = Date.now() - lastSeen > s.pack.policy.dormantAccountDays * 86_400_000;
+        const dormant = Date.now() - (user.last_seen_at ? date(user.last_seen_at).getTime() : 0) > s.pack.policy.dormantAccountDays * 86_400_000;
         const knownDevice = client.deviceId ? !!(await one(sql, `select 1 from sessions where user_id = $1 and device_id = $2`, [user.id, client.deviceId])) : false;
         if (dormant && !knownDevice) return { needsName: true, phoneMasked: maskPhone(phone), existingAccount: true, accountHint: `${user.display_name.slice(0, 1)}…` };
       }
@@ -198,22 +190,19 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
       if (user && body.freshAccount) {
         // Detach the number from the previous holder; they recover through support or another factor.
         await sql.query(`update users set phone_e164 = null where id = $1`, [user.id]);
-        await sql.query(`update sessions set revoked_at = now() where user_id = $1 and revoked_at is null`, [user.id]);
-        await audit(sql, { actorUserId: null, action: 'account.phone_recycled', targetType: 'User', targetId: user.id, metadata: { reason: 'new holder verified the number' } });
+        await sql.query(REVOKE_ALL, [user.id]);
+        await auditAs(sql, null, 'account.phone_recycled', 'User', user.id, { reason: 'new holder verified the number' });
         user = null;
       }
       if (user && user.status === 'suspended') throw forbidden('This account is suspended. Contact support to appeal.');
       if (!user) {
         const id = await createAccount(sql, phone, body.displayName!);
-        user = { id, status: 'active', display_name: body.displayName!, last_seen_at: null };
-        isNew = true;
+        user = { id, status: 'active', display_name: body.displayName!, last_seen_at: null }; isNew = true;
         await publish(sql, 'PhoneVerified', { userId: id });
-        await audit(sql, { actorUserId: id, action: 'account.created', targetType: 'User', targetId: id });
+        await auditAs(sql, id, 'account.created', 'User', id);
       }
       // Signing in again from the same browser replaces that browser's earlier session (a stolen copy of its cookie stops working).
-      if (client.deviceId) {
-        await sql.query(`update sessions set revoked_at = now() where user_id = $1 and device_id = $2 and revoked_at is null`, [user.id, client.deviceId]);
-      }
+      if (client.deviceId) await sql.query(`update sessions set revoked_at = now() where user_id = $1 and device_id = $2 and revoked_at is null`, [user.id, client.deviceId]);
       const sid = uuidv7();
       await sql.query(`insert into sessions (id, user_id, device_label, device_id) values ($1, $2, $3, $4)`, [sid, user.id, body.deviceLabel ?? null, client.deviceId]);
       await sql.query(`update users set last_seen_at = now() where id = $1`, [user.id]);
@@ -223,31 +212,29 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
 
   /** The signed-in person's account as this session sees it. */
   const me = (sql: Sql, user: Actor) => meView(sql, user.id, { s, sessionId: user.sessionId });
-  route(app, s, { method: 'GET', url: '/v1/me', auth: 'user', handler: async ({ sql, user }) => me(sql, user) });
+  r('GET /v1/me', { auth: 'user', handler: async ({ sql, user }) => me(sql, user) });
 
   // Correction (§20.2): name, email and, below, the phone number.
-  route(app, s, {
-    method: 'PATCH', url: '/v1/me', auth: 'user',
+  r('PATCH /v1/me', {
+    auth: 'user',
     body: z.object({ displayName: z.string().trim().min(2).max(60).optional(), email: z.email().max(200).nullable().optional() }),
     handler: async ({ sql, body, user }) => {
       await sql.query(`update users set display_name = coalesce($2, display_name), email = case when $3::boolean then $4 else email end where id = $1`,
         [user.id, body.displayName ?? null, body.email !== undefined, body.email ?? null]);
       // The personal seller account carries the person's name on their listings and chats.
       if (body.displayName) await sql.query(`update organizations set name = $2 where kind = 'personal' and id in (select org_id from org_members where user_id = $1 and role = 'owner')`, [user.id, body.displayName]);
-      await audit(sql, { actorUserId: user.id, action: 'account.updated', targetType: 'User', targetId: user.id, metadata: { fields: Object.keys(body) } });
+      await auditAs(sql, user.id, 'account.updated', 'User', user.id, { fields: Object.keys(body) });
       return me(sql, user);
     },
   });
 
-  // Changing the phone number: a code goes to the new number, with the same limits as signing in.
-  // One-time codes are server-only (016_rls_marketplace), so these run in system context like sign-in; every
-  // statement is scoped to the signed-in account, which is required explicitly.
-  route(app, s, {
-    method: 'POST', url: '/v1/me/phone/request', auth: 'public', systemContext: true,
-    body: z.object({ phone: z.string().min(6).max(24) }),
-    handler: async ({ sql, body, user, client }) => {
-      if (!user) throw unauthorized();
-      const phone = phoneOrThrow(s, body.phone, true);
+  // Changing the phone number: a code goes to the new number. One-time codes are server-only (016), so this runs in
+  // system context like sign-in, every statement scoped to the signed-in account, which is required explicitly.
+  r('POST /v1/me/phone/request', {
+    auth: 'public', systemContext: true,
+    body: z.object({ phone: phoneField }),
+    handler: async ({ sql, body, user: u, client }) => {
+      const user = signedIn(u), phone = phoneOrThrow(s, body.phone, true);
       const current = await one<{ phone_e164: string | null }>(sql, `select phone_e164 from users where id = $1`, [user.id]);
       if (current?.phone_e164 === phone) throw unprocessable('SAME_PHONE', 'That is already your number.');
       if (await one(sql, `select 1 from users where phone_e164 = $1`, [phone])) throw conflict('PHONE_IN_USE', 'Another account uses that number. Sign in with it, or delete that account first.');
@@ -255,62 +242,58 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/me/phone/verify', auth: 'public', systemContext: true, successStatus: 200,
-    body: z.object({ phone: z.string().min(6).max(24), code: z.string().regex(/^\d{6}$/) }),
-    handler: async ({ sql, body, user }) => {
-      if (!user) throw unauthorized();
-      const phone = phoneOrThrow(s, body.phone);
+  r('POST /v1/me/phone/verify', {
+    auth: 'public', systemContext: true, successStatus: 200,
+    body: z.object({ phone: phoneField, code: codeField }),
+    handler: async ({ sql, body, user: u }) => {
+      const user = signedIn(u), phone = phoneOrThrow(s, body.phone);
       await checkOtp(sql, s, phone, body.code, 'phone_change', user.id, true);
       if (await one(sql, `select 1 from users where phone_e164 = $1 and id <> $2`, [phone, user.id])) throw conflict('PHONE_IN_USE', 'Another account uses that number.');
       const old = await one<{ phone_e164: string | null }>(sql, `select phone_e164 from users where id = $1`, [user.id]);
       await sql.query(`update users set phone_e164 = $2, phone_verified_at = now() where id = $1`, [user.id, phone]);
-      await audit(sql, { actorUserId: user.id, action: 'account.phone_changed', targetType: 'User', targetId: user.id, metadata: { from: old?.phone_e164 ? maskPhone(old.phone_e164) : null, to: maskPhone(phone) } });
+      await auditAs(sql, user.id, 'account.phone_changed', 'User', user.id, { from: old?.phone_e164 ? maskPhone(old.phone_e164) : null, to: maskPhone(phone) });
       // Tell the old number, so a takeover does not go unnoticed.
       if (old?.phone_e164) await sendSms(sql, s.pack, s.sms, old.phone_e164, `The phone number on your KoleNest account was changed to ${maskPhone(phone)}. If this was not you, contact support now.`, 'notification');
       return me(sql, user);
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/me/sessions', auth: 'user',
+  r('GET /v1/me/sessions', {
+    auth: 'user',
     handler: async ({ sql, user }) => ({
-      items: (await many<Record<string, any>>(sql, `select * from sessions where user_id = $1 and revoked_at is null order by last_seen_at desc`, [user.id]))
+      items: (await many<Row>(sql, `select * from sessions where user_id = $1 and revoked_at is null order by last_seen_at desc`, [user.id]))
         .map((x) => ({ id: x.id, deviceLabel: x.device_label ?? 'Browser', createdAt: iso(x.created_at), lastSeenAt: iso(x.last_seen_at), current: x.id === user.sessionId })),
     }),
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/me/sessions/revoke', auth: 'user', successStatus: 200,
+  r('POST /v1/me/sessions/revoke', {
+    auth: 'user', successStatus: 200,
     body: z.object({ sessionId: z.uuid().optional(), everywhere: z.boolean().default(false) }),
     handler: async ({ sql, body, user }) => {
-      if (body.everywhere) await sql.query(`update sessions set revoked_at = now() where user_id = $1 and revoked_at is null`, [user.id]);
+      if (body.everywhere) await sql.query(REVOKE_ALL, [user.id]);
       else await sql.query(`update sessions set revoked_at = now() where user_id = $1 and id = $2`, [user.id, body.sessionId ?? user.sessionId]);
-      await audit(sql, { actorUserId: user.id, action: body.everywhere ? 'session.revoked_all' : 'session.revoked', targetType: 'User', targetId: user.id });
+      await auditAs(sql, user.id, body.everywhere ? 'session.revoked_all' : 'session.revoked', 'User', user.id);
       return { revoked: true };
     },
   });
 
   // What deleting the account does and keeps, shown before the person confirms.
-  route(app, s, {
-    method: 'GET', url: '/v1/me/deletion', auth: 'user',
+  r('GET /v1/me/deletion', {
+    auth: 'user',
     handler: async ({ sql, user }) => ({ effects: DELETION_EFFECTS, retained: RETAINED_AFTER_DELETION, holdDays: s.pack.privacy.retention.deletedAccountDays, ...(await deletionPlan(sql, user.id)) }),
   });
 
-  route(app, s, {
-    // System context: deletion ends staff roles, renames the personal seller account's handle and archives projects for
-    // their other members, which row-level security reserves for staff. Every statement names this account.
-    method: 'DELETE', url: '/v1/me', auth: 'public', systemContext: true, successStatus: 200,
+  // System context: deletion ends staff roles, renames the personal seller account's handle and archives projects for
+  // their other members, which row-level security reserves for staff. Every statement names this account.
+  r('DELETE /v1/me', {
+    auth: 'public', systemContext: true, successStatus: 200,
     body: z.object({ confirm: z.literal('DELETE') }),
-    handler: async ({ sql, user }) => {
-      if (!user) throw unauthorized();
-      return deleteAccount(sql, s, user.id);
-    },
+    handler: async ({ sql, user }) => deleteAccount(sql, s, signedIn(user).id),
   });
 
   // ---------------------------------------------------------------- business sellers
-  route(app, s, {
-    method: 'POST', url: '/v1/businesses', auth: 'user',
+  r('POST /v1/businesses', {
+    auth: 'user',
     body: z.object({ name: z.string().trim().min(2).max(80), email: z.email(), areaCode: z.string().max(40) }),
     handler: async ({ sql, body, user }) => {
       if (!knownArea(s, body.areaCode)) throw badRequest('INVALID_AREA', 'Choose an area in this market.');
@@ -319,14 +302,14 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
       await sql.query(`insert into organizations (id, kind, name, handle, business_email, area_code, created_by) values ($1, 'business', $2, $3, $4, $5, $6)`,
         [id, body.name, await uniqueHandle(sql, body.name), body.email, body.areaCode, user.id]);
       await sql.query(`insert into org_members (org_id, user_id, role) values ($1, $2, 'owner')`, [id, user.id]);
-      await audit(sql, { actorUserId: user.id, action: 'business.created', targetType: 'Organization', targetId: id, metadata: { name: body.name } });
+      await auditAs(sql, user.id, 'business.created', 'Organization', id, { name: body.name });
       return { id, me: await me(sql, user) };
     },
   });
 
-  route(app, s, {
-    method: 'PATCH', url: '/v1/organizations/:orgId', auth: 'user',
-    params: z.object({ orgId: z.uuid() }),
+  r('PATCH /v1/organizations/:orgId', {
+    auth: 'user',
+    params: orgParams,
     body: z.object({
       chatOnly: z.boolean().optional(), businessHours: z.string().trim().max(120).nullable().optional(), areaCode: z.string().max(40).optional(),
       businessAddress: z.string().trim().max(200).nullable().optional(), publishAddress: z.boolean().optional(),
@@ -350,15 +333,15 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
         `update organizations set chat_only = coalesce($2, chat_only), business_hours = case when $3::boolean then $4 else business_hours end,
            area_code = coalesce($5, area_code), business_address = case when $6::boolean then $7 else business_address end, publish_address = coalesce($8, publish_address) where id = $1`,
         [params.orgId, body.chatOnly ?? null, body.businessHours !== undefined, body.businessHours ?? null, body.areaCode ?? null, body.businessAddress !== undefined, body.businessAddress ?? null, body.publishAddress ?? null]);
-      await audit(sql, { actorUserId: user.id, action: 'seller.settings_changed', targetType: 'Organization', targetId: params.orgId, metadata: { fields: Object.keys(body) } });
+      await auditAs(sql, user.id, 'seller.settings_changed', 'Organization', params.orgId, { fields: Object.keys(body) });
       return me(sql, user);
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/organizations/:orgId/members', auth: 'user',
-    params: z.object({ orgId: z.uuid() }),
-    body: z.object({ phone: z.string().min(6).max(24), role: z.enum(['admin', 'member', 'billing']) }),
+  r('POST /v1/organizations/:orgId/members', {
+    auth: 'user',
+    params: orgParams,
+    body: z.object({ phone: phoneField, role: z.enum(['admin', 'member', 'billing']) }),
     handler: async ({ sql, params, body, user }) => {
       const m = await one<{ role: string; kind: string }>(sql, `select m.role, o.kind from org_members m join organizations o on o.id = m.org_id where m.org_id = $1 and m.user_id = $2`, [params.orgId, user.id]);
       if (!m || !['owner', 'admin'].includes(m.role) || m.kind !== 'business') throw forbidden('Only business owners and admins can add team members.');
@@ -366,21 +349,21 @@ export function registerIdentity(app: FastifyInstance, s: Services) {
       const target = phone ? await one<{ id: string }>(sql, `select id from users where phone_e164 = $1 and status = 'active'`, [phone]) : null;
       if (!target) throw unprocessable('NO_ACCOUNT', 'Ask them to create an account with that phone number first.');
       await sql.query(`insert into org_members (org_id, user_id, role) values ($1, $2, $3) on conflict (org_id, user_id) do update set role = excluded.role`, [params.orgId, target.id, body.role]);
-      await audit(sql, { actorUserId: user.id, action: 'business.member_added', targetType: 'Organization', targetId: params.orgId, metadata: { role: body.role } });
+      await auditAs(sql, user.id, 'business.member_added', 'Organization', params.orgId, { role: body.role });
       return { added: true };
     },
   });
 
   // ---------------------------------------------------------------- notifications
-  route(app, s, {
-    method: 'GET', url: '/v1/notifications', auth: 'user',
+  r('GET /v1/notifications', {
+    auth: 'user',
     handler: async ({ sql, user }) => {
-      const rows = await many<Record<string, any>>(sql, `select * from notifications where user_id = $1 order by created_at desc limit 100`, [user.id]);
+      const rows = await many<Row>(sql, `select * from notifications where user_id = $1 order by created_at desc limit 100`, [user.id]);
       return { unread: rows.filter((r) => !r.read_at).length, items: rows.map((n) => ({ id: n.id, kind: n.kind, title: n.title, body: n.body, link: n.link, count: n.count ?? 1, read: !!n.read_at, createdAt: iso(n.created_at) })) };
     },
   });
-  route(app, s, {
-    method: 'POST', url: '/v1/notifications/read', auth: 'user', successStatus: 200,
+  r('POST /v1/notifications/read', {
+    auth: 'user', successStatus: 200,
     handler: async ({ sql, user }) => { await sql.query(`update notifications set read_at = now() where user_id = $1 and read_at is null`, [user.id]); return { ok: true }; },
   });
 }

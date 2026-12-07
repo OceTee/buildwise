@@ -1,7 +1,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { one } from '../db/database.js';
-import { clientOf, type Services } from '../http/route.js';
+import { inSystem, clientOf, type Services } from '../http/route.js';
 import { ApiError, badRequest } from '../platform/platform.js';
 import { isPng } from '../platform/render.js';
 import { recordAiOutcome } from './ops.js';
@@ -26,8 +26,7 @@ export function pngFrom(dataUrl: string, maxDataUrl: number, message: string) {
 
 /** The caller, within the ordinary request limit. */
 export async function aiClient(req: FastifyRequest, reply: FastifyReply, s: Services) {
-  const client = clientOf(req, s);
-  const wait = await s.limiter.hit(`ip:${client.ip}`, s.config.rateLimit.perMinute);
+  const client = clientOf(req, s), wait = await s.limiter.hit(`ip:${client.ip}`, s.config.rateLimit.perMinute);
   if (wait) { reply.header('retry-after', String(wait)); throw new ApiError(429, 'RATE_LIMITED', 'Too many requests. Try again shortly.'); }
   return client;
 }
@@ -39,7 +38,7 @@ export function aiBody<T extends z.ZodType>(req: FastifyRequest, schema: T, mess
 }
 /** Counts one more call of `kind` today; true when that goes past the ceiling. */
 export async function overCeiling(s: Services, kind: string, perDay: number) {
-  const used = await s.db.tx({ kind: 'system' }, (sql) => one<{ n: number }>(sql,
+  const used = await inSystem(s, (sql) => one<{ n: number }>(sql,
     `insert into ai_usage (day, kind, n) values (current_date, $1, 1) on conflict (day, kind) do update set n = ai_usage.n + 1 returning n`, [kind]));
   return (used?.n ?? 0) > perDay;
 }

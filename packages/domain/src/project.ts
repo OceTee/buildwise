@@ -1,8 +1,7 @@
 /**
  * The project record: the building as a connected set of decisions, not a chat history. It keeps apart what the
- * person confirmed, what was assumed, what was estimated and what a professional must verify, records decisions
- * with their status and revisions with what each change affects, and checks the systems against each other.
- * Stored with the build in the browser; pure, so the page and the AI see the same record.
+ * person confirmed, what was assumed or estimated and what a professional must verify, records decisions and the
+ * revisions each change affects, and checks the systems against each other. Pure, so the page and the AI see the same record.
  */
 import type { Design, DesignBrief, Plot } from './design';
 import { BUILDING_TYPES, FEATURES, isHouse } from './building';
@@ -12,19 +11,15 @@ import type { CoordinationCheck } from './mep';
 import { normaliseSite, type SiteFacts } from './engineering';
 import { HOME_ROOMS, type HomeRoomKey } from './home-rooms';
 
-// ---------------------------------------------------------------- stages
-
 export type StageKey = 'understand' | 'constraints' | 'concept' | 'systems' | 'estimate' | 'refine';
-export const STAGES: { key: StageKey; n: string; label: string; blurb: string }[] = [
-  { key: 'understand', n: '01', label: 'Understand', blurb: 'Who will live here, what you want, the land and the budget.' },
-  { key: 'constraints', n: '02', label: 'Constraints', blurb: 'Site, setbacks, climate, access, budget and rules.' },
-  { key: 'concept', n: '03', label: 'Concept', blurb: 'Building form, rooms and how they work together.' },
-  { key: 'systems', n: '04', label: 'Systems', blurb: 'Cooling, water, power and optional solar, coordinated with the rooms.' },
-  { key: 'estimate', n: '05', label: 'Estimate', blurb: 'Budget, materials, quantities and where to buy.' },
-  { key: 'refine', n: '06', label: 'Refine', blurb: 'Decisions, open questions, conflicts and deliverables.' },
-];
-
-// ---------------------------------------------------------------- the record
+export const STAGES: { key: StageKey; n: string; label: string; blurb: string }[] = ([
+  ['understand', 'Understand', 'Who will live here, what you want, the land and the budget.'],
+  ['constraints', 'Constraints', 'Site, setbacks, climate, access, budget and rules.'],
+  ['concept', 'Concept', 'Building form, rooms and how they work together.'],
+  ['systems', 'Systems', 'Cooling, water, power and optional solar, coordinated with the rooms.'],
+  ['estimate', 'Estimate', 'Budget, materials, quantities and where to buy.'],
+  ['refine', 'Refine', 'Decisions, open questions, conflicts and deliverables.'],
+] as const).map(([key, label, blurb], i) => ({ key, n: `0${i + 1}`, label, blurb }));
 
 export type FactStatus = 'confirmed' | 'assumed' | 'estimated' | 'recommended' | 'needs_verification';
 export type DecisionStatus = 'suggested' | 'proposed' | 'confirmed' | 'rejected' | 'superseded' | 'pending_verification';
@@ -41,7 +36,6 @@ export interface ProjectRecord {
   location: { country: string; state: string; city: string };
   occupants: { adults: number; children: number; elders: number; staff: number };
   lifestyle: string;
-  /** Who it is for, how it should feel and what matters most (kept apart from the brief: see preferences.ts). */
   preferences: Preferences;
   budget: { amountMinor: number | null; includesLand: boolean; landCostMinor: number; finish: FinishBand; externalWorks: boolean; furniture: boolean };
   systems: { airConditioning: boolean; kitchenAc: boolean; borehole: boolean; hotWater: boolean; solar: SolarOptions; loads: Load[] | null; /** What the engineering concept needs to know about the site and choices. */ site: SiteFacts };
@@ -61,38 +55,39 @@ export const DEFAULT_PROJECT: ProjectRecord = {
   briefSource: {}, notes: [], decisions: [], questions: [], revisions: [],
 };
 
+const FINISHES = ['basic', 'standard', 'premium'] as const;
+const COVERS = ['essential', 'most', 'all'] as const;
+const oneOf = <T extends string>(xs: readonly T[], v: unknown, d: T) => xs.find((x) => x === v) ?? d;
+
 export function normaliseProject(x: Partial<ProjectRecord> | null | undefined): ProjectRecord {
   const p = { ...DEFAULT_PROJECT, ...(x ?? {}) };
-  const num = (v: unknown, d: number, lo = 0, hi = 1e15) => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : d);
+  const num = (v: unknown, d: number, hi = 1e15, lo = 0) => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : d);
+  const text = (v: unknown, max: number) => String(v ?? '').slice(0, max);
+  const list = <T>(v: T[], max: number) => (Array.isArray(v) ? v.slice(-max) : []);
+  const { location: l, occupants: o, budget: b, systems: s } = p;
   return {
     version: 1,
-    name: String(p.name || 'My home').slice(0, 80),
-    location: { country: String(p.location?.country ?? '').slice(0, 60), state: String(p.location?.state ?? '').slice(0, 60), city: String(p.location?.city ?? '').slice(0, 60) },
-    occupants: { adults: num(p.occupants?.adults, 2, 1, 20), children: num(p.occupants?.children, 0, 0, 20), elders: num(p.occupants?.elders, 0, 0, 10), staff: num(p.occupants?.staff, 0, 0, 10) },
-    lifestyle: String(p.lifestyle ?? '').slice(0, 600),
+    name: text(p.name || 'My home', 80),
+    location: { country: text(l?.country, 60), state: text(l?.state, 60), city: text(l?.city, 60) },
+    occupants: { adults: num(o?.adults, 2, 20, 1), children: num(o?.children, 0, 20), elders: num(o?.elders, 0, 10), staff: num(o?.staff, 0, 10) },
+    lifestyle: text(p.lifestyle, 600),
     preferences: normalisePreferences(p.preferences),
     budget: {
-      amountMinor: p.budget?.amountMinor == null ? null : num(p.budget.amountMinor, 0), includesLand: !!p.budget?.includesLand, landCostMinor: num(p.budget?.landCostMinor, 0),
-      finish: (['basic', 'standard', 'premium'] as const).includes(p.budget?.finish as FinishBand) ? p.budget!.finish : 'standard',
-      externalWorks: p.budget?.externalWorks !== false, furniture: !!p.budget?.furniture,
+      amountMinor: b?.amountMinor == null ? null : num(b.amountMinor, 0), includesLand: !!b?.includesLand, landCostMinor: num(b?.landCostMinor, 0),
+      finish: oneOf(FINISHES, b?.finish, 'standard'), externalWorks: b?.externalWorks !== false, furniture: !!b?.furniture,
     },
     systems: {
-      airConditioning: p.systems?.airConditioning !== false, kitchenAc: !!p.systems?.kitchenAc, borehole: p.systems?.borehole !== false, hotWater: p.systems?.hotWater !== false,
-      solar: { enabled: !!p.systems?.solar?.enabled, cover: (['essential', 'most', 'all'] as const).includes(p.systems?.solar?.cover as SolarOptions['cover']) ? p.systems!.solar.cover : 'most', autonomyDays: num(p.systems?.solar?.autonomyDays, 1, 0.5, 3) },
-      loads: Array.isArray(p.systems?.loads) ? p.systems!.loads!.slice(0, 80) : null,
-      site: normaliseSite(p.systems?.site),
+      airConditioning: s?.airConditioning !== false, kitchenAc: !!s?.kitchenAc, borehole: s?.borehole !== false, hotWater: s?.hotWater !== false,
+      solar: { enabled: !!s?.solar?.enabled, cover: oneOf(COVERS, s?.solar?.cover, 'most'), autonomyDays: num(s?.solar?.autonomyDays, 1, 3, 0.5) },
+      loads: Array.isArray(s?.loads) ? s.loads.slice(0, 80) : null,
+      site: normaliseSite(s?.site),
     },
     briefSource: p.briefSource && typeof p.briefSource === 'object' ? p.briefSource : {},
-    notes: Array.isArray(p.notes) ? p.notes.slice(-60) : [],
-    decisions: Array.isArray(p.decisions) ? p.decisions.slice(-120) : [],
-    questions: Array.isArray(p.questions) ? p.questions.slice(-60) : [],
-    revisions: Array.isArray(p.revisions) ? p.revisions.slice(-120) : [],
+    notes: list(p.notes, 60), decisions: list(p.decisions, 120), questions: list(p.questions, 60), revisions: list(p.revisions, 120),
   };
 }
 
 export const occupantCount = (p: ProjectRecord) => p.occupants.adults + p.occupants.children + p.occupants.elders + p.occupants.staff;
-
-// ---------------------------------------------------------------- what a change affects
 
 /** What a change to each part of the project touches, so a revision never forgets its consequences. */
 export const IMPACTS: Record<string, string[]> = {
@@ -123,22 +118,21 @@ const newId = (p: string) => `${p}-${Date.now().toString(36)}-${(seq++).toString
  */
 export function recordDecision(p: ProjectRecord, topic: string, choice: string, by: Author, status: DecisionStatus = by === 'you' ? 'confirmed' : 'proposed', note?: string): ProjectRecord {
   const current = p.decisions.find((d) => d.topic === topic && d.status === 'confirmed');
-  if (current && current.choice === choice && status === 'confirmed') return p;
-  if (status !== 'confirmed' && p.decisions.some((d) => d.topic === topic && d.choice === choice && (d.status === 'proposed' || d.status === 'suggested'))) return p;
+  const confirms = status === 'confirmed';
+  if (current && current.choice === choice && confirms) return p;
+  if (!confirms && p.decisions.some((d) => d.topic === topic && d.choice === choice && (d.status === 'proposed' || d.status === 'suggested'))) return p;
   const at = nowIso();
-  const decisions = p.decisions.map((d) => (status === 'confirmed' && d.topic === topic && d.status === 'confirmed' ? { ...d, status: 'superseded' as const } : d));
+  const decisions = p.decisions.map((d) => (confirms && d.topic === topic && d.status === 'confirmed' ? { ...d, status: 'superseded' as const } : d));
   decisions.push({ id: newId('d'), topic, choice, status, by, at, note, affects: impactOf(topic) });
-  const revisions = status === 'confirmed' && current ? [...p.revisions, { at, summary: `${topic}: ${current.choice} → ${choice}`, affects: impactOf(topic) }] : p.revisions;
+  const revisions = confirms && current ? [...p.revisions, { at, summary: `${topic}: ${current.choice} → ${choice}`, affects: impactOf(topic) }] : p.revisions;
   return { ...p, decisions, revisions };
 }
 
-/** The person confirms or rejects a proposal. */
 export function settleDecision(p: ProjectRecord, id: string, to: 'confirmed' | 'rejected'): ProjectRecord {
   const d = p.decisions.find((x) => x.id === id);
   if (!d) return p;
   if (to === 'rejected') return { ...p, decisions: p.decisions.map((x) => (x.id === id ? { ...x, status: 'rejected' } : x)) };
-  const withOut = { ...p, decisions: p.decisions.filter((x) => x.id !== id) };
-  return recordDecision(withOut, d.topic, d.choice, 'you', 'confirmed', d.note);
+  return recordDecision({ ...p, decisions: p.decisions.filter((x) => x.id !== id) }, d.topic, d.choice, 'you', 'confirmed', d.note);
 }
 
 export function addQuestion(p: ProjectRecord, question: string, stage: StageKey, by: Author): ProjectRecord {
@@ -147,30 +141,27 @@ export function addQuestion(p: ProjectRecord, question: string, stage: StageKey,
   return { ...p, questions: [...p.questions, { id: newId('q'), question: q.slice(0, 300), stage, by, at: nowIso(), resolved: false }] };
 }
 
-// ---------------------------------------------------------------- facts, derived
-
 const BRIEF_LABELS: Record<keyof DesignBrief, string> = {
   type: 'Building type', units: 'Size', features: 'Extra rooms and services', storeys: 'Storeys', bedrooms: 'Bedrooms', bathrooms: 'Shared bathrooms', ensuite: 'Master ensuite', allEnsuite: 'Every bedroom ensuite', kitchen: 'Kitchen', kitchenWalls: 'Kitchen behind its own walls', study: 'Study', guestWc: 'Guest toilet',
   store: 'Store room', parking: 'Parking spaces', parkingPosition: 'Where the cars park', style: 'Style', roof: 'Roof form', roofFinish: 'Roof covering', roofColour: 'Roof colour', roofPitch: 'Roof pitch', bq: "Boys' quarters", site: 'Where the house stands', counts: 'How many of each', garden: 'Rooms in the garden building', roomScale: 'Room sizes', areaM2: 'Floor area wanted', region: 'Where on the land it may go',
 };
+const HOUSE_ONLY = new Set<keyof DesignBrief>(['bathrooms', 'ensuite', 'allEnsuite', 'kitchen', 'study', 'guestWc', 'store', 'bq']);
 
-/** Everything known about the project, each with where it came from. */
+/** Everything known, each with where it came from. */
 export function projectFacts(p: ProjectRecord, plot: Plot | null, brief: DesignBrief, design: Design | null): ProjectFact[] {
   const out: ProjectFact[] = [];
   const f = (id: string, label: string, value: string, status: FactStatus, by: Author, stage: StageKey) => out.push({ id, label, value, status, by, stage });
-  const loc = [p.location.city, p.location.state, p.location.country].filter(Boolean).join(', ');
-  f('location', 'Location', loc || 'Not given: a hot, humid West African climate is assumed', p.location.city || p.location.state ? 'confirmed' : 'assumed', p.location.city ? 'you' : 'engine', 'understand');
-  f('plot', 'Plot', p.preferences.plotUnknown ? 'Example plot used for the concept; actual dimensions are unknown' : plot ? `${plot.widthM} × ${plot.depthM} m (${Math.round(plot.widthM * plot.depthM)} m²)` : 'Not given', plot && !p.preferences.plotUnknown ? 'confirmed' : 'assumed', plot && !p.preferences.plotUnknown ? 'you' : 'engine', 'understand');
-  f('occupants', 'Household', `${occupantCount(p)} people (${p.occupants.adults} adults, ${p.occupants.children} children${p.occupants.elders ? `, ${p.occupants.elders} elders` : ''}${p.occupants.staff ? `, ${p.occupants.staff} staff` : ''})`, p.decisions.some((d) => d.topic === 'occupants' && d.status === 'confirmed') ? 'confirmed' : 'assumed', 'you', 'understand');
-  f('budget', 'Budget', p.budget.amountMinor === null ? 'Not given yet' : `${Math.round(p.budget.amountMinor / 100).toLocaleString('en')}${p.budget.includesLand ? ' including land' : ''}`, p.budget.amountMinor === null ? 'assumed' : 'confirmed', 'you', 'understand');
+  const { location: l, occupants: o, budget } = p;
+  const loc = [l.city, l.state, l.country].filter(Boolean).join(', ');
+  f('location', 'Location', loc || 'Not given: a hot, humid West African climate is assumed', l.city || l.state ? 'confirmed' : 'assumed', l.city ? 'you' : 'engine', 'understand');
+  const plotKnown = plot && !p.preferences.plotUnknown;
+  f('plot', 'Plot', p.preferences.plotUnknown ? 'Example plot used for the concept; actual dimensions are unknown' : plot ? `${plot.widthM} × ${plot.depthM} m (${Math.round(plot.widthM * plot.depthM)} m²)` : 'Not given', plotKnown ? 'confirmed' : 'assumed', plotKnown ? 'you' : 'engine', 'understand');
+  f('occupants', 'Household', `${occupantCount(p)} people (${o.adults} adults, ${o.children} children${o.elders ? `, ${o.elders} elders` : ''}${o.staff ? `, ${o.staff} staff` : ''})`, p.decisions.some((d) => d.topic === 'occupants' && d.status === 'confirmed') ? 'confirmed' : 'assumed', 'you', 'understand');
+  f('budget', 'Budget', budget.amountMinor === null ? 'Not given yet' : `${Math.round(budget.amountMinor / 100).toLocaleString('en')}${budget.includesLand ? ' including land' : ''}`, budget.amountMinor === null ? 'assumed' : 'confirmed', 'you', 'understand');
   const info = BUILDING_TYPES[brief.type] ?? BUILDING_TYPES.bungalow;
   const house = isHouse(brief.type);
-  const HOUSE_ONLY = new Set<keyof DesignBrief>(['bathrooms', 'ensuite', 'allEnsuite', 'kitchen', 'study', 'guestWc', 'store', 'bq']);
   for (const k of Object.keys(BRIEF_LABELS) as (keyof DesignBrief)[]) {
-    if (!house && HOUSE_ONLY.has(k)) continue;
-    if (k === 'units' && !info.units) continue;
-    if (k === 'bedrooms' && !info.bedrooms) continue;
-    if ((k === 'site' && !brief.site) || (k === 'counts' && !brief.counts) || (k === 'garden' && !brief.garden)) continue;
+    if ((!house && HOUSE_ONLY.has(k)) || (k === 'units' && !info.units) || (k === 'bedrooms' && !info.bedrooms) || ((k === 'site' || k === 'counts' || k === 'garden') && !brief[k])) continue;
     const v = brief[k];
     const value = k === 'type' ? info.label
       : k === 'units' ? `${v} ${info.units!.short}`
@@ -184,22 +175,19 @@ export function projectFacts(p: ProjectRecord, plot: Plot | null, brief: DesignB
   }
   f('setbacks', 'Setbacks and coverage limit', 'Proposed market values until the local planning office confirms them', 'needs_verification', 'engine', 'constraints');
   f('soil', 'Soil and foundations', 'Unknown: needs a soil investigation', 'needs_verification', 'engine', 'constraints');
-  if (design) {
-    f('design', 'Design', `${design.name}, ${design.metrics.grossFloorM2} m² gross floor, ${design.metrics.coveragePct}% site coverage${design.edits ? `, ${design.edits} of your edits` : ''}`, 'estimated', 'engine', 'concept');
-  }
-  for (const n of p.notes) out.push(n);
+  if (design) f('design', 'Design', `${design.name}, ${design.metrics.grossFloorM2} m² gross floor, ${design.metrics.coveragePct}% site coverage${design.edits ? `, ${design.edits} of your edits` : ''}`, 'estimated', 'engine', 'concept');
+  out.push(...p.notes);
   return out;
 }
-
-// ---------------------------------------------------------------- progress, checks and verification
 
 export interface StageStatus { key: StageKey; done: boolean; next: string }
 
 export function stageProgress(p: ProjectRecord, plot: Plot | null, design: Design | null, plans: { budget?: BudgetPlan | null }): StageStatus[] {
   const confirmed = (t: string) => p.decisions.some((d) => d.topic === t && d.status === 'confirmed');
+  const located = !!(p.location.city || p.location.state);
   const stages: StageStatus[] = [
     { key: 'understand', done: !!plot && Object.keys(p.briefSource).length > 0, next: !plot ? 'Give the plot size.' : 'Describe the home you want.' },
-    { key: 'constraints', done: !!(p.location.city || p.location.state) && p.budget.amountMinor !== null, next: !(p.location.city || p.location.state) ? 'Say where the plot is.' : 'Set a budget.' },
+    { key: 'constraints', done: located && p.budget.amountMinor !== null, next: !located ? 'Say where the plot is.' : 'Set a budget.' },
     { key: 'concept', done: !!design && confirmed('layout'), next: 'Choose a design and confirm it.' },
     { key: 'systems', done: confirmed('cooling') && confirmed('water') && confirmed('solar'), next: 'Confirm cooling, water and power.' },
     { key: 'estimate', done: !!plans.budget && p.budget.amountMinor !== null, next: 'Review the budget and materials.' },
@@ -212,16 +200,15 @@ export function stageProgress(p: ProjectRecord, plot: Plot | null, design: Desig
 
 export interface ProjectIssue { level: 'info' | 'warn' | 'conflict'; text: string; stage: StageKey }
 
-/** Coordination checks across the systems, the design and the budget. */
 export function projectChecks(p: ProjectRecord, design: Design | null, plans: { cooling?: ReturnType<typeof coolingPlan> | null; water?: WaterPlan | null; energy?: EnergyPlan | null; budget?: BudgetPlan | null; coordination?: CoordinationCheck[] | null }): ProjectIssue[] {
   const out: ProjectIssue[] = [];
   const add = (level: ProjectIssue['level'], text: string, stage: StageKey) => out.push({ level, text, stage });
   if (!p.location.city && !p.location.state) add('info', 'Location not given: climate, prices and rules are assumed for a hot, humid West African city.', 'constraints');
   if (design) for (const c of design.checks.filter((x) => x.status !== 'pass')) add(c.status === 'fail' ? 'conflict' : 'warn', `${c.label}: ${c.detail}`, 'concept');
-  const e = plans.energy?.result;
-  if (e?.solar && plans.cooling && plans.cooling.result.inputKw > e.solar.inverterKw && p.systems.solar.cover === 'all') add('conflict', `The air conditioners draw ${plans.cooling.result.inputKw} kW together, more than the ${e.solar.inverterKw} kW inverter: limit which run together or take ACs off solar.`, 'systems');
-  if (e?.solar && design && e.solar.panels * 2.6 > design.metrics.footprintM2 * 0.6) add('warn', `${e.solar.panels} panels need about ${Math.round(e.solar.panels * 2.6)} m² of roof; check the roof faces that get sun, or mount some on a carport.`, 'systems');
-  if (e?.solar && design?.roof.kind === 'butterfly') add('info', 'A butterfly roof suits panels on the outer slopes only; plan their tilt and the valley gutter together.', 'systems');
+  const solar = plans.energy?.result.solar;
+  if (solar && plans.cooling && plans.cooling.result.inputKw > solar.inverterKw && p.systems.solar.cover === 'all') add('conflict', `The air conditioners draw ${plans.cooling.result.inputKw} kW together, more than the ${solar.inverterKw} kW inverter: limit which run together or take ACs off solar.`, 'systems');
+  if (solar && design && solar.panels * 2.6 > design.metrics.footprintM2 * 0.6) add('warn', `${solar.panels} panels need about ${Math.round(solar.panels * 2.6)} m² of roof; check the roof faces that get sun, or mount some on a carport.`, 'systems');
+  if (solar && design?.roof.kind === 'butterfly') add('info', 'A butterfly roof suits panels on the outer slopes only; plan their tilt and the valley gutter together.', 'systems');
   const w = plans.water?.result;
   if (w && w.storageL > 3000 && design?.roof.kind !== 'flat') add('info', `${w.storageL} L of storage needs an engineered tank stand or a ground tank with a booster pump.`, 'systems');
   // What the engineering concept needs the person or the architect to act on (the rest stays in its own list).
@@ -233,33 +220,33 @@ export function projectChecks(p: ProjectRecord, design: Design | null, plans: { 
   return out;
 }
 
+const verify = (item: string, professional: string, why: string) => ({ item, professional, why });
+
 /** What a qualified professional must verify before building, and why. */
 export function verificationRegister(p: ProjectRecord, design: Design | null): { item: string; professional: string; why: string }[] {
   const out = [
-    { item: 'Structure: columns, beams, slabs and reinforcement', professional: 'Structural engineer', why: 'Concept designs are not structural calculations.' },
-    { item: 'Foundations and soil', professional: 'Geotechnical engineer (soil test)', why: 'Foundation type and depth depend on the soil.' },
-    { item: 'Stamped drawings and the building permit', professional: 'Registered architect', why: 'Permits need drawings from a registered professional.' },
-    { item: 'Setbacks, coverage and approvals', professional: 'Local planning office', why: 'Rule values here are proposed, not confirmed for your area.' },
-    { item: 'Electrical installation and protection', professional: 'Licensed electrician / electrical engineer', why: 'Cable sizes, protection and earthing must meet the wiring regulations.' },
-    { item: 'Plumbing, drainage and septic tank', professional: 'Plumbing or public health engineer', why: 'Pipe sizes, falls and septic sizing depend on the site.' },
+    verify('Structure: columns, beams, slabs and reinforcement', 'Structural engineer', 'Concept designs are not structural calculations.'),
+    verify('Foundations and soil', 'Geotechnical engineer (soil test)', 'Foundation type and depth depend on the soil.'),
+    verify('Stamped drawings and the building permit', 'Registered architect', 'Permits need drawings from a registered professional.'),
+    verify('Setbacks, coverage and approvals', 'Local planning office', 'Rule values here are proposed, not confirmed for your area.'),
+    verify('Electrical installation and protection', 'Licensed electrician / electrical engineer', 'Cable sizes, protection and earthing must meet the wiring regulations.'),
+    verify('Plumbing, drainage and septic tank', 'Plumbing or public health engineer', 'Pipe sizes, falls and septic sizing depend on the site.'),
   ];
-  if (p.systems.solar.enabled) out.push({ item: 'Solar, battery and inverter', professional: 'Qualified solar installer', why: 'DC protection, battery safety and ventilation must be designed for your equipment.' });
-  if (p.systems.airConditioning) out.push({ item: 'Air-conditioning sizes', professional: 'HVAC engineer or installer', why: 'Loads here are rules of thumb.' });
-  if (p.systems.borehole) out.push({ item: 'Borehole depth, yield and water quality', professional: 'Licensed driller and water lab', why: 'Depth and treatment depend on the ground water.' });
-  if (design && design.storeys > 1) out.push({ item: 'Stair and fire escape', professional: 'Architect and fire officer', why: 'Escape routes for upper floors must be checked.' });
+  if (p.systems.solar.enabled) out.push(verify('Solar, battery and inverter', 'Qualified solar installer', 'DC protection, battery safety and ventilation must be designed for your equipment.'));
+  if (p.systems.airConditioning) out.push(verify('Air-conditioning sizes', 'HVAC engineer or installer', 'Loads here are rules of thumb.'));
+  if (p.systems.borehole) out.push(verify('Borehole depth, yield and water quality', 'Licensed driller and water lab', 'Depth and treatment depend on the ground water.'));
+  if (design && design.storeys > 1) out.push(verify('Stair and fire escape', 'Architect and fire officer', 'Escape routes for upper floors must be checked.'));
   return out;
 }
 
-// ---------------------------------------------------------------- all the plans for a project
-
 /**
- * How many people the water plan should size for. Houses use the household; other buildings count residents or
- * an equivalent (a worker or pupil uses far less water than a resident), from the rooms of the design.
+ * How many people the water plan sizes for: the household for houses; otherwise residents or an equivalent from
+ * the design's rooms (a worker or pupil uses far less water than a resident).
  */
 export function buildingOccupants(design: Design, p: ProjectRecord): number {
   if (isHouse(design.brief.type)) return occupantCount(p);
   const n = (k: string) => design.rooms.filter((r) => r.kind === k).length;
-  const beds = design.brief.bedrooms;
+  const { bedrooms: beds, units } = design.brief;
   const gfa = design.metrics.grossFloorM2;
   const per: Record<string, number> = {
     terrace: n('living-kitchen') * (beds + 1),
@@ -269,35 +256,27 @@ export function buildingOccupants(design: Design, p: ProjectRecord): number {
     office: Math.round((gfa / 10) * 0.4),
     warehouse: Math.round((gfa / 40) * 0.4),
     hotel: Math.round(n('guest-room') * 2 * 1.2) + 4,
-    'event-hall': Math.round(design.brief.units * 0.1),
+    'event-hall': Math.round(units * 0.1),
     school: Math.round(n('classroom') * 35 * 0.25),
     clinic: Math.round(gfa / 10 * 0.6),
-    worship: Math.round(design.brief.units * 0.1),
+    worship: Math.round(units * 0.1),
   };
   return Math.max(2, per[design.brief.type] ?? Math.round(gfa / 30));
 }
 
-/**
- * Cooling, water, energy and budget for a design and project, the same in the browser and on the server.
- * `o` holds what-if overrides (occupants, airConditioning, kitchenAc, borehole, hotWater, storageDays, solar,
- * solarCover, autonomyDays, budget in whole currency units, finish, furniture) that leave the
- * project unchanged. The engineering concept (HVAC, circuits, pipes, fire, structure) is in engineering.ts.
- */
+/** Cooling, water, energy and budget, the same in browser and server; `o` holds what-if overrides (budget in whole units) that leave the project unchanged. */
 export function planProject(design: Design, p: ProjectRecord, cfg: PlanningConfig = DEFAULT_PLANNING_CONFIG, o: Record<string, unknown> = {}) {
-  const sys = p.systems;
+  const { systems: sys, budget: b } = p;
   const bool = (k: string, d: boolean) => (typeof o[k] === 'boolean' ? (o[k] as boolean) : d);
-  const num = (k: string, d: number) => (o[k] !== undefined && o[k] !== null && Number.isFinite(Number(o[k])) ? Number(o[k]) : d);
+  const num = (k: string, d: number) => (o[k] != null && Number.isFinite(Number(o[k])) ? Number(o[k]) : d);
   const cooling = coolingPlan(design, { airConditioning: bool('airConditioning', sys.airConditioning), kitchenAc: bool('kitchenAc', sys.kitchenAc) }, cfg);
   const water = waterPlan(design, { occupants: num('occupants', buildingOccupants(design, p)), borehole: bool('borehole', sys.borehole), hotWater: bool('hotWater', sys.hotWater), storageDays: num('storageDays', cfg.water.storageDays) }, cfg);
-  const cover = (['essential', 'most', 'all'] as const).find((c) => c === o.solarCover) ?? sys.solar.cover;
-  const solar = { enabled: bool('solar', sys.solar.enabled), cover, autonomyDays: num('autonomyDays', sys.solar.autonomyDays) };
+  const solar = { enabled: bool('solar', sys.solar.enabled), cover: oneOf(COVERS, o.solarCover, sys.solar.cover), autonomyDays: num('autonomyDays', sys.solar.autonomyDays) };
   const loads = sys.loads ?? defaultLoads(design, cooling, water);
   const energy = energyPlan(loads, solar, cfg);
   const budget = budgetPlan(design, {
-    budgetMinor: o.budget !== undefined ? Math.round(num('budget', 0) * 100) : p.budget.amountMinor,
-    landIncluded: p.budget.includesLand, landCostMinor: p.budget.landCostMinor,
-    finish: (['basic', 'standard', 'premium'] as const).find((f) => f === o.finish) ?? p.budget.finish,
-    externalWorks: p.budget.externalWorks, furniture: bool('furniture', p.budget.furniture),
+    budgetMinor: o.budget !== undefined ? Math.round(num('budget', 0) * 100) : b.amountMinor,
+    landIncluded: b.includesLand, landCostMinor: b.landCostMinor, finish: oneOf(FINISHES, o.finish, b.finish), externalWorks: b.externalWorks, furniture: bool('furniture', b.furniture),
   }, { cooling: cooling.result.acUnits ? cooling : null, water, energy: solar.enabled ? energy : null }, cfg);
   return { cooling, water, energy, budget, loads };
 }

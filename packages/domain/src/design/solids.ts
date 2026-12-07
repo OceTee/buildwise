@@ -1,11 +1,9 @@
-/** 3D solids: walls cut round their doors and windows, slabs, loggia columns and parapets. */
-
-import { round } from '../num';
+import { r3 } from '../num';
 import { loggias, type Loggia } from './architecture';
 import { edges, onRect, shared, type Edge, type Side } from './geometry';
 import type { Block, Design, Opening } from './types';
 
-/** A box in plan coordinates: x along the frontage, y into the plot, z up. Centre plus size, in metres. */
+/** A box: centre and size in metres (x along the frontage, y into the plot, z up). */
 export interface Solid {
   kind: 'wall' | 'lintel' | 'sill' | 'slab' | 'parapet'; storey: number; external: boolean;
   cx: number; cy: number; cz: number; sx: number; sy: number; sz: number;
@@ -23,7 +21,7 @@ function loggiaEdges(d: Pick<Design, 'blocks' | 'rooms'>): (Loggia & { open: Edg
   });
 }
 
-/** The columns that carry the roof over each loggia: one at every corner where two open edges meet (plan centres). */
+/** Columns carrying each loggia's roof: one where two open edges meet. */
 export function loggiaColumns(d: Pick<Design, 'blocks' | 'rooms'>): { storey: number; x: number; y: number; size: number }[] {
   const size = 0.25;
   return loggiaEdges(d).flatMap((l) => {
@@ -32,12 +30,12 @@ export function loggiaColumns(d: Pick<Design, 'blocks' | 'rooms'>): { storey: nu
       ['front', 'left', l.x, l.y], ['front', 'right', l.x + l.w, l.y], ['rear', 'left', l.x, l.y + l.d], ['rear', 'right', l.x + l.w, l.y + l.d],
     ];
     return corners.filter(([a, b]) => open.has(a) && open.has(b)).map(([a, b, x, y]) => ({
-      storey: l.storey, x: round(x + (b === 'left' ? size / 2 : -size / 2), 3), y: round(y + (a === 'front' ? size / 2 : -size / 2), 3), size,
+      storey: l.storey, x: r3(x + (b === 'left' ? size / 2 : -size / 2)), y: r3(y + (a === 'front' ? size / 2 : -size / 2)), size,
     }));
   });
 }
 
-/** Sample the curved head of an arch for both the solids and the area deducted from wall quantities. */
+/** An arch's curved head in bands (for the solids and the wall quantities). */
 export function openingHeadBands(o: Opening): { from: number; to: number; head: number }[] {
   const rise = o.archRiseM ?? 0;
   if (o.passage !== 'arch' || rise <= 0) return [{ from: o.from, to: o.to, head: o.headM }];
@@ -49,13 +47,18 @@ export function openingHeadBands(o: Opening): { from: number; to: number; head: 
   });
 }
 
-/** A porch or veranda roof sits this far below the storey height, so it tucks under the eaves and the floor band. */
+/** A porch or veranda roof sits this far below the storey height, tucked under the eaves and the floor band. */
 export const PORCH_DROP_M = 0.2;
 
-/** Walls cut around their doors and windows, plus floor slabs: what the 3D view draws and the quantities count. */
+/** Walls cut round their openings, slabs, loggia columns and parapets: what the 3D view draws and quantities count. */
 export function solidsFor(d: Design): Solid[] {
   const out: Solid[] = [];
   const H = d.storeyHeightM;
+  const bar = (
+    kind: Solid['kind'], storey: number, external: boolean, dir: 'h' | 'v', at: number, mid: number, len: number, thick: number, cz: number, sz: number) =>
+    out.push(dir === 'h'
+      ? { kind, storey, external, cx: mid, cy: at, cz, sx: len, sy: thick, sz }
+      : { kind, storey, external, cx: at, cy: mid, cz, sx: thick, sy: len, sz });
   for (const w of d.walls) {
     const z0 = w.storey * H;
     const ops = d.openings
@@ -63,10 +66,7 @@ export function solidsFor(d: Design): Solid[] {
       .sort((a, b) => a.from - b.from);
     const box = (kind: Solid['kind'], a: number, b: number, zA: number, zB: number) => {
       if (b - a < 1e-3 || zB - zA < 1e-3) return;
-      const len = b - a; const mid = (a + b) / 2;
-      out.push(w.dir === 'h'
-        ? { kind, storey: w.storey, external: w.external, cx: mid, cy: w.at, cz: (zA + zB) / 2, sx: len, sy: w.thickness, sz: zB - zA }
-        : { kind, storey: w.storey, external: w.external, cx: w.at, cy: mid, cz: (zA + zB) / 2, sx: w.thickness, sy: len, sz: zB - zA });
+      bar(kind, w.storey, w.external, w.dir, w.at, (a + b) / 2, b - a, w.thickness, (zA + zB) / 2, zB - zA);
     };
     let cur = w.from;
     for (const o of ops) {
@@ -83,34 +83,24 @@ export function solidsFor(d: Design): Solid[] {
     for (let s = 0; s < b.storeys; s++) out.push(slab(s, false, s * H - d.slabM / 2 + (s === 0 ? d.slabM : 0)));
     if (d.roof.kind === 'flat') out.push(slab(b.storeys, true, b.storeys * H + d.slabM / 2));
   }
-  // Loggias: a column at each corner where two open edges meet (the roof over a loggia stands on them), and on a
-  // flat or hidden roof a parapet along the open edges that run on the block's outline.
   const flatTop = d.roof.kind === 'flat' || d.roof.kind === 'hidden';
   for (const c of loggiaColumns(d)) {
     out.push({ kind: 'wall', storey: c.storey, external: true, cx: c.x, cy: c.y, cz: c.storey * H + H / 2, sx: c.size, sy: c.size, sz: H });
   }
-  // A parapet on top of block `b` along a plan line (it runs past each end by half its thickness).
+  // A parapet runs past each end by half its thickness.
   const t = 0.225; const ph = d.roof.parapetM;
-  const parapet = (b: Block, run: { dir: 'h' | 'v'; at: number; from: number; to: number }) => {
-    const zc = b.storeys * H + (d.roof.kind === 'flat' ? d.slabM : 0) + ph / 2; const len = run.to - run.from + t; const mid = (run.from + run.to) / 2;
-    out.push(run.dir === 'h'
-      ? { kind: 'parapet', storey: b.storeys, external: true, cx: mid, cy: run.at, cz: zc, sx: len, sy: t, sz: ph }
-      : { kind: 'parapet', storey: b.storeys, external: true, cx: run.at, cy: mid, cz: zc, sx: t, sy: len, sz: ph });
-  };
+  const parapet = (b: Block, run: { dir: 'h' | 'v'; at: number; from: number; to: number }) =>
+    bar('parapet', b.storeys, true, run.dir, run.at, (run.from + run.to) / 2, run.to - run.from + t,
+      t, b.storeys * H + (d.roof.kind === 'flat' ? d.slabM : 0) + ph / 2, ph);
+  const near = (a: number, v: number) => Math.abs(a - v) < 1e-3;
   for (const l of flatTop ? loggiaEdges(d) : []) {
     const b = d.blocks.find((k) => k.id === l.block);
     if (!b || l.storey !== b.storeys - 1) continue;
-    const near = (a: number, v: number) => Math.abs(a - v) < 1e-3;
-    for (const e of l.open) {
-      const onOutline = e.dir === 'h' ? near(e.at, b.y) || near(e.at, b.y + b.d) : near(e.at, b.x) || near(e.at, b.x + b.w);
-      if (onOutline) parapet(b, e);
-    }
+    for (const e of l.open) if (e.dir === 'h' ? near(e.at, b.y) || near(e.at, b.y + b.d) : near(e.at, b.x) || near(e.at, b.x + b.w)) parapet(b, e);
   }
+  // On each block's top-floor outside walls; where a lower wing meets a taller block, it belongs to the block whose top floor it is.
   if (flatTop) {
-    // Parapets stand on the outside walls of each block's top floor (on the roof slab, or hiding a pitched roof).
     for (const w of d.walls.filter((x) => x.external)) {
-      // Where a lower wing meets a taller block they share this line: the parapet belongs to the block whose top floor
-      // the wall is on.
       const b = d.blocks.find((k) => w.storey === k.storeys - 1 && onRect(k, w));
       if (b) parapet(b, w);
     }

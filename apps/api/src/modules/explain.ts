@@ -7,10 +7,8 @@ import type { Services } from '../http/route.js';
 import { aiBody, aiClient, overCeiling } from './ai-route.js';
 
 /**
- * The explainer (brief 5.2, 5.4): one call per page of options. Gemini names each option and writes one honest line on
- * how it differs, from the facts the engine measured and nothing else (the DNA traits, floor area, storeys, bedrooms).
- * A line that mentions a number the facts do not hold is dropped. Without Gemini, near the daily ceiling, or on any
- * failure, the browser keeps the engine's own names and lines (the backup mode).
+ * The explainer: Gemini names each option on a page and writes one line on how it differs, from the engine's facts
+ * only (a line with any other number is dropped). Otherwise the browser keeps the engine's own words.
  */
 export const EXPLAIN_SYSTEM = `You name house and building design options and say, in one plain sentence each, how each option differs from the others on the page.
 Use only the facts given for each option: its traits, floor area, storeys, bedrooms and building type. Never add rooms, features, sizes, prices or claims the facts do not hold.
@@ -40,9 +38,7 @@ export function honest(line: string, f: z.infer<typeof Option>['facts']): boolea
 export function registerExplain(app: FastifyInstance, s: Services) {
   app.post('/v1/build/explain', async (req, reply) => {
     await aiClient(req, reply, s);
-    const body = aiBody(req, ExplainBody);
-    const engine = (reason: string) => ({ source: 'engine', reason });
-    const p = s.config.providers.brain;
+    const body = aiBody(req, ExplainBody), engine = (reason: string) => ({ source: 'engine', reason }), p = s.config.providers.brain;
     if (!p || p.kind !== 'gemini') return engine('not_connected');
     if (await overCeiling(s, 'explain', s.config.assistantDailyLimit)) return engine('busy');
     // Names are a nicety: one model, a short wait, else the engine's own words.
@@ -54,10 +50,8 @@ export function registerExplain(app: FastifyInstance, s: Services) {
     }).catch(() => null);
     const parsed = ExplainOutput.safeParse(jsonOf(res ? interactionText(res.body) : null));
     if (!parsed.success) return engine('unavailable');
-    const byId = new Map(body.options.map((o) => [o.id, o]));
-    const options = parsed.data.options.flatMap((x) => {
-      const o = byId.get(x.id);
-      const title = plain(x.title, 40); const line = plain(x.line, 160);
+    const byId = new Map(body.options.map((o) => [o.id, o])), options = parsed.data.options.flatMap((x) => {
+      const o = byId.get(x.id), title = plain(x.title, 40), line = plain(x.line, 160);
       return o && title.split(' ').length <= 5 && line && honest(line, o.facts) && honest(title, o.facts) ? [{ id: x.id, title, line }] : [];
     });
     return options.length ? { source: 'ai', model: res?.model ?? p.model, options } : engine('unavailable');

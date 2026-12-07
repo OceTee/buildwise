@@ -1,21 +1,17 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { approvalBlockers, can, canonicalJson, contractCloseBlockers, contractFulfilmentCommand, formatMoney, MILESTONE_ACTOR, MILESTONE_NEEDS_REASON, milestoneMachine, milestonePayable, milestoneProblems, nextRevision, OPEN_VARIATION_STATES, parseMajor, RECORD_ONLY_PAYMENT_NOTICE, retentionOf, milestoneScheduleProblems, scheduleSummary, uuidv7, VARIATION_ACTOR, variationLinesTotal, variationMachine, variationProblems, type AwardRevision, type MilestoneCommand, type MilestoneRow, type MilestoneState, type VariationCommand, type VariationLine, type VariationState } from '@bw/domain';
-import { iso, many, one, type Sql } from '../db/database.js';
-import { route, type Services } from '../http/route.js';
-import { audit, badRequest, conflict, forbidden, notify, publish, sha256, unprocessable } from '../platform/platform.js';
+import { count, iso, many, one, type Sql } from '../db/database.js';
+import { type Services } from '../http/route.js';
+import { auditAs, badRequest, conflict, forbidden, notify, publish, sha256, unprocessable } from '../platform/platform.js';
 import { notifyOrg, orderSide, type OrderSide } from './parties.js';
-import { day, json, type Row } from './rows.js';
-import { fresh, fulfilOrder, idParams, insert, invalid, moneyOf, nextNumber, orderRef, ref, required, rowOr404 } from './shared.js';
+import { json, type Row } from './rows.js';
+import { allow, chars, expected, fresh, fulfilOrder, insert, invalid, moneyOf, nextNumber, OK, orderRef, pick, ref, required, routes, rowOr404, trimmed } from './shared.js';
 
-/**
- * Milestones, variations and award revisions (spec §9.5, §9.6, §10.5 steps 6–7, §14.1). Every award (supply order
- * or tender contract) can carry a payment schedule; a priced variation is proposed by either side, decided by the
- * project owner, and an approved one writes a new award revision (value and programme). Payments stay record-only.
- */
+/** Milestones, variations and award revisions (spec §9.5, §9.6, §10.5 steps 6–7, §14.1). */
 
 export async function createFirstRevision(sql: Sql, a: { orderId: string; projectId: string; providerOrgId: string; valueMinor: bigint; termsHash: string; completionDate: string | null; userId: string }) {
-  const snapshot = { kind: 'AwardRevision', orderId: a.orderId, number: 1, valueMinor: String(a.valueMinor), timeDays: 0, completionDate: a.completionDate, termsHash: a.termsHash, reason: 'Award' };
+  const snapshot = { kind: 'AwardRevision', orderId: a.orderId, number: 1, valueMinor: String(a.valueMinor), timeDays: 0, ...pick(a, 'completionDate termsHash'), reason: 'Award' };
   await insert(sql, 'award_revisions', {
     id: uuidv7(), order_id: a.orderId, project_id: a.projectId, provider_org_id: a.providerOrgId, number: 1,
     value_minor: String(a.valueMinor), time_days: 0, completion_date: a.completionDate, reason: 'Award',
@@ -24,24 +20,24 @@ export async function createFirstRevision(sql: Sql, a: { orderId: string; projec
 }
 
 async function milestonesOf(sql: Sql, orderId: string): Promise<(MilestoneRow & Row)[]> {
-  const rows = await many<Row>(sql, `select m.*, coalesce((select sum(p.amount_minor) from payment_records p where p.milestone_id = m.id and p.voided_at is null), 0) as paid from order_milestones m where m.order_id = $1 order by m.position`, [orderId]);
-  return rows.map((m) => ({ ...m, id: m.id, title: m.title, amountMinor: BigInt(m.amount_minor), dueDate: day(m.due_date), state: m.state as MilestoneState, paidMinor: BigInt(m.paid) }));
+  const rows = await many(sql, `select m.*, coalesce((select sum(p.amount_minor) from payment_records p where p.milestone_id = m.id and p.voided_at is null), 0) as paid from order_milestones m where m.order_id = $1 order by m.position`, [orderId]);
+  return rows.map((m) => ({ ...m, ...pick(m, 'id title amount_minor:big due_date:day'), state: m.state as MilestoneState, paidMinor: BigInt(m.paid) }));
 }
 
 async function currentRevision(sql: Sql, orderId: string): Promise<AwardRevision & { id: string; snapshotHash: string }> {
-  const r = (await one<Row>(sql, `select * from award_revisions where order_id = $1 order by number desc limit 1`, [orderId]))!;
-  return { id: r.id, number: r.number, valueMinor: BigInt(r.value_minor), timeDays: r.time_days, completionDate: day(r.completion_date), variationId: r.variation_id, reason: r.reason, snapshotHash: r.snapshot_hash };
+  const r = (await one(sql, `select * from award_revisions where order_id = $1 order by number desc limit 1`, [orderId]))!;
+  return pick(r, 'id number value_minor:big time_days completion_date:day variation_id reason snapshot_hash');
 }
 
 export async function contractCloseCheck(sql: Sql, o: Row) {
   const ms = await milestonesOf(sql, o.id);
-  const open = (await one<{ n: number }>(sql, `select count(*)::int as n from variations where order_id = $1 and state = any($2::text[])`, [o.id, OPEN_VARIATION_STATES]))!.n;
+  const open = await count(sql, `select count(*)::int as n from variations where order_id = $1 and state = any($2::text[])`, [o.id, OPEN_VARIATION_STATES]);
   return { blockers: contractCloseBlockers(o.state, ms, open) };
 }
 
 /** A tender contract moves with its milestones (supply orders move with deliveries, fulfilment.ts). */
 async function syncContract(sql: Sql, orderId: string) {
-  const o = (await one<Row>(sql, `select * from orders where id = $1`, [orderId]))!;
+  const o = (await one(sql, `select * from orders where id = $1`, [orderId]))!;
   if (o.kind !== 'contract') return o.state;
   const cmd = contractFulfilmentCommand(o.state, await milestonesOf(sql, o.id), BigInt(o.contract_value_minor));
   return cmd ? fulfilOrder(sql, o, cmd, { by: 'milestones' }) : o.state;
@@ -53,7 +49,6 @@ function allowed(who: 'client' | 'provider' | 'either' | 'proposer', side: Order
   if (who === 'client') return side.side === 'client' && side.canManage;
   return side.side === 'provider' || side.canManage;
 }
-/** Only the project owner (not via a staff session) decides a variation. */
 const decides = (side: OrderSide) => side.side === 'client' && !side.access.viaStaffSession && can(side.access.role, 'variation.approve');
 
 async function tellOther(sql: Sql, side: OrderSide, title: string, body: string) {
@@ -65,19 +60,20 @@ async function tellOther(sql: Sql, side: OrderSide, title: string, body: string)
 const minorOrNull = (v: bigint | null) => (v == null ? null : String(v));
 const linesJson = (lines: VariationLine[]) => JSON.stringify(lines.map((l) => ({ ...l, rateMinor: String(l.rateMinor) })));
 const owner = (o: Row) => ({ order_id: o.id, project_id: o.project_id, provider_org_id: o.provider_org_id });
-const lineSchema = z.object({ description: z.string().trim().min(2).max(300), quantity: z.string().regex(/^-?\d+(\.\d{1,6})?$/), unit: z.string().max(20), rate: z.string().max(24) });
+const lineSchema = z.object({ description: trimmed(300, 2), quantity: z.string().regex(/^-?\d+(\.\d{1,6})?$/), unit: chars(20), rate: chars(24) });
 
 export function registerContracts(app: FastifyInstance, s: Services) {
+  const api = routes(app, s);
   const cfg = s.pack.contracts;
   const money = moneyOf(s);
 
   async function view(sql: Sql, side: OrderSide) {
     const o = side.o;
     const ms = await milestonesOf(sql, o.id);
-    const ev = await many<Row>(sql, `select e.*, u.display_name from milestone_events e left join users u on u.id = e.actor_user_id where e.order_id = $1 order by e.at`, [o.id]);
-    const vars = await many<Row>(sql, `select v.*, u.display_name as proposer_name from variations v join users u on u.id = v.proposed_by where v.order_id = $1 order by v.number`, [o.id]);
-    const vev = await many<Row>(sql, `select e.*, u.display_name from variation_events e join users u on u.id = e.actor_user_id where e.order_id = $1 order by e.at`, [o.id]);
-    const revs = await many<Row>(sql, `select * from award_revisions where order_id = $1 order by number`, [o.id]);
+    const ev = await many(sql, `select e.*, u.display_name from milestone_events e left join users u on u.id = e.actor_user_id where e.order_id = $1 order by e.at`, [o.id]);
+    const vars = await many(sql, `select v.*, u.display_name as proposer_name from variations v join users u on u.id = v.proposed_by where v.order_id = $1 order by v.number`, [o.id]);
+    const vev = await many(sql, `select e.*, u.display_name from variation_events e join users u on u.id = e.actor_user_id where e.order_id = $1 order by e.at`, [o.id]);
+    const revs = await many(sql, `select * from award_revisions where order_id = $1 order by number`, [o.id]);
     const value = BigInt(revs[revs.length - 1]!.value_minor);
     const retention = Number(o.retention_pct);
     const sum = scheduleSummary(ms, value, retention);
@@ -85,15 +81,14 @@ export function registerContracts(app: FastifyInstance, s: Services) {
     const active = !['cancelled', 'closed'].includes(o.state);
     const cost = (minor: unknown) => (minor != null ? money(minor as string, o.currency) : null);
     return {
-      orderId: o.id, reference: orderRef(o), kind: o.kind, state: o.state, currency: o.currency, side: side.side, retentionPct: retention,
+      orderId: o.id, reference: orderRef(o), ...pick(o, 'kind state currency'), side: side.side, retentionPct: retention,
       contractValue: money(value, o.currency), originalValue: money(o.total_minor, o.currency),
       summary: Object.fromEntries(Object.entries(sum).map(([k, v]) => [k, typeof v === 'string' ? money(v, o.currency) : v])),
       scheduleProblems: milestoneScheduleProblems(ms, value, cfg),
       canAddMilestones: side.side === 'client' && side.canManage && active,
       canPropose: active && o.state !== 'placed' && (side.side === 'provider' || side.canManage),
       milestones: ms.map((m) => ({
-        id: m.id, position: m.position, title: m.title, description: m.description, amount: money(m.amountMinor, o.currency), dueDate: m.dueDate, state: m.state, version: m.version,
-        evidenceNote: m.evidence_note, completedAt: iso(m.completed_at), paid: money(m.paidMinor, o.currency),
+        ...pick(m, 'id position title description'), amount: money(m.amountMinor, o.currency), ...pick(m, 'dueDate state version evidence_note completed_at:iso'), paid: money(m.paidMinor, o.currency),
         retention: money(m.state === 'complete' ? retentionOf(m.amountMinor, retention) : 0n, o.currency), payable: money(milestonePayable(m, retention), o.currency),
         commands: active ? milestoneMachine.commandsFrom(m.state).filter((c) => allowed(MILESTONE_ACTOR[c], side)) : [],
         history: ev.filter((e) => e.milestone_id === m.id).map((e) => ({ command: e.command, from: e.from_state, to: e.to_state, reason: e.reason, by: e.display_name ?? 'Kọ́léNest', side: e.actor_side, at: iso(e.at) })),
@@ -101,102 +96,95 @@ export function registerContracts(app: FastifyInstance, s: Services) {
       variations: vars.map((v) => {
         const st = v.state as VariationState;
         return {
-          id: v.id, number: v.number, reference: ref('VO', v.number, 2), title: v.title, description: v.description, reason: v.reason, state: st, version: v.version,
-          proposedSide: v.proposed_side, proposedBy: v.proposer_name, cost: cost(v.cost_impact_minor), timeImpactDays: v.time_impact_days,
-          lines: json<Row[]>(v.lines).map((l) => ({ ...l, rate: money(l.rateMinor, o.currency) })), decisionNote: v.decision_note, decidedAt: iso(v.decided_at),
+          ...pick(v, 'id number'), reference: ref('VO', v.number, 2), ...pick(v, 'title description reason'), state: st, ...pick(v, 'version proposed_side'), proposedBy: v.proposer_name, cost: cost(v.cost_impact_minor), timeImpactDays: v.time_impact_days,
+          lines: json<Row[]>(v.lines).map((l) => ({ ...l, rate: money(l.rateMinor, o.currency) })), ...pick(v, 'decision_note decided_at:iso'),
           commands: active ? variationMachine.commandsFrom(st).filter((c) => (c === 'approve' || c === 'reject' ? canApprove : allowed(VARIATION_ACTOR[c], side, v.proposed_side))) : [],
           history: vev.filter((e) => e.variation_id === v.id).map((e) => ({
-            command: e.command, from: e.from_state, to: e.to_state, cost: cost(e.cost_impact_minor), timeImpactDays: e.time_impact_days, note: e.note, by: e.display_name, side: e.actor_side, at: iso(e.at),
+            command: e.command, from: e.from_state, to: e.to_state, cost: cost(e.cost_impact_minor), ...pick(e, 'time_impact_days note'), by: e.display_name, side: e.actor_side, at: iso(e.at),
           })),
         };
       }),
-      revisions: revs.map((r) => ({ number: r.number, value: money(r.value_minor, o.currency), timeDays: r.time_days, completionDate: day(r.completion_date), reason: r.reason, variationId: r.variation_id, hash: r.snapshot_hash, at: iso(r.created_at) })),
+      revisions: revs.map((r) => ({ number: r.number, value: money(r.value_minor, o.currency), ...pick(r, 'time_days completion_date:day reason variation_id'), hash: r.snapshot_hash, at: iso(r.created_at) })),
       paymentNotice: RECORD_ONLY_PAYMENT_NOTICE,
     };
   }
 
-  route(app, s, {
-    method: 'GET', url: '/v1/orders/:id/contract', auth: 'user', params: idParams,
-    handler: async ({ sql, params, user }) => view(sql, await orderSide(sql, user, params.id)),
-  });
+  api('GET', '/v1/orders/:id/contract', {}, async ({ sql, params, user }) => view(sql, await orderSide(sql, user, params.id)));
 
-  // ---------------------------------------------------------------- milestones (§9.5)
-  route(app, s, {
-    method: 'POST', url: '/v1/orders/:id/milestones', auth: 'user', params: idParams,
-    body: z.object({ milestones: z.array(z.object({ title: z.string().trim().max(160), description: z.string().trim().max(1000).optional(), amount: z.string().max(24), dueDate: z.iso.date().optional() })).min(1).max(20) }),
-    handler: async ({ sql, params, body, user }) => {
-      const side = await orderSide(sql, user, params.id);
-      if (side.side !== 'client' || !side.canManage) throw forbidden('The client sets the payment milestones.');
-      const o = side.o;
-      if (['cancelled', 'closed'].includes(o.state)) throw conflict('INACTIVE', 'This award is no longer active.');
-      const parsed = body.milestones.map((m, i) => {
-        const minor = parseMajor(m.amount, o.currency);
-        if (minor == null) throw invalid('Enter each amount like 250000.', `milestones.${i}.amount`, 'Enter an amount.');
-        const p = milestoneProblems({ title: m.title, amountMinor: minor, dueDate: m.dueDate ?? null });
-        if (p.length) throw badRequest('VALIDATION_FAILED', p[0]!, [{ path: `milestones.${i}`, message: p[0]! }]);
-        return { ...m, minor };
+  // milestones (§9.5)
+  api('POST', '/v1/orders/:id/milestones', {
+    body: z.object({ milestones: z.array(z.object({ title: trimmed(160), description: trimmed(1000).optional(), amount: chars(24), dueDate: z.iso.date().optional() })).min(1).max(20) }),
+  }, async ({ sql, params, body, user }) => {
+    const side = await orderSide(sql, user, params.id);
+    if (side.side !== 'client' || !side.canManage) throw forbidden('The client sets the payment milestones.');
+    const o = side.o;
+    if (['cancelled', 'closed'].includes(o.state)) throw conflict('INACTIVE', 'This award is no longer active.');
+    const parsed = body.milestones.map((m, i) => {
+      const minor = parseMajor(m.amount, o.currency);
+      if (minor == null) throw invalid('Enter each amount like 250000.', `milestones.${i}.amount`, 'Enter an amount.');
+      const p = milestoneProblems({ title: m.title, amountMinor: minor, dueDate: m.dueDate ?? null });
+      if (p.length) throw badRequest('VALIDATION_FAILED', p[0]!, [{ path: `milestones.${i}`, message: p[0]! }]);
+      return { ...m, minor };
+    });
+    const existing = await milestonesOf(sql, o.id);
+    const rev = await currentRevision(sql, o.id);
+    const problems = milestoneScheduleProblems([...existing, ...parsed.map((p) => ({ amountMinor: p.minor, state: 'not_started' as const }))], rev.valueMinor, cfg);
+    if (problems.length) throw unprocessable('SCHEDULE_INVALID', problems[0]!, { problems });
+    let position = existing.length;
+    const ids: string[] = [];
+    for (const m of parsed) {
+      const id = uuidv7(); ids.push(id);
+      await insert(sql, 'order_milestones', {
+        id, ...owner(o), position: ++position, ...pick(m, 'title description'),
+        amount_minor: String(m.minor), due_date: m.dueDate, created_by: user.id,
       });
-      const existing = await milestonesOf(sql, o.id);
-      const rev = await currentRevision(sql, o.id);
-      const problems = milestoneScheduleProblems([...existing, ...parsed.map((p) => ({ amountMinor: p.minor, state: 'not_started' as const }))], rev.valueMinor, cfg);
-      if (problems.length) throw unprocessable('SCHEDULE_INVALID', problems[0]!, { problems });
-      let position = existing.length;
-      const ids: string[] = [];
-      for (const m of parsed) {
-        const id = uuidv7(); ids.push(id);
-        await insert(sql, 'order_milestones', {
-          id, ...owner(o), position: ++position, title: m.title, description: m.description ?? null,
-          amount_minor: String(m.minor), due_date: m.dueDate ?? null, created_by: user.id,
-        });
-        await insert(sql, 'milestone_events', {
-          id: uuidv7(), milestone_id: id, ...owner(o), command: 'create', from_state: null,
-          to_state: 'not_started', actor_user_id: user.id, actor_side: 'client',
-        });
-      }
-      await tellOther(sql, side, 'Payment milestones set', `${orderRef(o)}: ${parsed.length} milestone${parsed.length === 1 ? '' : 's'} added.`);
-      await publish(sql, 'MilestonesSet', { orderId: o.id, count: parsed.length });
-      await audit(sql, { actorUserId: user.id, action: 'milestones.added', targetType: 'Order', targetId: o.id, metadata: { ids } });
-      return { ids };
-    },
-  });
-
-  route(app, s, {
-    method: 'POST', url: '/v1/milestones/:id/commands/:command', auth: 'user', successStatus: 200,
-    params: z.object({ id: z.uuid(), command: z.enum(['ready', 'start', 'claim', 'accept', 'reject', 'block', 'unblock', 'dispute', 'resolve', 'cancel']) }),
-    body: z.object({ expectedVersion: z.number().int(), reason: z.string().trim().min(3).max(1000).optional(), evidenceNote: z.string().trim().max(2000).optional() }),
-    handler: async ({ sql, params, body, user }) => {
-      const m = await rowOr404(sql, 'order_milestones', params.id, 'Milestone');
-      const side = await orderSide(sql, user, m.order_id);
-      const cmd = params.command as MilestoneCommand;
-      if (!allowed(MILESTONE_ACTOR[cmd], side)) throw forbidden();
-      fresh(m, body.expectedVersion, 'This milestone changed. Reload and try again.');
-      if (!milestoneMachine.can(m.state, cmd)) throw conflict('INVALID_TRANSITION', `A milestone that is ${m.state.replace(/_/g, ' ')} can't do that.`);
-      if (['cancelled', 'closed'].includes(side.o.state)) throw conflict('INACTIVE', 'This award is no longer active.');
-      if (side.o.state === 'placed' && ['start', 'claim'].includes(cmd)) throw conflict('NOT_CONFIRMED', 'Confirm the award before starting work.');
-      if (MILESTONE_NEEDS_REASON.includes(cmd) && !body.reason) throw required('reason');
-      if (cmd === 'claim' && !body.evidenceNote) throw invalid('Say what was done.', 'evidenceNote', 'Describe the work completed for this milestone.');
-      const to = milestoneMachine.next(m.state, cmd);
-      await sql.query(`update order_milestones set state = $2, evidence_note = coalesce($3, evidence_note), claimed_at = case when $4 then now() else claimed_at end,
-          completed_at = case when $5 then now() else completed_at end, completed_by = case when $5 then $6::uuid else completed_by end, version = version + 1, updated_at = now() where id = $1`,
-        [m.id, to, body.evidenceNote ?? null, cmd === 'claim', cmd === 'accept', user.id]);
       await insert(sql, 'milestone_events', {
-        id: uuidv7(), milestone_id: m.id, order_id: m.order_id, project_id: m.project_id, provider_org_id: m.provider_org_id, command: cmd,
-        from_state: m.state, to_state: to, reason: body.reason ?? body.evidenceNote ?? null, actor_user_id: user.id, actor_side: side.side,
+        id: uuidv7(), milestone_id: id, ...owner(o), command: 'create', from_state: null,
+        to_state: 'not_started', actor_user_id: user.id, actor_side: 'client',
       });
-      const title = ({ claim: 'A milestone is ready for sign-off', accept: 'A milestone was signed off', reject: 'A milestone was sent back', dispute: 'A milestone is disputed', block: 'A milestone is blocked', cancel: 'A milestone was cancelled' } as Partial<Record<MilestoneCommand, string>>)[cmd];
-      if (title) await tellOther(sql, side, title, `${orderRef(side.o)}: ${m.title}${body.reason ? `: ${body.reason}` : ''}`);
-      await publish(sql, 'MilestoneChanged', { orderId: m.order_id, milestoneId: m.id, from: m.state, to });
-      await audit(sql, { actorUserId: user.id, action: `milestone.${cmd}`, targetType: 'Milestone', targetId: m.id, reason: body.reason ?? null });
-      return { state: to, orderState: await syncContract(sql, m.order_id) };
-    },
+    }
+    await tellOther(sql, side, 'Payment milestones set', `${orderRef(o)}: ${parsed.length} milestone${parsed.length === 1 ? '' : 's'} added.`);
+    await publish(sql, 'MilestonesSet', { orderId: o.id, count: parsed.length });
+    await auditAs(sql, user.id, 'milestones.added', 'Order', o.id, { ids });
+    return { ids };
   });
 
-  // ---------------------------------------------------------------- variations (§9.6)
+  api('POST', '/v1/milestones/:id/commands/:command', {
+    ...OK,
+    params: z.object({ id: z.uuid(), command: z.enum(['ready', 'start', 'claim', 'accept', 'reject', 'block', 'unblock', 'dispute', 'resolve', 'cancel']) }),
+    body: z.object({ ...expected, reason: trimmed(1000, 3).optional(), evidenceNote: trimmed(2000).optional() }),
+  }, async ({ sql, params, body, user }) => {
+    const m = await rowOr404(sql, 'order_milestones', params.id, 'Milestone');
+    const side = await orderSide(sql, user, m.order_id);
+    const cmd = params.command as MilestoneCommand;
+    if (!allowed(MILESTONE_ACTOR[cmd], side)) throw forbidden();
+    fresh(m, body.expectedVersion, 'This milestone changed. Reload and try again.');
+    allow(milestoneMachine, m.state, cmd, `A milestone that is ${m.state.replace(/_/g, ' ')} can't do that.`);
+    if (['cancelled', 'closed'].includes(side.o.state)) throw conflict('INACTIVE', 'This award is no longer active.');
+    if (side.o.state === 'placed' && ['start', 'claim'].includes(cmd)) throw conflict('NOT_CONFIRMED', 'Confirm the award before starting work.');
+    if (MILESTONE_NEEDS_REASON.includes(cmd) && !body.reason) throw required('reason');
+    if (cmd === 'claim' && !body.evidenceNote) throw invalid('Say what was done.', 'evidenceNote', 'Describe the work completed for this milestone.');
+    const to = milestoneMachine.next(m.state, cmd);
+    await sql.query(`update order_milestones set state = $2, evidence_note = coalesce($3, evidence_note), claimed_at = case when $4 then now() else claimed_at end,
+        completed_at = case when $5 then now() else completed_at end, completed_by = case when $5 then $6::uuid else completed_by end, version = version + 1, updated_at = now() where id = $1`,
+      [m.id, to, body.evidenceNote ?? null, cmd === 'claim', cmd === 'accept', user.id]);
+    await insert(sql, 'milestone_events', {
+      id: uuidv7(), milestone_id: m.id, order_id: m.order_id, project_id: m.project_id, provider_org_id: m.provider_org_id, command: cmd,
+      from_state: m.state, to_state: to, reason: body.reason ?? body.evidenceNote, actor_user_id: user.id, actor_side: side.side,
+    });
+    const title = ({ claim: 'A milestone is ready for sign-off', accept: 'A milestone was signed off', reject: 'A milestone was sent back', dispute: 'A milestone is disputed', block: 'A milestone is blocked', cancel: 'A milestone was cancelled' } as Partial<Record<MilestoneCommand, string>>)[cmd];
+    if (title) await tellOther(sql, side, title, `${orderRef(side.o)}: ${m.title}${body.reason ? `: ${body.reason}` : ''}`);
+    await publish(sql, 'MilestoneChanged', { orderId: m.order_id, milestoneId: m.id, from: m.state, to });
+    await auditAs(sql, user.id, `milestone.${cmd}`, 'Milestone', m.id, undefined, body.reason ?? null);
+    return { state: to, orderState: await syncContract(sql, m.order_id) };
+  });
+
+  // variations (§9.6)
   function parseLines(lines: z.infer<typeof lineSchema>[], currency: string): VariationLine[] {
     return lines.map((l, i) => {
       const rate = parseMajor(l.rate, currency);
       if (rate == null) throw invalid('Check the line rates.', `lines.${i}.rate`, 'Enter a rate.');
-      return { description: l.description, quantity: l.quantity, unit: l.unit, rateMinor: rate };
+      return { ...pick(l, 'description quantity unit'), rateMinor: rate };
     });
   }
   const signed = (v: string | undefined | null, currency: string): bigint | null => {
@@ -211,103 +199,100 @@ export function registerContracts(app: FastifyInstance, s: Services) {
       cost_impact_minor: minorOrNull(e.cost), time_impact_days: e.time, note: e.note, actor_user_id: e.userId, actor_side: e.side,
     });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/orders/:id/variations', auth: 'user', params: idParams,
+  api('POST', '/v1/orders/:id/variations', {
     body: z.object({
-      title: z.string().trim().max(160), description: z.string().trim().max(4000), reason: z.string().trim().max(1000),
-      costImpact: z.string().max(24).optional(), timeImpactDays: z.number().int().optional(), lines: z.array(lineSchema).max(50).default([]), submit: z.boolean().default(false),
+      title: trimmed(160), description: trimmed(4000), reason: trimmed(1000),
+      costImpact: chars(24).optional(), timeImpactDays: z.number().int().optional(), lines: z.array(lineSchema).max(50).default([]), submit: z.boolean().default(false),
     }),
-    handler: async ({ sql, params, body, user }) => {
-      const side = await orderSide(sql, user, params.id);
-      if (!(side.side === 'provider' || side.canManage)) throw forbidden();
-      const o = side.o;
-      if (['cancelled', 'closed', 'placed'].includes(o.state)) throw conflict('INACTIVE', o.state === 'placed' ? 'Variations start once the award is confirmed.' : 'This award is no longer active.');
-      const lines = parseLines(body.lines, o.currency);
-      const cost = body.lines.length && body.costImpact == null ? variationLinesTotal(lines) : signed(body.costImpact, o.currency);
-      const time = body.timeImpactDays ?? null;
-      const problems = variationProblems({ title: body.title, description: body.description, reason: body.reason, costImpactMinor: cost, timeImpactDays: time, lines }, side.side === 'provider', cfg);
-      if (problems.length) throw unprocessable('VARIATION_INVALID', problems[0]!, { problems });
-      const id = uuidv7();
-      const n = await nextNumber(sql, 'variations', 'order_id', o.id);
-      // The provider prices every change: its own proposal is assessed at once (and may go straight for the client's
-      // decision); a client's proposal waits for the provider's price, so the client never approves a price it set alone.
-      let state: VariationState = 'proposed';
-      const events: { command: string; from: string | null; to: VariationState }[] = [{ command: 'propose', from: null, to: 'proposed' }];
-      if (cost != null && time != null && side.side === 'provider') { events.push({ command: 'assess', from: 'proposed', to: 'impact_assessed' }); state = 'impact_assessed'; }
-      if (state === 'impact_assessed' && body.submit) { events.push({ command: 'submit', from: 'impact_assessed', to: 'under_review' }); state = 'under_review'; }
-      await insert(sql, 'variations', {
-        id, ...owner(o), number: n, title: body.title, description: body.description, reason: body.reason, proposed_side: side.side, proposed_by: user.id,
-        cost_impact_minor: minorOrNull(cost), time_impact_days: time, 'lines::jsonb': linesJson(lines), state,
-      });
-      for (const e of events) await variationEvent(sql, id, o, { ...e, cost, time, note: e.command === 'propose' ? body.reason : null, userId: user.id, side: side.side });
-      await tellOther(sql, side, state === 'under_review' ? 'A variation needs your decision' : 'A variation was proposed', `${orderRef(o)}: ${body.title}`);
-      await publish(sql, 'VariationSubmitted', { orderId: o.id, variationId: id, state });
-      await audit(sql, { actorUserId: user.id, action: 'variation.proposed', targetType: 'Variation', targetId: id, metadata: { orderId: o.id, costImpactMinor: minorOrNull(cost), timeImpactDays: time, state } });
-      return { id, number: n, state };
-    },
+  }, async ({ sql, params, body, user }) => {
+    const side = await orderSide(sql, user, params.id);
+    if (!(side.side === 'provider' || side.canManage)) throw forbidden();
+    const o = side.o;
+    if (['cancelled', 'closed', 'placed'].includes(o.state)) throw conflict('INACTIVE', o.state === 'placed' ? 'Variations start once the award is confirmed.' : 'This award is no longer active.');
+    const lines = parseLines(body.lines, o.currency);
+    const cost = body.lines.length && body.costImpact == null ? variationLinesTotal(lines) : signed(body.costImpact, o.currency);
+    const time = body.timeImpactDays ?? null;
+    const problems = variationProblems({ ...pick(body, 'title description reason'), costImpactMinor: cost, timeImpactDays: time, lines }, side.side === 'provider', cfg);
+    if (problems.length) throw unprocessable('VARIATION_INVALID', problems[0]!, { problems });
+    const id = uuidv7();
+    const n = await nextNumber(sql, 'variations', 'order_id', o.id);
+    // The provider prices every change: its own proposal is assessed at once (and may go straight for the client's
+    // decision); a client's proposal waits for the provider's price, so the client never approves a price it set alone.
+    let state: VariationState = 'proposed';
+    const events: { command: string; from: string | null; to: VariationState }[] = [{ command: 'propose', from: null, to: 'proposed' }];
+    if (cost != null && time != null && side.side === 'provider') { events.push({ command: 'assess', from: 'proposed', to: 'impact_assessed' }); state = 'impact_assessed'; }
+    if (state === 'impact_assessed' && body.submit) { events.push({ command: 'submit', from: 'impact_assessed', to: 'under_review' }); state = 'under_review'; }
+    await insert(sql, 'variations', {
+      id, ...owner(o), number: n, ...pick(body, 'title description reason'), proposed_side: side.side, proposed_by: user.id,
+      cost_impact_minor: minorOrNull(cost), time_impact_days: time, 'lines::jsonb': linesJson(lines), state,
+    });
+    for (const e of events) await variationEvent(sql, id, o, { ...e, cost, time, note: e.command === 'propose' ? body.reason : null, userId: user.id, side: side.side });
+    await tellOther(sql, side, state === 'under_review' ? 'A variation needs your decision' : 'A variation was proposed', `${orderRef(o)}: ${body.title}`);
+    await publish(sql, 'VariationSubmitted', { orderId: o.id, variationId: id, state });
+    await auditAs(sql, user.id, 'variation.proposed', 'Variation', id, { orderId: o.id, costImpactMinor: minorOrNull(cost), timeImpactDays: time, state });
+    return { id, number: n, state };
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/variations/:id/commands/:command', auth: 'user', successStatus: 200,
+  api('POST', '/v1/variations/:id/commands/:command', {
+    ...OK,
     params: z.object({ id: z.uuid(), command: z.enum(['assess', 'submit', 'return', 'approve', 'reject', 'withdraw', 'instruct', 'execute', 'value']) }),
-    body: z.object({ expectedVersion: z.number().int(), note: z.string().trim().max(2000).optional(), costImpact: z.string().max(24).optional(), timeImpactDays: z.number().int().optional(), lines: z.array(lineSchema).max(50).optional() }),
-    handler: async ({ sql, params, body, user }) => {
-      const v = await rowOr404(sql, 'variations', params.id, 'Variation');
-      const side = await orderSide(sql, user, v.order_id);
-      const o = side.o;
-      const cmd = params.command as VariationCommand;
-      const decision = cmd === 'approve' || cmd === 'reject';
-      if (decision ? !decides(side) : !allowed(VARIATION_ACTOR[cmd], side, v.proposed_side)) throw forbidden(decision ? 'Only the project owner decides a variation.' : undefined);
-      fresh(v, body.expectedVersion, 'This variation changed. Reload and try again.');
-      if (!variationMachine.can(v.state, cmd)) throw conflict('INVALID_TRANSITION', `A variation that is ${v.state.replace(/_/g, ' ')} can't do that.`);
-      if (['return', 'reject'].includes(cmd) && !body.note) throw required('note');
-      let cost = v.cost_impact_minor != null ? BigInt(v.cost_impact_minor) : null;
-      let time: number | null = v.time_impact_days;
-      let lines = json<Row[]>(v.lines).map((l) => ({ ...l, rateMinor: BigInt(l.rateMinor) })) as VariationLine[];
-      if (cmd === 'assess') {
-        if (body.lines) lines = parseLines(body.lines, o.currency);
-        cost = body.costImpact != null ? signed(body.costImpact, o.currency) : body.lines ? variationLinesTotal(lines) : cost;
-        time = body.timeImpactDays ?? time;
-        const problems = variationProblems({ title: v.title, description: v.description, reason: v.reason, costImpactMinor: cost, timeImpactDays: time, lines }, true, cfg);
-        if (problems.length) throw unprocessable('VARIATION_INVALID', problems[0]!, { problems });
-      }
-      if (cmd === 'submit' && (cost == null || time == null)) throw unprocessable('NOT_PRICED', 'Price the variation (cost and time) before sending it for a decision.');
-      const to = variationMachine.next(v.state, cmd);
-      let revisionId: string | null = null;
-      if (cmd === 'approve') {
-        const rev = await currentRevision(sql, o.id);
-        const blockers = approvalBlockers(o.state, rev, BigInt(o.total_minor), { costImpactMinor: cost, timeImpactDays: time }, cfg);
-        if (blockers.length) throw conflict('APPROVAL_BLOCKED', blockers[0]!, { blockers });
-        const next = nextRevision(rev, { id: v.id, title: v.title, costImpactMinor: cost!, timeImpactDays: time! });
-        const snapshot = {
-          kind: 'AwardRevision', orderId: o.id, number: next.number, valueMinor: String(next.valueMinor), timeDays: next.timeDays, completionDate: next.completionDate,
-          variation: { id: v.id, number: v.number, title: v.title, costImpactMinor: String(cost), timeImpactDays: time }, previousHash: rev.snapshotHash, reason: next.reason,
-        };
-        revisionId = uuidv7();
-        await insert(sql, 'award_revisions', {
-          id: revisionId, ...owner(o), number: next.number, variation_id: v.id, value_minor: String(next.valueMinor),
-          time_days: next.timeDays, completion_date: next.completionDate, reason: next.reason,
-          'snapshot::jsonb': JSON.stringify(snapshot), snapshot_hash: sha256(canonicalJson(snapshot)), created_by: user.id,
-        });
-        await sql.query(`update orders set contract_value_minor = $2, revision_number = $3, version = version + 1, updated_at = now() where id = $1`, [o.id, String(next.valueMinor), next.number]);
-        await publish(sql, 'VariationApproved', { orderId: o.id, variationId: v.id, revision: next.number, valueMinor: String(next.valueMinor) });
-      }
-      await sql.query(`update variations set state = $2, cost_impact_minor = $3, time_impact_days = $4, lines = $5::jsonb, revision_id = coalesce($6, revision_id),
-          decided_by = case when $7 then $8::uuid else decided_by end, decided_at = case when $7 then now() else decided_at end, decision_note = case when $7 then $9 else decision_note end, version = version + 1, updated_at = now() where id = $1`,
-        [v.id, to, minorOrNull(cost), time, linesJson(lines), revisionId, decision, user.id, body.note ?? null]);
-      await variationEvent(sql, v.id, o, { command: cmd, from: v.state, to, cost, time, note: body.note ?? null, userId: user.id, side: side.side });
-      const title = ({
-        assess: 'A variation was priced', submit: 'A variation needs your decision', return: 'A variation was sent back for a new price', approve: 'A variation was approved',
-        reject: 'A variation was rejected', withdraw: 'A variation was withdrawn', instruct: 'A variation was instructed', execute: 'A variation was carried out',
-      } as Partial<Record<VariationCommand, string>>)[cmd];
-      if (title) await tellOther(sql, side, title, `${orderRef(o)}: ${v.title}${body.note ? `: ${body.note}` : ''}`);
-      await audit(sql, { actorUserId: user.id, action: `variation.${cmd}`, targetType: 'Variation', targetId: v.id, reason: body.note ?? null, metadata: { costImpactMinor: minorOrNull(cost), timeImpactDays: time, revisionId } });
-      return { state: to, revisionId };
-    },
+    body: z.object({ ...expected, note: trimmed(2000).optional(), costImpact: chars(24).optional(), timeImpactDays: z.number().int().optional(), lines: z.array(lineSchema).max(50).optional() }),
+  }, async ({ sql, params, body, user }) => {
+    const v = await rowOr404(sql, 'variations', params.id, 'Variation');
+    const side = await orderSide(sql, user, v.order_id);
+    const o = side.o;
+    const cmd = params.command as VariationCommand;
+    const decision = cmd === 'approve' || cmd === 'reject';
+    if (decision ? !decides(side) : !allowed(VARIATION_ACTOR[cmd], side, v.proposed_side)) throw forbidden(decision ? 'Only the project owner decides a variation.' : undefined);
+    fresh(v, body.expectedVersion, 'This variation changed. Reload and try again.');
+    allow(variationMachine, v.state, cmd, `A variation that is ${v.state.replace(/_/g, ' ')} can't do that.`);
+    if (['return', 'reject'].includes(cmd) && !body.note) throw required('note');
+    let cost = v.cost_impact_minor != null ? BigInt(v.cost_impact_minor) : null;
+    let time: number | null = v.time_impact_days;
+    let lines = json<Row[]>(v.lines).map((l) => ({ ...l, rateMinor: BigInt(l.rateMinor) })) as VariationLine[];
+    if (cmd === 'assess') {
+      if (body.lines) lines = parseLines(body.lines, o.currency);
+      cost = body.costImpact != null ? signed(body.costImpact, o.currency) : body.lines ? variationLinesTotal(lines) : cost;
+      time = body.timeImpactDays ?? time;
+      const problems = variationProblems({ ...pick(v, 'title description reason'), costImpactMinor: cost, timeImpactDays: time, lines }, true, cfg);
+      if (problems.length) throw unprocessable('VARIATION_INVALID', problems[0]!, { problems });
+    }
+    if (cmd === 'submit' && (cost == null || time == null)) throw unprocessable('NOT_PRICED', 'Price the variation (cost and time) before sending it for a decision.');
+    const to = variationMachine.next(v.state, cmd);
+    let revisionId: string | null = null;
+    if (cmd === 'approve') {
+      const rev = await currentRevision(sql, o.id);
+      const blockers = approvalBlockers(o.state, rev, BigInt(o.total_minor), { costImpactMinor: cost, timeImpactDays: time }, cfg);
+      if (blockers.length) throw conflict('APPROVAL_BLOCKED', blockers[0]!, { blockers });
+      const next = nextRevision(rev, { ...pick(v, 'id title'), costImpactMinor: cost!, timeImpactDays: time! });
+      const snapshot = {
+        kind: 'AwardRevision', orderId: o.id, ...pick(next, 'number valueMinor:str timeDays completionDate'),
+        variation: { ...pick(v, 'id number title'), costImpactMinor: String(cost), timeImpactDays: time }, previousHash: rev.snapshotHash, reason: next.reason,
+      };
+      revisionId = uuidv7();
+      await insert(sql, 'award_revisions', {
+        id: revisionId, ...owner(o), number: next.number, variation_id: v.id, value_minor: String(next.valueMinor),
+        time_days: next.timeDays, completion_date: next.completionDate, reason: next.reason,
+        'snapshot::jsonb': JSON.stringify(snapshot), snapshot_hash: sha256(canonicalJson(snapshot)), created_by: user.id,
+      });
+      await sql.query(`update orders set contract_value_minor = $2, revision_number = $3, version = version + 1, updated_at = now() where id = $1`, [o.id, String(next.valueMinor), next.number]);
+      await publish(sql, 'VariationApproved', { orderId: o.id, variationId: v.id, revision: next.number, valueMinor: String(next.valueMinor) });
+    }
+    await sql.query(`update variations set state = $2, cost_impact_minor = $3, time_impact_days = $4, lines = $5::jsonb, revision_id = coalesce($6, revision_id),
+        decided_by = case when $7 then $8::uuid else decided_by end, decided_at = case when $7 then now() else decided_at end, decision_note = case when $7 then $9 else decision_note end, version = version + 1, updated_at = now() where id = $1`,
+      [v.id, to, minorOrNull(cost), time, linesJson(lines), revisionId, decision, user.id, body.note ?? null]);
+    await variationEvent(sql, v.id, o, { command: cmd, from: v.state, to, cost, time, note: body.note ?? null, userId: user.id, side: side.side });
+    const title = ({
+      assess: 'A variation was priced', submit: 'A variation needs your decision', return: 'A variation was sent back for a new price', approve: 'A variation was approved',
+      reject: 'A variation was rejected', withdraw: 'A variation was withdrawn', instruct: 'A variation was instructed', execute: 'A variation was carried out',
+    } as Partial<Record<VariationCommand, string>>)[cmd];
+    if (title) await tellOther(sql, side, title, `${orderRef(o)}: ${v.title}${body.note ? `: ${body.note}` : ''}`);
+    await auditAs(sql, user.id, `variation.${cmd}`, 'Variation', v.id, { costImpactMinor: minorOrNull(cost), timeImpactDays: time, revisionId }, body.note ?? null);
+    return { state: to, revisionId };
   });
 }
 
-/** Payment against a milestone: only a completed one, and never more than it has left after retention. */
+/** Only a completed milestone, never more than it has left after retention. */
 export async function milestonePaymentCheck(sql: Sql, o: Row, milestoneId: string, minor: bigint) {
   const m = (await milestonesOf(sql, o.id)).find((x) => x.id === milestoneId);
   if (!m) throw badRequest('INVALID_REFERENCE', 'That milestone is not on this award.');

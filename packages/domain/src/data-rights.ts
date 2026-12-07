@@ -1,8 +1,4 @@
-/**
- * Data rights (spec §20.2, §20.3, §28 "Export, correction, deletion and retention controls"): how long each
- * personal record class is kept, how exports are limited, and what an account deletion keeps. The windows are
- * the §20.3 proposed defaults; counsel confirms them per market (D-07), so they live in the market pack.
- */
+/** Data rights (spec §20.2–20.3, §28): retention windows (§20.3 proposals counsel confirms per market, D-07), export limits, deletion. */
 export interface PrivacyConfig {
   export: {
     /** Data exports a person may make in 24 hours. */

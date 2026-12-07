@@ -2,23 +2,17 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ENGINEERING_KEYS, EDITABLE_KINDS, PRIORITIES, PURPOSES, TASTES, walkThrough, applyEdits, conceptSet, engineeringPlans, engineeringSummary, designDigest, designFromLayout, formatMoney, findDesign, generateDesigns, normaliseBrief, normaliseProject, planProject, projectChecks, projectFacts, redact, respond, reviseBrief, uuidv7, validPlot, type AiLayout, type BriefRevision, type Design, type DesignBrief, type DesignEdit, type EngineeringKey, type Plot, type ProjectRecord, type RevisedBrief, architectReading } from '@bw/domain';
 import { BUILDER_PROMPT_VERSION, BUILDER_SYSTEM_PROMPT } from '../ai/builder-prompt.js';
-import { type Services } from '../http/route.js';
+import { inSystem, type Services } from '../http/route.js';
 import type { BuilderTool } from '../platform/providers.js';
 import { getBrain, sessionOf } from './assistant.js';
 import { aiBody, aiClient, askModel, overLimits, plotField } from './ai-route.js';
 
 /**
- * The Builder AI conversation (POST /v1/build/chat). Every message goes to the connected model with the master
- * system prompt and a compact, numbers-only project context the server rebuilds itself (design from plot, brief and
- * edits; cooling, water, energy and budget from the calculators). The model answers questions, using our calculators
- * and the design engine as tools; it never changes the project (the person does that with the app's controls).
- * When no model is connected, over its limits or failing, BuildWise's local assistant answers instead.
- *
- * Registered without route(): the model can take a while, and that must not hold a database transaction open.
+ * The Builder AI chat: the model gets the system prompt and a numbers-only context the server rebuilds, answers with
+ * our calculators and engine as tools, and never changes the project. Otherwise the local assistant answers.
  */
 
-const side = z.enum(['front', 'rear', 'left', 'right']);
-const editSchema: z.ZodType<DesignEdit> = z.union([
+const side = z.enum(['front', 'rear', 'left', 'right']), editSchema: z.ZodType<DesignEdit> = z.union([
   z.object({ op: z.literal('move'), room: z.string().max(20), side, by: z.number().min(-50).max(50) }),
   z.object({ op: z.literal('split'), room: z.string().max(20), dir: z.enum(['v', 'h']), at: z.number().optional() }),
   z.object({ op: z.literal('merge'), room: z.string().max(20), with: z.string().max(20) }),
@@ -36,7 +30,7 @@ const chatBody = z.object({
   designId: z.string().max(80).nullable().optional(),
   edits: z.array(editSchema).max(200).optional(),
   project: z.record(z.string(), z.unknown()).optional(),
-  /** The AI designer's layout of the chosen design, when it is one (it cannot be regenerated on the server). */
+  /** An AI layout (it cannot be regenerated on the server). */
   layout: z.object({ name: z.string().max(80), idea: z.string().max(400), blocks: z.array(z.any()).max(8), rooms: z.array(z.any()).max(600) }).passthrough().optional(),
 });
 
@@ -99,25 +93,21 @@ export interface Proposal { plot: Plot; brief: Partial<DesignBrief>; label: stri
 
 interface Ctx { plot: { widthM: number; depthM: number } | null; brief: DesignBrief; design: Design | null; project: ProjectRecord; edits: DesignEdit[] }
 
-/** All the plans for a project, from the calculators (shared with the browser). */
 export function plansFor(s: Services, c: Ctx, o: Record<string, unknown> = {}) {
   return c.design ? planProject(c.design, c.project, s.pack.planning, o) : null;
 }
 
-/** The engineering concept (HVAC, electrical, plumbing, drainage, fire, structure and where they meet). */
 export function engineeringFor(s: Services, c: Ctx, o: Record<string, unknown> = {}) {
   const base = plansFor(s, c, o);
   return c.design && base ? engineeringPlans(c.design, c.project, base, s.pack.planning, o) : null;
 }
 
-/** Long lists shortened for the model: the first rows and how many more there are. */
+/** Long lists shortened for the model. */
 const trim = (x: unknown): unknown => (Array.isArray(x) ? (x.length > 40 ? [...x.slice(0, 40).map(trim), `and ${x.length - 40} more`] : x.map(trim)) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, trim(v)])) : x);
 
 /** The compact context the model sees with every message. */
 function contextFor(s: Services, c: Ctx, step: string | undefined) {
-  const plans = plansFor(s, c);
-  const eng = engineeringFor(s, c);
-  const d = c.design;
+  const plans = plansFor(s, c), eng = engineeringFor(s, c), d = c.design;
   return {
     step: step ?? 'land',
     currency: s.pack.currency,
@@ -151,12 +141,10 @@ const compact = (x: unknown) => JSON.parse(JSON.stringify(x, (_k, v) => (typeof 
 
 export function registerBuilderAi(app: FastifyInstance, s: Services) {
   app.post('/v1/build/chat', async (req, reply) => {
-    const client = await aiClient(req, reply, s);
-    const b = aiBody(req, chatBody, 'Check the message.');
+    const client = await aiClient(req, reply, s), b = aiBody(req, chatBody, 'Check the message.');
     reply.header('cache-control', 'private, no-store');
 
-    const plot = b.plot && validPlot(b.plot) ? b.plot : null;
-    const brief = normaliseBrief((b.brief ?? {}) as Partial<DesignBrief>);
+    const plot = b.plot && validPlot(b.plot) ? b.plot : null, brief = normaliseBrief((b.brief ?? {}) as Partial<DesignBrief>);
     const project = normaliseProject(b.project as Partial<ProjectRecord>);
     let design: Design | null = null;
     if (plot) {
@@ -168,18 +156,15 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
     const ctx: Ctx = { plot, brief, design, project, edits: b.edits ?? [] };
 
     // BuildWise's own reading of the message: a hint for the model, the fallback reply, and a learning signal.
-    const message = redact(b.message);
-    const messageId = uuidv7();
-    const { local, brain } = await s.db.tx({ kind: 'system' }, async (sql) => {
-      const brain = await getBrain(s, sql);
-      const r = respond(brain, b.message, { plot, brief });
+    const message = redact(b.message), messageId = uuidv7(), { local, brain } = await inSystem(s, async (sql) => {
+      const brain = await getBrain(s, sql), r = respond(brain, b.message, { plot, brief });
       await sql.query(`insert into assistant_messages (id, session, text, intent, confidence, knowledge_id, unanswered) values ($1, $2, $3, $4, $5, $6, $7)`,
         [messageId, sessionOf(s, client), message, r.intent, r.confidence, r.knowledgeId, r.unanswered]);
       return { local: r, brain };
     });
     const prefs = project.preferences;
     let proposal: Proposal | null = null;
-    /** Up to three distinct checked concepts for a plot and brief, as numbers the model (or a template) can explain. */
+    /** Up to three distinct checked concepts, as numbers. */
     const options = (p: Plot, b: DesignBrief) => {
       const set = conceptSet(p, b, prefs, { cfg: s.pack.design });
       return compact({ note: set.note, considered: set.considered, options: set.options.map(({ title, design, tag, reason, tradeoff, points, metrics: m }) => {
@@ -196,8 +181,7 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
     const revise = (rev: BriefRevision, toPlot: Plot | null, budgetMajor: number | null): RevisedBrief | { error: string } => {
       if (!plot) return { error: 'No plot size yet.' };
       const cost = (ds: Design[]) => Math.min(...ds.map((d) => planProject(d, project, s.pack.planning).budget.result.totalMinor));
-      let accept: ((ds: Design[]) => boolean) | undefined; let goal: string | undefined;
-      let budgetMinor: number | undefined;
+      let accept: ((ds: Design[]) => boolean) | undefined, goal: string | undefined, budgetMinor: number | undefined;
       if (rev.smaller.includes('budget')) {
         const now = design ? planProject(design, project, s.pack.planning).budget.result.totalMinor : null;
         const target = budgetMajor ? budgetMajor * 100 : now ? Math.round(now * 0.9) : null;
@@ -211,11 +195,10 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
       }
       return r;
     };
-    /** With no model: BuildWise's own tools answer what the local assistant routed (numbers from the calculators). */
+    /** With no model: BuildWise's own tools answer what the local assistant routed. */
     const localReply = (): string => {
       const money = (minor: number) => formatMoney({ amountMinor: String(Math.round(minor)), currency: s.pack.currency }, s.pack.locale);
-      const plans = plansFor(s, ctx);
-      const route = local.route;
+      const plans = plansFor(s, ctx), route = local.route;
       if (route === 'revise' && local.revision && plot) {
         const r = revise(local.revision, local.plot, local.preferences.budgetMinor ? local.preferences.budgetMinor / 100 : null);
         if ('error' in r) return local.reply;
@@ -275,8 +258,7 @@ export function registerBuilderAi(app: FastifyInstance, s: Services) {
           applyButtonShown: !!proposal });
       }
       if (name === 'search_knowledge') {
-        const q = String(args.query ?? '').slice(0, 300);
-        const hits = brain.expert?.find(q, Math.min(6, Math.max(1, Number(args.limit) || 4))) ?? [];
+        const q = String(args.query ?? '').slice(0, 300), hits = brain.expert?.find(q, Math.min(6, Math.max(1, Number(args.limit) || 4))) ?? [];
         return compact({ results: hits.filter((h) => h.prob >= 0.04).map((h) => ({ question: h.doc.question, answer: h.doc.answer, sure: h.prob, source: h.doc.source })), method: (brain.expert?.methods?.(q, 1) ?? []).filter((m) => m.prob >= 0.12).map((m) => ({ title: m.title, steps: m.text, sure: m.prob }))[0] ?? null });
       }
       if (name === 'review_design') {

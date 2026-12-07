@@ -51,15 +51,14 @@ import { createSentryTracker, noTracker, runWithContext, userHashOf, type ErrorT
 import { registerOps } from './modules/ops.js';
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
-/** The design tool's POSTs compute designs and replies (they write only caches and anonymous assistant rows), so it keeps working in maintenance. */
+/** The design tool writes only caches and anonymous rows, so it keeps working in maintenance. */
 const MAINTENANCE_EXEMPT = /^\/v1\/build\//;
 
-/** Category configuration comes from the market pack; a category that is missing is created at version 1. */
+/** Categories come from the market pack; a missing one is created at version 1. */
 export async function syncCategories(db: Database, s: Pick<Services, 'pack'>) {
   await db.tx({ kind: 'system' }, async (sql) => {
     const ordered = [...s.pack.categories].sort((a, b) => Number(!!a.parent) - Number(!!b.parent));
-    // One read for every category at start-up, not one per category.
-    const have = new Set((await many<{ slug: string }>(sql, `select slug from categories`)).map((r) => r.slug));
+      const have = new Set((await many<{ slug: string }>(sql, `select slug from categories`)).map((r) => r.slug));
     for (const [i, c] of ordered.entries()) {
       if (have.has(c.slug)) continue;
       await sql.query(`insert into categories (slug, parent_slug, name, current_version, sort) values ($1, $2, $3, 1, $4)`, [c.slug, c.parent ?? null, c.name, i]);
@@ -68,7 +67,7 @@ export async function syncCategories(db: Database, s: Pick<Services, 'pack'>) {
   });
 }
 
-/** Without a real provider, messages go to the log (serverless) or to an outbox file (local development). */
+/** Without a provider, messages go to the log (serverless) or an outbox file. */
 const devChannel = (config: Config, name: 'sms' | 'email') => (config.messages === 'log' ? createLogChannel(name) : createFileChannel(config.outboxDir, name));
 
 function smsChannel(config: Config) {
@@ -114,8 +113,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: 
         req: (req: { method: string; url: string; id?: string }) => ({ method: req.method, url: redactUrl(req.url), id: req.id }),
       },
     },
-    // One structured line per request is written in onResponse below (route template, never the raw URL).
-    logController: new LogController({ disableRequestLogging: true }),
+      logController: new LogController({ disableRequestLogging: true }),
     trustProxy: false,
     bodyLimit: 1024 * 1024,
     genReqId: () => newCorrelationId(),
@@ -142,8 +140,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: 
     return reply.code(503).send(errorEnvelope(new ApiError(503, 'MAINTENANCE', config.maintenance.message), req.id));
   });
 
-  // The request context carries the correlation id into outbox events, provider logs and error reports.
-  // preHandler runs after the body is parsed, so the handler's whole async chain sees it.
+  // The correlation id's context, set after the body is parsed so the handler's whole async chain sees it.
   app.addHook('preHandler', (req, _reply, done) => {
     runWithContext({ correlationId: req.id, route: req.routeOptions.url ?? undefined }, done);
   });
@@ -175,8 +172,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<{ app: 
     if (e.statusCode === 413 || e.code === 'FST_ERR_CTP_BODY_TOO_LARGE') return send(new ApiError(413, 'TOO_LARGE', 'The upload is too large.'));
     if (e.statusCode === 415 || e.code === 'FST_ERR_CTP_INVALID_MEDIA_TYPE') return send(new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Unsupported content type.'));
     if (e.statusCode && e.statusCode >= 400 && e.statusCode < 500) return send(new ApiError(e.statusCode, 'BAD_REQUEST', 'The request could not be processed.'));
-    const u = (req as { bwUserId?: string }).bwUserId;
-    const userHash = u ? userHashOf(config.authSecret, u) : null;
+    const u = (req as { bwUserId?: string }).bwUserId, userHash = u ? userHashOf(config.authSecret, u) : null;
     req.log.error({ err, correlationId: req.id, route: req.routeOptions.url ?? null, userHash }, 'unhandled error');
     services.errors.capture(err, { correlationId: req.id, route: req.routeOptions.url ?? null, userHash, status: 500 });
     if (config.env === 'test') console.error(err);
@@ -213,7 +209,6 @@ function withCritique(d: DesignerProvider, c: Config['providers']['critique']): 
   return d.live ? { ...d, critique: seer.critique! } : d;
 }
 
-/** One designer, or a chain of them (Claude first, a free model as the fallback). */
 async function designerFor(d: { kind: 'none' } | DesignerSpec | { kind: 'chain'; list: DesignerSpec[] }): Promise<DesignerProvider> {
   const one = async (x: DesignerSpec) => (x.kind === 'anthropic' ? createClaudeDesigner(x) : createGeminiDesigner({ ...x, transport: 'generateContent' }));
   if (d.kind === 'none') return noDesigner;

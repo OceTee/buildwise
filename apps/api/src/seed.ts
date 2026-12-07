@@ -37,19 +37,14 @@ async function signIn(phone: string, displayName: string) {
   return { token: v.token as string, userId: v.me.id as string, personalOrgId: v.me.organizations.find((o: Json) => o.kind === 'personal').id as string };
 }
 
-// Demo photos are simple illustrations labelled "Demo photo": a soft backdrop, a stack of product shapes in a random
-// arrangement and the item's name. The random arrangement keeps every photo distinct for the duplicate-photo check
-// (a brightness-gradient hash), and they read as placeholders rather than broken images.
-let hue = 0;
-let rnd = 20261113;
+// Demo photos: labelled illustrations, randomly arranged so the duplicate-photo check sees each as distinct.
+let hue = 0, rnd = 20261113;
 const next = () => { rnd = (rnd * 1103515245 + 12345) % 2 ** 31; return rnd / 2 ** 31; };
 async function photo(label: string) {
   hue = (hue + 47) % 360;
-  const shapes: string[] = [];
-  const n = 3 + Math.floor(next() * 5);
+  const shapes: string[] = [], n = 3 + Math.floor(next() * 5);
   for (let k = 0; k < n; k++) {
-    const w = 140 + next() * 220; const h = 90 + next() * 150;
-    const x = 80 + next() * (800 - w); const y = 120 + next() * (420 - h);
+    const w = 140 + next() * 220, h = 90 + next() * 150, x = 80 + next() * (800 - w), y = 120 + next() * (420 - h);
     shapes.push(`<rect x="${x.toFixed(0)}" y="${y.toFixed(0)}" width="${w.toFixed(0)}" height="${h.toFixed(0)}" rx="${(18 + next() * 30).toFixed(0)}" fill="hsl(${hue},${30 + Math.round(next() * 30)}%,${35 + Math.round(next() * 35)}%)" stroke="hsl(${hue},30%,20%)" stroke-opacity="0.25" stroke-width="4"/>`);
   }
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="720">
@@ -75,7 +70,7 @@ async function upload(token: string, orgId: string, label: string, n: number) {
 }
 
 const system = (q: string, params: unknown[]) => s.db.tx({ kind: 'system' }, (sql) => sql.query(q, params));
-/** An established business: its owner joined long ago (outside the new-account posting limits) and its registration check passed. */
+/** An established business: an old account with a passed registration check. */
 async function business(phone: string, displayName: string, details: Json) {
   const owner = await signIn(phone, displayName);
   await system(`update users set created_at = now() - interval '400 days' where id = $1`, [owner.userId]);
@@ -85,8 +80,7 @@ async function business(phone: string, displayName: string, details: Json) {
   return { owner, biz };
 }
 
-const moderator = await signIn('+2348000000001', 'Ada (moderator)');
-const moderator2 = await signIn('+2348000000002', 'Bayo (moderator)');
+const moderator = await signIn('+2348000000001', 'Ada (moderator)'), moderator2 = await signIn('+2348000000002', 'Bayo (moderator)');
 const opsAdmin = await signIn('+2348000000003', 'Chi (operations)');
 await s.db.tx({ kind: 'system' }, async (sql) => {
   await sql.query(`update users set is_staff = true, staff_role = 'moderator' where id = any($1::uuid[])`, [[moderator.userId, moderator2.userId]]);
@@ -98,10 +92,8 @@ const { owner: supplier, biz } = await business('+2348011111111', 'Grace Okafor'
 // A second established cement supplier, so a request for quotes in Hilltop has two eligible providers (Release 3).
 const { owner: supplier2, biz: biz2 } = await business('+2348077777777', 'Kemi Bello',
   { name: 'Old Town Cement Depot', email: 'orders@oldtowncement.example', areaCode: 'old-town' });
-const individual = await signIn('+2348022222222', 'Musa Ibrahim');
-const mason = await signIn('+2348033333333', 'Tunde Adeyemi');
-const plant = await signIn('+2348044444444', 'Riverside Plant Hire');
-const buyer = await signIn('+2348055555555', 'Ngozi Eze');
+const individual = await signIn('+2348022222222', 'Musa Ibrahim'), mason = await signIn('+2348033333333', 'Tunde Adeyemi');
+const plant = await signIn('+2348044444444', 'Riverside Plant Hire'), buyer = await signIn('+2348055555555', 'Ngozi Eze');
 // A design studio selling ready-made house plans (shown in the build flow when a plan fits the plot).
 const { owner: architect, biz: studio } = await business('+2348066666666', 'Amaka Obi (architect)',
   { name: 'Demo Design Studio', email: 'plans@studio.example', areaCode: 'old-town' });
@@ -171,9 +163,7 @@ for (const [code, name, section, unit, cat, rates] of catalog) {
 /** A one-page demo floor plan PDF (a 12 m × 10 m outline with a 1 m scale bar at 1:100 on A3). */
 function demoPlan() {
   const mm = 72 / 25.4;               // points per mm on paper; 1:100 → 1 m = 10 mm
-  const m = 10 * mm;
-  const x0 = 100, y0 = 150;
-  const ops = [
+  const m = 10 * mm, x0 = 100, y0 = 150, ops = [
     '2 w', `${x0} ${y0} ${12 * m} ${10 * m} re S`,
     `${x0 + 5 * m} ${y0} m ${x0 + 5 * m} ${y0 + 10 * m} l S`, `${x0} ${y0 + 6 * m} m ${x0 + 5 * m} ${y0 + 6 * m} l S`,
     '1 w', `${x0} 80 m ${x0 + m} 80 l S`, `${x0} 76 m ${x0} 84 l S`, `${x0 + m} 76 m ${x0 + m} 84 l S`,
@@ -194,7 +184,6 @@ trailer<</Root 1 0 R>>
 const project = await call(buyer.token, 'POST', '/v1/projects', { name: 'Demo bungalow', buildingUse: 'house', areaCode: 'hilltop', floors: 1, grossFloorAreaM2: '120', finishBand: 'standard', siteStatus: 'owned_clear', designStage: 'planning', hasSurvey: true });
 const planPdf = demoPlan();
 const doc = await call(buyer.token, 'POST', `/v1/projects/${project.id}/documents`, { title: 'Ground floor plan', number: 'A-101', docType: 'drawing', discipline: 'architectural', revisionLabel: 'P1', fileName: 'A-101.pdf', bytes: planPdf.length });
-// Uploads go straight to storage when it supports presigned URLs (Vercel Blob), otherwise through the API.
 if (/^https?:/.test(doc.upload.url)) {
   const r = await fetch(doc.upload.url, { method: 'PUT', body: planPdf, headers: { 'content-type': 'application/pdf' } });
   if (!r.ok) throw new Error(`direct upload failed: ${r.status} ${await r.text()}`);

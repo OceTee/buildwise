@@ -39,8 +39,7 @@ export async function discoverPlanningSources(location: z.infer<typeof planningL
   const place = planningScope(location) === 'local' && location ? [location.city, location.state, location.country].filter(Boolean).join(', ') : '';
   const type = focus?.type === 'duplex' ? 'two-storey single-family house'
     : isBuildingType(focus?.type) ? BUILDING_TYPES[focus.type].label : 'building';
-  const taste = TASTE_KEYS.find((key) => key === focus?.taste);
-  const result = await (await exaClient(token, fetchSource)).search(
+  const taste = TASTE_KEYS.find((key) => key === focus?.taste), result = await (await exaClient(token, fetchSource)).search(
     place ? `Prefer a specific primary or official answer page. Current planning, zoning, building code and permit documents for ${place}.`
       : referenceRegion(location) === 'west-africa'
         ? `Contemporary ${taste ? taste + ' ' : ''}${type} projects in Nigeria and West Africa (Lagos, Abuja, Port Harcourt, Ibadan, Accra) with floor plans, distinct footprints, arrival sequences and well-used outdoor space.`
@@ -52,8 +51,7 @@ export async function discoverPlanningSources(location: z.infer<typeof planningL
         : referenceRegion(location) === 'west-africa' ? 'Find completed projects by architects working in Nigeria and West Africa, with published drawings. Prefer architects’ project pages. Extract the layout, site relationship and circulation decisions. Exclude listings, sales pages and generic inspiration boards.' : 'Find transferable planning ideas from completed projects across several countries. Prefer architects’ project pages and case studies with published drawings. Extract the layout, site relationship and circulation decisions. Exclude generic image galleries.',
     },
   );
-  const data = webSearchResponse.parse(result);
-  const links = new Map<string, { title: string; url: string; host: string; excerpt: string | null }>();
+  const data = webSearchResponse.parse(result), links = new Map<string, { title: string; url: string; host: string; excerpt: string | null }>();
   for (const result of data.results) {
     const link = httpsLink(result.url);
     if (!link) continue;
@@ -79,8 +77,7 @@ export async function reviewPlanningSources(s: Services, location?: z.infer<type
 
 export function registerBuildSources(app: FastifyInstance, s: Services) {
   app.get('/v1/build/sources', async (req, reply) => {
-    const client = clientOf(req, s);
-    const wait = await s.limiter.hit(`build-sources:${client.ip}`, 20);
+    const client = clientOf(req, s), wait = await s.limiter.hit(`build-sources:${client.ip}`, 20);
     if (wait) throw tooMany('Try checking the sources again shortly.', wait);
     const parsed = planningLocation.extend({ type: z.string().max(30).optional(), taste: z.string().max(12).optional() }).safeParse(req.query ?? {});
     if (!parsed.success) throw badRequest('VALIDATION_FAILED', 'Check the project location.');

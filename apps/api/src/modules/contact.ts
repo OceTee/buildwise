@@ -2,8 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { findArea, formatMoney, listingPath, listingStatusAt, messageNotificationTitle, maskPhone, parseMajor, quoteRequestMachine, reviewEligibility, scanText, unitLabel, uuidv7, isKnownUnit } from '@bw/domain';
 import { count, iso, many, one, str, type Sql } from '../db/database.js';
-import { idParams, route, type Actor, type Client, type Services } from '../http/route.js';
-import { audit, badRequest, conflict, forbidden, notFound, notifyCoalesced, publish, readGroup, sha256, tooMany, unprocessable } from '../platform/platform.js';
+import { idParams, router, type Actor, type Client, type Services } from '../http/route.js';
+import { auditAs, badRequest, conflict, forbidden, notFound, notifyCoalesced, publish, readGroup, sha256, tooMany, unprocessable } from '../platform/platform.js';
 import { isMember, memberRole } from './identity.js';
 import { photoUrls } from './listings.js';
 import { type Row } from './rows.js';
@@ -21,10 +21,9 @@ async function liveListing(sql: Sql, id: string) {
 export const threadGroup = (threadId: string) => `thread:${threadId}`;
 const quoteGroup = (threadId: string) => `quotes:${threadId}`;
 
-/** A thread the person is in, as buyer or as a member of the selling organization; otherwise "not found". */
+/** A thread the person is in, as buyer or seller; otherwise "not found". */
 async function myThread(sql: Sql, id: string, userId: string) {
-  const t = await one<Row>(sql, `select * from threads where id = $1`, [id]);
-  const asBuyer = t?.buyer_user_id === userId;
+  const t = await one<Row>(sql, `select * from threads where id = $1`, [id]), asBuyer = t?.buyer_user_id === userId;
   if (!t || (!asBuyer && !(await isMember(sql, t.seller_org_id, userId)))) throw notFound('Conversation');
   return { t, asBuyer };
 }
@@ -34,7 +33,7 @@ async function requirePhoneVerified(sql: Sql, user: Actor) {
   if (!u?.phone_verified_at) throw forbidden('Verify your phone number first.');
 }
 
-/** A live listing someone else sells, for a verified buyer whose account may contact sellers (`refusal` says what it may not do). */
+/** A live listing someone else sells, for a verified buyer allowed to contact sellers. */
 async function contactable(sql: Sql, user: Actor, listingId: string, refusal: string) {
   await requirePhoneVerified(sql, user);
   if (await chatRestricted(sql, user.id)) throw forbidden(refusal);
@@ -49,8 +48,7 @@ async function chatRestricted(sql: Sql, userId: string) {
 
 /** Safety flags on a chat message: banner for links/payment/off-platform; hold for known scam phrases (§3.10). */
 function screenMessage(s: Services, body: string) {
-  const findings = scanText(body, s.pack);
-  const offPlatform = /\b(whatsapp|telegram|call me on|text me on|outside (the )?(app|site))\b/i.test(body);
+  const findings = scanText(body, s.pack), offPlatform = /\b(whatsapp|telegram|call me on|text me on|outside (the )?(app|site))\b/i.test(body);
   const flags = [...new Set([
     ...findings.filter((f) => f.code === 'contact_details_in_text' && f.detail === 'link').map(() => 'link'),
     ...findings.filter((f) => f.code === 'payment_instructions').map(() => 'payment_instructions'),
@@ -72,18 +70,16 @@ async function ensureThread(sql: Sql, l: Record<string, any>, buyerId: string) {
   return id;
 }
 
-/** `quiet`: the message records a quote request or answer, whose own notification already tells the other side. */
+/** `quiet`: a quote request or answer, whose own notification tells the other side. */
 async function postMessage(sql: Sql, s: Services, threadId: string, senderId: string, body: string, opts: { quiet?: boolean } = {}) {
-  const { flags, held } = screenMessage(s, body);
-  const id = uuidv7();
+  const { flags, held } = screenMessage(s, body), id = uuidv7();
   await sql.query(`insert into messages (id, thread_id, sender_user_id, body, safety_flags, held) values ($1, $2, $3, $4, $5::jsonb, $6)`, [id, threadId, senderId, body, JSON.stringify(flags), held]);
   const t = await one<{ buyer_user_id: string; seller_org_id: string; first_seller_reply_at: unknown; listing_id: string }>(sql, `select buyer_user_id, seller_org_id, first_seller_reply_at, listing_id from threads where id = $1`, [threadId]);
   const fromSeller = senderId !== t!.buyer_user_id;
   await sql.query(`update threads set last_message_at = now()${fromSeller ? ', first_seller_reply_at = coalesce(first_seller_reply_at, now())' : ''} where id = $1`, [threadId]);
   if (!held && opts.quiet) await publish(sql, 'MessageSent', { threadId, messageId: id, fromSeller, listingId: t!.listing_id, mirrorTo: [] });
   else if (!held) {
-    // The other side hears about it: one unread notification per thread, and an email/SMS copy only for the first
-    // unread message (by their preferences), so a burst of messages is one alert, not ten.
+    // One unread notification per thread, and an off-platform copy only for the first unread message.
     const meta = await one<{ title: string; seller_name: string; buyer_name: string }>(sql,
       `select l.title, o.name as seller_name, u.display_name as buyer_name from listings l join organizations o on o.id = $2 join users u on u.id = $3 where l.id = $1`, [t!.listing_id, t!.seller_org_id, t!.buyer_user_id]);
     const from = fromSeller ? meta!.seller_name : meta!.buyer_name;
@@ -94,7 +90,7 @@ async function postMessage(sql: Sql, s: Services, threadId: string, senderId: st
     const mirrorTo = [...counts].filter(([, n]) => n === 1).map(([u]) => u);
     await publish(sql, 'MessageSent', { threadId, messageId: id, fromSeller, listingId: t!.listing_id, fromName: from, mirrorTo });
   }
-  else await audit(sql, { actorUserId: senderId, action: 'message.held', targetType: 'Message', targetId: id, reason: 'scam_signals' });
+  else await auditAs(sql, senderId, 'message.held', 'Message', id, undefined, 'scam_signals');
   return { id, flags, held };
 }
 
@@ -127,7 +123,7 @@ async function threadView(sql: Sql, s: Services, t: Record<string, any>, userId:
   };
 }
 
-/** The bucket a phone reveal counts against: the device id, or for requests without one, `noip:` + a hash of the IP. */
+/** The bucket a phone reveal counts against: the device id, else `noip:` + a hash of the IP. */
 export function revealDevice(client: Client): string {
   return client.deviceId ?? `noip:${sha256(client.ip).slice(0, 24)}`;
 }
@@ -136,31 +132,30 @@ export interface QuoteRequestInput { quantity: string; unit: string; deliveryAre
   /** The buyer chose "Get quotes" and so to share their phone number with this seller. Never true anywhere else. */
   sharePhone: boolean }
 
-/** A quote request to one live listing (§3.10). The buyer's phone number is shared only with `sharePhone`. */
+/** A quote request to one live listing (§3.10). */
 export async function createQuoteRequest(sql: Sql, s: Services, user: Actor, listingId: string, body: QuoteRequestInput) {
   const l = await contactable(sql, user, listingId, 'Your account cannot send quote requests right now.');
   if (!isKnownUnit(body.unit)) throw badRequest('VALIDATION_FAILED', 'Choose a unit.');
   const area = findArea(s.pack, body.deliveryArea);
   if (!area) throw badRequest('INVALID_AREA', 'Choose a delivery area.');
-  const threadId = await ensureThread(sql, l, user.id);
-  const id = uuidv7();
+  const threadId = await ensureThread(sql, l, user.id), id = uuidv7();
   await sql.query(`insert into quote_requests (id, listing_id, listing_version, buyer_user_id, seller_org_id, thread_id, quantity, unit, delivery_area, needed_by, notes, expires_at, share_phone)
                    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + make_interval(days => $12), $13)`,
     [id, l.id, l.version, user.id, l.seller_org_id, threadId, body.quantity, body.unit, body.deliveryArea, body.neededBy ?? null, body.notes ?? null, s.pack.policy.quoteRequestExpiryDays, body.sharePhone]);
   await postMessage(sql, s, threadId, user.id, `Quote request: ${body.quantity} ${unitLabel(body.unit)}, delivery to ${area.label}${body.neededBy ? ` by ${body.neededBy}` : ''}.${body.notes ? ` ${body.notes}` : ''}`, { quiet: true });
   await notifyCoalesced(sql, await orgUsers(sql, l.seller_org_id), quoteGroup(threadId), { kind: 'quote_request', title: (n) => (n === 1 ? 'New quote request' : `${n} new quote requests`), body: `${body.quantity} ${unitLabel(body.unit)} for ${l.title}, delivery to ${area.label}`, link: `/messages/${threadId}` });
   await publish(sql, 'QuoteRequested', { quoteRequestId: id, listingId: l.id, sellerOrgId: l.seller_org_id });
-  // Per-lead fee hook (switched off in the beta): a charge for a tradesperson's or professional's lead.
-  await recordLeadCharge(sql, s, { quoteRequestId: id, sellerOrgId: l.seller_org_id, listingType: l.listing_type });
+    await recordLeadCharge(sql, s, { quoteRequestId: id, sellerOrgId: l.seller_org_id, listingType: l.listing_type });
   return { id, threadId, sellerOrgId: l.seller_org_id as string };
 }
 
 const messageBody = z.object({ body: z.string().trim().min(1).max(2000) });
 
 export function registerContact(app: FastifyInstance, s: Services) {
+  const r = router(app, s);
   // ---------------------------------------------------------------- chat
-  route(app, s, {
-    method: 'POST', url: '/v1/listings/:id/threads', auth: 'user',
+  r('POST /v1/listings/:id/threads', {
+    auth: 'user',
     params: idParams,
     body: messageBody,
     handler: async ({ sql, params, body, user }) => {
@@ -177,8 +172,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/threads', auth: 'user',
+  r('GET /v1/threads', {
+    auth: 'user',
     handler: async ({ sql, user }) => {
       const rows = await many<Record<string, any>>(sql,
         `select t.*, l.title, l.status as listing_status, l.expires_at as listing_expires_at, o.name as seller_name, u.display_name as buyer_name,
@@ -199,8 +194,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/threads/:id', auth: 'user',
+  r('GET /v1/threads/:id', {
+    auth: 'user',
     params: idParams,
     handler: async ({ sql, params, user }) => {
       const { t } = await myThread(sql, params.id, user.id);
@@ -212,8 +207,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/threads/:id/messages', auth: 'user',
+  r('POST /v1/threads/:id/messages', {
+    auth: 'user',
     params: idParams,
     body: messageBody,
     handler: async ({ sql, params, body, user }) => {
@@ -224,21 +219,21 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/threads/:id/block', auth: 'user', successStatus: 200,
+  r('POST /v1/threads/:id/block', {
+    auth: 'user', successStatus: 200,
     params: idParams,
     body: z.object({ blocked: z.boolean() }),
     handler: async ({ sql, params, body, user }) => {
       const { t, asBuyer } = await myThread(sql, params.id, user.id);
       await sql.query(`update threads set ${asBuyer ? 'buyer_blocked' : 'seller_blocked'} = $2 where id = $1`, [t.id, body.blocked]);
-      await audit(sql, { actorUserId: user.id, action: body.blocked ? 'thread.blocked' : 'thread.unblocked', targetType: 'Thread', targetId: t.id });
+      await auditAs(sql, user.id, body.blocked ? 'thread.blocked' : 'thread.unblocked', 'Thread', t.id);
       return { blocked: body.blocked };
     },
   });
 
   // ---------------------------------------------------------------- phone reveal (§3.10)
-  route(app, s, {
-    method: 'POST', url: '/v1/listings/:id/reveal', auth: 'user', successStatus: 200,
+  r('POST /v1/listings/:id/reveal', {
+    auth: 'user', successStatus: 200,
     params: idParams,
     handler: async ({ sql, params, user, client }) => {
       await requirePhoneVerified(sql, user);
@@ -247,15 +242,12 @@ export function registerContact(app: FastifyInstance, s: Services) {
       const lim = s.pack.limits;
       const day = await count(sql, `select count(*)::int as n from contact_reveals where viewer_user_id = $1 and created_at > now() - interval '1 day'`, [user.id]);
       if (day >= lim.revealsPerUserPerDay) throw tooMany('You have revealed the maximum number of phone numbers for today. Use chat instead.', 86_400);
-      // Device limits count across accounts. A request without a device id (no cookie, or not from the website)
-      // shares one strict bucket with every other such request from its IP, so dropping the cookie never helps.
-      const device = revealDevice(client);
-      const hour = await count(sql, `select reveals_from_device($1, now() - interval '1 hour') as n`, [device]);
+      // Device limits count across accounts; requests without a device id share one bucket per IP, so dropping the cookie never helps.
+      const device = revealDevice(client), hour = await count(sql, `select reveals_from_device($1, now() - interval '1 hour') as n`, [device]);
       if (hour >= lim.revealsPerDevicePerHour) throw tooMany('Too many phone numbers revealed from this device. Try again later.', 3600);
       const owner = await one<{ phone_e164: string | null }>(sql, `select u.phone_e164 from users u where u.id = $1`, [l.created_by]);
       if (!owner?.phone_e164) throw unprocessable('NO_PHONE', 'This seller has no phone number available. Use chat.');
-      const already = await one(sql, `select 1 from contact_reveals where viewer_user_id = $1 and listing_id = $2`, [user.id, l.id]);
-      const id = uuidv7();
+      const already = await one(sql, `select 1 from contact_reveals where viewer_user_id = $1 and listing_id = $2`, [user.id, l.id]), id = uuidv7();
       await sql.query(`insert into contact_reveals (id, listing_id, seller_org_id, viewer_user_id, device_id, prompt_after) values ($1, $2, $3, $4, $5, now() + make_interval(days => $6))`,
         [id, l.id, l.seller_org_id, user.id, device, s.pack.policy.reviewPromptDays]);
       if (!already) await sql.query(`select listing_count_contact($1)`, [l.id]);
@@ -264,8 +256,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/me/review-prompts', auth: 'user',
+  r('GET /v1/me/review-prompts', {
+    auth: 'user',
     handler: async ({ sql, user }) => {
       const rows = await many<Record<string, any>>(sql,
         `select distinct on (r.seller_org_id) r.id, r.seller_org_id, o.name, l.title from contact_reveals r join organizations o on o.id = r.seller_org_id join listings l on l.id = r.listing_id
@@ -274,8 +266,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/reveals/:id/confirm', auth: 'user', successStatus: 200,
+  r('POST /v1/reveals/:id/confirm', {
+    auth: 'user', successStatus: 200,
     params: idParams,
     body: z.object({ dealt: z.boolean() }),
     handler: async ({ sql, params, body, user }) => {
@@ -287,8 +279,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
   });
 
   // ---------------------------------------------------------------- quote requests (§3.10)
-  route(app, s, {
-    method: 'POST', url: '/v1/listings/:id/quote-requests', auth: 'user',
+  r('POST /v1/listings/:id/quote-requests', {
+    auth: 'user',
     params: idParams,
     body: z.object({
       quantity: z.string().regex(/^\d+(\.\d+)?$/), unit: z.string().max(20), deliveryArea: z.string().max(40),
@@ -298,8 +290,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
   });
 
   for (const action of ['answer', 'decline'] as const) {
-    route(app, s, {
-      method: 'POST', url: `/v1/quote-requests/:id/${action}`, auth: 'user', successStatus: 200,
+    r(`POST /v1/quote-requests/:id/${action}`, {
+      auth: 'user', successStatus: 200,
       params: idParams,
       body: z.object({ price: z.string().max(20).optional(), note: z.string().trim().max(1000).optional() }),
       handler: async ({ sql, params, body, user }) => {
@@ -321,32 +313,31 @@ export function registerContact(app: FastifyInstance, s: Services) {
   }
 
   // ---------------------------------------------------------------- reviews (§3.12)
-  route(app, s, {
-    method: 'GET', url: '/v1/sellers/:orgId/review-eligibility', auth: 'user',
+  r('GET /v1/sellers/:orgId/review-eligibility', {
+    auth: 'user',
     params: z.object({ orgId: z.uuid() }),
     handler: async ({ sql, params, user }) => eligibility(sql, s, params.orgId, user.id),
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/sellers/:orgId/reviews', auth: 'user',
+  r('POST /v1/sellers/:orgId/reviews', {
+    auth: 'user',
     params: z.object({ orgId: z.uuid() }),
     body: z.object({ rating: z.number().int().min(1).max(5), body: z.string().trim().min(10).max(2000) }),
     handler: async ({ sql, params, body, user }) => {
       const e = await eligibility(sql, s, params.orgId, user.id);
       if (!e.eligible) throw unprocessable('REVIEW_NOT_ALLOWED', e.reason!);
       // Reviews with contact details, links or abuse wait for moderation.
-      const flagged = scanText(body.body, s.pack).length > 0;
-      const id = uuidv7();
+      const flagged = scanText(body.body, s.pack).length > 0, id = uuidv7();
       await sql.query(`insert into reviews (id, seller_org_id, author_user_id, rating, body, basis, status) values ($1, $2, $3, $4, $5, $6, $7)`,
         [id, params.orgId, user.id, body.rating, body.body, e.basis, flagged ? 'pending' : 'published']);
       if (!flagged) await publish(sql, 'SellerReviewPublished', { reviewId: id, sellerOrgId: params.orgId });
-      await audit(sql, { actorUserId: user.id, action: 'review.created', targetType: 'Review', targetId: id, metadata: { held: flagged } });
+      await auditAs(sql, user.id, 'review.created', 'Review', id, { held: flagged });
       return { id, status: flagged ? 'pending' : 'published' };
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/reviews/:id/reply', auth: 'user', successStatus: 200,
+  r('POST /v1/reviews/:id/reply', {
+    auth: 'user', successStatus: 200,
     params: idParams,
     body: z.object({ body: z.string().trim().min(2).max(1000) }),
     handler: async ({ sql, params, body, user }) => {
@@ -360,8 +351,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
   });
 
   // ---------------------------------------------------------------- favourites and saved searches
-  route(app, s, {
-    method: 'PUT', url: '/v1/favourites/:listingId', auth: 'user', successStatus: 200,
+  r('PUT /v1/favourites/:listingId', {
+    auth: 'user', successStatus: 200,
     params: z.object({ listingId: z.uuid() }),
     body: z.object({ saved: z.boolean() }),
     handler: async ({ sql, params, body, user }) => {
@@ -372,8 +363,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/favourites', auth: 'user',
+  r('GET /v1/favourites', {
+    auth: 'user',
     handler: async ({ sql, user }) => {
       const rows = await many<Record<string, any>>(sql,
         `select l.id, l.title, l.status, l.expires_at, l.price_minor, l.currency, l.unit, f.created_at from favourites f join listings l on l.id = f.listing_id where f.user_id = $1 order by f.created_at desc`, [user.id]);
@@ -381,8 +372,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/saved-searches', auth: 'user',
+  r('POST /v1/saved-searches', {
+    auth: 'user',
     body: z.object({
       label: z.string().trim().min(2).max(80), frequency: z.enum(['instant', 'daily', 'off']).default('daily'),
       query: z.object({ q: z.string().max(100).optional(), category: z.string().max(60).optional(), area: z.string().max(40).optional(), min: z.string().max(20).optional(), max: z.string().max(20).optional(), unit: z.string().max(20).optional() }),
@@ -396,13 +387,13 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/saved-searches', auth: 'user',
+  r('GET /v1/saved-searches', {
+    auth: 'user',
     handler: async ({ sql, user }) => ({ items: (await many<Record<string, any>>(sql, `select * from saved_searches where user_id = $1 order by created_at desc`, [user.id])).map((x) => ({ id: x.id, label: x.label, query: x.query, frequency: x.frequency, createdAt: iso(x.created_at) })) }),
   });
 
-  route(app, s, {
-    method: 'PATCH', url: '/v1/saved-searches/:id', auth: 'user',
+  r('PATCH /v1/saved-searches/:id', {
+    auth: 'user',
     params: idParams,
     body: z.object({ frequency: z.enum(['instant', 'daily', 'off']) }),
     handler: async ({ sql, params, body, user }) => {
@@ -411,8 +402,8 @@ export function registerContact(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'DELETE', url: '/v1/saved-searches/:id', auth: 'user', successStatus: 204,
+  r('DELETE /v1/saved-searches/:id', {
+    auth: 'user', successStatus: 204,
     params: idParams,
     handler: async ({ sql, params, user }) => { await sql.query(`delete from saved_searches where id = $1 and user_id = $2`, [params.id, user.id]); return null; },
   });

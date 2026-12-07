@@ -1,21 +1,15 @@
 import { crossesWarning, smsCapsFor, smsDay, type MarketPack } from '@bw/domain';
 import { many, one, type Sql } from '../db/database.js';
-import { audit, notify, publish, type MessageChannel } from './platform.js';
+import { auditAs, notify, publish, type MessageChannel } from './platform.js';
 
-/**
- * SMS spend control (spec §16, §21.1): every text message goes through `sendSms`, which counts it against the
- * market pack's daily caps (in total and per destination calling code) in the sending transaction. The count is a
- * conditional upsert, so concurrent sends can never both take the last unit; past a cap the message is not sent.
- */
+/** SMS spend control (§16, §21.1): every text counts against the pack's daily caps by a conditional upsert, so two sends never take the last unit. */
 export type SmsOutcome = { sent: true } | { sent: false; scope: string; cap: number };
 
 type Pack = Pick<MarketPack, 'messaging' | 'timeZone'>;
 
 /** Counts one message against every cap that applies, or refuses it (nothing is counted when one cap is full). */
 export async function reserveSms(sql: Sql, pack: Pack, phone: string, now = new Date()): Promise<SmsOutcome> {
-  const day = smsDay(now, pack.timeZone);
-  const caps = smsCapsFor(pack, phone);
-  const taken: string[] = [];
+  const day = smsDay(now, pack.timeZone), caps = smsCapsFor(pack, phone), taken: string[] = [];
   for (const c of caps) {
     const r = c.cap > 0 ? await one<{ sent: number }>(sql,
       `insert into sms_usage (day, scope, sent) values ($1, $2, 1)
@@ -34,13 +28,9 @@ export async function reserveSms(sql: Sql, pack: Pack, phone: string, now = new 
   return { sent: true };
 }
 
-/**
- * Records a refused message; the first refusal of the day for a scope tells ops (notification, audit and an event).
- * Runs in a transaction that commits, which for sign-in is a separate one: the request itself is refused.
- */
+/** Records a refusal; the first of the day for a scope tells ops. Must run in a transaction that commits. */
 export async function recordRefusal(sql: Sql, pack: Pack, scope: string, cap: number, now = new Date()) {
-  const day = smsDay(now, pack.timeZone);
-  const r = await one<{ first: boolean }>(sql,
+  const day = smsDay(now, pack.timeZone), r = await one<{ first: boolean }>(sql,
     `insert into sms_usage (day, scope, refused, capped_at) values ($1, $2, 1, now())
      on conflict (day, scope) do update set refused = sms_usage.refused + 1, capped_at = coalesce(sms_usage.capped_at, now())
      returning (refused = 1) as first`, [day, scope]);
@@ -66,7 +56,7 @@ async function opsAlert(sql: Sql, level: 'warning' | 'cap', a: { day: string; sc
   let staff = (await many<{ id: string }>(sql, `select id from users where is_staff and staff_role = 'ops_admin' and status = 'active'`)).map((u) => u.id);
   if (!staff.length) staff = (await many<{ id: string }>(sql, `select id from users where is_staff and status = 'active'`)).map((u) => u.id);
   await notify(sql, staff, { kind: 'ops', title, body, link: null });
-  await audit(sql, { actorUserId: null, action: level === 'cap' ? 'ops.sms_cap_reached' : 'ops.sms_cap_warning', targetType: 'SmsUsage', targetId: `${a.day}:${a.scope}`, metadata: a });
+  await auditAs(sql, null, level === 'cap' ? 'ops.sms_cap_reached' : 'ops.sms_cap_warning', 'SmsUsage', `${a.day}:${a.scope}`, a);
   await publish(sql, 'SmsCapReached', { level, ...a });
   console.warn(`[ops] ${title} (${a.day})`);
 }

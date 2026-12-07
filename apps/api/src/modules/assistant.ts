@@ -6,20 +6,13 @@ import {
   ASSISTANT_EVAL_BLIND, evaluateAssistant, evaluateConversations, SEED_EXAMPLES, SEED_KNOWLEDGE, SEED_TESTS, buildBrain, evaluateIntentModel, formatMoney, learnLexicon, trainIntentModel, unitLabel, words,
   ASSISTANT_INTENTS, type AssistantIntent, type Brain, type BriefField, type IntentModel, type KnowledgeDoc, type LexiconEntry, type TrainingExample, STAFF_ACCESS } from '@bw/domain';
 import { many, one, type Sql } from '../db/database.js';
-import { route, type Services } from '../http/route.js';
-import { audit, notFound } from '../platform/platform.js';
+import { inSystem, router, type Services } from '../http/route.js';
+import { auditAs, notFound } from '../platform/platform.js';
 
 /**
- * Server side of the BuildWise assistant (the model itself lives in @bw/domain).
- *
- * How it learns from the platform, safely:
- *  - Messages are stored redacted, kept 180 days, and tied only to an anonymous session hash.
- *  - What people do next labels their message: continuing to the designs confirms a home brief; going to the
- *    marketplace confirms shopping; brief values they then change by hand teach the phrase list. Staff can label
- *    messages and write answers for questions it could not answer.
- *  - Live listings and rate observations become knowledge ("cement is typically ₦… per bag right now").
- *  - Each retrain is checked against held-out seed tests and only replaces the current model if it does as well.
- *    One session's examples are capped, and phrases need several different sessions, so no single user can steer it.
+ * Server side of the assistant. It learns safely: messages are stored redacted against an anonymous session; what
+ * people do next, hand corrections and staff labels train it; live prices become knowledge; a retrain replaces the
+ * model only if it does as well on held-out tests, and per-session caps stop any one user steering it.
  */
 
 export const LEARNING = {
@@ -37,15 +30,14 @@ export const LEARNING = {
 
 // ---------------------------------------------------------------- the brain, cached per server instance
 
-/** Every answer that ships with the code, and the other ways people ask each one (they train and steer the search). */
-const LIBRARY: SearchDoc[] = [...SEED_KNOWLEDGE, ...EXPERT_KNOWLEDGE];
-const ASKS = new Map(EXPERT_KNOWLEDGE.map((d) => [d.id, d]));
+/** Every answer that ships with the code, and the other ways people ask each one. */
+const LIBRARY: SearchDoc[] = [...SEED_KNOWLEDGE, ...EXPERT_KNOWLEDGE], ASKS = new Map(EXPERT_KNOWLEDGE.map((d) => [d.id, d]));
 
 let cache: { brain: Brain; modelId: number; model: IntentModel; at: number; lexicon: LexiconEntry[] } | null = null;
 const CACHE_MS = 5 * 60_000;
 
 /** Runs `fn` in the caller's transaction when there is one (a second transaction could wait on it), else a new one. */
-const within = <T>(s: Services, sql: Sql | undefined, fn: (sql: Sql) => Promise<T>) => (sql ? fn(sql) : s.db.tx({ kind: 'system' }, fn));
+const within = <T>(s: Services, sql: Sql | undefined, fn: (sql: Sql) => Promise<T>) => (sql ? fn(sql) : inSystem(s, fn));
 /** A jsonb value, as the driver gives it. */
 const json = (v: unknown) => (typeof v === 'string' ? JSON.parse(v) : v);
 
@@ -54,8 +46,7 @@ export function sessionOf(s: Services, client: { ip: string; deviceId: string | 
 }
 
 async function ensureSeeded(sql: Sql) {
-  // The library in the code is the seed: new answers are added and reworded ones refreshed, in one statement and only
-  // when something differs. An answer staff have edited (source 'staff') is theirs and is left alone.
+  // The code's library seeds the table in one statement; answers staff have edited are left alone.
   const have = new Map((await many<{ id: string; question: string; answer: string; tags: string[]; source: string }>(sql, `select id, question, answer, tags, source from assistant_knowledge`)).map((r) => [r.id, r]));
   const changed = LIBRARY.filter((d) => { const h = have.get(d.id); return !h || (h.source === 'seed' && (h.question !== d.question || h.answer !== d.answer || h.tags.join('|') !== d.tags.join('|'))); });
   if (changed.length) {
@@ -81,12 +72,9 @@ export async function getBrain(s: Services, sqlIn?: Sql, force = false): Promise
       `select id, model, lexicon, domain_words from assistant_models where promoted order by id desc limit 1`))!;
     const docs = await many<{ id: string; question: string; answer: string; tags: string[]; source: KnowledgeDoc['source'] }>(sql,
       `select id, question, answer, tags, source from assistant_knowledge where active`);
-    const model = json(row.model);
-    const lexicon = json(row.lexicon);
-    const brain = buildBrain(model, lexicon, docs, json(row.domain_words));
-    const expert = expertModel();
+    const model = json(row.model), lexicon = json(row.lexicon), brain = buildBrain(model, lexicon, docs, json(row.domain_words)), expert = expertModel();
     const ix = expertIndex(docs.map((d): SearchDoc => { const e = ASKS.get(d.id); return e && d.source === 'seed' ? { ...d, asks: e.asks, discipline: e.discipline } : d; }), expert.net);
-    const mx = expertIndex(EXPERT_METHODS.map(methodDoc), expert.net); const byId = new Map(EXPERT_METHODS.map((m) => [m.id, m]));
+    const mx = expertIndex(EXPERT_METHODS.map(methodDoc), expert.net), byId = new Map(EXPERT_METHODS.map((m) => [m.id, m]));
     brain.expert = {
       answerAt: expert.answerAt, find: (text, limit = 3) => searchExpert(ix, expert, text, limit),
       methods: (text, limit = 1) => searchExpert(mx, expert, text, limit).map((h) => ({ title: h.doc.question, text: methodText(byId.get(h.doc.id)!), prob: h.prob })),
@@ -102,10 +90,9 @@ export function brainInfo() {
 
 // ---------------------------------------------------------------- learning from the platform
 
-/** Facts from the platform's own data: typical live prices per material and unit, and reference rates. */
+/** Typical live prices per material and unit, and reference rates. */
 async function platformKnowledge(sql: Sql, s: Services): Promise<KnowledgeDoc[]> {
-  const docs: KnowledgeDoc[] = [];
-  const names = new Map(s.pack.categories.map((c) => [c.slug, c.name]));
+  const docs: KnowledgeDoc[] = [], names = new Map(s.pack.categories.map((c) => [c.slug, c.name]));
   const rows = await many<{ category_slug: string; unit: string; n: number; p50: string; lo: string; hi: string; currency: string }>(sql,
     `select category_slug, unit, count(*)::int as n, percentile_disc(0.5) within group (order by price_minor)::text as p50,
             min(price_minor)::text as lo, max(price_minor)::text as hi, min(currency) as currency
@@ -113,8 +100,7 @@ async function platformKnowledge(sql: Sql, s: Services): Promise<KnowledgeDoc[]>
       group by category_slug, unit having count(*) >= $1`, [LEARNING.priceMinListings]);
   const today = new Date().toISOString().slice(0, 10);
   for (const r of rows) {
-    const name = names.get(r.category_slug) ?? r.category_slug;
-    const per = unitLabel(r.unit);
+    const name = names.get(r.category_slug) ?? r.category_slug, per = unitLabel(r.unit);
     const m = (v: string) => formatMoney({ amountMinor: v, currency: r.currency }, s.pack.locale);
     docs.push({
       id: `price-${r.category_slug}-${r.unit}`,
@@ -129,8 +115,7 @@ async function platformKnowledge(sql: Sql, s: Services): Promise<KnowledgeDoc[]>
        from rate_observations o join catalog_items c on c.id = o.catalog_item_id
       where c.status = 'active' and (o.valid_until is null or o.valid_until > now()) and o.observed_at > now() - interval '120 days'
       group by c.code, c.name, o.unit, o.region_code`);
-  const regions = new Map(s.pack.regions.map((r) => [r.code, r.label]));
-  const byItem = new Map<string, typeof rates>();
+  const regions = new Map(s.pack.regions.map((r) => [r.code, r.label])), byItem = new Map<string, typeof rates>();
   for (const r of rates) byItem.set(r.code, [...(byItem.get(r.code) ?? []), r]);
   for (const [code, list] of byItem) {
     const first = list[0]!;
@@ -193,16 +178,13 @@ export async function trainAssistant(s: Services, opts: { force?: boolean; sql?:
     for (const t of titles) for (const w of new Set(words(t.title))) if (w.length > 2 && w !== '<num>') counts.set(w, (counts.get(w) ?? 0) + 1);
     const domainWords = [...counts.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 2000).map(([w]) => w);
 
-    const incumbent = last!.model;
-    const incumbentBrain = buildBrain(incumbent, last!.lexicon, SEED_KNOWLEDGE, last!.domain_words);
+    const incumbent = last!.model, incumbentBrain = buildBrain(incumbent, last!.lexicon, SEED_KNOWLEDGE, last!.domain_words);
     const candidateBrain = buildBrain(candidate, lexicon, SEED_KNOWLEDGE, domainWords);
     const baseline = { blind: evaluateAssistant(incumbentBrain, ASSISTANT_EVAL_BLIND).accuracy, conversations: evaluateConversations(incumbentBrain).accuracy };
     const evaluation = { blind: evaluateAssistant(candidateBrain, ASSISTANT_EVAL_BLIND).accuracy, conversations: evaluateConversations(candidateBrain).accuracy };
     const good = passesIntent && evaluation.blind >= baseline.blind - LEARNING.maxAccuracyDrop
       && evaluation.conversations >= baseline.conversations - LEARNING.maxAccuracyDrop;
-    const model = good ? candidate : incumbent;
-    const activeLexicon = good ? lexicon : last!.lexicon;
-    const activeWords = good ? domainWords : last!.domain_words;
+    const model = good ? candidate : incumbent, activeLexicon = good ? lexicon : last!.lexicon, activeWords = good ? domainWords : last!.domain_words;
     const note = good ? `retrained on ${learned.length} platform examples (${taught} labelled by the live brain)` : `candidate missed an evaluation gate (intent ${candidate.metrics.accuracy.toFixed(3)}, blind ${evaluation.blind}, conversations ${evaluation.conversations}); kept the previous model`;
     await sql.query(`insert into assistant_models (model, lexicon, domain_words, metrics, promoted, note) values ($1::jsonb, $2::jsonb, $3::jsonb, $4::jsonb, true, $5)`,
       [JSON.stringify(model), JSON.stringify(activeLexicon), JSON.stringify(activeWords), JSON.stringify({ ...candidate.metrics, previous, baseline, evaluation, learnedExamples: learned.length, taughtExamples: taught, phrases: lexicon.length, platformFacts: facts.length }), note]);
@@ -220,8 +202,9 @@ export async function trainAssistant(s: Services, opts: { force?: boolean; sql?:
 const STAFF = { auth: 'staff', staffRoles: STAFF_ACCESS.assistant, systemContext: true } as const;
 
 export function registerAssistantAdmin(app: FastifyInstance, s: Services) {
-  route(app, s, {
-    method: 'GET', url: '/v1/admin/assistant', ...STAFF,
+  const r = router(app, s);
+  r('GET /v1/admin/assistant', {
+    ...STAFF,
     handler: async ({ sql }) => {
       await getBrain(s, sql);
       const stats = await one<Record<string, number>>(sql,
@@ -242,8 +225,8 @@ export function registerAssistantAdmin(app: FastifyInstance, s: Services) {
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/admin/assistant/knowledge', ...STAFF,
+  r('POST /v1/admin/assistant/knowledge', {
+    ...STAFF,
     body: z.object({ id: z.string().regex(/^[a-z0-9-]{3,60}$/).optional(), question: z.string().trim().min(5).max(300), answer: z.string().trim().min(10).max(1500), tags: z.array(z.string().trim().min(2).max(40)).max(12).default([]), answersMessageId: z.uuid().optional() }),
     handler: async ({ sql, body, user }) => {
       const id = body.id ?? `staff-${createHash('sha1').update(body.question.toLowerCase()).digest('hex').slice(0, 10)}`;
@@ -253,41 +236,41 @@ export function registerAssistantAdmin(app: FastifyInstance, s: Services) {
                        on conflict (id) do update set question = excluded.question, answer = excluded.answer, tags = excluded.tags, source = 'staff', active = true, updated_by = excluded.updated_by, updated_at = now()`,
         [id, body.question, body.answer, body.tags, user.id]);
       if (body.answersMessageId) await sql.query(`update assistant_messages set unanswered = false, confirmed_intent = 'question', label_source = 'staff' where id = $1`, [body.answersMessageId]);
-      await audit(sql, { actorUserId: user.id, action: 'assistant.knowledge_saved', targetType: 'AssistantKnowledge', targetId: id, metadata: {} });
+      await auditAs(sql, user.id, 'assistant.knowledge_saved', 'AssistantKnowledge', id, {});
       cache = null;
       return { id };
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/admin/assistant/knowledge/:id/archive', ...STAFF, successStatus: 200,
+  r('POST /v1/admin/assistant/knowledge/:id/archive', {
+    ...STAFF, successStatus: 200,
     params: z.object({ id: z.string().max(80) }),
     handler: async ({ sql, params, user }) => {
       const r = await sql.query(`update assistant_knowledge set active = false, updated_by = $2, updated_at = now() where id = $1 and source <> 'platform' returning id`, [params.id, user.id]);
       if (!r.rows.length) throw notFound('Answer');
-      await audit(sql, { actorUserId: user.id, action: 'assistant.knowledge_archived', targetType: 'AssistantKnowledge', targetId: params.id, metadata: {} });
+      await auditAs(sql, user.id, 'assistant.knowledge_archived', 'AssistantKnowledge', params.id, {});
       cache = null;
       return { archived: true };
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/admin/assistant/messages/:id/label', ...STAFF, successStatus: 200,
+  r('POST /v1/admin/assistant/messages/:id/label', {
+    ...STAFF, successStatus: 200,
     params: z.object({ id: z.uuid() }),
     body: z.object({ intent: z.enum(ASSISTANT_INTENTS as [AssistantIntent, ...AssistantIntent[]]), dismiss: z.boolean().optional() }),
     handler: async ({ sql, params, body, user }) => {
       const r = await sql.query(`update assistant_messages set confirmed_intent = $2, label_source = 'staff', unanswered = case when $3 then false else unanswered end where id = $1 returning id`, [params.id, body.intent, !!body.dismiss]);
       if (!r.rows.length) throw notFound('Message');
-      await audit(sql, { actorUserId: user.id, action: 'assistant.message_labelled', targetType: 'AssistantMessage', targetId: params.id, metadata: { intent: body.intent } });
+      await auditAs(sql, user.id, 'assistant.message_labelled', 'AssistantMessage', params.id, { intent: body.intent });
       return { labelled: true };
     },
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/admin/assistant/train', ...STAFF, successStatus: 200,
+  r('POST /v1/admin/assistant/train', {
+    ...STAFF, successStatus: 200,
     handler: async ({ sql, user }) => {
       const report = await trainAssistant(s, { force: true, sql });
-      await audit(sql, { actorUserId: user.id, action: 'assistant.retrained', targetType: 'AssistantModel', targetId: 'latest', metadata: { promoted: report?.promoted ?? false } });
+      await auditAs(sql, user.id, 'assistant.retrained', 'AssistantModel', 'latest', { promoted: report?.promoted ?? false });
       return report;
     },
   });

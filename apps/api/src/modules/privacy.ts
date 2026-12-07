@@ -1,21 +1,15 @@
 import type { FastifyInstance } from 'fastify';
 import { RETAINED_AFTER_DELETION, uuidv7 } from '@bw/domain';
 import { count, iso, many, one, str, type Sql } from '../db/database.js';
-import { route, type Services } from '../http/route.js';
-import { audit, conflict, sha256, signFileToken, tooMany } from '../platform/platform.js';
+import { router, type Services } from '../http/route.js';
+import { auditAs, conflict, sha256, signFileToken, tooMany } from '../platform/platform.js';
 import { applyListingStatus } from './effects.js';
 import { json, type Row } from './rows.js';
 
-/**
- * Data rights (spec §20.2, §20.3, §28): a person can export everything BuildWise holds about them, and deleting
- * an account closes, archives and leaves what it should while keeping what law and audit require.
- */
+/** Data rights (§20.2, §20.3, §28): export, and deletion that keeps only what law and audit require. */
 
 // ---------------------------------------------------------------- export
-/**
- * The archive: the person's own records, and in shared records (chats, quote requests, reviews of their
- * businesses) only what they can already see, without other people's identifiers or contact details.
- */
+/** The archive: the person's own records, and in shared ones only what they can see, without others' identifiers. */
 export async function buildExport(sql: Sql, s: Services, userId: string) {
   const u = await one<Row>(sql, `select * from users where id = $1`, [userId]);
   const orgs = await many<Row>(sql, `select o.*, m.role from organizations o join org_members m on m.org_id = o.id where m.user_id = $1 order by o.created_at`, [userId]);
@@ -48,8 +42,7 @@ export async function buildExport(sql: Sql, s: Services, userId: string) {
 
   const memberships = await many<Row>(sql,
     `select p.*, pm.role as member_role from projects p join project_members pm on pm.project_id = p.id where pm.user_id = $1 order by p.created_at`, [userId]);
-  const ownProjects = memberships.filter((p) => p.member_role === 'owner');
-  const docs = ownProjects.length ? await many<Row>(sql,
+  const ownProjects = memberships.filter((p) => p.member_role === 'owner'), docs = ownProjects.length ? await many<Row>(sql,
     `select d.project_id, d.id, d.title, d.doc_type, d.discipline, d.number, d.created_at,
             coalesce(json_agg(json_build_object('revision', r.revision_label, 'fileName', r.original_name, 'bytes', r.bytes, 'state', r.state, 'uploadedAt', r.created_at))
                      filter (where r.id is not null), '[]') as revisions
@@ -105,20 +98,19 @@ export async function buildExport(sql: Sql, s: Services, userId: string) {
 }
 
 export function registerPrivacy(app: FastifyInstance, s: Services) {
-  route(app, s, {
-    method: 'POST', url: '/v1/me/export', auth: 'user',
+  const r = router(app, s);
+  r('POST /v1/me/export', {
+    auth: 'user',
     handler: async ({ sql, user }) => {
       const cfg = s.pack.privacy.export;
       const recent = await count(sql, `select count(*)::int as n from data_exports where user_id = $1 and created_at > now() - interval '1 day'`, [user.id]);
       if (recent >= cfg.perDay) throw tooMany(`You can download your data ${cfg.perDay} times a day. Try again tomorrow.`, 86_400);
-      const archive = await buildExport(sql, s, user.id);
-      const body = Buffer.from(JSON.stringify(archive, null, 2));
-      const id = uuidv7();
+      const archive = await buildExport(sql, s, user.id), body = Buffer.from(JSON.stringify(archive, null, 2)), id = uuidv7();
       const key = `exports/${user.id}/${id}.json`;
       await s.storage.put(key, body, 'application/json');
       const hash = sha256(body);
       await sql.query(`insert into data_exports (id, user_id, storage_key, bytes, sha256) values ($1, $2, $3, $4, $5)`, [id, user.id, key, body.length, hash]);
-      await audit(sql, { actorUserId: user.id, action: 'account.exported', targetType: 'User', targetId: user.id, metadata: { exportId: id, bytes: body.length } });
+      await auditAs(sql, user.id, 'account.exported', 'User', user.id, { exportId: id, bytes: body.length });
       const ttl = cfg.linkMinutes * 60;
       const token = signFileToken(s.config.authSecret, { op: 'download', key, mime: 'application/json', name: `kolenest-data-${archive.generatedAt.slice(0, 10)}.json` }, ttl);
       return { id, url: `/v1/files/${token}`, expiresInSeconds: ttl, bytes: body.length, sha256: hash };
@@ -127,7 +119,7 @@ export function registerPrivacy(app: FastifyInstance, s: Services) {
 }
 
 // ---------------------------------------------------------------- deletion (§3.11, §20.3)
-/** What a deletion would touch: businesses and projects the person owns alone, and the ones they share. */
+/** What a deletion would touch. */
 export async function deletionPlan(sql: Sql, userId: string) {
   const orgs = await many<Row>(sql,
     `select o.id, o.kind, o.name, m.role,
@@ -178,8 +170,7 @@ export async function deleteAccount(sql: Sql, s: Services, userId: string) {
   for (const x of exports) await s.storage.remove(x.storage_key);
   await sql.query(`update data_exports set purged_at = now() where user_id = $1 and purged_at is null`, [userId]);
 
-  // Staff roles end with the account.
-  if (u.is_staff) await audit(sql, { actorUserId: userId, action: 'staff.role_revoked', targetType: 'User', targetId: userId, reason: 'account deleted', metadata: { role: u.staff_role } });
+    if (u.is_staff) await auditAs(sql, userId, 'staff.role_revoked', 'User', userId, { role: u.staff_role }, 'account deleted');
   await sql.query(`update staff_role_changes set status = 'cancelled', decided_at = now(), decision_note = 'account deleted' where target_user_id = $1 and status = 'pending'`, [userId]);
   await sql.query(`delete from staff_recovery_codes where user_id = $1`, [userId]);
   await sql.query(`delete from staff_mfa where user_id = $1`, [userId]);
@@ -195,6 +186,6 @@ export async function deleteAccount(sql: Sql, s: Services, userId: string) {
     closedListings: open.length, closedBusinesses: plan.closesBusinesses.length, archivedProjects: plan.archivesProjects.length,
     leftBusinesses: plan.leavesBusinesses.length, leftProjects: plan.leavesProjects.length,
   };
-  await audit(sql, { actorUserId: userId, action: 'account.deleted', targetType: 'User', targetId: userId, metadata: counts });
+  await auditAs(sql, userId, 'account.deleted', 'User', userId, counts);
   return { deleted: true, ...counts, retained: RETAINED_AFTER_DELETION };
 }

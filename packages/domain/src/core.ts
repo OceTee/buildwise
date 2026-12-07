@@ -1,17 +1,6 @@
-/**
- * Core primitives: time-ordered IDs, money in minor units, a small state-machine helper and slugs.
- */
-
-// ---------- IDs ----------
-function rand(n: number): Uint8Array {
-  const b = new Uint8Array(n);
-  globalThis.crypto.getRandomValues(b);
-  return b;
-}
-
 /** UUIDv7: time-ordered, safe to generate on clients (spec §8.6). */
-export function uuidv7(now: number = Date.now()): string {
-  const bytes = rand(16);
+export function uuidv7(now = Date.now()): string {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
   const ts = BigInt(now);
   for (let i = 0; i < 6; i++) bytes[i] = Number((ts >> BigInt(8 * (5 - i))) & 0xffn);
   bytes[6] = (bytes[6]! & 0x0f) | 0x70;
@@ -20,7 +9,7 @@ export function uuidv7(now: number = Date.now()): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-// ---------- Money (integer minor units; never floating point, §8.4) ----------
+// Money is integer minor units, never floating point (§8.4).
 export interface Money { amountMinor: string; currency: string }
 
 const MINOR_DIGITS: Record<string, number> = { NGN: 2, KES: 2, GHS: 2, USD: 2, EUR: 2, GBP: 2, XOF: 0, JPY: 0 };
@@ -45,7 +34,6 @@ export function formatMoney(m: Money, locale = 'en', opts: { compact?: boolean }
   }).format(v);
 }
 
-// ---------- State machines ----------
 export class InvalidTransitionError extends Error {
   constructor(public readonly machine: string, public readonly state: string, public readonly command: string) {
     super(`${machine}: "${command}" is not allowed from "${state}"`);
@@ -78,7 +66,6 @@ export function defineMachine<S extends string, C extends string>(name: string, 
   };
 }
 
-// ---------- Slugs ----------
 export function slugify(s: string, max = 70): string {
   return s
     .normalize('NFKD').replace(/[̀-ͯ]/g, '')
@@ -92,6 +79,5 @@ export function listingPath(title: string, id: string): string {
 }
 
 export function shortIdFromPath(slugAndId: string): string | null {
-  const m = /-([0-9a-f]{12})$/i.exec(slugAndId);
-  return m ? m[1]!.toLowerCase() : null;
+  return /-([0-9a-f]{12})$/i.exec(slugAndId)?.[1]!.toLowerCase() ?? null;
 }

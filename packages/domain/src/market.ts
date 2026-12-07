@@ -1,7 +1,4 @@
-/**
- * Jurisdiction pack for the marketplace website (spec §8.7, §3). Everything market-specific lives here and is
- * versioned; nothing is hard-coded elsewhere. The demo pack uses ILLUSTRATIVE values only.
- */
+/** The versioned jurisdiction pack (spec §8.7, §3): everything market-specific; the demo pack's values are ILLUSTRATIVE. */
 export type AttrType = 'text' | 'enum' | 'number' | 'boolean' | 'pack_size';
 
 export interface CategoryAttribute {
@@ -36,7 +33,7 @@ export interface CategoryDef {
 
 /** A plain-English rule on the public prohibited and restricted items page (§3.15). */
 export interface ItemRule { title: string; detail: string; examples?: string[] }
-/** One line of the retention schedule shown in the privacy notice (§20.3, proposed defaults until counsel confirms). */
+/** A line of the privacy notice's retention schedule (§20.3, proposed until counsel confirms, D-07). */
 export interface RetentionRule { record: string; period: string; note?: string }
 
 export interface Area { code: string; label: string; lat: number; lng: number }
@@ -84,16 +81,11 @@ export interface MarketPack {
     revealsPerUserPerDay: number; revealsPerDevicePerHour: number;
     otpPerNumberPerHour: number; otpPerIpPerHour: number;
     chatsPerNewAccountPerDay: number; listingsPerNewAccountPerDay: number;
-    /** Public-beta feedback and bug reports from one IP address or one device. */
     feedbackPerIpPerHour: number; feedbackPerDevicePerHour: number;
-    /** Waitlist sign-ups per IP and per device per hour (a shared connection or a phone adding family members). */
+    /** Per IP and device (a shared connection or a phone adding family members). */
     waitlistPerIpPerHour: number; waitlistPerDevicePerHour: number;
   };
-  /**
-   * SMS spend control (§16, §21.1): the most text messages (sign-in codes and notification copies) sent in a day, in
-   * total and per destination calling code. Past a cap, sign-in by SMS pauses until the next day (in `timeZone`) and
-   * ops are told; ops are warned once a day when a count passes `smsWarnAtPct` of its cap.
-   */
+  /** SMS spend caps per day (§16, §21.1), in total and per calling code: past one, SMS sign-in pauses until the next day. */
   messaging: { smsDailyCap: number; smsDailyCapByCallingCode: Record<string, number>; smsWarnAtPct: number };
   moderation: {
     materialPriceChangePct: number; outlierMinObservations: number; outlierFactor: number;
@@ -103,53 +95,37 @@ export interface MarketPack {
     quoteRequestExpiryDays: number; reviewPromptDays: number; reviewCooldownDays: number; goneAfterDays: number;
     replyWindowHours: number; reputationWindowDays: number; reputationMinThreads: number; priceFreshDays: number;
     sitemapMinListings: number;
-    /** A number unused this long, signing in from an unknown device, is asked whether the account is theirs (recycled numbers). */
+    /** A number unused this long, on an unknown device, is asked whether the account is theirs (recycled numbers). */
     dormantAccountDays: number;
   };
   slots: { topPerPage: number; promotedEveryN: number };
   prohibitedTerms: string[];
   restrictedTerms: string[];
-  /** Readable category-level text for the public items page; the term lists above are what the checks match. */
+  /** Text for the public items page; the checks match the term lists above. */
   itemRules: { prohibited: ItemRule[]; restricted: ItemRule[] };
-  /** How long each kind of record is kept, for the privacy notice ([Proposed] until counsel confirms, D-07). */
   retention: RetentionRule[];
   scamPhrases: string[];
-  /** Local wallets and payment providers whose names in listing text suggest off-platform payment requests. */
+  /** Wallets and payment providers whose names suggest off-platform payment requests. */
   paymentTerms: string[];
   promotionProducts: PromotionProductDef[];
   safetyTips: string[];
   categories: CategoryDef[];
-  /** Release 2 project workspace configuration (§10–§12). */
+  // Each module's own config, every value [Proposed] (privacy: counsel confirms per D-07; liquidity: validate in R0).
   projects: ProjectConfig;
-  /** AI build flow: planning and building rules, room sizes and material factors ([Proposed] until confirmed). */
   design: DesignConfig;
-  /** Cost, energy, water and cooling factors for the planning calculators ([Proposed] values). */
   planning: PlanningConfig;
-  /** Release 3 structured procurement: matching, checks, sealing and RFQ windows ([Proposed] values). */
   procurement: ProcurementConfig;
-  /** Release 3 fulfilment: delivery slots, inspection and return windows, three-way match tolerances ([Proposed] values). */
   fulfilment: FulfilmentConfig;
-  /** Release 3 trust and safety cases: response targets, business hours, appeal window, emergency message ([Proposed]). */
   cases: CasesConfig;
-  /** Release 3 transaction reviews: window and text limits ([Proposed]). */
   reviews: ReviewsConfig;
-  /** Release 3 provider performance: window and the smallest sample shown as a score ([Proposed]). */
   performance: PerformanceConfig;
-  /** Release 3 exit gate: comparable responses within the window, target share ([Proposed], validate in R0). */
   liquidity: LiquidityConfig;
-  /** Release 3 sealed tenders for trade packages: windows, question cut-off, retention, response template, evaluation ([Proposed]). */
   tenders: TenderConfig;
-  /** Release 3 milestones and variations against an award ([Proposed]). */
   contracts: ContractsConfig;
-  /** Release 3 sourcing modes and client supplier lists, conflict-of-interest rules ([Proposed]). */
   sourcing: SourcingConfig;
-  /** Data exports, retention windows (§20.3) and staff second-factor timing ([Proposed]; counsel confirms per D-07). */
   privacy: PrivacyConfig;
-  /** Phase 5 price book: when a price is stale, the smallest sample, which price checks price which lines ([Proposed]). */
   priceBook: PriceBookConfig;
-  /** Phase 5 seller matcher: ranking weights, distances, sponsored slots, how many sellers "Get quotes" asks ([Proposed]). */
   sellerMatch: SellerMatchConfig;
-  /** Phase 5 payment hooks: Kọ́léNest's own products, the owner's working numbers, all `approved: false`. */
   monetisation: MonetisationConfig;
 }
 
@@ -271,7 +247,7 @@ export const DEMO_MARKET: MarketPack = {
     { slug: 'landscaping', name: 'Landscaping and garden', listingType: 'product', priceUnits: ['piece', 'm2', 'trip', 'job'], minPhotos: 1, listingPeriodDays: 45, autoPublish: true, freeAllowance: { individual: 5, business: 20 }, attributes: [{ key: 'item', label: 'What it is', type: 'enum', required: true, filterable: true, options: ['Plants and trees', 'Grass and turf', 'Paving and kerbs', 'Gates and railings', 'Outdoor lighting', 'Garden structures', 'Landscaping service'].map((x) => ({ value: x.toLowerCase().replace(/ /g, '-'), label: x })) }, { key: 'delivery_offered', label: 'Delivery offered', type: 'boolean', filterable: true }], seoText: 'Plants, trees, grass, interlocking stones, gates, garden lights and landscapers near you.' },
     { slug: 'logistics', name: 'Logistics', listingType: 'service', priceUnits: ['trip'], minPhotos: 1, listingPeriodDays: 60, autoPublish: false, freeAllowance: { individual: 3, business: 10 }, attributes: [{ key: 'vehicle', label: 'Vehicle type', type: 'text', required: true, max: 60 }, { key: 'capacity_tonnes', label: 'Capacity (tonnes)', type: 'number', required: true, max: 100 }] },
   ],
-  // Release 2 workspace configuration. Every value is [Proposed] and illustrative until validated in R0.
+  // Every value [Proposed] and illustrative until validated in R0.
   projects: {
     classes: [
       { code: 'residential_lowrise', label: 'Low-rise house or duplex (up to 3 floors)', maxFloors: 3, enabled: true, requiresStructuralBeyondFloors: 1 },
@@ -354,23 +330,17 @@ export function getMarket(id: string): MarketPack {
 }
 
 export function findArea(pack: MarketPack, code: string): (Area & { region: Region }) | null {
-  for (const r of pack.regions) {
-    const a = r.areas.find((x) => x.code === code);
-    if (a) return { ...a, region: r };
-  }
+  for (const r of pack.regions) for (const a of r.areas) if (a.code === code) return { ...a, region: r };
   return null;
 }
 
-/** Great-circle distance in km between two area centroids (§3.5 distance in ranking without device location). */
+const rad = (deg: number) => (deg * Math.PI) / 180;
+
+/** Great-circle km between two area centroids (§3.5: distance without device location). */
 export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
-  const R = 6371;
-  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
-  const dLng = ((b.lng - a.lng) * Math.PI) / 180;
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(h));
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
 }
 
-/** Tax on a platform service price in minor units (promotion purchases, §3.13). Rounded half up. */
-export function taxOn(netMinor: number, ratePercent: number): number {
-  return Math.round((netMinor * ratePercent) / 100);
-}
+/** Tax on a platform service price in minor units (promotions, §3.13), rounded half up. */
+export const taxOn = (netMinor: number, ratePercent: number) => Math.round((netMinor * ratePercent) / 100);

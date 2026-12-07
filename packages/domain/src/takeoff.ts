@@ -1,11 +1,7 @@
 import { decFromNumber, formatDec, parseDec, pctOf, SCALE } from './decimal';
 import { r2, r3 } from './num';
 
-/**
- * Takeoff geometry (spec §11.2). Points are in PDF page units (points, 1/72 in) on an unrotated page.
- * A page must be calibrated before length, area or volume can be measured on it; the system never assumes
- * a PDF unit equals a real-world unit.
- */
+/** Takeoff geometry (spec §11.2) in PDF points on an unrotated page; never measured before the page is calibrated. */
 export interface Pt { x: number; y: number }
 export type MeasureKind = 'count' | 'linear' | 'perimeter' | 'area' | 'volume' | 'manual';
 
@@ -20,39 +16,41 @@ const dist = (p: Pt, q: Pt) => Math.hypot(q.x - p.x, q.y - p.y);
 const toMetres = (v: string, unit: 'm' | 'mm') => { const d = parseDec(v); return d == null || d <= 0n ? null : Number(d) / 1e6 / (unit === 'mm' ? 1000 : 1); };
 
 export class TakeoffError extends Error { constructor(public code: string, message: string) { super(message); } }
+function invalid(message: string): never { throw new TakeoffError('INVALID_MEASUREMENT', message); }
 
-/**
- * Builds a calibration from a known dimension. When a second known dimension is given, the two scales must
- * agree within the tolerance; otherwise the calibration is refused (scale mismatch).
- */
-export function calibrate(input: { a: Pt; b: Pt; knownLength: string; knownUnit: 'm' | 'mm'; check?: { a: Pt; b: Pt; knownLength: string; knownUnit: 'm' | 'mm' } | null }, tolerancePct: number): Calibration {
-  const len = dist(input.a, input.b);
-  const real = toMetres(input.knownLength, input.knownUnit);
-  if (!(len > 1) || real == null) throw new TakeoffError('INVALID_CALIBRATION', 'Draw a line along a dimension you know and enter its real length.');
-  const metresPerUnit = real / len;
+type Known = { a: Pt; b: Pt; knownLength: string; knownUnit: 'm' | 'mm' };
+
+/** Metres per PDF unit along a known dimension. */
+function scaleOf(k: Known, invalid: string) {
+  const len = dist(k.a, k.b), real = toMetres(k.knownLength, k.knownUnit);
+  if (!(len > 1) || real == null) throw new TakeoffError('INVALID_CALIBRATION', invalid);
+  return real / len;
+}
+
+/** A calibration from a known dimension; a second (check) dimension's scale must agree within the tolerance. */
+export function calibrate(input: Known & { check?: Known | null }, tolerancePct: number): Calibration {
+  const { a, b, knownLength, knownUnit } = input;
+  const metresPerUnit = scaleOf(input, 'Draw a line along a dimension you know and enter its real length.');
   let check: Calibration['check'] = null;
   if (input.check) {
-    const len2 = dist(input.check.a, input.check.b);
-    const real2 = toMetres(input.check.knownLength, input.check.knownUnit);
-    if (!(len2 > 1) || real2 == null) throw new TakeoffError('INVALID_CALIBRATION', 'The check dimension is not valid.');
-    const deviationPct = Math.abs((real2 / len2) / metresPerUnit - 1) * 100;
+    const deviationPct = Math.abs(scaleOf(input.check, 'The check dimension is not valid.') / metresPerUnit - 1) * 100;
     if (deviationPct > tolerancePct) throw new TakeoffError('SCALE_MISMATCH', `The two known dimensions disagree by ${deviationPct.toFixed(1)}%. Check the page is to scale and the dimensions are right.`);
     check = { ...input.check, deviationPct: r2(deviationPct) };
   }
-  return { metresPerUnit, a: input.a, b: input.b, knownLength: input.knownLength, knownUnit: input.knownUnit, check };
+  return { metresPerUnit, a, b, knownLength, knownUnit, check };
 }
 
 export function polylineLength(pts: Pt[], closed = false): number {
-  let s = 0;
-  for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1]!, pts[i]!);
-  if (closed && pts.length > 2) s += dist(pts[pts.length - 1]!, pts[0]!);
-  return s;
+  const s = pts.slice(1).reduce((t, p, i) => t + dist(pts[i]!, p), 0);
+  return closed && pts.length > 2 ? s + dist(pts[pts.length - 1]!, pts[0]!) : s;
 }
 
 /** Shoelace area (absolute) of a simple polygon. */
 export function polygonArea(pts: Pt[]): number {
-  let s = 0;
-  for (let i = 0; i < pts.length; i++) { const p = pts[i]!; const q = pts[(i + 1) % pts.length]!; s += p.x * q.y - q.x * p.y; }
+  const s = pts.reduce((t, p, i) => {
+    const q = pts[(i + 1) % pts.length]!;
+    return t + (p.x * q.y - q.x * p.y);
+  }, 0);
   return Math.abs(s) / 2;
 }
 
@@ -69,33 +67,33 @@ export interface MeasureInput {
 
 export interface MeasureResult { value: bigint; unit: string; derivation: string }
 
-/** Computes a measurement's normalized value (scaled decimal) and a human-readable derivation. */
+/** A measurement's value (scaled decimal) and how it was derived. */
 export function measure(m: MeasureInput, cal: Calibration | null): MeasureResult {
   const pts = m.points ?? [];
   switch (m.kind) {
     case 'count': {
       const n = m.count ?? pts.length;
-      if (!(n >= 1)) throw new TakeoffError('INVALID_MEASUREMENT', 'Place at least one marker.');
+      if (!(n >= 1)) invalid('Place at least one marker.');
       return { value: BigInt(n) * SCALE, unit: 'piece', derivation: `${n} counted` };
     }
     case 'manual': {
       const v = parseDec(m.manualValue ?? '');
-      if (v == null || v < 0n || !m.manualUnit) throw new TakeoffError('INVALID_MEASUREMENT', 'Enter a value and unit.');
+      if (v == null || v < 0n || !m.manualUnit) invalid('Enter a value and unit.');
       if (!m.formula?.trim()) throw new TakeoffError('FORMULA_REQUIRED', 'Record how the value was worked out.');
       return { value: v, unit: m.manualUnit, derivation: `manual: ${m.formula.trim()}` };
     }
   }
   if (!cal) throw new TakeoffError('NOT_CALIBRATED', 'Calibrate this page before measuring lengths or areas.');
   if (m.kind === 'linear' || m.kind === 'perimeter') {
-    if (pts.length < 2) throw new TakeoffError('INVALID_MEASUREMENT', 'Draw at least two points.');
+    if (pts.length < 2) invalid('Draw at least two points.');
     const len = polylineLength(pts, m.kind === 'perimeter') * cal.metresPerUnit;
     return { value: decFromNumber(len), unit: 'm', derivation: `${m.kind === 'perimeter' ? 'perimeter' : 'length'} of ${pts.length} points × scale = ${r3(len)} m` };
   }
-  if (pts.length < 3) throw new TakeoffError('INVALID_MEASUREMENT', 'Draw at least three points.');
+  if (pts.length < 3) invalid('Draw at least three points.');
   const area = polygonArea(pts) * cal.metresPerUnit ** 2;
   if (m.kind === 'area') return { value: decFromNumber(area), unit: 'm2', derivation: `area of ${pts.length}-point outline × scale² = ${r3(area)} m²` };
   const depth = parseDec(m.depth ?? '');
-  if (depth == null || depth <= 0n) throw new TakeoffError('INVALID_MEASUREMENT', 'Enter the depth or thickness in metres.');
+  if (depth == null || depth <= 0n) invalid('Enter the depth or thickness in metres.');
   const vol = decFromNumber(area) * depth / SCALE;
   return { value: vol, unit: 'm3', derivation: `area ${r3(area)} m² × depth ${formatDec(depth)} m = ${formatDec(vol, 3)} m³` };
 }

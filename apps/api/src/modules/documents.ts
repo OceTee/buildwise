@@ -2,16 +2,16 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { calibrate, can, formatDec, measure, TakeoffError, uuidv7, type Calibration, type ProjectAction } from '@bw/domain';
 import { iso, many, one, type Sql } from '../db/database.js';
-import { clientOf, route, type Actor, type Services } from '../http/route.js';
-import { ApiError, audit, badRequest, conflict, forbidden, loadSharp, notFound, notify, publish, sha256, signFileToken, sniffType, unprocessable, verifyFileToken } from '../platform/platform.js';
+import { clientOf, type Actor, type Services } from '../http/route.js';
+import { ApiError, auditAs, badRequest, conflict, forbidden, loadSharp, notFound, notify, publish, sha256, signFileToken, sniffType, unprocessable, verifyFileToken } from '../platform/platform.js';
 import { projectAccess, type ProjectAccess } from './projects.js';
 import { day, json, type Row } from './rows.js';
-import { idParams, insert, invalid, nextNumber, rowOr404 } from './shared.js';
+import { chars, column, insert, invalid, nextNumber, OK, oneOr404, pick, routes, rowOr404, trimmed } from './shared.js';
 import { inBackground } from '../platform/background.js';
 // Background work lives in platform/background.ts; re-exported for existing callers.
 export { drainBackground } from '../platform/background.js';
 
-/** Documents, revisions, the processing pipeline, takeoff geometry and RFIs (spec §10.2, §11.2, §12). */
+/** Documents, revisions, processing, takeoff and RFIs (spec §10.2, §11.2, §12). */
 
 const ALLOWED_TYPES: Record<string, { label: string; preview: 'pdf' | 'image' | 'none' }> = {
   'application/pdf': { label: 'PDF', preview: 'pdf' },
@@ -29,19 +29,17 @@ const DOWNLOAD_TTL = 5 * 60;
 
 function revisionView(r: Row) {
   return {
-    id: r.id, documentId: r.document_id, revision: r.revision_label, issuedDate: day(r.issued_date),
+    ...pick(r, 'id document_id'), revision: r.revision_label, issuedDate: day(r.issued_date),
     status: r.status_label ? { code: r.status_label, setBy: r.status_by_name ?? null, basis: r.status_basis } : null,
     fileName: r.original_name, type: r.detected_type, typeLabel: r.detected_type ? ALLOWED_TYPES[r.detected_type]?.label ?? r.detected_type : null,
     preview: r.detected_type ? ALLOWED_TYPES[r.detected_type]?.preview ?? 'none' : 'none',
-    bytes: r.bytes == null ? null : Number(r.bytes), pages: r.pages, pageSizes: r.page_sizes, sha256: r.sha256,
-    state: r.state, stateDetail: r.state_detail, superseded: !!r.superseded_by_revision_id, supersedesRevisionId: r.supersedes_revision_id,
-    uploadedBy: r.uploader_name ?? null, createdAt: iso(r.created_at), availableAt: iso(r.available_at),
+    bytes: r.bytes == null ? null : Number(r.bytes), ...pick(r, 'pages page_sizes sha256 state state_detail'), superseded: !!r.superseded_by_revision_id, supersedesRevisionId: r.supersedes_revision_id,
+    uploadedBy: r.uploader_name ?? null, ...pick(r, 'created_at:iso available_at:iso'),
   };
 }
 
 async function docForRevision(sql: Sql, revisionId: string) {
-  const r = await one<Row>(sql, `select r.*, d.restricted, d.title, d.project_id as doc_project from document_revisions r join documents d on d.id = r.document_id where r.id = $1`, [revisionId]);
-  if (!r) throw notFound('Document');
+  const r = await oneOr404(sql, `select r.*, d.restricted, d.title, d.project_id as doc_project from document_revisions r join documents d on d.id = r.document_id where r.id = $1`, [revisionId], 'Document');
   return r;
 }
 
@@ -56,7 +54,6 @@ function checkRestricted(role: string, restricted: boolean) {
   if (restricted && !['owner', 'manager'].includes(role)) throw notFound('Document');
 }
 
-/** A revision and the caller's access to its project for `action`; restricted documents need an owner or manager. */
 async function revisionFor(sql: Sql, user: Actor, id: string, action: ProjectAction, restricted = true) {
   const r = await docForRevision(sql, id);
   const a = await projectAccess(sql, user, r.project_id, action);
@@ -71,7 +68,6 @@ export function downloadLink(s: Services, revisionId: string, type: string | nul
   return { url: `/v1/files/${token}`, expiresInSeconds: DOWNLOAD_TTL };
 }
 
-/** The uploaded bytes waiting in quarantine, within the size limit. */
 export async function quarantined(s: Services, revisionId: string) {
   const data = await s.storage.read(`quarantine/${revisionId}`);
   if (!data) throw conflict('UPLOAD_MISSING', 'The file has not arrived yet. Upload it again.');
@@ -82,10 +78,7 @@ export async function quarantined(s: Services, revisionId: string) {
 /** Takeoff: client estimators and reviewers measure; staff on an access session only look. */
 const canMeasure = (a: ProjectAccess) => (can(a.role, 'estimate.edit_client') || can(a.role, 'estimate.review')) && !a.viaStaffSession;
 
-/**
- * Where the browser sends the file: a presigned storage URL when the store supports it (the file never passes
- * through a function), otherwise the API's own signed upload endpoint. Either way the client then calls `complete`.
- */
+/** A presigned storage URL when the store supports one, else the API's signed upload endpoint. */
 export async function uploadTarget(s: Services, revisionId: string) {
   const key = `quarantine/${revisionId}`;
   const max = s.pack.projects.maxUploadBytes;
@@ -103,10 +96,7 @@ export async function markUploaded(s: Services, sql: Sql, rev: Row, data: Buffer
   return dup ? `${dup.title}, revision ${dup.revision_label}` : null;
 }
 
-/**
- * The processing pipeline: scan → sniff → sanitise/inspect → available (§12.2). Each step records its state;
- * a failure keeps the original and can be retried. Safe to run twice.
- */
+/** scan → sniff → sanitise/inspect → available (§12.2); a failure keeps the original for a retry. Idempotent. */
 export async function processRevision(s: Services, revisionId: string): Promise<string> {
   // Claim the revision atomically so a background run and a retry never process it twice.
   const claimed = await s.db.tx({ kind: 'system' }, (sql) => one<{ id: string }>(sql,
@@ -170,100 +160,91 @@ export async function processRevision(s: Services, revisionId: string): Promise<
 
 /** Makes a newly available revision current and flags measurements on the revision it supersedes (§10.2 step 4). */
 async function finishRevision(sql: Sql, revisionId: string) {
-  const r = (await one<Row>(sql, `select * from document_revisions where id = $1`, [revisionId]))!;
+  const r = (await one(sql, `select * from document_revisions where id = $1`, [revisionId]))!;
   await sql.query(`update documents set current_revision_id = $2 where id = $1`, [r.document_id, revisionId]);
   if (r.supersedes_revision_id) {
     await sql.query(`update document_revisions set superseded_by_revision_id = $2 where id = $1`, [r.supersedes_revision_id, revisionId]);
     const n = (await sql.query(`update measurements set potentially_affected = true where revision_id = $1 and deleted_at is null returning id`, [r.supersedes_revision_id])).rows.length;
-    await publish(sql, 'DocumentRevisionSuperseded', { projectId: r.project_id, documentId: r.document_id, oldRevisionId: r.supersedes_revision_id, newRevisionId: revisionId, affectedMeasurements: n });
+    await publish(sql, 'DocumentRevisionSuperseded', { ...pick(r, 'project_id document_id'), oldRevisionId: r.supersedes_revision_id, newRevisionId: revisionId, affectedMeasurements: n });
     if (n) {
-      const reviewers = await many<{ user_id: string }>(sql, `select user_id from project_members where project_id = $1 and role in ('owner', 'manager', 'reviewer')`, [r.project_id]);
-      await notify(sql, reviewers.map((x) => x.user_id), { kind: 'revision_superseded', title: 'A drawing was revised', body: `${n} measurement(s) on the previous revision may be affected.`, link: `/projects/${r.project_id}/documents/${r.document_id}` });
+      const reviewers = await column(sql, `select user_id from project_members where project_id = $1 and role in ('owner', 'manager', 'reviewer')`, [r.project_id]);
+      await notify(sql, reviewers, { kind: 'revision_superseded', title: 'A drawing was revised', body: `${n} measurement(s) on the previous revision may be affected.`, link: `/projects/${r.project_id}/documents/${r.document_id}` });
     }
   }
-  await publish(sql, 'DocumentRevisionIssued', { projectId: r.project_id, documentId: r.document_id, revisionId });
+  await publish(sql, 'DocumentRevisionIssued', { ...pick(r, 'project_id document_id'), revisionId });
 }
 
-/** The columns of a new revision awaiting its upload. */
 const newRevision = (id: string, documentId: string, projectId: string, b: { revisionLabel: string; issuedDate?: string; fileName: string; bytes: number }, userId: string) => ({
   id, document_id: documentId, project_id: projectId, revision_label: b.revisionLabel, issued_date: b.issuedDate ?? null, storage_key: `active/${id}`, original_name: b.fileName, bytes: b.bytes, uploaded_by: userId,
 });
 
 const newRevisionFields = z.object({
-  revisionLabel: z.string().trim().min(1).max(20),
+  revisionLabel: trimmed(20, 1),
   issuedDate: z.iso.date().optional(),
-  fileName: z.string().trim().min(1).max(200),
+  fileName: trimmed(200, 1),
   bytes: z.number().int().positive(),
 });
 
 export function registerDocuments(app: FastifyInstance, s: Services) {
-  // ---------------------------------------------------------------- register
-  route(app, s, {
-    method: 'GET', url: '/v1/projects/:id/documents', auth: 'user', params: idParams,
-    handler: async ({ sql, params, user }) => {
-      const a = await projectAccess(sql, user, params.id, 'documents.read');
-      const rows = await many<Row>(sql,
-        `select d.*, r.id as rev_id, r.revision_label, r.state, r.state_detail, r.status_label, r.pages, r.detected_type, r.created_at as rev_at,
-                (select count(*)::int from document_revisions x where x.document_id = d.id) as revision_count,
-                (select x.id from document_revisions x where x.document_id = d.id and x.state <> 'available' and x.created_at > coalesce(r.created_at, 'epoch') order by x.created_at desc limit 1) as pending_revision_id
-           from documents d left join document_revisions r on r.id = coalesce(d.current_revision_id, (select id from document_revisions y where y.document_id = d.id order by y.created_at desc limit 1))
-          where d.project_id = $1 order by d.discipline, d.number nulls last, d.title`, [params.id]);
-      const visible = rows.filter((d) => !d.restricted || ['owner', 'manager'].includes(a.role));
-      return {
-        items: visible.map((d) => ({
-          id: d.id, title: d.title, number: d.number, type: d.doc_type, discipline: d.discipline, restricted: d.restricted,
-          current: d.rev_id ? { id: d.rev_id, revision: d.revision_label, state: d.state, stateDetail: d.state_detail, status: d.status_label, pages: d.pages, type: d.detected_type, at: iso(d.rev_at) } : null,
-          revisionCount: d.revision_count, pendingRevisionId: d.pending_revision_id,
-        })),
-        canUpload: can(a.role, 'documents.upload') && !a.viaStaffSession,
-      };
-    },
+  const api = routes(app, s);
+  api('GET', '/v1/projects/:id/documents', {}, async ({ sql, params, user }) => {
+    const a = await projectAccess(sql, user, params.id, 'documents.read');
+    const rows = await many(sql,
+      `select d.*, r.id as rev_id, r.revision_label, r.state, r.state_detail, r.status_label, r.pages, r.detected_type, r.created_at as rev_at,
+              (select count(*)::int from document_revisions x where x.document_id = d.id) as revision_count,
+              (select x.id from document_revisions x where x.document_id = d.id and x.state <> 'available' and x.created_at > coalesce(r.created_at, 'epoch') order by x.created_at desc limit 1) as pending_revision_id
+         from documents d left join document_revisions r on r.id = coalesce(d.current_revision_id, (select id from document_revisions y where y.document_id = d.id order by y.created_at desc limit 1))
+        where d.project_id = $1 order by d.discipline, d.number nulls last, d.title`, [params.id]);
+    const visible = rows.filter((d) => !d.restricted || ['owner', 'manager'].includes(a.role));
+    return {
+      items: visible.map((d) => ({
+        ...pick(d, 'id title number'), type: d.doc_type, ...pick(d, 'discipline restricted'),
+        current: d.rev_id ? { id: d.rev_id, revision: d.revision_label, ...pick(d, 'state state_detail'), status: d.status_label, pages: d.pages, type: d.detected_type, at: iso(d.rev_at) } : null,
+        ...pick(d, 'revision_count pending_revision_id'),
+      })),
+      canUpload: can(a.role, 'documents.upload') && !a.viaStaffSession,
+    };
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/projects/:id/documents', auth: 'user', params: idParams,
+  api('POST', '/v1/projects/:id/documents', {
     body: newRevisionFields.extend({
-      title: z.string().trim().min(2).max(200), number: z.string().trim().max(40).optional(),
-      docType: z.string().max(30), discipline: z.string().max(30), restricted: z.boolean().default(false),
+      title: trimmed(200, 2), number: trimmed(40).optional(),
+      docType: chars(30), discipline: chars(30), restricted: z.boolean().default(false),
     }),
-    handler: async ({ sql, params, body, user }) => {
-      const a = await projectAccess(sql, user, params.id, 'documents.upload');
-      const cfg = s.pack.projects;
-      if (!cfg.documentTypes.some((t) => t.code === body.docType)) throw invalid('Check the form.', 'docType', 'Choose a document type.');
-      if (!cfg.disciplines.some((t) => t.code === body.discipline)) throw invalid('Check the form.', 'discipline', 'Choose a discipline.');
-      if (body.bytes > cfg.maxUploadBytes) throw unprocessable('FILE_TOO_LARGE', `Files can be up to ${Math.round(cfg.maxUploadBytes / 1024 / 1024)} MB.`);
-      if (body.restricted && !['owner', 'manager'].includes(a.role)) throw forbidden('Only owners and managers can restrict a document.');
-      if (body.number) {
-        const dup = await one<{ id: string; title: string }>(sql, `select id, title from documents where project_id = $1 and lower(number) = lower($2)`, [params.id, body.number]);
-        if (dup) throw conflict('DOCUMENT_EXISTS', `Document ${body.number} already exists (“${dup.title}”). Upload this file as a new revision of it instead.`, { documentId: dup.id });
-      }
-      const docId = uuidv7(); const revId = uuidv7();
-      await insert(sql, 'documents', {
-        id: docId, project_id: params.id, doc_type: body.docType, discipline: body.discipline,
-        number: body.number ?? null, title: body.title, restricted: body.restricted, created_by: user.id,
-      });
-      await insert(sql, 'document_revisions', newRevision(revId, docId, params.id, body, user.id));
-      await audit(sql, { actorUserId: user.id, action: 'document.created', targetType: 'Document', targetId: docId, metadata: { projectId: params.id } });
-      return { documentId: docId, revisionId: revId, upload: await uploadTarget(s, revId) };
-    },
+  }, async ({ sql, params, body, user }) => {
+    const a = await projectAccess(sql, user, params.id, 'documents.upload');
+    const cfg = s.pack.projects;
+    if (!cfg.documentTypes.some((t) => t.code === body.docType)) throw invalid('Check the form.', 'docType', 'Choose a document type.');
+    if (!cfg.disciplines.some((t) => t.code === body.discipline)) throw invalid('Check the form.', 'discipline', 'Choose a discipline.');
+    if (body.bytes > cfg.maxUploadBytes) throw unprocessable('FILE_TOO_LARGE', `Files can be up to ${Math.round(cfg.maxUploadBytes / 1024 / 1024)} MB.`);
+    if (body.restricted && !['owner', 'manager'].includes(a.role)) throw forbidden('Only owners and managers can restrict a document.');
+    if (body.number) {
+      const dup = await one<{ id: string; title: string }>(sql, `select id, title from documents where project_id = $1 and lower(number) = lower($2)`, [params.id, body.number]);
+      if (dup) throw conflict('DOCUMENT_EXISTS', `Document ${body.number} already exists (“${dup.title}”). Upload this file as a new revision of it instead.`, { documentId: dup.id });
+    }
+    const docId = uuidv7(); const revId = uuidv7();
+    await insert(sql, 'documents', {
+      id: docId, project_id: params.id, doc_type: body.docType, ...pick(body, 'discipline number title restricted'), created_by: user.id,
+    });
+    await insert(sql, 'document_revisions', newRevision(revId, docId, params.id, body, user.id));
+    await auditAs(sql, user.id, 'document.created', 'Document', docId, { projectId: params.id });
+    return { documentId: docId, revisionId: revId, upload: await uploadTarget(s, revId) };
   });
 
   // A new upload never silently replaces a document: the caller confirms which revision it supersedes (§10.2 step 2).
-  route(app, s, {
-    method: 'POST', url: '/v1/documents/:docId/revisions', auth: 'user',
+  api('POST', '/v1/documents/:docId/revisions', {
     params: z.object({ docId: z.uuid() }),
     body: newRevisionFields.extend({ supersedesRevisionId: z.uuid() }),
-    handler: async ({ sql, params, body, user }) => {
-      const d = await rowOr404(sql, 'documents', params.docId, 'Document');
-      const a = await projectAccess(sql, user, d.project_id, 'documents.upload');
-      checkRestricted(a.role, d.restricted);
-      if (d.current_revision_id !== body.supersedesRevisionId) throw conflict('NOT_CURRENT_REVISION', 'Another revision was added since you opened this document. Reload and confirm which revision this replaces.');
-      const dupLabel = await one(sql, `select 1 from document_revisions where document_id = $1 and lower(revision_label) = lower($2)`, [d.id, body.revisionLabel]);
-      if (dupLabel) throw conflict('REVISION_EXISTS', `Revision ${body.revisionLabel} already exists. Use the next revision label.`);
-      const revId = uuidv7();
-      await insert(sql, 'document_revisions', { ...newRevision(revId, d.id, d.project_id, body, user.id), supersedes_revision_id: body.supersedesRevisionId });
-      return { documentId: d.id, revisionId: revId, upload: await uploadTarget(s, revId) };
-    },
+  }, async ({ sql, params, body, user }) => {
+    const d = await rowOr404(sql, 'documents', params.docId, 'Document');
+    const a = await projectAccess(sql, user, d.project_id, 'documents.upload');
+    checkRestricted(a.role, d.restricted);
+    if (d.current_revision_id !== body.supersedesRevisionId) throw conflict('NOT_CURRENT_REVISION', 'Another revision was added since you opened this document. Reload and confirm which revision this replaces.');
+    const dupLabel = await one(sql, `select 1 from document_revisions where document_id = $1 and lower(revision_label) = lower($2)`, [d.id, body.revisionLabel]);
+    if (dupLabel) throw conflict('REVISION_EXISTS', `Revision ${body.revisionLabel} already exists. Use the next revision label.`);
+    const revId = uuidv7();
+    await insert(sql, 'document_revisions', { ...newRevision(revId, d.id, d.project_id, body, user.id), supersedes_revision_id: body.supersedesRevisionId });
+    return { documentId: d.id, revisionId: revId, upload: await uploadTarget(s, revId) };
   });
 
   // Development upload target (production: a presigned URL straight to the quarantine bucket).
@@ -274,72 +255,57 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
     const body = req.body;
     if (!Buffer.isBuffer(body) || body.length === 0) throw badRequest('EMPTY_UPLOAD', 'The file is empty.');
     if (t.maxBytes && body.length > t.maxBytes) throw unprocessable('FILE_TOO_LARGE', 'The file is too large.');
-    const rev = await s.db.tx({ kind: 'system' }, (sql) => one<Row>(sql, `select * from document_revisions where id = $1`, [t.ref]));
+    const rev = await s.db.tx({ kind: 'system' }, (sql) => one(sql, `select * from document_revisions where id = $1`, [t.ref]));
     if (!rev || rev.state !== 'awaiting_upload') throw conflict('ALREADY_UPLOADED', 'This file has already been uploaded.');
     await s.storage.put(t.key, body, 'application/octet-stream');
     const dup = await s.db.tx({ kind: 'system' }, (sql) => markUploaded(s, sql, rev, body));
     return reply.code(200).send({ received: true, duplicateOf: dup });
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/documents/:docId', auth: 'user',
-    params: z.object({ docId: z.uuid() }),
-    handler: async ({ sql, params, user }) => {
-      const d = await rowOr404(sql, 'documents', params.docId, 'Document');
-      const a = await projectAccess(sql, user, d.project_id, 'documents.read');
-      checkRestricted(a.role, d.restricted);
-      const revs = await many<Row>(sql,
-        `select r.*, u.display_name as uploader_name, sb.display_name as status_by_name from document_revisions r join users u on u.id = r.uploaded_by left join users sb on sb.id = r.status_set_by where r.document_id = $1 order by r.created_at desc`, [d.id]);
-      const affected = await one<{ n: number }>(sql, `select count(*)::int as n from measurements m join document_revisions r on r.id = m.revision_id where r.document_id = $1 and m.potentially_affected and m.deleted_at is null`, [d.id]);
-      return {
-        id: d.id, projectId: d.project_id, title: d.title, number: d.number, type: d.doc_type, discipline: d.discipline, restricted: d.restricted, currentRevisionId: d.current_revision_id,
-        revisions: revs.map(revisionView), affectedMeasurements: affected?.n ?? 0,
-        can: { upload: can(a.role, 'documents.upload') && !a.viaStaffSession, setStatus: can(a.role, 'documents.set_status') && !a.viaStaffSession, measure: canMeasure(a) },
-      };
-    },
+  api('GET', '/v1/documents/:docId', { params: z.object({ docId: z.uuid() }) }, async ({ sql, params, user }) => {
+    const d = await rowOr404(sql, 'documents', params.docId, 'Document');
+    const a = await projectAccess(sql, user, d.project_id, 'documents.read');
+    checkRestricted(a.role, d.restricted);
+    const revs = await many(sql,
+      `select r.*, u.display_name as uploader_name, sb.display_name as status_by_name from document_revisions r join users u on u.id = r.uploaded_by left join users sb on sb.id = r.status_set_by where r.document_id = $1 order by r.created_at desc`, [d.id]);
+    const affected = await one<{ n: number }>(sql, `select count(*)::int as n from measurements m join document_revisions r on r.id = m.revision_id where r.document_id = $1 and m.potentially_affected and m.deleted_at is null`, [d.id]);
+    return {
+      ...pick(d, 'id project_id title number'), type: d.doc_type, ...pick(d, 'discipline restricted current_revision_id'),
+      revisions: revs.map(revisionView), affectedMeasurements: affected?.n ?? 0,
+      can: { upload: can(a.role, 'documents.upload') && !a.viaStaffSession, setStatus: can(a.role, 'documents.set_status') && !a.viaStaffSession, measure: canMeasure(a) },
+    };
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/revisions/:id/upload-target', auth: 'user', params: idParams,
-    handler: async ({ sql, params, user }) => {
-      const { r } = await revisionFor(sql, user, params.id, 'documents.upload', false);
-      if (r.state !== 'awaiting_upload') throw conflict('ALREADY_UPLOADED', 'This file has already been uploaded.');
-      return await uploadTarget(s, r.id);
-    },
+  api('POST', '/v1/revisions/:id/upload-target', {}, async ({ sql, params, user }) => {
+    const { r } = await revisionFor(sql, user, params.id, 'documents.upload', false);
+    if (r.state !== 'awaiting_upload') throw conflict('ALREADY_UPLOADED', 'This file has already been uploaded.');
+    return await uploadTarget(s, r.id);
   });
 
-  // Called by the browser after uploading. After a direct upload to storage it records the file and queues
-  // processing; after an upload through the API it simply reports the state.
-  route(app, s, {
-    method: 'POST', url: '/v1/revisions/:id/complete', auth: 'user', successStatus: 200, params: idParams,
-    handler: async ({ sql, params, user }) => {
-      const { r } = await revisionFor(sql, user, params.id, 'documents.upload', false);
-      if (r.state !== 'awaiting_upload') return { state: r.state, duplicateOf: null };
-      return { state: 'quarantined', duplicateOf: await markUploaded(s, sql, r, await quarantined(s, r.id)) };
-    },
+  // After a direct upload: record the file and queue processing; after one through the API, report the state.
+  api('POST', '/v1/revisions/:id/complete', OK, async ({ sql, params, user }) => {
+    const { r } = await revisionFor(sql, user, params.id, 'documents.upload', false);
+    if (r.state !== 'awaiting_upload') return { state: r.state, duplicateOf: null };
+    return { state: 'quarantined', duplicateOf: await markUploaded(s, sql, r, await quarantined(s, r.id)) };
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/revisions/:id/retry', auth: 'user', successStatus: 200, params: idParams,
-    handler: async ({ sql, params, user }) => {
-      const { r } = await revisionFor(sql, user, params.id, 'documents.upload', false);
-      if (r.state !== 'failed') throw conflict('NOT_RETRYABLE', 'Only failed processing can be retried.');
-      inBackground(() => processRevision(s, r.id));
-      return { state: 'queued' };
-    },
+  api('POST', '/v1/revisions/:id/retry', OK, async ({ sql, params, user }) => {
+    const { r } = await revisionFor(sql, user, params.id, 'documents.upload', false);
+    if (r.state !== 'failed') throw conflict('NOT_RETRYABLE', 'Only failed processing can be retried.');
+    inBackground(() => processRevision(s, r.id));
+    return { state: 'queued' };
   });
 
   // Downloads: policy check first, then a short-lived signed link (§7.5).
-  route(app, s, {
-    method: 'POST', url: '/v1/revisions/:id/file-link', auth: 'user', successStatus: 200, params: idParams,
+  api('POST', '/v1/revisions/:id/file-link', {
+    ...OK,
     body: z.object({ disposition: z.enum(['inline', 'attachment']).default('inline') }),
-    handler: async ({ sql, params, body, user }) => {
-      const { r, a } = await revisionFor(sql, user, params.id, 'documents.read');
-      if (r.state !== 'available') throw conflict('NOT_AVAILABLE', 'This file is not available yet.');
-      const link = downloadLink(s, r.id, r.detected_type, body.disposition === 'attachment' ? r.original_name : undefined);
-      if (a.viaStaffSession) await audit(sql, { actorUserId: user.id, action: 'staff.document_viewed', targetType: 'DocumentRevision', targetId: r.id });
-      return link;
-    },
+  }, async ({ sql, params, body, user }) => {
+    const { r, a } = await revisionFor(sql, user, params.id, 'documents.read');
+    if (r.state !== 'available') throw conflict('NOT_AVAILABLE', 'This file is not available yet.');
+    const link = downloadLink(s, r.id, r.detected_type, body.disposition === 'attachment' ? r.original_name : undefined);
+    if (a.viaStaffSession) await auditAs(sql, user.id, 'staff.document_viewed', 'DocumentRevision', r.id);
+    return link;
   });
 
   app.get('/v1/files/:token', async (req, reply) => {
@@ -354,172 +320,144 @@ export function registerDocuments(app: FastifyInstance, s: Services) {
   });
 
   // Status labels are attributed to whoever set them, with their basis (§10.2 step 3).
-  route(app, s, {
-    method: 'POST', url: '/v1/revisions/:id/status', auth: 'user', successStatus: 200, params: idParams,
-    body: z.object({ status: z.string().max(30), basis: z.string().trim().min(3).max(500) }),
-    handler: async ({ sql, params, body, user }) => {
-      const { r } = await revisionFor(sql, user, params.id, 'documents.set_status');
-      if (!s.pack.projects.documentStatuses.some((x) => x.code === body.status)) throw badRequest('VALIDATION_FAILED', 'Choose a status.');
-      await sql.query(`update document_revisions set status_label = $2, status_set_by = $3, status_basis = $4 where id = $1`, [r.id, body.status, user.id, body.basis]);
-      await audit(sql, { actorUserId: user.id, action: 'document.status_set', targetType: 'DocumentRevision', targetId: r.id, reason: body.basis, metadata: { status: body.status } });
-      return { status: body.status };
-    },
+  api('POST', '/v1/revisions/:id/status', {
+    ...OK,
+    body: z.object({ status: chars(30), basis: trimmed(500, 3) }),
+  }, async ({ sql, params, body, user }) => {
+    const { r } = await revisionFor(sql, user, params.id, 'documents.set_status');
+    if (!s.pack.projects.documentStatuses.some((x) => x.code === body.status)) throw badRequest('VALIDATION_FAILED', 'Choose a status.');
+    await sql.query(`update document_revisions set status_label = $2, status_set_by = $3, status_basis = $4 where id = $1`, [r.id, body.status, user.id, body.basis]);
+    await auditAs(sql, user.id, 'document.status_set', 'DocumentRevision', r.id, { status: body.status }, body.basis);
+    return { status: body.status };
   });
 
-  // ---------------------------------------------------------------- takeoff (§11.2)
-  route(app, s, {
-    method: 'GET', url: '/v1/revisions/:id/takeoff', auth: 'user', params: idParams,
-    handler: async ({ sql, params, user }) => {
-      const { r, a } = await revisionFor(sql, user, params.id, 'documents.read');
-      const cals = await many<Row>(sql, `select * from calibrations where revision_id = $1 and current`, [r.id]);
-      const ms = await many<Row>(sql, `select m.*, u.display_name from measurements m join users u on u.id = m.author where m.revision_id = $1 and m.deleted_at is null order by m.created_at`, [r.id]);
-      return {
-        revision: revisionView(r), superseded: !!r.superseded_by_revision_id,
-        calibrations: cals.map((c) => ({ id: c.id, page: c.page, ...json<Row>(c.data), at: iso(c.created_at) })),
-        measurements: ms.map(measurementView),
-        canMeasure: canMeasure(a) && !r.superseded_by_revision_id,
-      };
-    },
+  // takeoff (§11.2)
+  api('GET', '/v1/revisions/:id/takeoff', {}, async ({ sql, params, user }) => {
+    const { r, a } = await revisionFor(sql, user, params.id, 'documents.read');
+    const cals = await many(sql, `select * from calibrations where revision_id = $1 and current`, [r.id]);
+    const ms = await many(sql, `select m.*, u.display_name from measurements m join users u on u.id = m.author where m.revision_id = $1 and m.deleted_at is null order by m.created_at`, [r.id]);
+    return {
+      revision: revisionView(r), superseded: !!r.superseded_by_revision_id,
+      calibrations: cals.map((c) => ({ ...pick(c, 'id page'), ...json<Row>(c.data), at: iso(c.created_at) })),
+      measurements: ms.map(measurementView),
+      canMeasure: canMeasure(a) && !r.superseded_by_revision_id,
+    };
   });
 
   const pt = z.object({ x: z.number().finite(), y: z.number().finite() });
-  route(app, s, {
-    method: 'POST', url: '/v1/revisions/:id/calibrations', auth: 'user', params: idParams,
-    body: z.object({ page: z.number().int().min(1), a: pt, b: pt, knownLength: z.string().max(20), knownUnit: z.enum(['m', 'mm']), check: z.object({ a: pt, b: pt, knownLength: z.string().max(20), knownUnit: z.enum(['m', 'mm']) }).nullable().optional() }),
-    handler: async ({ sql, params, body, user }) => {
-      const r = await measurable(sql, user, params.id);
-      if (r.detected_type !== 'application/pdf' || body.page > (r.pages ?? 0)) throw badRequest('INVALID_PAGE', 'Choose a page of this PDF.');
-      let cal: Calibration;
-      try { cal = calibrate(body, s.pack.projects.calibrationTolerancePct); } catch (e) { if (e instanceof TakeoffError) throw unprocessable(e.code, e.message); throw e; }
-      await sql.query(`update calibrations set current = false where revision_id = $1 and page = $2`, [r.id, body.page]);
-      const id = uuidv7();
-      await insert(sql, 'calibrations', {
-        id, revision_id: r.id, project_id: r.project_id, page: body.page, 'data::jsonb': JSON.stringify(cal), created_by: user.id,
-      });
-      return { id, page: body.page, ...cal };
-    },
+  api('POST', '/v1/revisions/:id/calibrations', {
+    body: z.object({ page: z.number().int().min(1), a: pt, b: pt, knownLength: chars(20), knownUnit: z.enum(['m', 'mm']), check: z.object({ a: pt, b: pt, knownLength: chars(20), knownUnit: z.enum(['m', 'mm']) }).nullable().optional() }),
+  }, async ({ sql, params, body, user }) => {
+    const r = await measurable(sql, user, params.id);
+    if (r.detected_type !== 'application/pdf' || body.page > (r.pages ?? 0)) throw badRequest('INVALID_PAGE', 'Choose a page of this PDF.');
+    let cal: Calibration;
+    try { cal = calibrate(body, s.pack.projects.calibrationTolerancePct); } catch (e) { if (e instanceof TakeoffError) throw unprocessable(e.code, e.message); throw e; }
+    await sql.query(`update calibrations set current = false where revision_id = $1 and page = $2`, [r.id, body.page]);
+    const id = uuidv7();
+    await insert(sql, 'calibrations', {
+      id, revision_id: r.id, project_id: r.project_id, page: body.page, 'data::jsonb': JSON.stringify(cal), created_by: user.id,
+    });
+    return { id, page: body.page, ...cal };
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/revisions/:id/measurements', auth: 'user', params: idParams,
+  api('POST', '/v1/revisions/:id/measurements', {
     body: z.object({
-      page: z.number().int().min(1), kind: z.enum(['count', 'linear', 'perimeter', 'area', 'volume', 'manual']), label: z.string().trim().min(1).max(120),
-      layer: z.string().max(30).default('architectural'), points: z.array(pt).max(2000).default([]), count: z.number().int().min(1).max(100000).optional(),
-      depth: z.string().max(20).nullable().optional(), manualValue: z.string().max(30).nullable().optional(), manualUnit: z.string().max(20).nullable().optional(), formula: z.string().max(300).nullable().optional(),
+      page: z.number().int().min(1), kind: z.enum(['count', 'linear', 'perimeter', 'area', 'volume', 'manual']), label: trimmed(120, 1),
+      layer: chars(30).default('architectural'), points: z.array(pt).max(2000).default([]), count: z.number().int().min(1).max(100000).optional(),
+      depth: chars(20).nullable().optional(), manualValue: chars(30).nullable().optional(), manualUnit: chars(20).nullable().optional(), formula: chars(300).nullable().optional(),
     }),
-    handler: async ({ sql, params, body, user }) => {
-      const r = await measurable(sql, user, params.id);
-      if (body.page > (r.pages ?? 1)) throw badRequest('INVALID_PAGE', 'Choose a page of this document.');
-      const c = await one<{ id: string; data: any }>(sql, `select id, data from calibrations where revision_id = $1 and page = $2 and current`, [r.id, body.page]);
-      let res;
-      try { res = measure(body, c ? json(c.data) : null); } catch (e) { if (e instanceof TakeoffError) throw unprocessable(e.code, e.message); throw e; }
-      const id = uuidv7();
-      await insert(sql, 'measurements', {
-        id, project_id: r.project_id, revision_id: r.id, page: body.page, kind: body.kind, label: body.label, layer: body.layer,
-        'geometry::jsonb': JSON.stringify({ points: body.points, count: body.count ?? null, depth: body.depth ?? null }),
-        value: formatDec(res.value), unit: res.unit, derivation: res.derivation, calibration_id: c?.id ?? null, author: user.id,
-      });
-      const m = (await one<Row>(sql, `select m.*, u.display_name from measurements m join users u on u.id = m.author where m.id = $1`, [id]))!;
-      return measurementView(m);
-    },
+  }, async ({ sql, params, body, user }) => {
+    const r = await measurable(sql, user, params.id);
+    if (body.page > (r.pages ?? 1)) throw badRequest('INVALID_PAGE', 'Choose a page of this document.');
+    const c = await one<{ id: string; data: any }>(sql, `select id, data from calibrations where revision_id = $1 and page = $2 and current`, [r.id, body.page]);
+    let res;
+    try { res = measure(body, c ? json(c.data) : null); } catch (e) { if (e instanceof TakeoffError) throw unprocessable(e.code, e.message); throw e; }
+    const id = uuidv7();
+    await insert(sql, 'measurements', {
+      id, project_id: r.project_id, revision_id: r.id, ...pick(body, 'page kind label layer'),
+      'geometry::jsonb': JSON.stringify(pick(body, 'points count? depth?')),
+      value: formatDec(res.value), ...pick(res, 'unit derivation'), calibration_id: c?.id, author: user.id,
+    });
+    const m = (await one(sql, `select m.*, u.display_name from measurements m join users u on u.id = m.author where m.id = $1`, [id]))!;
+    return measurementView(m);
   });
 
-  route(app, s, {
-    method: 'DELETE', url: '/v1/measurements/:id', auth: 'user', successStatus: 200, params: idParams,
-    handler: async ({ sql, params, user }) => {
-      const m = await one<Row>(sql, `select * from measurements where id = $1 and deleted_at is null`, [params.id]);
-      if (!m) throw notFound('Measurement');
-      await measurable(sql, user, m.revision_id);
-      const used = await one(sql, `select 1 from estimate_lines l join estimate_versions v on v.id = l.version_id where $1 = any(l.measurement_ids) and v.state not in ('draft', 'under_review', 'information_required', 'changes_requested')`, [m.id]);
-      if (used) throw conflict('MEASUREMENT_IN_USE', 'This measurement is part of a submitted or issued estimate and cannot be removed.');
-      await sql.query(`update measurements set deleted_at = now() where id = $1`, [m.id]);
-      return { deleted: true };
-    },
+  api('DELETE', '/v1/measurements/:id', OK, async ({ sql, params, user }) => {
+    const m = await oneOr404(sql, `select * from measurements where id = $1 and deleted_at is null`, [params.id], 'Measurement');
+    await measurable(sql, user, m.revision_id);
+    const used = await one(sql, `select 1 from estimate_lines l join estimate_versions v on v.id = l.version_id where $1 = any(l.measurement_ids) and v.state not in ('draft', 'under_review', 'information_required', 'changes_requested')`, [m.id]);
+    if (used) throw conflict('MEASUREMENT_IN_USE', 'This measurement is part of a submitted or issued estimate and cannot be removed.');
+    await sql.query(`update measurements set deleted_at = now() where id = $1`, [m.id]);
+    return { deleted: true };
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/measurements/:id/confirm', auth: 'user', successStatus: 200, params: idParams,
-    handler: async ({ sql, params, user }) => {
-      const m = await one<Row>(sql, `select * from measurements where id = $1 and deleted_at is null`, [params.id]);
-      if (!m) throw notFound('Measurement');
-      await projectAccess(sql, user, m.project_id, 'estimate.review');
-      await sql.query(`update measurements set confirmed = true, potentially_affected = false where id = $1`, [m.id]);
-      await audit(sql, { actorUserId: user.id, action: 'measurement.confirmed', targetType: 'Measurement', targetId: m.id });
-      return { confirmed: true };
-    },
+  api('POST', '/v1/measurements/:id/confirm', OK, async ({ sql, params, user }) => {
+    const m = await oneOr404(sql, `select * from measurements where id = $1 and deleted_at is null`, [params.id], 'Measurement');
+    await projectAccess(sql, user, m.project_id, 'estimate.review');
+    await sql.query(`update measurements set confirmed = true, potentially_affected = false where id = $1`, [m.id]);
+    await auditAs(sql, user.id, 'measurement.confirmed', 'Measurement', m.id);
+    return { confirmed: true };
   });
 
-  // ---------------------------------------------------------------- RFIs (§10.2 step 5)
-  route(app, s, {
-    method: 'GET', url: '/v1/projects/:id/rfis', auth: 'user', params: idParams,
-    handler: async ({ sql, params, user }) => {
-      await projectAccess(sql, user, params.id, 'rfi.read');
-      const rows = await many<Row>(sql,
-        `select r.*, u.display_name as author_name, a.display_name as assignee_name, d.title as doc_title, rv.revision_label,
-                (select count(*)::int from rfi_entries e where e.rfi_id = r.id) as entries
-           from rfis r join users u on u.id = r.created_by left join users a on a.id = r.assignee_user_id
-           left join document_revisions rv on rv.id = r.revision_id left join documents d on d.id = rv.document_id
-          where r.project_id = $1 order by r.status = 'closed', r.number desc`, [params.id]);
-      return { items: rows.map(rfiView) };
-    },
+  // RFIs (§10.2 step 5)
+  api('GET', '/v1/projects/:id/rfis', {}, async ({ sql, params, user }) => {
+    await projectAccess(sql, user, params.id, 'rfi.read');
+    const rows = await many(sql,
+      `select r.*, u.display_name as author_name, a.display_name as assignee_name, d.title as doc_title, rv.revision_label,
+              (select count(*)::int from rfi_entries e where e.rfi_id = r.id) as entries
+         from rfis r join users u on u.id = r.created_by left join users a on a.id = r.assignee_user_id
+         left join document_revisions rv on rv.id = r.revision_id left join documents d on d.id = rv.document_id
+        where r.project_id = $1 order by r.status = 'closed', r.number desc`, [params.id]);
+    return { items: rows.map(rfiView) };
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/projects/:id/rfis', auth: 'user', params: idParams,
+  api('POST', '/v1/projects/:id/rfis', {
     body: z.object({
-      subject: z.string().trim().min(3).max(200), question: z.string().trim().min(5).max(4000),
+      subject: trimmed(200, 3), question: trimmed(4000, 5),
       revisionId: z.uuid().optional(), page: z.number().int().min(1).optional(), measurementId: z.uuid().optional(), estimateLineId: z.uuid().optional(),
       assigneeUserId: z.uuid().optional(), dueDate: z.iso.date().optional(),
     }),
-    handler: async ({ sql, params, body, user }) => {
-      await projectAccess(sql, user, params.id, 'rfi.create');
-      if (body.revisionId && !(await one(sql, `select 1 from document_revisions where id = $1 and project_id = $2`, [body.revisionId, params.id]))) throw badRequest('INVALID_REFERENCE', 'That document is not in this project.');
-      if (body.assigneeUserId && !(await one(sql, `select 1 from project_members where project_id = $1 and user_id = $2`, [params.id, body.assigneeUserId]))) throw badRequest('INVALID_ASSIGNEE', 'Assign the RFI to a project member.');
-      const n = await nextNumber(sql, 'rfis', 'project_id', params.id);
-      const id = uuidv7();
-      await insert(sql, 'rfis', {
-        id, project_id: params.id, number: n, subject: body.subject, revision_id: body.revisionId ?? null,
-        page: body.page ?? null, measurement_id: body.measurementId ?? null, estimate_line_id: body.estimateLineId ?? null,
-        assignee_user_id: body.assigneeUserId ?? null, due_date: body.dueDate ?? null, created_by: user.id,
-      });
-      await insert(sql, 'rfi_entries', { id: uuidv7(), rfi_id: id, project_id: params.id, kind: 'question', body: body.question, author: user.id });
-      const notifyIds = body.assigneeUserId ? [body.assigneeUserId] : (await many<{ user_id: string }>(sql, `select user_id from project_members where project_id = $1 and role in ('owner', 'manager') and user_id <> $2`, [params.id, user.id])).map((x) => x.user_id);
-      await notify(sql, notifyIds, { kind: 'rfi', title: `RFI ${n}: ${body.subject}`, body: body.question.slice(0, 160), link: `/projects/${params.id}/rfis/${id}` });
-      await publish(sql, 'RfiRaised', { projectId: params.id, rfiId: id });
-      return { id, number: n };
-    },
+  }, async ({ sql, params, body, user }) => {
+    await projectAccess(sql, user, params.id, 'rfi.create');
+    if (body.revisionId && !(await one(sql, `select 1 from document_revisions where id = $1 and project_id = $2`, [body.revisionId, params.id]))) throw badRequest('INVALID_REFERENCE', 'That document is not in this project.');
+    if (body.assigneeUserId && !(await one(sql, `select 1 from project_members where project_id = $1 and user_id = $2`, [params.id, body.assigneeUserId]))) throw badRequest('INVALID_ASSIGNEE', 'Assign the RFI to a project member.');
+    const n = await nextNumber(sql, 'rfis', 'project_id', params.id);
+    const id = uuidv7();
+    await insert(sql, 'rfis', {
+      id, project_id: params.id, number: n, subject: body.subject, revision_id: body.revisionId,
+      page: body.page, measurement_id: body.measurementId, estimate_line_id: body.estimateLineId,
+      assignee_user_id: body.assigneeUserId, due_date: body.dueDate, created_by: user.id,
+    });
+    await insert(sql, 'rfi_entries', { id: uuidv7(), rfi_id: id, project_id: params.id, kind: 'question', body: body.question, author: user.id });
+    const notifyIds = body.assigneeUserId ? [body.assigneeUserId] : await column(sql, `select user_id from project_members where project_id = $1 and role in ('owner', 'manager') and user_id <> $2`, [params.id, user.id]);
+    await notify(sql, notifyIds, { kind: 'rfi', title: `RFI ${n}: ${body.subject}`, body: body.question.slice(0, 160), link: `/projects/${params.id}/rfis/${id}` });
+    await publish(sql, 'RfiRaised', { projectId: params.id, rfiId: id });
+    return { id, number: n };
   });
 
-  route(app, s, {
-    method: 'GET', url: '/v1/rfis/:id', auth: 'user', params: idParams,
-    handler: async ({ sql, params, user }) => {
-      const r = await one<Row>(sql,
-        `select r.*, u.display_name as author_name, a.display_name as assignee_name, d.title as doc_title, d.id as doc_id, rv.revision_label
-           from rfis r join users u on u.id = r.created_by left join users a on a.id = r.assignee_user_id
-           left join document_revisions rv on rv.id = r.revision_id left join documents d on d.id = rv.document_id where r.id = $1`, [params.id]);
-      if (!r) throw notFound('RFI');
-      const a = await projectAccess(sql, user, r.project_id, 'rfi.read');
-      const entries = await many<Row>(sql, `select e.*, u.display_name from rfi_entries e join users u on u.id = e.author where e.rfi_id = $1 order by e.created_at`, [r.id]);
-      return { ...rfiView(r), documentId: r.doc_id, entries: entries.map((e) => ({ id: e.id, kind: e.kind, body: e.body, author: e.display_name, at: iso(e.created_at) })), canRespond: can(a.role, 'rfi.respond') && !a.viaStaffSession };
-    },
+  api('GET', '/v1/rfis/:id', {}, async ({ sql, params, user }) => {
+    const r = await oneOr404(sql, `select r.*, u.display_name as author_name, a.display_name as assignee_name, d.title as doc_title, d.id as doc_id, rv.revision_label
+         from rfis r join users u on u.id = r.created_by left join users a on a.id = r.assignee_user_id
+         left join document_revisions rv on rv.id = r.revision_id left join documents d on d.id = rv.document_id where r.id = $1`, [params.id], 'RFI');
+    const a = await projectAccess(sql, user, r.project_id, 'rfi.read');
+    const entries = await many(sql, `select e.*, u.display_name from rfi_entries e join users u on u.id = e.author where e.rfi_id = $1 order by e.created_at`, [r.id]);
+    return { ...rfiView(r), documentId: r.doc_id, entries: entries.map((e) => ({ ...pick(e, 'id kind body'), author: e.display_name, at: iso(e.created_at) })), canRespond: can(a.role, 'rfi.respond') && !a.viaStaffSession };
   });
 
-  route(app, s, {
-    method: 'POST', url: '/v1/rfis/:id/entries', auth: 'user', params: idParams,
-    body: z.object({ kind: z.enum(['response', 'decision', 'note', 'question']), body: z.string().trim().min(2).max(4000), close: z.boolean().default(false) }),
-    handler: async ({ sql, params, body, user }) => {
-      const r = await rowOr404(sql, 'rfis', params.id, 'RFI');
-      await projectAccess(sql, user, r.project_id, 'rfi.respond');
-      if (r.status === 'closed') throw conflict('RFI_CLOSED', 'This RFI is closed.');
-      await insert(sql, 'rfi_entries', { id: uuidv7(), rfi_id: r.id, project_id: r.project_id, kind: body.kind, body: body.body, author: user.id });
-      const status = body.close ? 'closed' : body.kind === 'response' || body.kind === 'decision' ? 'answered' : body.kind === 'question' ? 'open' : r.status;
-      await sql.query(`update rfis set status = $2 where id = $1`, [r.id, status]);
-      if (body.kind === 'response' || body.kind === 'decision') {
-        await publish(sql, 'RfiAnswered', { projectId: r.project_id, rfiId: r.id });
-        if (r.created_by !== user.id) await notify(sql, [r.created_by], { kind: 'rfi', title: `RFI ${r.number} answered`, body: body.body.slice(0, 160), link: `/projects/${r.project_id}/rfis/${r.id}` });
-      }
-      return { status };
-    },
+  api('POST', '/v1/rfis/:id/entries', {
+    body: z.object({ kind: z.enum(['response', 'decision', 'note', 'question']), body: trimmed(4000, 2), close: z.boolean().default(false) }),
+  }, async ({ sql, params, body, user }) => {
+    const r = await rowOr404(sql, 'rfis', params.id, 'RFI');
+    await projectAccess(sql, user, r.project_id, 'rfi.respond');
+    if (r.status === 'closed') throw conflict('RFI_CLOSED', 'This RFI is closed.');
+    await insert(sql, 'rfi_entries', { id: uuidv7(), rfi_id: r.id, project_id: r.project_id, ...pick(body, 'kind body'), author: user.id });
+    const status = body.close ? 'closed' : body.kind === 'response' || body.kind === 'decision' ? 'answered' : body.kind === 'question' ? 'open' : r.status;
+    await sql.query(`update rfis set status = $2 where id = $1`, [r.id, status]);
+    if (body.kind === 'response' || body.kind === 'decision') {
+      await publish(sql, 'RfiAnswered', { projectId: r.project_id, rfiId: r.id });
+      if (r.created_by !== user.id) await notify(sql, [r.created_by], { kind: 'rfi', title: `RFI ${r.number} answered`, body: body.body.slice(0, 160), link: `/projects/${r.project_id}/rfis/${r.id}` });
+    }
+    return { status };
   });
 }
 
@@ -537,8 +475,8 @@ async function measurable(sql: Sql, user: Actor, revisionId: string) {
 function measurementView(m: Row) {
   const g = json<Row>(m.geometry);
   return {
-    id: m.id, revisionId: m.revision_id, page: m.page, kind: m.kind, label: m.label, layer: m.layer, points: g.points ?? [], count: g.count, depth: g.depth,
-    value: formatDecString(m.value), unit: m.unit, derivation: m.derivation, potentiallyAffected: m.potentially_affected, confirmed: m.confirmed,
+    ...pick(m, 'id revision_id page kind label layer'), points: g.points ?? [], ...pick(g, 'count depth'),
+    value: formatDecString(m.value), ...pick(m, 'unit derivation potentially_affected confirmed'),
     author: m.display_name ?? null, at: iso(m.created_at),
   };
 }
@@ -546,9 +484,9 @@ const formatDecString = (v: unknown) => { const s = String(v); return s.includes
 
 function rfiView(r: Row) {
   return {
-    id: r.id, number: r.number, subject: r.subject, status: r.status, author: r.author_name, assignee: r.assignee_name ?? null,
+    ...pick(r, 'id number subject status'), author: r.author_name, assignee: r.assignee_name ?? null,
     dueDate: day(r.due_date), overdue: !!r.due_date && r.status === 'open' && new Date(r.due_date) < new Date(),
     reference: r.revision_id ? { revisionId: r.revision_id, document: r.doc_title, revision: r.revision_label, page: r.page } : null,
-    measurementId: r.measurement_id, estimateLineId: r.estimate_line_id, entries: r.entries, createdAt: iso(r.created_at),
+    ...pick(r, 'measurement_id estimate_line_id entries created_at:iso'),
   };
 }

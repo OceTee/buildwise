@@ -1,17 +1,17 @@
 import { can } from '@bw/domain';
-import { many, one, type Sql } from '../db/database.js';
+import { one, type Sql } from '../db/database.js';
 import type { Actor } from '../http/route.js';
 import { forbidden, notFound, notify } from '../platform/platform.js';
 import { projectAccess, type ProjectAccess } from './projects.js';
 import { type Row } from './rows.js';
+import { column } from './shared.js';
 
-/** Who acts on a procurement object: the client's project members or the provider organization (R3). */
 
 const ACTING = `role in ('owner', 'admin', 'member')`;
 
 /** The orgs the user acts for as a provider (owner, admin or member). */
 export async function myOrgIds(sql: Sql, user: Actor): Promise<string[]> {
-  return (await many<{ org_id: string }>(sql, `select org_id from org_members where user_id = $1 and ${ACTING}`, [user.id])).map((r) => r.org_id);
+  return column(sql, `select org_id from org_members where user_id = $1 and ${ACTING}`, [user.id]);
 }
 
 export async function providerOrg(sql: Sql, user: Actor, orgId: string) {
@@ -19,10 +19,9 @@ export async function providerOrg(sql: Sql, user: Actor, orgId: string) {
 }
 
 export async function orgUsers(sql: Sql, orgId: string) {
-  return (await many<{ user_id: string }>(sql, `select user_id from org_members where org_id = $1 and ${ACTING}`, [orgId])).map((r) => r.user_id);
+  return column(sql, `select user_id from org_members where org_id = $1 and ${ACTING}`, [orgId]);
 }
 
-/** Notifies everyone who acts for an organization. */
 export async function notifyOrg(sql: Sql, orgId: string, n: Parameters<typeof notify>[2]) {
   await notify(sql, await orgUsers(sql, orgId), n);
 }
@@ -39,7 +38,7 @@ export type OrderSide =
 
 /** A member of the order's project (client side), or a member of the awarded organization. Anyone else gets a 404. */
 export async function orderSide(sql: Sql, user: Actor, id: string): Promise<OrderSide> {
-  const o = await one<Row>(sql, `select * from orders where id = $1`, [id]);
+  const o = await one(sql, `select * from orders where id = $1`, [id]);
   if (!o) throw notFound('Order');
   const access = await clientAccess(sql, user, o.project_id);
   if (access) {
