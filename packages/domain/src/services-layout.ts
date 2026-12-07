@@ -37,7 +37,8 @@ const FIXTURE: Record<string, [number, number, boolean, string] | undefined> = {
 const len = (a: P3, b: P3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const mid = (r: Rect): XY => ({ x: r.x + r.w / 2, y: r.y + r.d / 2 });
 const into = (s: Spot, k: number): XY => ({ x: s.x + s.nx * k, y: s.y + s.ny * k });
-const lift = (p: XY, z: number): P3 => ({ x: p.x, y: p.y, z });
+const xyz = (x: number, y: number, z: number): P3 => ({ x, y, z });
+const lift = (p: XY, z: number): P3 => xyz(p.x, p.y, z);
 
 export function servicesLayout(d: Design, e: EngineeringSet, extras: ServiceExtras = {}, land?: Landscape | null): ServicesLayout {
   const items: ServiceItem[] = []; const runs: ServiceRun[] = []; const notes: string[] = []; let n = 0;
@@ -85,7 +86,7 @@ export function servicesLayout(d: Design, e: EngineeringSet, extras: ServiceExtr
     return out.sort((a, b) => b.span - a.span);
   };
   /** Right-angled from `a` to `b` (along x first, at a's height), without `a`. */
-  const bend = (a: P3, b: P3): P3[] => [{ x: b.x, y: a.y, z: a.z }, lift(b, a.z), b];
+  const bend = (a: P3, b: P3): P3[] => [xyz(b.x, a.y, a.z), lift(b, a.z), b];
   /** Free ground for something standing outside, preferring the rear, clear of the house, the drive and the garden's things. */
   const big = (k: string) => k === 'pool' || k === 'gazebo';
   const taken: Rect[] = [...d.blocks.map((b) => inflate(b, 0.8)), ...d.parking, ...(d.elements ?? []).filter((x) => x.storey === 0).map((x) => inflate(x, 0.3)),
@@ -156,7 +157,7 @@ export function servicesLayout(d: Design, e: EngineeringSet, extras: ServiceExtr
     const z = floorZ(o.r.storey) - 0.1;
     const from: P3[] = [lift(o, o.what === 'Shower' ? z + 0.1 : o.z), { x: o.x, y: o.y, z }];
     const label = `${o.what} branch, ${o.mm} mm, ${o.r.name}`;
-    if (s) { run('waste', label, o.mm, [...from, { x: s.x, y: o.y, z: z - 0.01 }, lift(s, z - 0.03)]); continue; }
+    if (s) { run('waste', label, o.mm, [...from, xyz(s.x, o.y, z - 0.01), lift(s, z - 0.03)]); continue; }
     let c = direct.get(o.r.id);
     if (!c) {
       const q = outside(o.x, o.y);
@@ -165,7 +166,7 @@ export function servicesLayout(d: Design, e: EngineeringSet, extras: ServiceExtr
       if (!near) chambers.push(c);
       direct.set(o.r.id, c);
     }
-    run('waste', label, o.mm, [...from, lift(o, -0.3), { x: c.x, y: o.y, z: -0.31 }, lift(c, Math.min(c.z, -0.32))]);
+    run('waste', label, o.mm, [...from, lift(o, -0.3), xyz(c.x, o.y, -0.31), lift(c, Math.min(c.z, -0.32))]);
   }
   if (septic) {
     // Chamber to chamber round the outside of the house, falling to the septic tank.
@@ -200,8 +201,8 @@ export function servicesLayout(d: Design, e: EngineeringSet, extras: ServiceExtr
     const bore = extras.borehole === false ? null : ground(0.6, 0.6, (x, y) => away(x, y, septic) + away(x, y, soak) - Math.hypot(x - tx, y - ty) * 0.2);
     if (bore) {
       item('cold', 'borehole', 'Borehole', 'Submersible pump; keep 15 m from the soakaway', bore.x, bore.y, 0.15, 0.4, 0.4, 0.5, 'cylinder');
-      run('cold', 'Rising main from the borehole', 32, [lift(bore, -3), lift(bore, -0.4), { x: tx + 0.4, y: bore.y, z: -0.4 },
-        { x: tx + 0.4, y: ty, z: -0.4 }, { x: tx + 0.4, y: ty, z: standH + tankH * 0.9 }]);
+      run('cold', 'Rising main from the borehole', 32, [lift(bore, -3), lift(bore, -0.4), xyz(tx + 0.4, bore.y, -0.4),
+        xyz(tx + 0.4, ty, -0.4), xyz(tx + 0.4, ty, standH + tankH * 0.9)]);
       const gap = soak ? Math.hypot(bore.x - soak.x, bore.y - soak.y) : 99;
       if (gap < 15) notes.push(`On this plot the borehole can stand only about ${Math.round(gap)} m from the soakaway; 15 m is wanted. Use the public main, a treatment plant, or agree a lined borehole with the engineer.`);
     }
@@ -211,11 +212,11 @@ export function servicesLayout(d: Design, e: EngineeringSet, extras: ServiceExtr
   const heads = [...byRoom.values()].map((os) => ({ os, r: os[0]!.r, x: sumOf(os, (o) => o.x) / os.length, y: sumOf(os, (o) => o.y) / os.length }));
   const entry = tankAt ? { x: Math.min(hx1 - 0.2, Math.max(hx0 + 0.2, tankAt.x)), y: hy1 } : { x: hx1, y: hy1 };
   if (heads.length) {
-    const src: P3 = tankAt ? { x: tankAt.x - 0.4, y: tankAt.y, z: standH + 0.1 } : { x: entry.x, y: entry.y + 2, z: 1 };
+    const src: P3 = tankAt ? xyz(tankAt.x - 0.4, tankAt.y, standH + 0.1) : xyz(entry.x, entry.y + 2, 1);
     const vz = voidZ(entry.x, entry.y - 0.3);
-    run('cold', `Main from the tank, ${mainMm} mm`, mainMm, [src, { ...src, z: -0.35 }, { x: src.x, y: hy1 + 0.12, z: -0.35 },
-      { x: entry.x, y: hy1 + 0.12, z: -0.35 },
-      { x: entry.x, y: hy1 + 0.12, z: vz }, { x: entry.x, y: hy1 - 0.2, z: vz }]);
+    run('cold', `Main from the tank, ${mainMm} mm`, mainMm, [src, { ...src, z: -0.35 }, xyz(src.x, hy1 + 0.12, -0.35),
+      xyz(entry.x, hy1 + 0.12, -0.35),
+      xyz(entry.x, hy1 + 0.12, vz), xyz(entry.x, hy1 - 0.2, vz)]);
     // A trunk along the middle of the house in the roof space, and a drop over each wet room (shared by rooms above each other).
     const groups: { x: number; y: number; hs: typeof heads }[] = [];
     for (const h of [...heads].sort((a, b) => b.r.storey - a.r.storey)) {
@@ -223,11 +224,11 @@ export function servicesLayout(d: Design, e: EngineeringSet, extras: ServiceExtr
       if (g) g.hs.push(h); else groups.push({ x: h.x, y: h.y, hs: [h] });
     }
     const trunkX = groups.map((g) => g.x).sort((a, b) => a - b)[Math.floor(groups.length / 2)]!;
-    run('cold', `Roof-space main, ${mainMm} mm`, mainMm, [{ x: entry.x, y: hy1 - 0.2, z: vz }, { x: trunkX, y: hy1 - 0.2, z: vz },
-      { x: trunkX, y: Math.min(...groups.map((g) => g.y)), z: vz }]);
+    run('cold', `Roof-space main, ${mainMm} mm`, mainMm, [xyz(entry.x, hy1 - 0.2, vz), xyz(trunkX, hy1 - 0.2, vz),
+      xyz(trunkX, Math.min(...groups.map((g) => g.y)), vz)]);
     for (const g of groups) {
       const lo = Math.min(...g.hs.map((h) => h.r.storey));
-      run('cold', `Riser, ${riserMm} mm`, riserMm, [{ x: trunkX, y: g.y, z: vz }, lift(g, Math.max(vz, voidZ(g.x, g.y))), lift(g, ceilZ(lo))]);
+      run('cold', `Riser, ${riserMm} mm`, riserMm, [xyz(trunkX, g.y, vz), lift(g, Math.max(vz, voidZ(g.x, g.y))), lift(g, ceilZ(lo))]);
       for (const h of g.hs) {
         const cz = ceilZ(h.r.storey); const gp = lift(g, cz);
         // A hot-water heater over the door side of each bathroom and the kitchen.
@@ -236,14 +237,14 @@ export function servicesLayout(d: Design, e: EngineeringSet, extras: ServiceExtr
         if (hp) {
           const litres = Math.round(pl.hotWater.storageL / Math.max(1, pl.hotWater.units)) || 50;
           item('hot', 'heater', 'Water heater', `${litres} litres, ${h.r.name}`, hp.x, hp.y, hp.z, 0.38, 0.38, 0.5, 'cylinder');
-          run('cold', 'Cold feed to the heater', 20, [gp, { x: hp.x, y: g.y, z: cz }, lift(hp, cz), { ...hp, z: hp.z + 0.2 }]);
+          run('cold', 'Cold feed to the heater', 20, [gp, xyz(hp.x, g.y, cz), lift(hp, cz), { ...hp, z: hp.z + 0.2 }]);
         }
         for (const o of h.os) {
           run('cold', `${o.what}, ${o.r.name}, 20 mm off a ${branchMm} mm branch`, 20, [gp, ...bend(gp, lift(o, cz)), lift(o, o.z)]);
           if (!hp || !o.hot) continue;
           const hz = lift(hp, cz - 0.06);
           run('hot', `Hot to the ${o.what.toLowerCase()}, ${o.r.name}`, 20,
-            [{ ...hp, z: hp.z + 0.1 }, hz, ...bend(hz, { x: o.x + 0.05, y: o.y + 0.05, z: hz.z }), { x: o.x + 0.05, y: o.y + 0.05, z: o.z }]);
+            [{ ...hp, z: hp.z + 0.1 }, hz, ...bend(hz, xyz(o.x + 0.05, o.y + 0.05, hz.z)), xyz(o.x + 0.05, o.y + 0.05, o.z)]);
         }
       }
     }
@@ -268,19 +269,19 @@ export function servicesLayout(d: Design, e: EngineeringSet, extras: ServiceExtr
       let ox = spot.x - spot.nx * 0.5, oy = spot.y - spot.ny * 0.5; const path: P3[] = [{ x: ix, y: iy, z }];
       if (!spot.external) {
         const c = outside(r.x + r.w / 2, r.y + r.d / 2); const cz = ceilZ(r.storey, 0.1);
-        path.push({ x: ix, y: iy, z: cz }, ...bend({ x: ix, y: iy, z: cz }, lift(c, cz)));
+        path.push(xyz(ix, iy, cz), ...bend(xyz(ix, iy, cz), lift(c, cz)));
         ox = c.x; oy = c.y;
       }
       const oz = r.storey === 0 ? 0.42 : floorZ(r.storey) - 0.55;
       const busy = () => used.some((q) => Math.hypot(q.x - ox, q.y - oy) < 1 && Math.abs(q.z - oz) < 0.75);
       for (let t = 0; t < 8 && busy(); t++) { if (horiz || !spot.external) ox += 1.0; else oy += 1.0; }
-      used.push({ x: ox, y: oy, z: oz }); const flat = spot.external ? horiz : true;
-      path.push({ x: ox, y: oy, z: path[path.length - 1]!.z }, { x: ox, y: oy, z: oz + 0.2 });
+      used.push(xyz(ox, oy, oz)); const flat = spot.external ? horiz : true;
+      path.push(xyz(ox, oy, path[path.length - 1]!.z), xyz(ox, oy, oz + 0.2));
       run('cooling', `Refrigerant pipes, ${r.name}`, u.btu > 18000 ? 45 : 38, path);
       item('cooling', 'outdoor', `Outdoor unit, ${r.name}`, r.storey === 0 ? 'On a concrete pad' : 'On a wall bracket, reachable for service', ox, oy, oz,
         flat ? 0.8 : 0.32, flat ? 0.32 : 0.8, 0.58, 'box');
       const cd = spot.external ? { x: spot.x - spot.nx * 0.18, y: spot.y - spot.ny * 0.18 } : { x: ox, y: oy };
-      run('cooling', 'Condensate drain', 20, [{ x: ix, y: iy, z: z - 0.14 }, { ...cd, z: z - 0.18 }, { ...cd, z: 0.1 }]);
+      run('cooling', 'Condensate drain', 20, [xyz(ix, iy, z - 0.14), { ...cd, z: z - 0.18 }, { ...cd, z: 0.1 }]);
     }
   } else {
     // A supply duct down each corridor with a branch and a diffuser to every cooled room, from a plant on the roof.
@@ -300,7 +301,7 @@ export function servicesLayout(d: Design, e: EngineeringSet, extras: ServiceExtr
         const r = roomOf.get(hr.roomId)!; const { x: cx, y: cy } = mid(r);
         const t = alongX ? { x: Math.min(b.x, Math.max(a.x, cx)), y: a.y } : { x: a.x, y: Math.min(b.y, Math.max(a.y, cy)) };
         run('air', `Branch to ${r.name}, ${Math.round(hr.supplyLps)} l/s`, 200,
-          [{ ...t, z }, { x: cx, y: alongX ? cy : t.y, z }, { x: cx, y: cy, z }, { x: cx, y: cy, z: ceilZ(s, 0.05) }], [250, 200]);
+          [{ ...t, z }, { x: cx, y: alongX ? cy : t.y, z }, { x: cx, y: cy, z }, xyz(cx, cy, ceilZ(s, 0.05))], [250, 200]);
         item('air', 'diffuser', `Diffuser, ${r.name}`, `${Math.round(hr.supplyLps)} l/s supply, ${Math.round(hr.freshLps)} l/s fresh`, cx, cy,
           ceilZ(s, 0.04), 0.6, 0.6, 0.04, 'box');
       }
@@ -321,7 +322,7 @@ export function servicesLayout(d: Design, e: EngineeringSet, extras: ServiceExtr
     } else if (spots[0] || r.w > 0) {
       const { x: cx, y: cy } = mid(r); const cz = ceilZ(r.storey, 0.06); const o = outside(cx, cy);
       item('air', 'fan', `Extract fan, ${r.name}`, detail, cx, cy, cz, 0.28, 0.28, 0.06, 'disc');
-      run('air', `Extract duct, ${r.name}`, line?.ductMm ?? 100, [{ x: cx, y: cy, z: cz }, ...bend({ x: cx, y: cy, z: cz + 0.04 }, lift(o, cz + 0.04))]);
+      run('air', `Extract duct, ${r.name}`, line?.ductMm ?? 100, [xyz(cx, cy, cz), ...bend(xyz(cx, cy, cz + 0.04), lift(o, cz + 0.04))]);
     }
   }
 
@@ -339,7 +340,7 @@ export function servicesLayout(d: Design, e: EngineeringSet, extras: ServiceExtr
   const dbs: { storey: number; at: P3 }[] = [];
   if (dbRoom) {
     const s = wallSpots(dbRoom, 0.5, 1.2, 2).sort((a, b) => (a.external ? 1 : 0) - (b.external ? 1 : 0))[0];
-    const at: P3 = s ? { ...into(s, 0.14), z: floorZ(0) + 1.5 } : { x: dbRoom.x + 0.3, y: dbRoom.y + 0.3, z: 1.6 };
+    const at: P3 = s ? { ...into(s, 0.14), z: floorZ(0) + 1.5 } : xyz(dbRoom.x + 0.3, dbRoom.y + 0.3, 1.6);
     const b = el.boards[0];
     const detail = `${b ? `${b.ways} ways, ${b.mainA} A main switch` : ''}${b ? `, ${b.demandKw} kW demand` : ''}`;
     item('power', 'board', b?.name ?? 'Distribution board', detail, at.x, at.y, at.z, 0.45, 0.14, 0.6, 'box');
@@ -348,7 +349,7 @@ export function servicesLayout(d: Design, e: EngineeringSet, extras: ServiceExtr
     item('power', 'meter', 'Supply and meter', `${el.supply.phases}-phase, ${el.supply.breakerA} A, ${el.supply.cableMm2} mm² cable`, mx, 0.35, 1.3, 0.4,
       0.2, 0.5, 'box');
     run('power', `Main cable, ${el.supply.cableMm2} mm²`, 40,
-      [{ x: mx, y: 0.35, z: 1 }, { x: mx, y: 0.35, z: -0.5 }, { x: mx, y: hy0 - 0.6, z: -0.5 }, { x: at.x, y: hy0 - 0.6, z: -0.5 },
+      [xyz(mx, 0.35, 1), xyz(mx, 0.35, -0.5), xyz(mx, hy0 - 0.6, -0.5), xyz(at.x, hy0 - 0.6, -0.5),
       lift(at, -0.5), at]);
     const riser = risingStairs(d.rooms)[0];
     for (let st = 1; st < d.storeys; st++) {
@@ -361,13 +362,13 @@ export function servicesLayout(d: Design, e: EngineeringSet, extras: ServiceExtr
       const store = d.rooms.filter((r) => r.storey === 0 && (r.kind === 'store' || r.kind === 'laundry' || r.kind === 'plant'))
         .find((r) => wallSpots(r, 0.7, 0.8, 1.8).length);
       const q = store ? wallSpots(store, 0.7, 0.8, 1.8)[0]! : undefined;
-      const ip: P3 = q ? { ...into(q, 0.2), z: 1.5 } : { x: at.x + 0.8, y: at.y, z: 1.5 };
+      const ip: P3 = q ? { ...into(q, 0.2), z: 1.5 } : xyz(at.x + 0.8, at.y, 1.5);
       item('power', 'inverter', 'Inverter', `${extras.inverterKw} kW`, ip.x, ip.y, ip.z, 0.5, 0.25, 0.7, 'box');
       item('power', 'battery', 'Batteries', `${extras.batteryKwh ?? ''} kWh lithium`, ip.x, ip.y, 0.55, 0.6, 0.3, 0.8, 'box');
       run('power', 'Inverter to the board', 32, [ip, { ...ip, z: ceilZ(0) }, ...bend({ ...ip, z: ceilZ(0) }, lift(at, ceilZ(0))), at]);
       const rz = top * H + 0.2;
       if (extras.solarPanels) solar(d, extras.solarPanels, item,
-        (p) => run('power', 'Solar cable', 25, [p, { ...p, z: rz }, { x: ip.x, y: p.y, z: rz }, lift(ip, rz), ip]));
+        (p) => run('power', 'Solar cable', 25, [p, { ...p, z: rz }, xyz(ip.x, p.y, rz), lift(ip, rz), ip]));
     }
     if (extras.generatorKva) {
       const doors = d.openings.filter((o) => o.external && o.storey === 0)
@@ -389,12 +390,12 @@ export function servicesLayout(d: Design, e: EngineeringSet, extras: ServiceExtr
     const { x: cx, y: cy } = mid(r);
     const up: P3 = lift(db.at, cz);
     if (er.fittings > 0) {
-      run('light', `Lighting circuit to ${r.name}`, 20, [db.at, up, ...bend(up, { x: cx, y: cy, z: cz })]);
+      run('light', `Lighting circuit to ${r.name}`, 20, [db.at, up, ...bend(up, xyz(cx, cy, cz))]);
       const nx = Math.max(1, Math.round(Math.sqrt((er.fittings * r.w) / r.d))), ny = Math.ceil(er.fittings / nx); let left = er.fittings;
       for (let j = 0; j < ny; j++) for (let i = 0; i < nx && left > 0; i++, left--) {
-        const p: P3 = { x: r.x + (r.w * (i + 0.5)) / nx, y: r.y + (r.d * (j + 0.5)) / ny, z: cz };
+        const p: P3 = xyz(r.x + (r.w * (i + 0.5)) / nx, r.y + (r.d * (j + 0.5)) / ny, cz);
         item('light', 'light', `Light, ${r.name}`, `${er.fitting}, ${er.lux} lux wanted`, p.x, p.y, cz - 0.02, 0.2, 0.2, 0.04, 'disc');
-        run('light', `Light drop, ${r.name}`, 16, [{ x: cx, y: cy, z: cz }, { x: p.x, y: cy, z: cz }, p]);
+        run('light', `Light drop, ${r.name}`, 16, [xyz(cx, cy, cz), xyz(p.x, cy, cz), p]);
       }
     }
     if (er.sockets > 0) {
@@ -402,10 +403,10 @@ export function servicesLayout(d: Design, e: EngineeringSet, extras: ServiceExtr
       const zz = floorZ(r.storey) + 0.35; const fz = floorZ(r.storey) + 0.03;
       const placed: P3[] = Array.from({ length: Math.min(er.sockets, 8) }, (_, k) => {
         const s = spots[k % spots.length]!; const o = Math.floor(k / spots.length) * 0.7; const horiz = s.ny !== 0;
-        return { x: s.x + s.nx * 0.1 + (horiz ? o : 0), y: s.y + s.ny * 0.1 + (horiz ? 0 : o), z: zz };
+        return xyz(s.x + s.nx * 0.1 + (horiz ? o : 0), s.y + s.ny * 0.1 + (horiz ? 0 : o), zz);
       });
       const ring = { ...up, z: cz - 0.04 };
-      run('power', `Socket ring to ${r.name}`, 20, [db.at, ring, ...bend(ring, { x: placed[0]!.x, y: placed[0]!.y, z: ring.z }), placed[0]!]);
+      run('power', `Socket ring to ${r.name}`, 20, [db.at, ring, ...bend(ring, xyz(placed[0]!.x, placed[0]!.y, ring.z)), placed[0]!]);
       placed.forEach((p, k) => {
         item('power', 'socket', `Socket, ${r.name}`, 'Double 13 A', p.x, p.y, p.z, 0.15, 0.15, 0.09, 'box');
         const a = placed[k - 1];
