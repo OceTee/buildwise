@@ -1,11 +1,10 @@
 /**
- * Inside a flat. A block of flats is planned as whole flats along a corridor; this plans one of them: the living room,
- * bedrooms and studies along the outside wall (so every one has a window), a short hall behind them, and the kitchen,
- * bathrooms and stores on the corridor side. The same arithmetic says how long a flat's outside wall must be, so the
- * block is planned with flats its rooms really fit into.
+ * Inside one flat of a block: living room, bedrooms and studies along the outside wall (each with a window), a short
+ * hall behind them, and the kitchen, bathrooms and stores on the corridor side.
  */
 import type { Block, Design, DesignBrief, DesignConfig, Opening, Room, RoomKind } from './design/types';
 import { assembleFromRooms } from './design/assemble';
+import { ensuiteName } from './design/bands';
 import { normaliseBrief } from './design/brief';
 import { shared } from './design/geometry';
 import { DEFAULT_DESIGN_CONFIG } from './design/types';
@@ -15,7 +14,7 @@ import { r2 } from './num';
 
 export { flatFrontM } from './flat-front';
 
-/** One flat, `L` m along its outside wall (the bottom of the plan) and `D` m deep, as a small design to draw and furnish; null when the rooms do not fit. */
+/** One flat, `L` m along its outside wall (the plan's bottom) and `D` m deep, as a design to draw and furnish; null when the rooms do not fit. */
 export function flatPlan(briefIn: DesignBrief, L: number, D: number, cfg: DesignConfig = DEFAULT_DESIGN_CONFIG): Design | null {
   const p = piecesOf(briefIn); const Do = r2(p.own ? SUITE.depth + Math.min(3.6, Math.max(3.0, D - 5.7)) : Math.min(4.4, Math.max(3.4, D * 0.44))); const Di = r2(D - Do - HALL);
   if (Di < 1.8 || L < flatFrontM(briefIn) - 0.01) return null;
@@ -33,7 +32,8 @@ export function flatPlan(briefIn: DesignBrief, L: number, D: number, cfg: Design
   const lit = (q: Piece, x: number, w: number) => {
     if (!p.own || q.kind === 'study') { put(q.kind, q.name, x, 0, w, Do); return; }
     const recess = Math.max(SUITE.recess, w - 2.4), y = Do - SUITE.depth;
-    put(q.kind, q.name, x, 0, w, y); put('ensuite', q.kind === 'master' ? 'Ensuite' : `${q.name} ensuite`, q.kind === 'master' ? x + recess : x, y, w - recess, SUITE.depth); const flip = q.kind === 'master'; /* its doorway is the near end */
+    const flip = q.kind === 'master'; // its doorway is the near end
+    put(q.kind, q.name, x, 0, w, y); put('ensuite', ensuiteName(q), flip ? x + recess : x, y, w - recess, SUITE.depth);
     put('corridor', `${q.name} lobby`, flip ? x : x + w - recess, y, recess, SUITE.depth);
   };
   if (p.left.length) {

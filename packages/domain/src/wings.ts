@@ -1,7 +1,6 @@
 /**
  * Larger buildings round a garden court (an L or a U) instead of one long bar: a front wing with rooms both sides of a
- * short hall, and one or two wings behind it with rooms on one side and a hall lit from the court on the other. The stair
- * and a lobby lit from the street turn the corner, so no hall runs the length of the building.
+ * short hall, and wings behind with a hall lit from the court. The stair and a lobby turn the corner.
  */
 import { BUILDING_TYPES, isHouse } from './building';
 import { finish } from './design/assemble';
@@ -17,6 +16,8 @@ type Item = Parameters<typeof layBand>[0][number];
 interface Bands { core: Item[]; front: Item[]; rear: Item[]; left: Item[]; right: Item[]; lobby: string }
 /** A wing shorter than this is a bump, not a wing; a court narrower than this is a light well (m). */
 const WING_M = 6, COURT_M = 7;
+/** A rectangle `la` along a band running `dir` and `lb` across it. */
+const rect = (dir: 'x' | 'y', a: number, b: number, la: number, lb: number): Rect => (dir === 'x' ? { x: a, y: b, w: la, d: lb } : { x: b, y: a, w: lb, d: la });
 
 export function courtPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, form: 'l' | 'u', mirror = false): Design | null {
   const info = BUILDING_TYPES[brief.type];
@@ -81,18 +82,19 @@ export function courtPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig, for
     const put = (kind: RoomKind, name: string, block: string, r: Rect) => rooms.push({ kind, name, storey: s, block, ...roundRect(flip(r)) });
     /** The hall beside a band, cut where a lounge of that band reaches across it. */
     const halls = (name: string, block: string, dir: 'x' | 'y', at: number, from: number, to: number, cuts: [number, number][]) => {
-      let a = from; for (const [x, w] of [...cuts, [to, 0] as [number, number]]) { if (x - a > 0.3) put('corridor', name, block, dir === 'x' ? { x: a, y: at, w: r2(x - a), d: c } : { x: at, y: a, w: c, d: r2(x - a) }); a = r2(x + w); }
+      let a = from; for (const [x, w] of [...cuts, [to, 0] as [number, number]]) { if (x - a > 0.3) put('corridor', name, block, rect(dir, a, at, r2(x - a), c)); a = r2(x + w); }
     };
     const band = (items: Item[], block: string, dir: 'x' | 'y', at: number, from: number, length: number, end: 'start' | 'end') => {
       const cuts: [number, number][] = [];
       for (const x of layBand(items, { a: from, b: at, la: r2(length), lb: D }, end, cfg, P.filler)) {
-        if (x.item.name === pause) { cuts.push([x.r.a, x.r.la]); const b = end === 'end' ? x.r.b : r2(x.r.b - c), w = r2(x.r.lb + c); put('lobby', pause, block, dir === 'x' ? { x: x.r.a, y: b, w: x.r.la, d: w } : { x: b, y: x.r.a, w, d: x.r.la }); continue; }
-        put(x.item.kind, x.item.name, block, dir === 'x' ? { x: x.r.a, y: x.r.b, w: x.r.la, d: x.r.lb } : { x: x.r.b, y: x.r.a, w: x.r.lb, d: x.r.la });
-        if (x.ensuite) put('ensuite', `${x.item.name} ensuite`, block, dir === 'x' ? { x: x.ensuite.a, y: x.ensuite.b, w: x.ensuite.la, d: x.ensuite.lb } : { x: x.ensuite.b, y: x.ensuite.a, w: x.ensuite.lb, d: x.ensuite.la });
+        const { a, b, la, lb } = x.r;
+        if (x.item.name === pause) { cuts.push([a, la]); put('lobby', pause, block, rect(dir, a, end === 'end' ? b : r2(b - c), la, r2(lb + c))); continue; }
+        put(x.item.kind, x.item.name, block, rect(dir, a, b, la, lb));
+        if (x.ensuite) put('ensuite', `${x.item.name} ensuite`, block, rect(dir, x.ensuite.a, x.ensuite.b, x.ensuite.la, x.ensuite.lb));
       }
       return cuts;
     };
-    const hall = s === 0 ? P.corridorNames[0] : P.corridorNames[1]; const xh = r2(x0 + D), end = r2(xr + (u ? c : 0));
+    const hall = P.corridorNames[s ? 1 : 0]; const xh = r2(x0 + D), end = r2(xr + (u ? c : 0));
     put('lobby', f.lobby, 'b1', { x: xh, y: fy0, w: Wl, d: r2(D + c) });
     band(f.core, 'b1', 'y', x0, fy0, T, 'end');
     halls(hall, 'b1', 'x', r2(fy0 + D), r2(xh + Wl), end, band(f.front, 'b1', 'x', fy0, r2(xh + Wl), end - xh - Wl, 'end'));

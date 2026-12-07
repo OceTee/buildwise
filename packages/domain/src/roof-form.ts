@@ -1,18 +1,16 @@
 /**
- * The shape a hipped roof really takes over a house of several wings: one roof over the whole outline, with valleys
- * where wings meet, instead of a roof per wing poking through the next. Every wing that touches another of the same
- * height is joined, the outline is pushed out by the overhang, and the roof rises from its edge at one pitch. Over a
- * right-angled outline that is the upper surface of a hip over each of its largest rectangles.
- *
- * For pictures: quantities keep the wing-by-wing planes of `roofParts`.
+ * A hipped roof over a house of several wings as built: one roof over the joined outline of wings of one height
+ * (pushed out by the overhang), with valleys where they meet: the upper surface of a hip over each largest rectangle.
+ * For pictures only: quantities keep the wing-by-wing planes of `roofParts`.
  */
 import { roofParts, roofPitchDeg, roofPlanes, type Block, type Design, type Rect, type RoofPlane } from './design';
+import { r3 } from './num';
 import { liftOfBlock } from './shape';
 
 export interface RoofEave { x0: number; y0: number; x1: number; y1: number; z: number; /** Outward direction in plan. */ nx: number; ny: number }
 export interface RoofForm { planes: RoofPlane[]; eaves: RoofEave[]; soffits: (Rect & { z: number })[]; topM: number }
 
-const uniq = (v: number[]) => [...new Set(v.map((x) => Math.round(x * 1000) / 1000))].sort((a, b) => a - b);
+const uniq = (v: number[]) => [...new Set(v.map(r3))].sort((a, b) => a - b);
 
 function hip(r: { x0: number; x1: number; y0: number; y1: number }, z: number, t: number): RoofPlane[] {
   const X = r.x1 - r.x0 >= r.y1 - r.y0;
@@ -47,8 +45,8 @@ export function roofForm(d: Design): RoofForm | null {
     const ys = uniq([...big.flatMap((r) => [r.y0, r.y1]), ...g.flatMap((b) => [b.y, b.y + b.d]), ...walls.flatMap((b) => [b.y, b.y + b.d])]);
     const nx = xs.length - 1, ny = ys.length - 1;
     const mid = (v: number[], i: number) => (v[i]! + v[i + 1]!) / 2;
-    const under = (x: number, y: number) => g.some((b) => x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.d);
-    const tall = (x: number, y: number) => walls.some((b) => x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.d);
+    const inside = (bs: Block[]) => (x: number, y: number) => bs.some((b) => x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.d);
+    const under = inside(g), tall = inside(walls);
     const on = Array.from({ length: nx }, (_, i) => Array.from({ length: ny }, (_, j) => { const x = mid(xs, i), y = mid(ys, j); return !tall(x, y) && big.some((r) => x > r.x0 && x < r.x1 && y > r.y0 && y < r.y1); }));
     const at = (i: number, j: number) => i >= 0 && j >= 0 && i < nx && j < ny && on[i]![j]!;
     // Every rectangle of cells that cannot grow on any side.

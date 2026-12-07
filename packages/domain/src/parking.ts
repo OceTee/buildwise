@@ -1,13 +1,10 @@
 /**
- * The parking generator (brief 5.9): any number of cars, in the position the person chose. A few cars stand in a row
- * by the gate and drive straight in; more get a proper car park of 90-degree bays on aisles, entered from the street,
- * with accessible bays, all sized from `config/buildability.json` (parking section, unverified).
- *
- * Plan metres, the street along y = 0. The caller passes the open ground to use (in front of the building, beside it,
- * behind it, or a separate court) and what must stay clear.
+ * The parking generator (brief 5.9): a few cars stand in a row by the gate; more get a car park of 90-degree bays on
+ * aisles with accessible bays, sized from `config/buildability.json` (unverified). Plan metres, the street along y = 0.
  */
 import { bval } from './buildability';
 import type { Rect } from './design';
+import { r2 } from './num';
 
 export type ParkingPosition = 'auto' | 'front' | 'side' | 'back' | 'under' | 'court';
 export const PARKING_POSITIONS: { key: ParkingPosition; label: string }[] = [
@@ -24,7 +21,6 @@ export interface ParkingLayout {
   accessible: number;
 }
 
-const r2 = (n: number) => Math.round(n * 100) / 100;
 const clear = (a: Rect, b: Rect, gap: number) => a.x + a.w + gap <= b.x + 1e-6 || b.x + b.w + gap <= a.x + 1e-6 || a.y + a.d + gap <= b.y + 1e-6 || b.y + b.d + gap <= a.y + 1e-6;
 
 /** Accessible bays a car park of `n` should have. */
@@ -44,20 +40,15 @@ function rowAtStreet(area: Rect, count: number, bayW: number, bayL: number, gap:
   return out;
 }
 
-/**
- * A car park in `area`: a cross aisle along the street edge where cars come in, and aisles running back from it with
- * bays on both sides (single-sided where only that fits). Fills up to `count` bays.
- */
+/** A car park of up to `count` bays: a cross aisle along the street edge, and aisles running back with bays either side. */
 function carPark(area: Rect, count: number, avoid: Rect[]): ParkingLayout {
   const bw = bval('parking', 'bayWidthM'), bl = bval('parking', 'bayLengthM'), aw = bval('parking', 'aisleWidthM');
   const bays: Rect[] = []; const aisles: Rect[] = [];
   const twoWay = count > 20;
   const entranceW = twoWay ? bval('parking', 'twoWayEntranceWidthM') : Math.max(bval('parking', 'drivewayWidthM'), aw / 2);
-  // The cross aisle along the street side.
-  const cross: Rect = { x: area.x, y: area.y, w: area.w, d: aw };
   if (area.d < aw + bl || area.w < bl + aw) return { bays, aisles, entrance: null, accessible: 0 };
-  aisles.push(cross);
-  // Bays facing the cross aisle along the far side of the street edge are skipped: the cross aisle is the way in.
+  // The cross aisle along the street side is the way in: no bays face it.
+  aisles.push({ x: area.x, y: area.y, w: area.w, d: aw });
   const y0 = area.y + aw, depth = area.y + area.d - y0;
   // Modules across the width: bay | aisle | bay (16 m), or bay | aisle (11 m) at the end.
   let x = area.x;
@@ -81,15 +72,12 @@ function carPark(area: Rect, count: number, avoid: Rect[]): ParkingLayout {
   return { bays, aisles, entrance, accessible: accessibleBays(bays.length) };
 }
 
-/**
- * Lays out `count` cars in `area` (open ground in plan metres, the street side at its smaller y). Up to four cars that
- * fit in one row by the street drive straight in; more get a car park with aisles.
- */
+/** Lays out `count` cars on open ground (street side at its smaller y): up to four in a row by the street, else a car park. */
 export function layoutParking(area: Rect, count: number, avoid: Rect[] = [], homeBay: { widthM: number; depthM: number } = { widthM: 3, depthM: 5.5 }): ParkingLayout {
   if (count <= 0 || area.w <= 0 || area.d <= 0) return { bays: [], aisles: [], entrance: null, accessible: 0 };
   if (count <= 4) {
     const row = rowAtStreet(area, count, homeBay.widthM, homeBay.depthM, 0.3, avoid);
-    if (row.length >= count) return { bays: row, aisles: [], entrance: row.length ? { x: row[0]!.x, y: 0, w: r2(row[row.length - 1]!.x + homeBay.widthM - row[0]!.x), d: r2(Math.max(0.3, area.y)) } : null, accessible: 0 };
+    if (row.length >= count) return { bays: row, aisles: [], entrance: row.length ? { x: row[0]!.x, y: 0, w: r2(row.at(-1)!.x + homeBay.widthM - row[0]!.x), d: r2(Math.max(0.3, area.y)) } : null, accessible: 0 };
   }
   const park = carPark(area, count, avoid);
   // A car park that fits fewer than a row by the street would: the row wins.
@@ -103,7 +91,6 @@ export function parkingDepthFor(count: number, width: number, homeBay: { widthM:
   const perRow = Math.floor((width + 0.3) / (homeBay.widthM + 0.3));
   if (count <= 4 && perRow >= count) return homeBay.depthM + 0.5;
   const bw = bval('parking', 'bayWidthM'), bl = bval('parking', 'bayLengthM'), aw = bval('parking', 'aisleWidthM');
-  const modules = Math.max(1, Math.floor((width + 1e-6) / (2 * bl + aw)));
-  const perBayRow = modules * 2; // bays across one bay-width of depth
+  const perBayRow = Math.max(1, Math.floor((width + 1e-6) / (2 * bl + aw))) * 2; // bays across one bay-width of depth
   return r2(aw + Math.ceil(count / perBayRow) * bw + 0.5);
 }

@@ -1,7 +1,4 @@
-/**
- * How long a flat's outside wall must be: the rooms along it and the least width each needs. Shared by the flat
- * planner (flats.ts) and the building programme, kept apart from the planner so the programme does not load it.
- */
+/** How long a flat's outside wall must be (shared by flats.ts and the programme, which must not load the planner). */
 import type { DesignBrief, RoomKind } from './design/types';
 import { roomCount } from './home-rooms';
 import { r2 } from './num';
@@ -10,7 +7,7 @@ export type FlatBrief = Pick<DesignBrief, 'bedrooms' | 'study' | 'store' | 'feat
 export interface Piece { kind: RoomKind; name: string; w: number }
 
 export const HALL = 1.2, ENTRY = 1.4, PAST = 1.35;
-/** A bedroom with its own bathroom keeps the outside wall; its ensuite (so deep) and a recess with its door (so wide) stand behind it, by the hall (m). */
+/** An ensuite bedroom keeps the outside wall; its ensuite (`depth`) and door recess (`recess` wide) stand behind it by the hall (m). */
 export const SUITE = { depth: 1.9, recess: 1.2, bed: 3.2, master: 3.9, study: 2.4 };
 
 /** The rooms of a flat with the least width each needs along the wall. */
@@ -22,7 +19,7 @@ export function piecesOf(b: FlatBrief) {
     ...Array.from({ length: beds - 1 }, (_, i): Piece => ({ kind: 'bedroom', name: `Bedroom ${i + 2}`, w: own ? SUITE.bed : 2.75 })),
   ];
   const master: Piece = { kind: 'master', name: 'Master bedroom', w: own ? SUITE.master : 3.2 };
-  // Three rooms or more besides the master: the living room stands in the middle with a short hall each side, not one long hall of doors.
+  // Three rooms or more besides the master: the living room stands in the middle with a short hall each side.
   const left = lit.length >= 3 ? lit.splice(0, Math.ceil(lit.length / 2)) : [];
   const sharing = own ? 0 : beds - (b.ensuite ? 1 : 0); const baths = sharing > 0 ? Math.max(left.length ? 2 : 1, Math.ceil(sharing / 3)) : 0;
   const wet: Piece[] = [
