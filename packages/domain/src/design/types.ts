@@ -87,6 +87,14 @@ export interface MaterialFactors {
   paint: { m2PerLitre: { internal: number; external: number }; coats: number; bucketLitres: number };
 }
 
+/** Room rules as [target m², minimum m², minimum width m]. */
+const ruled = (t: Record<RuledKind, [number, number, number]>) =>
+  Object.fromEntries(Object.entries(t).map(([k, [targetM2, minM2, minDimM]]) => [k, { targetM2, minM2, minDimM }])) as Record<RuledKind, RoomRule>;
+
+/** Swatches as [label, hex]. */
+const labelled = <K extends string>(t: Record<K, [string, string]>) =>
+  Object.fromEntries(Object.entries<[string, string]>(t).map(([k, [label, hex]]) => [k, { label, hex }])) as Record<K, { label: string; hex: string }>;
+
 /** [Proposed] defaults. Real values come from the market's building code, confirmed by a registered architect. */
 export const DEFAULT_DESIGN_CONFIG: DesignConfig = {
   setbacksM: { front: 3, side: 1.5, rear: 1.5 },
@@ -99,44 +107,15 @@ export const DEFAULT_DESIGN_CONFIG: DesignConfig = {
   minCeilingM: 2.7,
   slabM: 0.15,
   wallM: { external: 0.225, internal: 0.15 },
-  rooms: {
-    living: { targetM2: 20, minM2: 13, minDimM: 3.0 },
-    dining: { targetM2: 10, minM2: 7, minDimM: 2.4 },
-    kitchen: { targetM2: 10, minM2: 6.5, minDimM: 2.1 },
-    'living-kitchen': { targetM2: 32, minM2: 20, minDimM: 3.0 },
-    lounge: { targetM2: 12, minM2: 7, minDimM: 2.4 },
-    master: { targetM2: 15, minM2: 11, minDimM: 3.0 },
-    bedroom: { targetM2: 11, minM2: 8, minDimM: 2.7 },
-    study: { targetM2: 8, minM2: 6, minDimM: 2.1 },
-    bathroom: { targetM2: 4.2, minM2: 3, minDimM: 1.5 },
-    ensuite: { targetM2: 3.6, minM2: 2.8, minDimM: 1.5 },
-    wc: { targetM2: 1.8, minM2: 1.2, minDimM: 1.0 },
-    store: { targetM2: 2.5, minM2: 1.5, minDimM: 1.0 },
-    gym: { targetM2: 14, minM2: 9, minDimM: 2.7 },
-    gaming: { targetM2: 14, minM2: 9, minDimM: 2.7 },
-    cinema: { targetM2: 18, minM2: 12, minDimM: 3.0 },
-    laundry: { targetM2: 5, minM2: 3.5, minDimM: 1.8 },
-    prayer: { targetM2: 8, minM2: 5, minDimM: 2.1 },
-    lobby: { targetM2: 24, minM2: 4, minDimM: 1.8 },
-    toilets: { targetM2: 12, minM2: 5, minDimM: 1.8 },
-    plant: { targetM2: 8, minM2: 4, minDimM: 1.8 },
-    office: { targetM2: 12, minM2: 7, minDimM: 2.4 },
-    'open-office': { targetM2: 90, minM2: 25, minDimM: 4.0 },
-    meeting: { targetM2: 18, minM2: 10, minDimM: 3.0 },
-    shop: { targetM2: 20, minM2: 10, minDimM: 2.7 },
-    flat: { targetM2: 70, minM2: 30, minDimM: 4.5 },
-    'guest-room': { targetM2: 24, minM2: 16, minDimM: 3.2 },
-    restaurant: { targetM2: 60, minM2: 25, minDimM: 4.0 },
-    hall: { targetM2: 300, minM2: 60, minDimM: 8.0 },
-    stage: { targetM2: 40, minM2: 15, minDimM: 3.0 },
-    classroom: { targetM2: 56, minM2: 40, minDimM: 6.0 },
-    library: { targetM2: 50, minM2: 25, minDimM: 4.0 },
-    lab: { targetM2: 56, minM2: 30, minDimM: 5.0 },
-    consult: { targetM2: 14, minM2: 9, minDimM: 3.0 },
-    ward: { targetM2: 30, minM2: 16, minDimM: 3.6 },
-    warehouse: { targetM2: 400, minM2: 60, minDimM: 8.0 },
-    loading: { targetM2: 30, minM2: 15, minDimM: 4.0 },
-  },
+  rooms: ruled({
+    living: [20, 13, 3.0], dining: [10, 7, 2.4], kitchen: [10, 6.5, 2.1], 'living-kitchen': [32, 20, 3.0], lounge: [12, 7, 2.4],
+    master: [15, 11, 3.0], bedroom: [11, 8, 2.7], study: [8, 6, 2.1], bathroom: [4.2, 3, 1.5], ensuite: [3.6, 2.8, 1.5], wc: [1.8, 1.2, 1.0],
+    store: [2.5, 1.5, 1.0], gym: [14, 9, 2.7], gaming: [14, 9, 2.7], cinema: [18, 12, 3.0], laundry: [5, 3.5, 1.8], prayer: [8, 5, 2.1],
+    lobby: [24, 4, 1.8], toilets: [12, 5, 1.8], plant: [8, 4, 1.8], office: [12, 7, 2.4], 'open-office': [90, 25, 4.0], meeting: [18, 10, 3.0],
+    shop: [20, 10, 2.7], flat: [70, 30, 4.5], 'guest-room': [24, 16, 3.2], restaurant: [60, 25, 4.0], hall: [300, 60, 8.0], stage: [40, 15, 3.0],
+    classroom: [56, 40, 6.0], library: [50, 25, 4.0], lab: [56, 30, 5.0], consult: [14, 9, 3.0], ward: [30, 16, 3.6], warehouse: [400, 60, 8.0],
+    loading: [30, 15, 4.0],
+  }),
   corridorM: 1.2,
   minCorridorM: 1.0,
   minBandM: 3.6,
@@ -263,15 +242,11 @@ export const ROOF_FINISHES: Record<RoofFinish, RoofFinishInfo> = {
   },
 };
 
-export const ROOF_COLOURS: Record<Exclude<RoofColour, 'auto'>, { label: string; hex: string }> = {
-  charcoal: { label: 'Charcoal', hex: '#3f3f46' },
-  'brick-red': { label: 'Brick red', hex: '#9a3b1f' },
-  terracotta: { label: 'Terracotta', hex: '#c2622d' },
-  'forest-green': { label: 'Forest green', hex: '#3f6b4f' },
-  'ocean-blue': { label: 'Ocean blue', hex: '#2f5d8a' },
-  'coffee-brown': { label: 'Coffee brown', hex: '#5b3a29' },
-  silver: { label: 'Silver', hex: '#a8adb3' },
-};
+export const ROOF_COLOURS: Record<Exclude<RoofColour, 'auto'>, { label: string; hex: string }> = labelled({
+  charcoal: ['Charcoal', '#3f3f46'], 'brick-red': ['Brick red', '#9a3b1f'], terracotta: ['Terracotta', '#c2622d'],
+  'forest-green': ['Forest green', '#3f6b4f'], 'ocean-blue': ['Ocean blue', '#2f5d8a'], 'coffee-brown': ['Coffee brown', '#5b3a29'],
+  silver: ['Silver', '#a8adb3'],
+});
 export const STYLE_COLOUR: Record<DesignBrief['style'], Exclude<RoofColour, 'auto'>> = { modern: 'charcoal', classic: 'brick-red', tropical: 'forest-green' };
 
 export function roofHex(b: Pick<DesignBrief, 'roofColour' | 'style'>): string {
@@ -298,19 +273,12 @@ export interface ArchElement {
   label?: string;
 }
 export interface BlockFinish { block: string; walls: MaterialKey; base?: MaterialKey; accent?: MaterialKey }
-export const MATERIALS: Record<MaterialKey, { label: string; hex: string }> = {
-  'render-white': { label: 'White render', hex: '#f3f0e8' },
-  'render-cream': { label: 'Cream render', hex: '#ece0c4' },
-  'render-sand': { label: 'Sand render', hex: '#d8c7a6' },
-  'render-grey': { label: 'Grey render', hex: '#b9b6b0' },
-  'render-charcoal': { label: 'Charcoal render', hex: '#45444a' },
-  stone: { label: 'Natural stone cladding', hex: '#a8977a' },
-  brick: { label: 'Facing brick', hex: '#9a4f34' },
-  timber: { label: 'Timber cladding', hex: '#8a5a37' },
-  concrete: { label: 'Fair-faced concrete', hex: '#9c9b96' },
-  'metal-dark': { label: 'Dark metal', hex: '#2f3033' },
-  'tile-terracotta': { label: 'Terracotta tiles', hex: '#c2622d' },
-};
+export const MATERIALS: Record<MaterialKey, { label: string; hex: string }> = labelled({
+  'render-white': ['White render', '#f3f0e8'], 'render-cream': ['Cream render', '#ece0c4'], 'render-sand': ['Sand render', '#d8c7a6'],
+  'render-grey': ['Grey render', '#b9b6b0'], 'render-charcoal': ['Charcoal render', '#45444a'], stone: ['Natural stone cladding', '#a8977a'],
+  brick: ['Facing brick', '#9a4f34'], timber: ['Timber cladding', '#8a5a37'], concrete: ['Fair-faced concrete', '#9c9b96'],
+  'metal-dark': ['Dark metal', '#2f3033'], 'tile-terracotta': ['Terracotta tiles', '#c2622d'],
+});
 
 /** A rectangular mass: the house is one or more wings; an outbuilding (boys' quarters) a separate single-storey block. */
 export interface Block extends Rect { id: string; name: string; kind: 'house' | 'outbuilding'; storeys: number; ridge: 'x' | 'y' }
