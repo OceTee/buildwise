@@ -195,7 +195,8 @@ export function lPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig): Design
   const pub = front.filter((i) => !isWc(i))
     .map((i) => (i.kind === 'living' || i.kind === 'living-kitchen' ? { ...i, minDim: Math.max(i.minDim, r2(D + c + 0.3)) } : i));
   // The master at the far end of the bedroom wing: the quietest spot.
-  const bands0 = balance({ front: [...front.filter(isWc), ...rear.filter((i) => i.kind !== 'master'), ...rear.filter((i) => i.kind === 'master')], rear: [] }, D, D);
+  const priv = [...front.filter(isWc), ...rear.filter((i) => i.kind !== 'master'), ...rear.filter((i) => i.kind === 'master')];
+  const bands0 = balance({ front: priv, rear: [] }, D, D);
   const atStart = pub[0]?.kind;
   // A WC that would have to sit against the living rooms moves to the other band.
   if (atStart && affinity(atStart, 'wc') < 0 && bands0.front.filter((i) => !i.withEnsuite).length < 2) {
@@ -213,7 +214,9 @@ export function lPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig): Design
   const bedBlock = wing('b2', 'Bedroom wing', { x: x0, y: fy0 + Dp, w: Wb, d: Lb }, 'y');
   const rooms: Placed[] = [];
   const put = (kind: RoomKind, name: string, { id }: Block, r: Rect) => rooms.push({ kind, name, storey: 0, block: id, ...roundRect(r) });
-  for (const x of layBand(pub, { a: x0, b: fy0, la: Lp, lb: Dp }, 'end', cfg)) put(x.item.kind, x.item.name, pubBlock, { x: x.r.a, y: x.r.b, w: x.r.la, d: x.r.lb });
+  for (const x of layBand(pub, { a: x0, b: fy0, la: Lp, lb: Dp }, 'end', cfg)) {
+    put(x.item.kind, x.item.name, pubBlock, { x: x.r.a, y: x.r.b, w: x.r.la, d: x.r.lb });
+  }
   const along = (r: Local): Rect => ({ x: r.b, y: r.a, w: r.lb, d: r.la });
   const y1 = r3(fy0 + Dp);
   const putBand = (items: Item[], b: number, side: 'start' | 'end') => {
@@ -226,6 +229,7 @@ export function lPlan(plot: Plot, brief: DesignBrief, cfg: DesignConfig): Design
   put('corridor', 'Hallway', bedBlock, { x: x0 + D, y: y1, w: c, d: Lb });
   putBand(bands.rear, r3(x0 + D + c), 'start');
   return finish(plot, brief, cfg, envelope, {
-    key: 'l-plan', name: 'L-plan', typology: 'l-plan', blurb: 'Living rooms across the front and the bedrooms in their own wing behind, around a private garden.',
+    key: 'l-plan', name: 'L-plan', typology: 'l-plan',
+    blurb: 'Living rooms across the front and the bedrooms in their own wing behind, around a private garden.',
   }, [pubBlock, bedBlock], rooms);
 }

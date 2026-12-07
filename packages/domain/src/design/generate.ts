@@ -135,7 +135,8 @@ export function directionalCandidates(plot: Plot, briefIn: Partial<DesignBrief>,
   const brief = normaliseBrief(briefIn);
   if (!isHouse(brief.type)) return [];
   if (direction.form === 'side-garden') return [false, true].flatMap((mirror) => narrowPlan(plot, brief, cfg, mirror) ?? []);
-  const base = direction.form === 'entry-court' ? ENTRY_COURT_VARIANT : HUB_VARIANTS[direction.form === 'garden-wing' ? 1 : direction.form === 'pavilion' ? 2 : 3]!;
+  const base = direction.form === 'entry-court' ? ENTRY_COURT_VARIANT
+    : HUB_VARIANTS[direction.form === 'garden-wing' ? 1 : direction.form === 'pavilion' ? 2 : 3]!;
   const widths = direction.emphasis === 'host' ? [5.7, 5.4, base.livingW] : [base.livingW, 4.5, 5.1];
   return [...new Set(widths)].flatMap((livingW, i) => {
     const design = hubPlan(plot, brief, cfg, { ...base, livingW, key: `${base.key}-guided-${i}`,
