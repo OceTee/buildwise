@@ -1,11 +1,7 @@
 import type { MarketPack } from './market';
 import { DAY_MS } from './num';
 
-/**
- * Projects, intake, readiness, roles and indicative ranges (spec §7, §10.1; MVP spec §4.1, §4.3).
- * Everything market- or class-specific lives in `ProjectConfig` inside the market pack; values there are
- * [Proposed] and illustrative until validated in R0.
- */
+/** Projects, intake, readiness, roles and indicative ranges (spec §7, §10.1; MVP §4.1, §4.3); values in the pack's `ProjectConfig`. */
 
 export interface ProjectClassDef { code: string; label: string; maxFloors: number; enabled: boolean; requiresStructuralBeyondFloors?: number }
 export interface Benchmark {
@@ -41,7 +37,7 @@ export interface ProjectConfig {
   staffAccessHours: number;
 }
 
-// ---------------------------------------------------------------- roles and policy (§7.2, §7.5)
+// Roles and policy (§7.2, §7.5).
 export const PROJECT_ROLES = ['owner', 'manager', 'collaborator', 'viewer', 'reviewer'] as const;
 export type ProjectRole = (typeof PROJECT_ROLES)[number];
 
@@ -52,9 +48,8 @@ export type ProjectAction =
   | 'estimate.read' | 'estimate.edit_client' | 'estimate.request_review' | 'estimate.accept' | 'estimate.review'
   | 'payments.read' | 'payments.record'
   | 'rfq.read' | 'rfq.manage' | 'rfq.award'
-  // R3 fulfilment: book deliveries, record proof of delivery, inspect, return; approve invoice variances (§10.4 steps 8–9).
+  // §10.4 steps 8–9, then §9.6, §13.1.5.
   | 'order.manage' | 'invoice.approve'
-  // R3 last slice: approve a priced variation, keep the client's supplier lists (§9.6, §13.1.5).
   | 'variation.approve' | 'suppliers.manage';
 
 const MATRIX: Record<ProjectRole, ProjectAction[]> = {
@@ -62,23 +57,21 @@ const MATRIX: Record<ProjectRole, ProjectAction[]> = {
   manager: ['project.read', 'project.edit', 'members.read', 'members.manage', 'documents.read', 'documents.upload', 'documents.set_status', 'rfi.read', 'rfi.create', 'rfi.respond', 'estimate.read', 'estimate.edit_client', 'estimate.request_review', 'payments.read', 'payments.record', 'rfq.read', 'rfq.manage', 'order.manage', 'suppliers.manage'],
   collaborator: ['project.read', 'members.read', 'documents.read', 'documents.upload', 'rfi.read', 'rfi.create', 'rfi.respond', 'estimate.read', 'estimate.edit_client', 'payments.read', 'rfq.read'],
   viewer: ['project.read', 'members.read', 'documents.read', 'rfi.read', 'estimate.read', 'rfq.read'],
-  // Reviewers see the documents and estimate scope they need, not payments or membership management (§7.3).
+  // No payments or membership for reviewers (§7.3).
   reviewer: ['project.read', 'documents.read', 'rfi.read', 'rfi.create', 'rfi.respond', 'estimate.read', 'estimate.review', 'rfq.read'],
 };
 
-/** The central policy decision point for project resources. Callers return 404 on false (§7.5). */
-export function can(role: ProjectRole | null | undefined, action: ProjectAction): boolean {
-  return !!role && MATRIX[role].includes(action);
-}
+/** The policy decision point for project resources; callers answer 404 on false (§7.5). */
+export const can = (role: ProjectRole | null | undefined, action: ProjectAction) => !!role && MATRIX[role].includes(action);
 export const roleActions = (role: ProjectRole) => [...MATRIX[role]];
-/** Roles a member with `members.manage` may grant. Only the owner can make another manager. */
+/** Roles a member with `members.manage` may grant; only the owner makes managers. */
 export function grantableRoles(by: ProjectRole): ProjectRole[] {
   if (by === 'owner') return ['manager', 'collaborator', 'viewer'];
   if (by === 'manager') return ['collaborator', 'viewer'];
   return [];
 }
 
-// ---------------------------------------------------------------- intake (§10.1, MVP §10 "Project intake")
+// Intake (§10.1).
 export interface Brief {
   name?: string | null;
   buildingUse?: string | null;
@@ -104,10 +97,8 @@ const INTAKE: [keyof Brief, string, RequiredFor][] = [
   ['siteStatus', 'Site status', 'review'], ['designStage', 'Design stage', 'review'],
 ];
 
-/** Fields still missing, in the order the client should answer them. "Not sure" answers count as missing but are allowed. */
-export function intakeMissing(b: Brief): { field: keyof Brief; label: string; requiredFor: RequiredFor }[] {
-  return INTAKE.filter(([field]) => !b[field]).map(([field, label, requiredFor]) => ({ field, label, requiredFor }));
-}
+/** Fields still missing, in answering order ("not sure" counts as missing but is allowed). */
+export const intakeMissing = (b: Brief) => INTAKE.filter(([field]) => !b[field]).map(([field, label, requiredFor]) => ({ field, label, requiredFor }));
 
 export function classFor(b: Brief, cfg: ProjectConfig): ProjectClassDef | null {
   const use = cfg.buildingUses.find((u) => u.code === b.buildingUse);
@@ -119,10 +110,7 @@ export function classFor(b: Brief, cfg: ProjectConfig): ProjectClassDef | null {
 export type ReadinessOutcome = 'can_proceed' | 'needs_professional' | 'cannot_estimate';
 export interface ReadinessItem { code: string; label: string; status: 'ok' | 'missing' | 'attention'; detail: string }
 
-/**
- * The readiness checklist and its outcome (§10.1 steps 4–5). It never verifies title, permits or engineering;
- * it only says whether an estimate can responsibly be prepared and who should be involved.
- */
+/** Readiness (§10.1 steps 4–5): whether an estimate can responsibly be prepared; never verifies title, permits or engineering. */
 export function readiness(b: Brief, docs: { drawingCount: number; disciplines: string[] }, cfg: ProjectConfig): { outcome: ReadinessOutcome; items: ReadinessItem[]; explanation: string } {
   const items: ReadinessItem[] = [];
   const add = (code: string, label: string, status: ReadinessItem['status'], detail: string) => items.push({ code, label, status, detail });
@@ -141,15 +129,13 @@ export function readiness(b: Brief, docs: { drawingCount: number; disciplines: s
   }
   if (b.hasGeotechnical) add('ground', 'Ground investigation', 'ok', 'Available');
   else add('ground', 'Ground investigation', 'attention', 'Foundations are priced as a provisional sum until a ground investigation is available.');
-
   if (!cls) return { outcome: 'cannot_estimate', items, explanation: 'We cannot estimate this type of project responsibly yet.' };
-  if (items.some((i) => i.status === 'missing' && ['design', 'drawings', 'structural'].includes(i.code)) || stage?.measurable === false) {
+  if (items.some((i) => i.status === 'missing' && ['design', 'drawings', 'structural'].includes(i.code)) || stage?.measurable === false)
     return { outcome: 'needs_professional', items, explanation: 'An indicative range is available, but a reviewed estimate needs measurable drawings. A designer or engineer may need to complete them first.' };
-  }
   return { outcome: 'can_proceed', items, explanation: 'You can request a professionally reviewed estimate.' };
 }
 
-// ---------------------------------------------------------------- indicative range (§10.1 step 3, MVP §4.3)
+// Indicative range (§10.1 step 3, MVP §4.3).
 export type IndicativeResult =
   | { ok: true; lowMinor: bigint; highMinor: bigint; perM2: { lowMinor: number; highMinor: number }; contingencyPct: number; benchmark: Benchmark; areaM2: string; classLabel: string }
   | { ok: false; reason: 'missing_inputs' | 'unsupported_class' | 'not_enough_local_data'; message: string; missing?: string[] };
@@ -160,19 +146,18 @@ export function indicativeRange(b: Brief, pack: Pick<MarketPack, 'projects'>, no
   if (missing.length) return { ok: false, reason: 'missing_inputs', message: 'Answer these to see a range.', missing };
   const cls = classFor(b, cfg);
   if (!cls) return { ok: false, reason: 'unsupported_class', message: 'We do not have benchmarks for this type of building.' };
-  const maxAge = cfg.benchmarkMaxAgeDays * DAY_MS;
-  const bm = cfg.benchmarks.find((x) => x.classCode === cls.code && x.regionCode === b.regionCode && x.finishBand === b.finishBand && now.getTime() - new Date(x.observedAt).getTime() <= maxAge);
+  const bm = cfg.benchmarks.find((x) => x.classCode === cls.code && x.regionCode === b.regionCode && x.finishBand === b.finishBand
+    && now.getTime() - new Date(x.observedAt).getTime() <= cfg.benchmarkMaxAgeDays * DAY_MS);
   if (!bm) return { ok: false, reason: 'not_enough_local_data', message: 'Not enough local data to give a range for this location and finish level. You can still request a reviewed estimate.' };
   const area = Number(b.grossFloorAreaM2);
   if (!(area > 0)) return { ok: false, reason: 'missing_inputs', message: 'Enter the approximate floor area.', missing: ['Approximate floor area'] };
-  const c = 1 + cfg.indicativeContingencyPct / 100;
   // Rounded to a coarse step so the range never looks more precise than it is.
   const step = 100_000n * 100n;
   const round = (v: number) => (BigInt(Math.round(v)) / step) * step;
   return {
     ok: true,
     lowMinor: round(bm.lowPerM2Minor * area),
-    highMinor: round(bm.highPerM2Minor * area * c) + step,
+    highMinor: round(bm.highPerM2Minor * area * (1 + cfg.indicativeContingencyPct / 100)) + step,
     perM2: { lowMinor: bm.lowPerM2Minor, highMinor: bm.highPerM2Minor },
     contingencyPct: cfg.indicativeContingencyPct, benchmark: bm, areaM2: String(area), classLabel: cls.label,
   };
