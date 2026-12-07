@@ -4,22 +4,21 @@ import { DAY_MS, failing } from './num';
 import type { OrderCommand, OrderState } from './procurement';
 
 /**
- * Milestones and variations against an award, last slice of Release 3 (spec §9.5 milestone, §9.6 variation, §10.5
- * step 6–7, §14.1). Every award (a supply order or a tender contract) can carry payment milestones; a priced
- * variation changes scope, cost and time, is proposed by either side and decided by the client, and an approved one
- * creates a new award revision. Payments stay record-only. Values come from `ContractsConfig`.
+ * Milestones and variations against an award, R3 slice 4 (spec §9.5, §9.6, §10.5 steps 6–7, §14.1). Any award can carry
+ * payment milestones; a priced variation is proposed by either side, decided by the client, and an approved one creates
+ * a new award revision. Payments stay record-only.
  */
 
 export interface ContractsConfig {
   maxMilestones: number;
-  /** Most days a single variation may add to (or take off) the programme. */
+  /** Most days one variation may add to or take off the programme. */
   maxTimeImpactDays: number;
-  /** An omission may not take the contract value below this share of the original (guards against typos). */
+  /** An omission may not take the value below this share of the original (guards against typos). */
   minValueSharePct: number;
 }
 export const DEFAULT_CONTRACTS_CONFIG: ContractsConfig = { maxMilestones: 20, maxTimeImpactDays: 365, minValueSharePct: 10 };
 
-// ---------------------------------------------------------------- milestones (§9.5)
+// ---- milestones (§9.5)
 export const MILESTONE_STATES = ['not_started', 'ready', 'in_progress', 'awaiting_client', 'complete', 'blocked', 'disputed', 'cancelled'] as const;
 export type MilestoneState = (typeof MILESTONE_STATES)[number];
 export type MilestoneCommand = 'ready' | 'start' | 'claim' | 'accept' | 'reject' | 'block' | 'unblock' | 'dispute' | 'resolve' | 'cancel';
@@ -28,7 +27,7 @@ const ACTIVE: MilestoneState[] = ['not_started', 'ready', 'in_progress', 'awaiti
 export const milestoneMachine = defineMachine<MilestoneState, MilestoneCommand>('Milestone', MILESTONE_STATES, [
   ['ready', 'not_started', 'ready'],
   ['start', ['not_started', 'ready'], 'in_progress'],
-  // The provider says the milestone is done; only the client confirms it complete.
+  // The provider claims it done; only the client confirms it.
   ['claim', 'in_progress', 'awaiting_client'],
   ['accept', 'awaiting_client', 'complete'],
   ['reject', 'awaiting_client', 'in_progress'],
@@ -41,7 +40,7 @@ export const milestoneMachine = defineMachine<MilestoneState, MilestoneCommand>(
 export const MILESTONE_ACTOR: Record<MilestoneCommand, 'client' | 'provider' | 'either'> = {
   ready: 'client', start: 'provider', claim: 'provider', accept: 'client', reject: 'client', block: 'either', unblock: 'either', dispute: 'either', resolve: 'client', cancel: 'client',
 };
-/** Commands that need a reason (kept in the milestone's history). */
+/** Need a reason, kept in the history. */
 export const MILESTONE_NEEDS_REASON: MilestoneCommand[] = ['reject', 'block', 'dispute', 'cancel', 'resolve'];
 
 export interface MilestoneInput { title: string; amountMinor: bigint; dueDate: string | null }
@@ -54,7 +53,7 @@ export function milestoneProblems(m: MilestoneInput): string[] {
   return failing([[m.title.trim().length < 3, 'Name the milestone.'], [m.amountMinor <= 0n, 'Give the milestone an amount.']]);
 }
 
-/** Milestones never add up to more than the contract value (original award plus approved variations). */
+/** Milestones never add up to more than the contract value (award plus approved variations). */
 export function milestoneScheduleProblems(milestones: Pick<MilestoneRow, 'amountMinor' | 'state'>[], contractValueMinor: bigint, cfg: ContractsConfig): string[] {
   const live = liveOnes(milestones);
   return failing([
@@ -63,10 +62,10 @@ export function milestoneScheduleProblems(milestones: Pick<MilestoneRow, 'amount
   ]);
 }
 
-/** Retention held on a completed milestone: the award's retention share, rounded down to the minor unit. */
+/** Retention held on a completed milestone, rounded down to the minor unit. */
 export const retentionOf = (amountMinor: bigint, retentionPct: number) => (amountMinor * BigInt(Math.round(retentionPct * 100))) / 10_000n;
 
-/** What can still be recorded as paid against one milestone: complete milestones only, less retention and payments. */
+/** Still payable on a complete milestone, less retention and payments. */
 export function milestonePayable(m: Pick<MilestoneRow, 'amountMinor' | 'state' | 'paidMinor'>, retentionPct: number): bigint {
   return m.state === 'complete' ? max0(m.amountMinor - retentionOf(m.amountMinor, retentionPct) - m.paidMinor) : 0n;
 }
@@ -86,16 +85,13 @@ export function scheduleSummary(milestones: MilestoneRow[], contractValueMinor: 
 }
 
 /**
- * A tender contract is fulfilled by its milestones, not deliveries: the first completed milestone makes the order
- * partly fulfilled; it is fulfilled when every live milestone is complete and they cover the contract value.
+ * A tender contract is fulfilled by its milestones, not deliveries: partly after the first completed milestone, fully
+ * when every live milestone is complete and they cover the contract value.
  */
 export function contractFulfilmentCommand(order: OrderState, milestones: Pick<MilestoneRow, 'amountMinor' | 'state'>[], contractValueMinor: bigint): OrderCommand | null {
-  if (!['confirmed', 'partially_fulfilled'].includes(order)) return null;
-  const live = liveOnes(milestones);
-  const done = live.filter((m) => m.state === 'complete');
-  if (!done.length) return null;
-  if (amounts(live) >= contractValueMinor && done.length === live.length) return 'fulfil';
-  return order === 'confirmed' ? 'fulfil_part' : null;
+  const live = liveOnes(milestones), done = live.filter((m) => m.state === 'complete');
+  return !['confirmed', 'partially_fulfilled'].includes(order) || !done.length ? null
+    : amounts(live) >= contractValueMinor && done.length === live.length ? 'fulfil' : order === 'confirmed' ? 'fulfil_part' : null;
 }
 
 /** Why a contract cannot be closed yet. */
@@ -107,16 +103,16 @@ export function contractCloseBlockers(order: OrderState, milestones: Pick<Milest
   ]);
 }
 
-// ---------------------------------------------------------------- variations (§9.6)
+// ---- variations (§9.6)
 export const VARIATION_STATES = ['proposed', 'impact_assessed', 'under_review', 'approved', 'rejected', 'withdrawn', 'instructed', 'executed', 'valued'] as const;
 export type VariationState = (typeof VARIATION_STATES)[number];
 export type VariationCommand = 'assess' | 'submit' | 'return' | 'approve' | 'reject' | 'withdraw' | 'instruct' | 'execute' | 'value';
 
 export const variationMachine = defineMachine<VariationState, VariationCommand>('Variation', VARIATION_STATES, [
-  // The provider prices the change (cost and time); a priced proposal can be re-priced before review.
+  // The provider prices cost and time, and may re-price before review.
   ['assess', ['proposed', 'impact_assessed'], 'impact_assessed'],
   ['submit', 'impact_assessed', 'under_review'],
-  // The client sends it back for a new price (negotiation; every round is kept in the history).
+  // The client sends it back for a new price; every round stays in the history.
   ['return', 'under_review', 'proposed'],
   ['approve', 'under_review', 'approved'],
   ['reject', 'under_review', 'rejected'],
@@ -125,7 +121,7 @@ export const variationMachine = defineMachine<VariationState, VariationCommand>(
   ['execute', 'instructed', 'executed'],
   ['value', 'executed', 'valued'],
 ]);
-/** `proposer` means the side that proposed the variation. */
+/** `proposer`: the side that proposed it. */
 export const VARIATION_ACTOR: Record<VariationCommand, 'client' | 'provider' | 'either' | 'proposer'> = {
   assess: 'provider', submit: 'either', return: 'client', approve: 'client', reject: 'client', withdraw: 'proposer', instruct: 'client', execute: 'provider', value: 'client',
 };
@@ -134,7 +130,7 @@ export const OPEN_VARIATION_STATES: readonly VariationState[] = ['proposed', 'im
 export interface VariationLine { description: string; quantity: string; unit: string; rateMinor: bigint }
 export interface VariationInput { title: string; description: string; reason: string; costImpactMinor: bigint | null; timeImpactDays: number | null; lines: VariationLine[] }
 
-/** Lines (when given) price the variation: quantity × rate, summed. Omissions carry a negative quantity. */
+/** Sum of quantity × rate; omissions carry a negative quantity. */
 export function variationLinesTotal(lines: VariationLine[]): bigint {
   return sumMinor(lines, (l) => {
     const [w, f = ''] = l.quantity.replace(/^-/, '').split('.');
@@ -161,7 +157,7 @@ export interface AwardRevision { number: number; valueMinor: bigint; timeDays: n
 
 const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * DAY_MS).toISOString().slice(0, 10);
 
-/** The revision an approved variation creates: value and programme move by its impacts (§9.6). */
+/** The revision an approved variation creates (§9.6). */
 export function nextRevision(prev: AwardRevision, v: { id: string; title: string; costImpactMinor: bigint; timeImpactDays: number }): AwardRevision {
   return {
     number: prev.number + 1, valueMinor: prev.valueMinor + v.costImpactMinor, timeDays: prev.timeDays + v.timeImpactDays,
