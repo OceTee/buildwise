@@ -18,6 +18,7 @@ const grade = (x: number, strong: number, fair: number): ArchitectFinding['verdi
 
 export function architectReading(d: Design): ArchitectReading {
   const findings: ArchitectFinding[] = []; const moves: DesignMove[] = [];
+  const find = (aspect: ArchitectFinding['aspect'], verdict: ArchitectFinding['verdict'], text: string) => findings.push({ aspect, verdict, text });
   const house = isHouse(d.brief.type);
   const hab = d.rooms.filter((r) => HABITABLE.has(r.kind));
   const win = (r: Room) => d.openings.filter((o) => o.roomId === r.id && o.external && (o.kind === 'window' || o.headM - o.sillM > 1.9));
@@ -27,20 +28,20 @@ export function architectReading(d: Design): ArchitectReading {
 
   // Light: glass against floor, and how deep the light has to reach.
   const dim = hab.filter((r) => glass(r) < r.w * r.d * 0.08 || Math.min(r.w, r.d) > 2.5 * 2.4);
-  findings.push({ aspect: 'light', verdict: grade(hab.length ? 1 - dim.length / hab.length : 1, 0.9, 0.7), text: dim.length ? `${names(dim)}: less than 8% of the floor in glass, or deeper than light reaches.` : 'Every main room has enough glass for its floor and is shallow enough to be lit.' });
+  find('light', grade(hab.length ? 1 - dim.length / hab.length : 1, 0.9, 0.7), dim.length ? `${names(dim)}: less than 8% of the floor in glass, or deeper than light reaches.` : 'Every main room has enough glass for its floor and is shallow enough to be lit.');
   const cross = hab.filter((r) => sides(r) >= 2); const cv = hab.length ? cross.length / hab.length : 1;
-  findings.push({ aspect: 'air', verdict: grade(cv, 0.7, 0.45), text: `${r0(cv * 100)}% of the main rooms have openings on two sides, so air can cross them${cv < 0.7 ? `; ${names(hab.filter((r) => sides(r) < 2))} rely on one side` : ''}.` });
-  if (house) findings.push({ aspect: 'privacy', verdict: grade(m.privacy, 0.75, 0.5), text: m.privacy >= 0.75 ? 'The bedrooms are kept apart from the rooms visitors use.' : 'Some bedrooms share walls or halls with the rooms visitors use.' });
-  findings.push({ aspect: 'movement', verdict: grade(-m.circulationPct, -14, -20), text: `Halls and stairs take ${r0(m.circulationPct)}% of the floor${m.circulationPct > 20 ? ': more than they should' : ''}.` });
+  find('air', grade(cv, 0.7, 0.45), `${r0(cv * 100)}% of the main rooms have openings on two sides, so air can cross them${cv < 0.7 ? `; ${names(hab.filter((r) => sides(r) < 2))} rely on one side` : ''}.`);
+  if (house) find('privacy', grade(m.privacy, 0.75, 0.5), m.privacy >= 0.75 ? 'The bedrooms are kept apart from the rooms visitors use.' : 'Some bedrooms share walls or halls with the rooms visitors use.');
+  find('movement', grade(-m.circulationPct, -14, -20), `Halls and stairs take ${r0(m.circulationPct)}% of the floor${m.circulationPct > 20 ? ': more than they should' : ''}.`);
   const pa = planningAnalysis(d.rooms); const clash = pa.bad.filter((x) => x.score <= -2);
-  findings.push({ aspect: 'planning', verdict: clash.length ? 'weak' : pa.bad.length ? 'fair' : 'strong', text: clash.length ? 'Some rooms that should be apart share a wall (see the checks).' : 'Rooms that belong together are together, with no clash between them.' });
+  find('planning', clash.length ? 'weak' : pa.bad.length ? 'fair' : 'strong', clash.length ? 'Some rooms that should be apart share a wall (see the checks).' : 'Rooms that belong together are together, with no clash between them.');
   const long = hab.filter((r) => Math.max(r.w, r.d) / Math.min(r.w, r.d) > 1.8);
-  findings.push({ aspect: 'proportion', verdict: grade(-long.length, 0, -1), text: long.length ? `${names(long)}: longer than 1.8 to 1, so furniture and light are harder to place.` : 'Rooms are well proportioned, none longer than 1.8 to 1.' });
+  find('proportion', grade(-long.length, 0, -1), long.length ? `${names(long)}: longer than 1.8 to 1, so furniture and light are harder to place.` : 'Rooms are well proportioned, none longer than 1.8 to 1.');
   const outdoorM2 = m.outdoorRoomM2; const living = d.rooms.filter((r) => ['living', 'living-kitchen', 'dining', 'lounge'].includes(r.kind));
-  if (house) findings.push({ aspect: 'outdoors', verdict: grade(outdoorM2 / Math.max(1, m.livingM2), 0.3, 0.12), text: outdoorM2 > 4 ? `${r0(outdoorM2)} m² of covered outdoor rooms beside ${r0(m.livingM2)} m² of living space.` : 'Almost no covered outdoor room: the living space stops at the wall.' });
+  if (house) find('outdoors', grade(outdoorM2 / Math.max(1, m.livingM2), 0.3, 0.12), outdoorM2 > 4 ? `${r0(outdoorM2)} m² of covered outdoor rooms beside ${r0(m.livingM2)} m² of living space.` : 'Almost no covered outdoor room: the living space stops at the wall.');
   const els = d.elements ?? [];
   const main = d.blocks.filter((b) => b.kind === 'house'); const areas = main.map(areaOf).sort((a, b) => b - a); const share = areas[0]! / areas.reduce((a, b) => a + b, 0);
-  findings.push({ aspect: 'form', verdict: main.length >= 2 && share >= 0.45 && share <= 0.85 ? 'strong' : main.length >= 2 || els.length >= 3 ? 'fair' : 'weak', text: main.length >= 2 ? `${main.length} volumes, the largest ${r0(share * 100)}% of the footprint.` : 'One volume: depth must come from porches, reveals and the roof.' });
+  find('form', main.length >= 2 && share >= 0.45 && share <= 0.85 ? 'strong' : main.length >= 2 || els.length >= 3 ? 'fair' : 'weak', main.length >= 2 ? `${main.length} volumes, the largest ${r0(share * 100)}% of the footprint.` : 'One volume: depth must come from porches, reveals and the roof.');
 
   const add = (title: string, where: string, why: string, cost: DesignMove['cost'], control: string) => moves.push({ title, where, why, cost, control });
   const env = d.envelope; const spare = Math.max(0, env.w * env.d - d.metrics.footprintM2);
