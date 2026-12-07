@@ -120,10 +120,6 @@ export function pickRate(obs: RateObservation[], q: { catalogItemId: string; reg
   return { best: valid[0] ?? null, stale: match.filter((o) => !valid.includes(o)) };
 }
 
-export function rateIsStale(rate: LineInput['rate'], category: 'volatile' | 'general' | 'labour', now: Date, cfg: Pick<ProjectConfig, 'rateFreshnessDays'>): boolean {
-  return !!rate && rateExpiry({ observedAt: rate.reconfirmedAt ?? rate.observedAt, validUntil: rate.reconfirmedAt ? null : rate.validUntil, rateCategory: category }, cfg) <= now;
-}
-
 /** QA (§11.6). `key` (code plus line or subject) lets each warning be acknowledged separately. */
 export interface QaFinding { key: string; code: string; severity: 'warning' | 'blocker'; lineId: string | null; message: string }
 export interface QaContext {
@@ -141,34 +137,38 @@ export interface QaContext {
 
 export function runQa(c: QaContext): QaFinding[] {
   const f: QaFinding[] = [];
-  const add = (code: string, severity: 'warning' | 'blocker', lineId: string | null, message: string, subject?: string) => f.push({ key: `${code}:${lineId ?? subject ?? '-'}`, code, severity, lineId, message });
-  if (!c.lines.length) add('no_lines', 'blocker', null, 'The estimate has no lines.');
-  const seen = new Map<string, string>();
+  const add = (code: string, message: string, severity: QaFinding['severity'] = 'warning', lineId: string | null = null, subject?: string) =>
+    f.push({ key: `${code}:${lineId ?? subject ?? '-'}`, code, severity, lineId, message });
+  if (!c.lines.length) add('no_lines', 'The estimate has no lines.', 'blocker');
+  const seen = new Set<string>();
   for (const l of c.lines) {
-    const on = (code: string, message: string, severity: 'warning' | 'blocker' = 'blocker') => add(code, severity, l.id, message);
+    const on = (code: string, message: string, severity: QaFinding['severity'] = 'blocker') => add(code, message, severity, l.id);
+    const r = l.rate, renewed = r?.reconfirmedAt;
     if (!isKnownUnit(l.unit)) on('unit_invalid', `Unknown unit "${l.unit}".`);
     if (l.status !== 'excluded' && !l.quantitySource) on('quantity_source_missing', 'This line has no quantity source.');
     if (l.quantitySource === 'measurement' && !l.measurementIds.length) on('measurement_missing', 'This line says it is measured but has no measurements.');
     if (l.measurementIds.some((m) => c.supersededMeasurementIds.has(m))) on('superseded_revision', 'A measurement is on a drawing revision that has been superseded. Re-measure or confirm it on the new revision.');
-    if (l.status !== 'excluded' && l.status !== 'clarification_required' && !l.rate) on('rate_source_missing', 'This line has no rate source.');
-    if (l.rate && rateIsStale(l.rate, l.rateCategory, c.now, c.cfg)) on('rate_stale', 'The rate is past its freshness window. Reconfirm it or use a current rate.');
+    if (l.status !== 'excluded' && l.status !== 'clarification_required' && !r) on('rate_source_missing', 'This line has no rate source.');
+    if (r && rateExpiry({ observedAt: renewed ?? r.observedAt, validUntil: renewed ? null : r.validUntil, rateCategory: l.rateCategory }, c.cfg) <= c.now)
+      on('rate_stale', 'The rate is past its freshness window. Reconfirm it or use a current rate.');
     if (l.status === 'clarification_required') on('clarification_open', 'A line still needs clarification. Resolve it, mark it provisional or exclude it.');
     if (l.gross < l.deductions) on('negative_quantity', 'Deductions are larger than the gross quantity.');
     const key = `${l.section}|${l.description.trim().toLowerCase()}|${l.unit}|${l.specification ?? ''}`;
     if (seen.has(key)) on('duplicate_line', 'This looks like a duplicate of another line.', 'warning');
-    else seen.set(key, l.id);
-    if (l.status !== 'excluded' && calcLine(l).unitRate === 0n && l.rate) on('zero_rate', 'The rate is zero.', 'warning');
+    else seen.add(key);
+    if (l.status !== 'excluded' && calcLine(l).unitRate === 0n && r) on('zero_rate', 'The rate is zero.', 'warning');
   }
-  for (const s of c.requiredSections) if (!c.lines.some((l) => l.section === s)) add('section_missing', 'warning', null, `No lines in the "${s}" work section. Add them, or record it as an exclusion.`, s);
-  if (c.contingencyPct < c.cfg.review.minContingencyPct) add('contingency_low', 'warning', null, `Contingency is below ${c.cfg.review.minContingencyPct}%.`);
-  if (!c.exclusions.length) add('exclusions_missing', 'warning', null, 'No exclusions are recorded.');
-  if (!c.assumptions.length) add('assumptions_missing', 'warning', null, 'No assumptions are recorded (for example site access, logistics, taxes).');
+  for (const s of c.requiredSections) if (!c.lines.some((l) => l.section === s)) add('section_missing', `No lines in the "${s}" work section. Add them, or record it as an exclusion.`, 'warning', null, s);
+  if (c.contingencyPct < c.cfg.review.minContingencyPct) add('contingency_low', `Contingency is below ${c.cfg.review.minContingencyPct}%.`);
+  if (!c.exclusions.length) add('exclusions_missing', 'No exclusions are recorded.');
+  if (!c.assumptions.length) add('assumptions_missing', 'No assumptions are recorded (for example site access, logistics, taxes).');
   const t = totals(c.lines.filter((l) => l.status !== 'excluded'), c.contingencyPct);
-  if (c.previousGrossMinor && c.previousGrossMinor > 0n && !c.changeReason) {
-    const delta = Number((t.grossMinor - c.previousGrossMinor) * 10_000n / c.previousGrossMinor) / 100;
-    if (Math.abs(delta) > c.cfg.review.largeDeltaPct) add('large_delta', 'warning', null, `The total changed by ${delta.toFixed(1)}% from the previous version. Record the reason.`);
+  const prev = c.previousGrossMinor ?? 0n;
+  if (prev > 0n && !c.changeReason) {
+    const delta = Number((t.grossMinor - prev) * 10_000n / prev) / 100;
+    if (Math.abs(delta) > c.cfg.review.largeDeltaPct) add('large_delta', `The total changed by ${delta.toFixed(1)}% from the previous version. Record the reason.`);
   }
-  if (t.grossMinor > BigInt(c.cfg.review.secondReviewAboveMinor) && !c.secondReviewDone) add('second_review_required', 'blocker', null, 'This estimate is above the value that needs a second reviewer.');
+  if (t.grossMinor > BigInt(c.cfg.review.secondReviewAboveMinor) && !c.secondReviewDone) add('second_review_required', 'This estimate is above the value that needs a second reviewer.', 'blocker');
   return f;
 }
 
@@ -179,17 +179,14 @@ export interface DeltaRow { key: string; description: string; change: 'added' | 
 export function versionDelta(prev: (LineInput & { key: string })[], next: (LineInput & { key: string })[]): { rows: DeltaRow[]; beforeMinor: bigint; afterMinor: bigint } {
   const view = (l: LineInput) => { const c = calcLine(l); return { qty: formatDec(c.net, 3), rate: formatDec(c.unitRate, 2), amountMinor: String(c.amountMinor) }; };
   const pm = new Map(prev.map((l) => [l.key, l]));
-  const rows: DeltaRow[] = [];
-  for (const l of next) {
-    const p = pm.get(l.key);
-    if (!p) { rows.push({ key: l.key, description: l.description, change: 'added', before: null, after: view(l), reasons: [] }); continue; }
-    const a = view(p), b = view(l);
-    const reasons = failing([
+  const rows = next.flatMap((l): DeltaRow[] => {
+    const p = pm.get(l.key), a = p && view(p), b = view(l);
+    const reasons = !p || !a ? [] : failing([
       [a.qty !== b.qty, 'quantity'], [a.rate !== b.rate, 'rate'], [p.status !== l.status, `status: ${p.status} → ${l.status}`],
       [(p.specification ?? '') !== (l.specification ?? ''), 'specification'], [p.unit !== l.unit, 'unit'],
     ]);
-    if (reasons.length) rows.push({ key: l.key, description: l.description, change: 'changed', before: a, after: b, reasons });
-  }
+    return !p || reasons.length ? [{ key: l.key, description: l.description, change: p ? 'changed' : 'added', before: a ?? null, after: b, reasons }] : [];
+  });
   for (const p of prev) if (!next.some((l) => l.key === p.key)) rows.push({ key: p.key, description: p.description, change: 'removed', before: view(p), after: null, reasons: [] });
   const sum = (ls: LineInput[]) => sumMinor(ls, (l) => calcLine(l).amountMinor);
   return { rows, beforeMinor: sum(prev), afterMinor: sum(next) };
@@ -203,7 +200,7 @@ const UNIT_ALIASES: Record<string, string> = {
   kg: 'kg', t: 'tonne', ton: 'tonne', tons: 'tonne', tonne: 'tonne', tonnes: 'tonne', bag: 'bag', bags: 'bag', trip: 'trip', trips: 'trip',
   l: 'litre', litre: 'litre', litres: 'litre', item: 'job', sum: 'job', ls: 'job', 'l.s.': 'job', job: 'job', day: 'day', days: 'day', hr: 'hour', hour: 'hour', hours: 'hour',
 };
-export const normalizeUnit = (u: string) => {
+const normalizeUnit = (u: string) => {
   const k = u.trim().toLowerCase(), v = UNIT_ALIASES[k] ?? k;
   return isKnownUnit(v) ? v : null;
 };
