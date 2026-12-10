@@ -32,11 +32,10 @@ export function loggias(blocks: Block[], rooms: Pick<Room, 'storey' | 'block' | 
       }
       let i0 = nx, i1 = -1, j0 = ny, j1 = -1, gaps = 0;
       // A loggia only when the uncovered cells fill their box.
-      grid.forEach((v, k) => {
-        if (v) return;
-        gaps++; const i = k % nx; const j = Math.floor(k / nx);
-        i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j);
-      });
+      for (let j = 0, k = 0; j < ny; j++) for (let i = 0; i < nx; i++, k++) {
+        if (grid[k]) continue;
+        gaps++; if (i < i0) i0 = i; if (i > i1) i1 = i; if (j < j0) j0 = j; if (j > j1) j1 = j;
+      }
       if (!gaps || gaps !== (i1 - i0 + 1) * (j1 - j0 + 1)) continue;
       const r = { x: r2(b.x + i0 * step), y: r2(b.y + j0 * step), w: r2((i1 - i0 + 1) * step), d: r2((j1 - j0 + 1) * step) };
       if (Math.min(r.w, r.d) >= 0.9 && r.w * r.d >= 2) out.push({ storey: s, block: b.id, ...r });

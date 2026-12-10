@@ -57,7 +57,9 @@ export const askedRooms = (b: Asked): { key: HomeRoomKey; n: number; name: strin
   HOME_ROOM_KEYS.flatMap((key) => Array.from({ length: roomCount(b, key) }, (_, i) => ({ key, n: i, name: i ? `${HOME_ROOMS[key].name} ${i + 1}` : HOME_ROOMS[key].name })));
 const last = (x: { key: HomeRoomKey; n: number }) => (x.key === 'study' && x.n === 0 ? 1 : 0);
 /** The asked rooms that may stand in the garden, those that mind it least first (the first study last of all). */
-export const gardenRooms = (b: Asked): ReturnType<typeof askedRooms> =>
-  askedRooms(b).filter((x) => HOME_ROOMS[x.key].garden).sort((p, q) => last(p) - last(q) || HOME_ROOMS[p.key].garden! - HOME_ROOMS[q.key].garden! || q.n - p.n);
+export const gardenRooms = (b: Asked): ReturnType<typeof askedRooms> => gardenOf(askedRooms(b));
+/** `gardenRooms` from a list `askedRooms` already gave. */
+export const gardenOf = (asked: ReturnType<typeof askedRooms>): ReturnType<typeof askedRooms> =>
+  asked.filter((x) => HOME_ROOMS[x.key].garden).sort((p, q) => last(p) - last(q) || HOME_ROOMS[p.key].garden! - HOME_ROOMS[q.key].garden! || q.n - p.n);
 /** How many rooms to try moving out: few steps, so a full house is found quickly. */
 export const outdoorSteps = (b: Asked): number[] => { const n = gardenRooms(b).length; return [1, 2, 3, 5, 8, 12].filter((k) => k < n).concat(n ? [n] : []); };
