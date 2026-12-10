@@ -200,34 +200,49 @@ function bedroom(room: Room, walls: Wall[], clear: Rect[], hasWalkIn: boolean): 
   if (!options.length || hasWalkIn) return options[0]?.ps ?? [];
   // Of the best places for the bed, the one that leaves the best wardrobe.
   const seen = new Set<string>(); let pick: Option = options[0]!;
-  let tried = 0; let found = -Infinity;
+  let tried = 0; let found = -Infinity; const spots = wardrobeSpots(room, walls, clear);
   for (const o of options) {
     const bed = o.ps[0]!; const key = `${bed.back}:${Math.round(bed.rect.x * 4)}:${Math.round(bed.rect.y * 4)}`;
     if (seen.has(key)) continue;
     seen.add(key);
     if (tried++ > 24) break;
-    const w = wardrobe(room, walls, clear, o.ps);
+    const w = wardrobe(room, walls, clear, o.ps, spots);
     const total = o.score + (w ? 6 + w.score : 0);
     if (total > found) { found = total; pick = w ? { ps: w.ps, score: total } : o; }
   }
   return pick.ps;
 }
 
+type Spot = { p: Piece; ok: boolean; front: Rect[]; frontIn: boolean[] };
+const STANDS = [[0.9, 3], [0.7, 2], [0.55, 1]] as const;
+/** Every wardrobe spot a bedroom offers, in the order `wardrobe` tries them, worked out once per room. */
+function wardrobeSpots(room: Room, walls: Wall[], clear: Rect[]): { len: number; spots: Spot[] }[][] {
+  const out: { len: number; spots: Spot[] }[][] = [];
+  for (const wall of walls) for (const stretch of solidStretches(room, wall, true).slice(0, 3)) {
+    const lens: { len: number; spots: Spot[] }[] = [];
+    for (let len = Math.min(2.4, stretch[1] - stretch[0] - 0.02); len >= 0.9 - EPS; len -= 0.3) {
+      lens.push({ len, spots: [stretch[0] + len / 2 + 0.01, stretch[1] - len / 2 - 0.01, ...positions(stretch, len).slice(0, 15)].map((at) => {
+        const p = put('wardrobe', room, wall.side, at, len, 0.58, 0.02);
+        const front = STANDS.map(([stand]) => against(room, wall.side, at, len, stand, 0.62));
+        return { p, ok: inside(p.rect, room) && !clear.some((c) => overlaps(p.rect, c)), front, frontIn: front.map((f) => inside(f, room)) };
+      }) });
+    }
+    out.push(lens);
+  }
+  return out;
+}
 /** A wardrobe on a solid wall: long and easy to stand at first, then shorter and tighter, then instead of a bedside table. */
-function wardrobe(room: Room, walls: Wall[], clear: Rect[], bedGroup: Piece[]): Option | null {
-  for (const [stand, base] of [[0.9, 3], [0.7, 2], [0.55, 1]] as const) for (const [n, keep] of [[3, 0], [2, -0.6], [1, -1.2]] as const) {
+function wardrobe(room: Room, walls: Wall[], clear: Rect[], bedGroup: Piece[], spots = wardrobeSpots(room, walls, clear)): Option | null {
+  for (const [si, [, base]] of STANDS.entries()) for (const [n, keep] of [[3, 0], [2, -0.6], [1, -1.2]] as const) {
     const set = bedGroup.slice(0, n); let top: Option | null = null;
     // `fits` for the set and the wardrobe together, the set's own part taken once.
     if (!fits(room, clear, set)) continue;
-    const joins = (p: Piece) => inside(p.rect, room) && !clear.some((c) => overlaps(p.rect, c)) && set.every((q) => !overlaps(q.rect, p.rect));
-    for (const wall of walls) for (const stretch of solidStretches(room, wall, true).slice(0, 3)) {
-      next: for (let len = Math.min(2.4, stretch[1] - stretch[0] - 0.02); len >= 0.9 - EPS; len -= 0.3) {
-        for (const at of [stretch[0] + len / 2 + 0.01, stretch[1] - len / 2 - 0.01, ...positions(stretch, len).slice(0, 15)]) {
-          const p = put('wardrobe', room, wall.side, at, len, 0.58, 0.02);
-          const front = against(room, wall.side, at, len, stand, 0.62);
-          if (!joins(p) || set.some((c) => overlaps(c.rect, front)) || !inside(front, room)) continue;
+    for (const lens of spots) {
+      next: for (const { len, spots: at } of lens) {
+        for (const x of at) {
+          if (!x.ok || !set.every((q) => !overlaps(q.rect, x.p.rect)) || set.some((c) => overlaps(c.rect, x.front[si]!)) || !x.frontIn[si]) continue;
           const score = base + keep + Math.min(len, 2.1);
-          if (!top || score > top.score) top = { ps: [...set, p], score };
+          if (!top || score > top.score) top = { ps: [...set, x.p], score };
           break next;
         }
       }

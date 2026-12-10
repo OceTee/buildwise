@@ -116,9 +116,12 @@ export function defaultArchitecture(
   const els: Omit<ArchElement, 'id'>[] = [];
   const roomOf = (id: string) => d.rooms.find((x) => x.id === id);
   const blockOf = (roomId: string) => d.blocks.find((x) => x.id === roomOf(roomId)?.block);
+  // Each room's open edges, worked out once (callers copy before sorting).
+  const outsideMemo = new Map<Room, Edge[]>();
+  const outside = (r: Room) => { let e = outsideMemo.get(r); if (!e) outsideMemo.set(r, (e = outsidePieces(r, d.rooms))); return e; };
   const pieceOf = (roomId: string, o: Opening): Edge | undefined => {
     const r = roomOf(roomId);
-    return r && outsidePieces(r, d.rooms).find((e) => sameLine(e, o) && e.from <= o.from + 1e-6 && e.to >= o.to - 1e-6);
+    return r && outside(r).find((e) => sameLine(e, o) && e.from <= o.from + 1e-6 && e.to >= o.to - 1e-6);
   };
   // Entrance: a porch on columns for tropical and classic homes, a crisp canopy otherwise.
   const entry = d.openings.find((o) => o.storey === 0 && (o.label === 'Front door' || o.label === 'Main entrance'));
@@ -146,7 +149,7 @@ export function defaultArchitecture(
     // A veranda (tropical) or pergola off the living room's garden or side wall, else any ground-floor back wall.
     const pick = (ok: (r: Room) => boolean, sides: Edge['side'][]) => {
       for (const r of d.rooms.filter((x) => x.storey === 0 && ok(x))) {
-        const e = outsidePieces(r, d.rooms).filter((x) => sides.includes(x.side) && lenOf(x) >= 3)
+        const e = outside(r).filter((x) => sides.includes(x.side) && lenOf(x) >= 3)
           .sort((p, q) => sides.indexOf(p.side) - sides.indexOf(q.side) || longestFirst(p, q))[0];
         if (e) return e;
       }
@@ -163,7 +166,7 @@ export function defaultArchitecture(
     // Not on the garden side: a home still gets a terrace off its widest back room.
     if (house && (!e || e.side !== 'rear')) {
       const back = d.rooms.filter((r) => r.storey === 0 && HABITABLE.has(r.kind))
-        .flatMap((r) => outsidePieces(r, d.rooms).filter((x) => x.side === 'rear' && lenOf(x) >= 3)).sort(longestFirst)[0];
+        .flatMap((r) => outside(r).filter((x) => x.side === 'rear' && lenOf(x) >= 3)).sort(longestFirst)[0];
       if (back) els.push(outdoor(back, 'Garden terrace'));
     }
   }
@@ -202,9 +205,9 @@ export function defaultArchitecture(
       });
     }
   }
-  const stair = d.rooms.find((r) => r.kind === 'stair' && r.storey === 0 && outsidePieces(r, d.rooms).some((e) => lenOf(e) >= 1));
+  const stair = d.rooms.find((r) => r.kind === 'stair' && r.storey === 0 && outside(r).some((e) => lenOf(e) >= 1));
   if (stair && d.storeys > 1 && b.style !== 'classic') {
-    const e = outsidePieces(stair, d.rooms).sort(longestFirst)[0]!;
+    const e = [...outside(stair)].sort(longestFirst)[0]!;
     els.push({
       kind: 'screen', storey: 0, ...projectFrom(e, 0.15, Math.min(2.4, lenOf(e))), heightM: r2(d.storeys * d.storeyHeightM),
       material: accent, label: 'Stair screen',
