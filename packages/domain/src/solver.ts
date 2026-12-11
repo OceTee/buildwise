@@ -63,7 +63,11 @@ const PROPORTIONED: ReadonlySet<RoomKind> = new Set(['living', 'dining', 'kitche
 const proportioned = (items: Item[], depth: number) => items.map((i) => (PROPORTIONED.has(i.kind) && !i.fixedW && !i.withEnsuite ? { ...i, minDim: Math.max(i.minDim, round(depth / 1.8, 2)) } : i));
 const lenOf = (xs: Item[], d: number) => bandLength(proportioned(xs, d), d);
 /** a0, b0, a1, b1, … then the rest of the longer list. */
-const interleave = (a: Item[], b: Item[]) => Array.from({ length: Math.max(a.length, b.length) }, (_, i) => [a[i], b[i]]).flat().filter((x): x is Item => !!x);
+const interleave = (a: Item[], b: Item[]): Item[] => {
+  const out: Item[] = [];
+  for (let i = 0; i < a.length || i < b.length; i++) { if (a[i]) out.push(a[i]!); if (b[i]) out.push(b[i]!); }
+  return out;
+};
 function lay(itemsIn: Item[], band: { a: number; b: number; la: number; lb: number }, side: 'start' | 'end', cfg: DesignConfig, storey: number, filler: EngineFiller, out: ZRoom[]) {
   const items = proportioned(itemsIn, band.lb);
   // One filler study per floor at most: a second spare length becomes a store.
@@ -96,6 +100,13 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: ZoneOpts)
   const run = cfg.stair.minRunM;
   const flip = r() < 0.5;
   const planFor = (sdL: number, sdR: number, pair = false, inboard = false) => floors.map((items, f) => {
+    // `lenOf` of a side that only grows at its end, summed as it grows (the same sum, in the same order).
+    const sums = new Map<Item[], { n: number; s: number }>();
+    const grown = (xs: Item[], d: number) => {
+      let c = sums.get(xs); if (!c) sums.set(xs, (c = { n: 0, s: 0 }));
+      for (; c.n < xs.length; c.n++) c.s += lenOf([xs[c.n]!], d);
+      return c.s;
+    };
     const all = noStair(items);
     let master = takeOut(all, (i) => i.kind === 'master');
     let lounge: Item | null = null;
@@ -122,7 +133,7 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: ZoneOpts)
       foodSide.push(...food.filter((i) => i.kind === 'dining'), ...food.filter((i) => i.kind !== 'dining'));
       stairSide.push(...all.filter((i) => BED.has(i.kind) || i.kind === 'bathroom' || i.kind === 'wc').flatMap((i) => (suite(i) ? (inboard ? [inboardOf(i)] : suiteOf(cfg, i)) : [i])));
       const rest = all.filter((i) => !BED.has(i.kind) && i.kind !== 'bathroom' && i.kind !== 'wc');
-      for (const it of rest) (lenOf(L, sdL) <= lenOf(R, sdR) ? L : R).push(it);
+      for (const it of rest) (grown(L, sdL) <= grown(R, sdR) ? L : R).push(it);
       return { master, endItem, twin, L: stairSide === L ? arrangeKeepStair(L) : L, R: stairSide === R ? arrangeKeepStair(R) : R, f };
     }
     // Bedrooms, each followed by a bathroom, then the rest; the shorter side so far takes the next, so both end level.
@@ -133,7 +144,7 @@ function privateZoneOf(cfg: DesignConfig, floors: Item[][], r: Rng, o: ZoneOpts)
       side.push(...(!suite(it) ? [it] : inboard ? [inboardOf(it)] : side.at(-1)?.kind === 'ensuite' ? suiteOf(cfg, it).reverse() : suiteOf(cfg, it)));
     for (const it of order) {
       if (o.single) { put(R, it); continue; }
-      const lenL = lenOf(L, sdL); const lenR = lenOf(R, sdR);
+      const lenL = grown(L, sdL); const lenR = grown(R, sdR);
       put(inboard ? (Math.abs(lenL - lenR) < 0.01 ? flip : lenL < lenR) ? L : R : (lenL < lenR) !== flip ? L : R, it);
     }
     // A stair never stands alone in its band (spare length would push it to the far end on one floor only).

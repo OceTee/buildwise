@@ -335,7 +335,9 @@ export function remixGallery(plot: Plot, briefIn: Partial<DesignBrief>, prefs: P
   } else {
     // The page (brief 5.3, 5.7): the largest set of pairwise genuinely different options (family, DNA, no near twins)
     // over the strongest candidates, ties to the stronger design and to families not shown before.
-    const pool = ranked.filter((x) => livable(x.d) && !avoid.some((o) => near(o, x.d, true))).slice(0, 70);
+    // The first 70 that can be walked and were not shown before (a walk furnishes the house, so it stops there).
+    const pool: typeof drawn = [];
+    for (const x of ranked) { if (pool.length >= 70) break; if (!avoid.some((o) => near(o, x.d, true)) && livable(x.d)) pool.push(x); }
     const fits = (a: Design, b: Design) => layoutFamily(a) !== layoutFamily(b) && dnaDifferent(dna(a), dna(b)) && !near(a, b, true);
     const ok2 = pool.map((x) => pool.map((y) => x !== y && fits(x.d, y.d)));
     const worth = pool.map((x) => score(x) + (seenFamilies.has(layoutFamily(x.d)) ? 0 : 5) + gardenBonus(x.d, prefs.gardenSide));

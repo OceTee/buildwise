@@ -200,31 +200,49 @@ function bedroom(room: Room, walls: Wall[], clear: Rect[], hasWalkIn: boolean): 
   if (!options.length || hasWalkIn) return options[0]?.ps ?? [];
   // Of the best places for the bed, the one that leaves the best wardrobe.
   const seen = new Set<string>(); let pick: Option = options[0]!;
-  let tried = 0; let found = -Infinity;
+  let tried = 0; let found = -Infinity; const spots = wardrobeSpots(room, walls, clear);
   for (const o of options) {
     const bed = o.ps[0]!; const key = `${bed.back}:${Math.round(bed.rect.x * 4)}:${Math.round(bed.rect.y * 4)}`;
     if (seen.has(key)) continue;
     seen.add(key);
     if (tried++ > 24) break;
-    const w = wardrobe(room, walls, clear, o.ps);
+    const w = wardrobe(room, walls, clear, o.ps, spots);
     const total = o.score + (w ? 6 + w.score : 0);
     if (total > found) { found = total; pick = w ? { ps: w.ps, score: total } : o; }
   }
   return pick.ps;
 }
 
+type Spot = { p: Piece; ok: boolean; front: Rect[]; frontIn: boolean[] };
+const STANDS = [[0.9, 3], [0.7, 2], [0.55, 1]] as const;
+/** Every wardrobe spot a bedroom offers, in the order `wardrobe` tries them, worked out once per room. */
+function wardrobeSpots(room: Room, walls: Wall[], clear: Rect[]): { len: number; spots: Spot[] }[][] {
+  const out: { len: number; spots: Spot[] }[][] = [];
+  for (const wall of walls) for (const stretch of solidStretches(room, wall, true).slice(0, 3)) {
+    const lens: { len: number; spots: Spot[] }[] = [];
+    for (let len = Math.min(2.4, stretch[1] - stretch[0] - 0.02); len >= 0.9 - EPS; len -= 0.3) {
+      lens.push({ len, spots: [stretch[0] + len / 2 + 0.01, stretch[1] - len / 2 - 0.01, ...positions(stretch, len).slice(0, 15)].map((at) => {
+        const p = put('wardrobe', room, wall.side, at, len, 0.58, 0.02);
+        const front = STANDS.map(([stand]) => against(room, wall.side, at, len, stand, 0.62));
+        return { p, ok: inside(p.rect, room) && !clear.some((c) => overlaps(p.rect, c)), front, frontIn: front.map((f) => inside(f, room)) };
+      }) });
+    }
+    out.push(lens);
+  }
+  return out;
+}
 /** A wardrobe on a solid wall: long and easy to stand at first, then shorter and tighter, then instead of a bedside table. */
-function wardrobe(room: Room, walls: Wall[], clear: Rect[], bedGroup: Piece[]): Option | null {
-  for (const [stand, base] of [[0.9, 3], [0.7, 2], [0.55, 1]] as const) for (const [n, keep] of [[3, 0], [2, -0.6], [1, -1.2]] as const) {
+function wardrobe(room: Room, walls: Wall[], clear: Rect[], bedGroup: Piece[], spots = wardrobeSpots(room, walls, clear)): Option | null {
+  for (const [si, [, base]] of STANDS.entries()) for (const [n, keep] of [[3, 0], [2, -0.6], [1, -1.2]] as const) {
     const set = bedGroup.slice(0, n); let top: Option | null = null;
-    for (const wall of walls) for (const stretch of solidStretches(room, wall, true).slice(0, 3)) {
-      next: for (let len = Math.min(2.4, stretch[1] - stretch[0] - 0.02); len >= 0.9 - EPS; len -= 0.3) {
-        for (const at of [stretch[0] + len / 2 + 0.01, stretch[1] - len / 2 - 0.01, ...positions(stretch, len).slice(0, 15)]) {
-          const p = put('wardrobe', room, wall.side, at, len, 0.58, 0.02);
-          const front = against(room, wall.side, at, len, stand, 0.62);
-          if (!fits(room, clear, [...set, p]) || set.some((c) => overlaps(c.rect, front)) || !inside(front, room)) continue;
+    // `fits` for the set and the wardrobe together, the set's own part taken once.
+    if (!fits(room, clear, set)) continue;
+    for (const lens of spots) {
+      next: for (const { len, spots: at } of lens) {
+        for (const x of at) {
+          if (!x.ok || !set.every((q) => !overlaps(q.rect, x.p.rect)) || set.some((c) => overlaps(c.rect, x.front[si]!)) || !x.frontIn[si]) continue;
           const score = base + keep + Math.min(len, 2.1);
-          if (!top || score > top.score) top = { ps: [...set, p], score };
+          if (!top || score > top.score) top = { ps: [...set, x.p], score };
           break next;
         }
       }
@@ -345,8 +363,8 @@ function bathroom(room: Room, walls: Wall[], clear: Rect[]): Piece[] {
         if (!top || score > top.score) top = { ps: got.map((x) => x.p), score };
         return;
       }
+      const walls = Math.max(1, new Set(got.map((y) => y.p.back)).size);
       for (const x of options[i]!) {
-        const walls = Math.max(1, new Set(got.map((y) => y.p.back)).size);
         if (top && sum + x.score + (bestLeft[i + 1] ?? 0) - walls * 1.5 <= (top as Option).score) break;
         if (got.every((y) => ok(x, y))) go(i + 1, [...got, x], sum + x.score);
       }
@@ -375,43 +393,58 @@ function gym(room: Room, clear: Rect[]): Piece[] {
 }
 
 const BODY = 0.21; // half a person's width, with a little to spare
-/** Share of the room's bare floor a person can stand on and reach from every door (0 when a door is cut off). */
-function reachable(room: Room, walls: Wall[], ps: Piece[]): number {
+type Floor = { nx: number; ny: number; ways: { x: number; y: number }[]; base: Uint8Array; all: number };
+/** The room's standing grid before furniture, worked out once for every arrangement tried in it (null: always reachable). */
+function floorOf(room: Room, walls: Wall[]): Floor | null {
   const step = 0.1; const nx = Math.floor(room.w / step), ny = Math.floor(room.d / step);
   const ways = walls.flatMap((w) => [...w.doors, ...w.open].map(([a, b]) => mid(against(room, w.side, (a + b) / 2, 0.2, 0.2, BODY + 0.1))));
-  if (!ways.length || nx < 3 || ny < 3) return 1;
+  if (!ways.length || nx < 3 || ny < 3) return null;
+  const base = new Uint8Array(nx * ny); let all = 0;
+  cells(room, nx, ny, room.x, room.y, room.x + room.w, room.y + room.d, (k, x, y) => {
+    if (x - room.x >= BODY && room.x + room.w - x >= BODY && y - room.y >= BODY && room.y + room.d - y >= BODY) { base[k] = 1; all++; }
+  });
+  return all ? { nx, ny, ways, base, all } : null;
+}
+/** Every grid cell (centres 0.1 m apart) in and just around a box. */
+function cells(room: Room, nx: number, ny: number, x0: number, y0: number, x1: number, y1: number, f: (k: number, x: number, y: number) => void) {
+  const step = 0.1;
+  const i1 = Math.min(nx - 1, Math.ceil((x1 - room.x) / step)), j1 = Math.min(ny - 1, Math.ceil((y1 - room.y) / step)),
+    i0 = Math.max(0, Math.floor((x0 - room.x) / step) - 1);
+  for (let j = Math.max(0, Math.floor((y0 - room.y) / step) - 1); j <= j1; j++) {
+    const y = room.y + (j + 0.5) * step;
+    for (let i = i0; i <= i1; i++) f(j * nx + i, room.x + (i + 0.5) * step, y);
+  }
+}
+/** Share of the room's bare floor a person can stand on and reach from every door (0 when a door is cut off). */
+function reachable(room: Room, walls: Wall[], ps: Piece[], floor = floorOf(room, walls)): number {
+  if (!floor) return 1;
+  const { nx, ny, ways, all } = floor; const g = floor.base.slice();
   // Furniture is taken a little smaller than it is drawn, as the walk takes it.
-  const solid = ps.filter((p) => p.kind !== 'shower').map((p) => { const m = Math.min(0.06, p.rect.w / 6, p.rect.d / 6); return inflate(p.rect, BODY - m); });
-  const g = new Uint8Array(nx * ny); let all = 0;
-  const X = (i: number) => room.x + (i + 0.5) * step, Y = (j: number) => room.y + (j + 0.5) * step;
-  const each = (x0: number, y0: number, x1: number, y1: number, f: (k: number, x: number, y: number) => void) => {
-    const i1 = Math.min(nx - 1, Math.ceil((x1 - room.x) / step)), j1 = Math.min(ny - 1, Math.ceil((y1 - room.y) / step)),
-      i0 = Math.max(0, Math.floor((x0 - room.x) / step) - 1);
-    for (let j = Math.max(0, Math.floor((y0 - room.y) / step) - 1); j <= j1; j++) for (let i = i0; i <= i1; i++) f(j * nx + i, X(i), Y(j));
-  };
-  each(room.x, room.y, room.x + room.w, room.y + room.d, (k, x, y) => {
-    if (x - room.x >= BODY && room.x + room.w - x >= BODY && y - room.y >= BODY && room.y + room.d - y >= BODY) { g[k] = 1; all++; }
+  for (const p of ps) {
+    if (p.kind === 'shower') continue;
+    const m = Math.min(0.06, p.rect.w / 6, p.rect.d / 6); const r = inflate(p.rect, BODY - m);
+    cells(room, nx, ny, r.x, r.y, r.x + r.w, r.y + r.d, (k, x, y) => { if (x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.d) g[k] = 0; });
+  }
+  const at = ways.map((w) => {
+    let c = -1, bd = 0.45 ** 2;
+    cells(room, nx, ny, w.x - 0.45, w.y - 0.45, w.x + 0.45, w.y + 0.45, (k, x, y) => { const d = (x - w.x) ** 2 + (y - w.y) ** 2; if (g[k] && d < bd) { bd = d; c = k; } });
+    return c;
   });
-  if (!all) return 1;
-  for (const r of solid) each(r.x, r.y, r.x + r.w, r.y + r.d, (k, x, y) => { if (x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.d) g[k] = 0; });
-  const cells = ways.map((w) => {
-    let at = -1, bd = 0.45 ** 2;
-    each(w.x - 0.45, w.y - 0.45, w.x + 0.45, w.y + 0.45, (k, x, y) => { const d = (x - w.x) ** 2 + (y - w.y) ** 2; if (g[k] && d < bd) { bd = d; at = k; } });
-    return at;
-  });
-  if (cells.some((c) => c < 0)) return 0;
+  if (at.some((c) => c < 0)) return 0;
   // Reached cells are marked 2.
   const q: number[] = []; const go = (k: number) => { if (g[k] === 1) { g[k] = 2; q.push(k); } };
-  go(cells[0]!);
+  go(at[0]!);
   for (let h = 0; h < q.length; h++) { const c = q[h]!, x = c % nx; if (x > 0) go(c - 1); if (x < nx - 1) go(c + 1); go(c - nx); go(c + nx); }
-  return cells.every((c) => g[c] === 2) ? q.length / all : 0;
+  return at.every((c) => g[c] === 2) ? q.length / all : 0;
 }
 /** What goes first when a room is too full to walk about in, and what is only ever moved. */
 const SPARE: FurnishingKind[] = ['armchair', 'side-table', 'coffee-table', 'training-bench', 'desk', 'gaming-desk', 'tv-unit', 'sofa'];
 const ENOUGH = 0.16;
 /** Moves things along their walls, then leaves the least needed out, until every door is joined up by clear floor. */
 function keepWalkable(room: Room, walls: Wall[], psIn: Piece[]): Piece[] {
-  if (!psIn.length || room.kind === 'wc' || reachable(room, walls, psIn) >= ENOUGH) return psIn;
+  if (!psIn.length || room.kind === 'wc') return psIn;
+  const floor = floorOf(room, walls);
+  if (reachable(room, walls, psIn, floor) >= ENOUGH) return psIn;
   const doors = keepClear(room, walls, false, 0.55);
   let ps = psIn;
   for (;;) {
@@ -423,14 +456,14 @@ function keepWalkable(room: Room, walls: Wall[], psIn: Piece[]): Piece[] {
       const next = ps.map((q, k) => (k === i ? moved : q));
       if (!inside(moved.rect, room) || next.some((q, k) => k !== i && overlaps(q.rect, moved.rect))
         || doors.some((c) => overlaps(c, moved.rect) && !overlaps(c, p.rect))) continue;
-      const n = reachable(room, walls, next); if (n >= ENOUGH && n > bestN) { bestN = n; bestPs = next; }
+      const n = reachable(room, walls, next, floor); if (n >= ENOUGH && n > bestN) { bestN = n; bestPs = next; }
     }
     if (bestPs) return bestPs;
     const k = SPARE.find((x) => ps.some((p) => p.kind === x));
     // A living room keeps one sofa, a study its desk: past that it stays as it is.
     if (!k || (k === 'sofa' && ps.filter((p) => p.kind === 'sofa').length < 2) || ((k === 'desk' || k === 'gaming-desk') && ps.length === 1)) return ps;
     ps = ps.filter((p) => p !== [...ps].reverse().find((x) => x.kind === k));
-    if (reachable(room, walls, ps) >= ENOUGH) return ps;
+    if (reachable(room, walls, ps, floor) >= ENOUGH) return ps;
   }
 }
 
@@ -448,7 +481,7 @@ function fitOutBent(d: Design, storey: number): Furnishing[] {
     const on = <T extends { storey: number; dir: 'h' | 'v'; from: number; to: number; at: number }>(xs: T[]) =>
       xs.filter((o) => o.storey === storey).map((o) => (o.dir === 'h' ? { ...o, from: X(o.from), to: X(o.to) } : { ...o, at: X(o.at) }));
     const virtual = { ...d, shape: undefined, rooms: near.map(sc), walls: on(d.walls), openings: on(d.openings) };
-    return fitOut(virtual, storey).filter((i) => i.roomId === r.id).map((i) => { const m = c + (i.x + i.w / 2 - c) / k; return { ...i, x: m - i.w / 2 }; });
+    return fitOut(virtual, storey, r.id).filter((i) => i.roomId === r.id).map((i) => { const m = c + (i.x + i.w / 2 - c) / k; return { ...i, x: m - i.w / 2 }; });
   });
 }
 
@@ -482,11 +515,14 @@ function clearRoom(full: Room, walls: Design['walls'] | undefined): { room: Room
   }) };
 }
 
-function fitOut(design: Pick<Design, 'rooms' | 'openings'>, storey: number): Furnishing[] {
+/** With `only`, that room's things alone (and a kitchen's before a store's, as the store may take its fridge). */
+function fitOut(design: Pick<Design, 'rooms' | 'openings'>, storey: number, only?: string): Furnishing[] {
   const items: Furnishing[] = [];
   const rooms = design.rooms.filter((r) => r.storey === storey); const { walls: dw, brief } = design as Partial<Design>;
+  const forStore = only !== undefined && rooms.some((r) => r.id === only && r.kind === 'store');
   // Stores last: what their kitchen has no room for may stand in them.
   for (const full of [...rooms].sort((a, b) => Number(a.kind === 'store') - Number(b.kind === 'store'))) {
+    if (only !== undefined && full.id !== only && !(forStore && full.kind === 'kitchen')) continue;
     // Things stand inside the plaster: half of each wall comes off.
     const { room, shift } = clearRoom(full, dw);
     const openTo = brief ? rooms.filter((o) => o.id !== full.id && ENGINE.openLivingBoundary(full, o, brief, DEFAULT_DESIGN_CONFIG)) : [];
