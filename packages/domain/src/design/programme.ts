@@ -2,7 +2,7 @@
 
 import { isHouse, needsLift, needsTwoStairs, type BuildingType, type FeatureKey } from '../building';
 import { flatFrontM } from '../flat-front';
-import { HOME_ROOMS, askedRooms, gardenRooms, roomCount, type HomeRoomKey } from '../home-rooms';
+import { HOME_ROOMS, askedRooms, gardenOf, roomCount, type HomeRoomKey } from '../home-rooms';
 import { CELLS, INSTITUTIONAL } from '../institutional';
 import { r1, r2 } from '../num';
 import { normaliseBrief, typeOf } from './brief';
@@ -39,8 +39,9 @@ export function programme(cfg: DesignConfig, b: DesignBrief): Floor[] {
   }));
   const baths = Array.from({ length: b.bathrooms }, (_, i) => ({ ...item(cfg, 'bathroom', b.bathrooms > 1 ? `Bathroom ${i + 1}` : 'Bathroom'), lobby: true }));
   // The extra rooms asked for, less those standing in a garden building.
-  const outside = new Set(gardenRooms(b).slice(0, b.garden ?? 0).map((x) => x.name));
-  const asked = (...keys: HomeRoomKey[]): Item[] => askedRooms(b)
+  const all = askedRooms(b);
+  const outside = new Set(gardenOf(all).slice(0, b.garden ?? 0).map((x) => x.name));
+  const asked = (...keys: HomeRoomKey[]): Item[] => all
     .filter((x) => keys.includes(x.key) && !outside.has(x.name))
     .sort((p, q) => keys.indexOf(p.key) - keys.indexOf(q.key) || p.n - q.n)
     .map((x) => homeItem(cfg, x.key, x.name));

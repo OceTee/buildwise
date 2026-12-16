@@ -6,10 +6,8 @@ import { PROBE, key, shared, sharedLength, within } from './geometry';
 import type { DesignBrief, DesignConfig, Room, Wall } from './types';
 
 /** Halls run into each other without a wall; outside homes a lobby opens wide onto its corridor. */
-export const openHalls = (a: Room, b: Room, brief: DesignBrief) => {
-  const k = [a.kind, b.kind].sort().join();
-  return k === 'corridor,corridor' || (k === 'corridor,lobby' && !isHouse(brief.type));
-};
+export const openHalls = (a: Room, b: Room, brief: DesignBrief) => (a.kind === 'corridor' && b.kind === 'corridor')
+  || (((a.kind === 'corridor' && b.kind === 'lobby') || (a.kind === 'lobby' && b.kind === 'corridor')) && !isHouse(brief.type));
 
 /** Adjacent rooms remain named zones, with a continuous floor between the public spaces of the house. */
 export function openLivingBoundary(a: Room, b: Room, brief: DesignBrief, cfg: DesignConfig): boolean {

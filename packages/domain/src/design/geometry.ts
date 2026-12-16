@@ -67,26 +67,36 @@ const OUTWARD: Record<Side, number> = { front: -1, rear: 1, left: -1, right: 1 }
 
 /** The parts of a room's edges with open air beyond them. */
 export function outsidePieces(r: Room, rooms: Room[]): Edge[] {
-  const others = rooms.filter((o) => o.storey === r.storey && o.id !== r.id);
+  const others: Room[] = [];
+  for (const o of rooms) if (o.storey === r.storey && o.id !== r.id) others.push(o);
   const out: Edge[] = [];
   for (const e of edges(r)) {
-    const cuts = new Set([key(e.from), key(e.to)]);
+    const h = e.dir === 'h';
+    const cuts = [key(e.from), key(e.to)];
     for (const o of others) {
-      for (const v of e.dir === 'h' ? [o.x, o.x + o.w] : [o.y, o.y + o.d]) if (v > e.from && v < e.to) cuts.add(key(v));
+      const a = h ? o.x : o.y, b = h ? o.x + o.w : o.y + o.d;
+      if (a > e.from && a < e.to) cuts.push(key(a));
+      if (b > e.from && b < e.to) cuts.push(key(b));
     }
-    const ks = [...cuts].sort((p, q) => p - q).map((k) => k / 1000);
+    cuts.sort((p, q) => p - q);
     // Only rooms across the probe line near the span can hold a probe (`within` decides).
     const line = e.at + OUTWARD[e.side] * PROBE;
-    const across = others.filter((o) => (e.dir === 'h'
+    const across = others.filter((o) => (h
       ? line > o.y + 1e-4 && line < o.y + o.d - 1e-4 && o.x + o.w > e.from - 0.01 && o.x < e.to + 0.01
       : line > o.x + 1e-4 && line < o.x + o.w - 1e-4 && o.y + o.d > e.from - 0.01 && o.y < e.to + 0.01));
-    for (let i = 0; i + 1 < ks.length; i++) {
-      const a = ks[i]!; const b = ks[i + 1]!; const mid = (a + b) / 2;
-      const [px, py] = e.dir === 'h' ? [mid, line] : [line, mid];
-      if (across.some((o) => within(o, px, py))) continue;
-      const last = out.at(-1);
-      if (last && last.side === e.side && Math.abs(last.to - a) < 1e-6) last.to = b;
-      else out.push({ ...e, from: a, to: b });
+    let prev: number | null = null;
+    for (let i = 0; i < cuts.length; i++) {
+      const k = cuts[i]!; if (k === prev) continue;
+      if (prev !== null) {
+        const a = prev / 1000; const b = k / 1000; const mid = (a + b) / 2;
+        const px = h ? mid : line, py = h ? line : mid;
+        if (!across.some((o) => within(o, px, py))) {
+          const last = out.at(-1);
+          if (last && last.side === e.side && Math.abs(last.to - a) < 1e-6) last.to = b;
+          else out.push({ ...e, from: a, to: b });
+        }
+      }
+      prev = k;
     }
   }
   return out;
