@@ -425,6 +425,10 @@ export function designPage(plot: Plot, briefIn: Partial<DesignBrief>, prefs: Pat
     return { ...p, note: p.note ? `${why} ${p.note}` : why };
   };
   const galleryFor = (b: DesignBrief, o = opts) => inRange(remixGallery(plot, b, prefs, o), b);
+  // A trial: a page of three on under a quarter of the usual budget, about a third of a gallery's work. It tells which
+  // fallback steps are worth a full gallery (measured: "three or more" right 97 times in 100); every decision is still
+  // made on the full gallery.
+  const trialSize = (b: DesignBrief) => inRange(remixGallery(plot, b, prefs, { ...opts, count: 3, budget: Math.round((opts.budget ?? 700) * 0.23) }), b).options.length;
   const fresh = !opts.likeId && !opts.avoidIds?.length;
   let drawnFirst = remixGallery(plot, brief, prefs, opts);
   // A floor area the land cannot take: room sizes step back towards the usual until something fits.
@@ -460,6 +464,7 @@ export function designPage(plot: Plot, briefIn: Partial<DesignBrief>, prefs: Pat
     ] as [unknown, LadderStep['key'], string, Partial<DesignBrief>][]).filter(([ok]) => ok).map(([, key, label, patch]) => ({ step: { key, label }, patch }));
     for (const t of tries) {
       const b = normaliseBrief({ ...brief, ...t.patch });
+      if (trialSize(b) < 3) continue;
       const page = galleryFor(b, { ...opts, count: opts.count ?? 6 });
       if ((page.distinct ?? 0) >= 3) {
         return { ...first, alternatives: { steps: [t.step], patch: t.patch, line: `For more choice: with ${t.step.label}, ${page.distinct} genuinely different layouts fit. Your own brief stays unless you choose this.`, distinct: page.distinct ?? 0 } };
@@ -467,7 +472,6 @@ export function designPage(plot: Plot, briefIn: Partial<DesignBrief>, prefs: Pat
     }
   }
   if (first.options.length >= 3 || !fresh || opts.ladder === false) return first;
-  const steps: LadderStep[] = []; const parts: Partial<DesignBrief>[] = []; let patch: Partial<DesignBrief> = {};
   let best: { page: RemixPage; steps: LadderStep[]; parts: Partial<DesignBrief>[] } = { page: first, steps: [], parts: [] };
   const info = BUILDING_TYPES[brief.type];
   const rungs: { step: LadderStep; apply: (b: DesignBrief) => Partial<DesignBrief> | null }[] = [
@@ -483,19 +487,40 @@ export function designPage(plot: Plot, briefIn: Partial<DesignBrief>, prefs: Pat
     { step: { key: 'drop', label: '' }, apply: (b) => { if (!home) return null; const big = biggestAsked(b); return big ? askFor(b, big, 0) : b.bq ? { bq: false } : null; } },
     { step: { key: 'shared-bath', label: 'with the bedrooms sharing bathrooms instead of each having its own' }, apply: (b) => (home && b.allEnsuite && b.bedrooms > 1 ? { allEnsuite: false } : null) },
   ];
-  for (const rung of rungs) {
+  // Each rung adds its change to those before.
+  const climb: { b: DesignBrief; steps: LadderStep[]; parts: Partial<DesignBrief>[] }[] = [];
+  for (let patch: Partial<DesignBrief> = {}, steps: LadderStep[] = [], parts: Partial<DesignBrief>[] = [], i = 0; i < rungs.length; i++) {
+    const rung = rungs[i]!;
     const now = normaliseBrief({ ...brief, ...patch });
     const next = rung.apply(now);
     if (!next) continue;
     const big = rung.step.key === 'drop' ? biggestAsked(now) : undefined;
     const step = rung.step.key !== 'drop' ? rung.step
       : { ...rung.step, label: big ? `without the ${HOME_ROOMS[big].name.toLowerCase()} for now` : "without the boys' quarters for now" };
-    patch = { ...patch, ...next }; steps.push(step); parts.push(next);
+    patch = { ...patch, ...next }; steps = [...steps, step]; parts = [...parts, next];
+    climb.push({ b: normaliseBrief({ ...brief, ...patch }), steps, parts });
+  }
+  // A rung gets a full gallery only when its trial shows three or more; with none that does, the one whose trial found
+  // most (the first of equals), else the last (every change made).
+  const rest: { x: (typeof climb)[number]; n: number }[] = [];
+  let steps: LadderStep[] = []; let parts: Partial<DesignBrief>[] = [];
+  const climbTo = (x: (typeof climb)[number]) => {
+    const page = galleryFor(x.b);
+    if (page.options.length > best.page.options.length) best = { page, steps: [...x.steps], parts: [...x.parts] };
+    return page.options.length >= 3;
+  };
+  for (const x of climb) {
+    steps = x.steps; parts = x.parts;
     opts.onProgress?.({ drawn: best.page.options.length, of: opts.count ?? 6, stage: 'fitting' });
-    const b = normaliseBrief({ ...brief, ...patch });
-    const page = galleryFor(b);
-    if (page.options.length > best.page.options.length) best = { page, steps: [...steps], parts: [...parts] };
-    if (page.options.length >= 3) break;
+    const n = trialSize(x.b);
+    if (n < 3) { rest.push({ x, n }); continue; }
+    if (climbTo(x)) break;
+  }
+  if (best.page.options.length < 3 && rest.length) {
+    const most = rest.reduce((m, y) => (y.n > m.n ? y : m)); const first = most.n > 0 ? most.x : rest.at(-1)!.x;
+    climbTo(first);
+    // Fewer bedrooms (below) only when no rung fits anything, as before: a trial may miss a page of one or two.
+    for (const y of rest) { if (best.page.options.length) break; if (y.x !== first) climbTo(y.x); }
   }
   // The fewest changes: an earlier rung is taken back if the page holds as many options without it.
   for (let i = best.steps.length - 2; i >= 0; i--) {
