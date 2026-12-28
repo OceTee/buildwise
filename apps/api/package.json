@@ -16,13 +16,13 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.22.0",
+    "@anthropic-ai/sdk": "^1.25.0",
     "@bw/domain": "workspace:*",
-    "@electric-sql/pglite": "^0.6.3",
-    "@sentry/node": "11.28.0",
+    "@electric-sql/pglite": "^0.6.4",
+    "@sentry/node": "11.29.0",
     "@vercel/blob": "2.9.0",
     "@vercel/functions": "^3.11.3",
-    "exa-js": "^2.30.0",
+    "exa-js": "^2.31.0",
     "fastify": "^5.12.10",
     "jose": "^6.3.1",
     "pdfjs-dist": "6.5.438",
