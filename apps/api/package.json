@@ -20,7 +20,7 @@
     "@bw/domain": "workspace:*",
     "@electric-sql/pglite": "^0.6.3",
     "@sentry/node": "11.28.0",
-    "@vercel/blob": "2.9.0",
+    "@vercel/blob": "3.0.1",
     "@vercel/functions": "^3.11.3",
     "exa-js": "^2.30.0",
     "fastify": "^5.12.10",
