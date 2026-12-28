@@ -21,7 +21,7 @@
     "@electric-sql/pglite": "^0.6.3",
     "@sentry/node": "11.28.0",
     "@vercel/blob": "2.9.0",
-    "@vercel/functions": "^3.11.3",
+    "@vercel/functions": "^4.0.8",
     "exa-js": "^2.30.0",
     "fastify": "^5.12.10",
     "jose": "^6.3.1",
